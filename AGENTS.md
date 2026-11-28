@@ -162,6 +162,16 @@ Rules born from two incidents: the 2026-09-29 Framer incident (a Delete button b
 - **No all-clear without a written verification checklist** - each item ticked with its evidence, not asserted from intent.
 - **Long-running repair/migration sessions: state "do not reload / do not edit / do not close" checkpoints explicitly.** Never assume the other side knows a reload would be destructive.
 
+## Audits and remediations
+
+When auditing an existing system for hacks or workarounds, classify every
+finding as a REPRESENTATION problem (how it is built: inline styles, duplicated
+markup, bypass workarounds) or CONTENT (the data the user cares about: copy,
+images, product fields, records). Fix plans change representation; they
+preserve content. Never let a representation verdict ("agent-invented",
+"workaround", "hack") spill into content: populated content is preserved
+whatever its origin.
+
 ## Development workflow
 
 **Always use TDD (test-driven development) - red, green, refactor.**

@@ -60,6 +60,14 @@ code? Will it actually go and look? Anything it could find, you find now:
   List the directory; never guess the number.
 - The doc is written ready. If a decision needs a user answer, ask first, then
   write the answer in. No placeholders survive.
+- If a value the plan needs exists in a reachable system (a live site, a
+  database, an API the session can query), fetch it and write the fetched
+  value in. Defaults are only for values that exist nowhere: never default an
+  existing value away, and never write "designer/user fills later" for data
+  you could have read.
+- A user decision covers exactly the field or surface it names. Extending it
+  to an adjacent field or surface requires fresh evidence or a fresh answer,
+  recorded as its own decision.
 - ASCII only: no em dash, no non-ASCII characters.
 - Sections, in order:
 
@@ -148,6 +156,10 @@ Agent 2, assumptions and blind spots:
    as fact that cannot be shown to have been checked.
 2. Blind spots: read the plan cold; name what the dev agent will stumble on
    that the plan does not answer. Each finding must state the consequence.
+3. Content fidelity: when the plan rebuilds, migrates, or remediates something
+   that has existing content, query the current system and diff the plan's end
+   state against its populated fields. Any field left emptier than it started
+   is Critical.
 
 Severity and stop rule:
 
