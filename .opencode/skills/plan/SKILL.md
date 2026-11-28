@@ -140,14 +140,23 @@ tool), both under the strongest available model (deepseek-v4-pro here), each
 with fresh context: send it the plan file path, its checklist, and read access
 to the repo, nothing else. Do not include this conversation.
 
-Agent 1, mechanical truth:
+Agent 1, plan structure and coverage:
 
-1. Codebase alignment: every path, type, member, and line reference in the
-   plan resolves in the tree. Verify with grep/ls; report only what does not
-   exist or does not match the plan's description of it.
-2. Removal completeness: for every symbol the plan removes, are the siblings
+1. Naming alignment: every file, type, member, and line reference named by
+   the plan resolves in the tree. Verify with grep/ls; report only what does
+   not exist or does not match the plan's description of it. Naming checks
+   only: implementation correctness is not reviewed here.
+2. Scope and decisions: every decision is falsifiable and states what changes
+   and what deliberately does not; rejected alternatives carry their reasons.
+   A decision that would silently change behavior outside the unit's stated
+   scope is Important.
+3. Removal completeness: for every symbol the plan removes, are the siblings
    covered, enumerated with file:line or handed to the dev agent's mandatory
    sweep?
+4. Coverage: every decision has something that implements it (Files),
+   something that proves it landed (Verification plan), and a test where the
+   plan commits to one; every Unverified assumption is resolved in the
+   Verification plan or explicitly accepted.
 
 Agent 2, assumptions and blind spots:
 
@@ -156,6 +165,9 @@ Agent 2, assumptions and blind spots:
    as fact that cannot be shown to have been checked.
 2. Blind spots: read the plan cold; name what the dev agent will stumble on
    that the plan does not answer. Each finding must state the consequence.
+   Stay at plan level: gaps in scope, sequencing, or decisions. Do not flag
+   implementation mechanics (parameter ordering, test seams, catch clauses,
+   code-review correctness); the implementing agent resolves those.
 3. Content fidelity: when the plan rebuilds, migrates, or remediates something
    that has existing content, query the current system and diff the plan's end
    state against its populated fields. Any field left emptier than it started
@@ -168,6 +180,10 @@ Severity and stop rule:
 - Important: incomplete removal surface, an unverified assumption that changes
   the work, a decision with no test coverage.
 - Minor: wording and format. Fix inline; no re-review.
+- Implementation-level detail (parameter ordering, test seams, catch
+  clauses, code-review correctness): not a finding for this loop. The
+  implementing agent resolves it. Surface it to the user only when it
+  contradicts a plan decision.
 - Apply fixes to the plan, record every finding (severity, what changed, or
   why rejected) in Review findings, then re-review only if the last round had
   Critical or Important findings.
