@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fabriek"
-version = "1.0.0-alpha.1"
+version = "1.0.0a1"
 description = "The code factory (say fa-BREEK): turn an LLM into a gated, sandboxed, resumable construction loop over your codebase."
 readme = "README.md"
 requires-python = ">=3.12"
