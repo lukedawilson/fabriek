@@ -1,0 +1,52 @@
+name: deprecate-old
+
+# One-shot publish of the final agentic-dev-loop release: a deprecation
+# stub (tools/deprecate-old) that raises on import and points installers
+# at fabriek. Dispatch by hand once the PyPI pending publisher for the old
+# project (Workflow: deprecate-old.yml) is in place.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build
+      - name: Read stub version
+        id: version
+        run: |
+          echo "version=$(python - <<'EOF'
+          import tomllib
+          data = tomllib.load(open("tools/deprecate-old/pyproject.toml", "rb"))
+          print(data["project"]["version"])
+          EOF
+          )" >> "$GITHUB_OUTPUT"
+      - name: Skip if version already published
+        id: check-published
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          if curl -fsS "https://pypi.org/pypi/agentic-dev-loop/${version}/json" >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "agentic-dev-loop ${version} is already on PyPI; skipping publish."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build stub
+        if: steps.check-published.outputs.already_published != 'true'
+        working-directory: tools/deprecate-old
+        run: python -m build
+      - name: Publish to PyPI
+        if: steps.check-published.outputs.already_published != 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: tools/deprecate-old/dist/

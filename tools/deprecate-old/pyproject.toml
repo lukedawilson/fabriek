@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-dev-loop"
+version = "1.0.0"
+description = "Deprecated: renamed to fabriek. Install fabriek instead."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+
+[project.scripts]
+agentic-dev-loop = "agentic_dev_loop:cli"
