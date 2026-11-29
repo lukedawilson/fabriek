@@ -1,1 +1,1 @@
-"""Turn an LLM into a gated, sandboxed, resumable construction loop over your codebase."""
+"""The code factory: gated, sandboxed, resumable agent loops over your codebase."""

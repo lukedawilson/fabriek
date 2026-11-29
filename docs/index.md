@@ -3,8 +3,6 @@
 The code factory: gated, sandboxed, resumable agent loops over your codebase
 {: .adl-subtitle }
 
-fabriek is Dutch for factory, say **fa-BREEK**.
-
 The [README](https://github.com/lukedawilson/fabriek/blob/main/README.md)
 carries the pitch, the key features, and a quickstart; the pages below are the
 manual.

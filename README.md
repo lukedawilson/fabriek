@@ -2,8 +2,6 @@
 
 > **The code factory: gated, sandboxed, resumable agent loops over your codebase.**
 
-fabriek is Dutch for factory, say **fa-BREEK**.
-
 Describe your pipeline in one YAML file - agent steps, mechanical test gates, and
 trusted actions - and `fabriek` runs it end to end: agent and command steps get
 kernel-level sandboxing via Docker, verdicts route the graph, every boundary is
