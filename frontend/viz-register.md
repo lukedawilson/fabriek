@@ -1,9 +1,9 @@
 # Viz class register (unit 9)
 
-Unit-9 page assets live at `src/agentic_dev_loop/viz/assets/`; this register is
+Unit-9 page assets live at `src/fabriek/viz/assets/`; this register is
 the SKILL.md-convention mapping table for every custom class they ship. The
 register is lint-synced by
-`node frontend/scripts/lint-figma-primitives.mjs --assets src/agentic_dev_loop/viz/assets --register frontend/viz-register.md`.
+`node frontend/scripts/lint-figma-primitives.mjs --assets src/fabriek/viz/assets --register frontend/viz-register.md`.
 
 The viz is a product surface, not a Figma component library: most classes are
 component-class behaviours (a status skin, a layout mechanic, or an animation

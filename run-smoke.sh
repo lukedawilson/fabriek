@@ -12,11 +12,11 @@
 #               tests/smoke/viz-provider and tests/smoke/viz-model.
 #
 # openhands preflight: OPENAI_API_KEY must be exported.
-# copilot preflight:   token file at ~/.agentic-dev-loop/auth/copilot.json
-#                      (agentic-dev-loop copilot-login) and the pinned
+# copilot preflight:   token file at ~/.fabriek/auth/copilot.json
+#                      (fabriek copilot-login) and the pinned
 #                      model must be in the token's tier list.
-# claude preflight:    token file at ~/.agentic-dev-loop/auth/claude.json
-#                      (agentic-dev-loop claude-login).
+# claude preflight:    token file at ~/.fabriek/auth/claude.json
+#                      (fabriek claude-login).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

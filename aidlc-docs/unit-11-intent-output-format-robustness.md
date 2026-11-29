@@ -163,7 +163,7 @@ X) Other (please describe after [Answer]: tag below)
 ## Manual follow-up: staged prompt files (2026-11-08)
 
 The new record_verdict agent contracts are staged inactive at
-agentic-dev-loop/sdk_agents/review.agent.md.new and qa.agent.md.new (the
+fabriek/sdk_agents/review.agent.md.new and qa.agent.md.new (the
 active prompts were restored to the HEAD prose contract so the
 pre-unit-11 pipx engine keeps running). After the code work lands and the
 record_verdict engine is installed, the operator must MANUALLY move each

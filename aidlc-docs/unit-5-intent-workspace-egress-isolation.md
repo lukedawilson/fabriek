@@ -24,7 +24,7 @@ Two mechanisms:
 ## Relationship to existing units
 
 - **unit-1/2/3** - the containment foundation (output passing, SDK hardening, kernel isolation). This unit extends unit-3's `isolation.py` (mount assembly + container networking).
-- **unit-4** - WONTSHIP (2026-10-22); no adapter ships. Only its module split matters here (viz lives in `src/agentic_dev_loop/viz/`).
+- **unit-4** - WONTSHIP (2026-10-22); no adapter ships. Only its module split matters here (viz lives in `src/fabriek/viz/`).
 - **plan 018/021** - the restore step's egress allowlist target set is exactly the package registries; coordinated with 021's locked dial.
 - **plan 019** - egress allowlists bound the rogue-secret-holder residual; mount granularity removes the workspace-wide read a rogue secret-holder would otherwise have.
 - **plan 020** - the run-start git-clean integrity check stays valid; narrower mounts reduce what an agent can modify at all.
@@ -95,5 +95,5 @@ unit touches. Live-verified facts:
 
 - planning-docs/018, 019, 020, 021, 023, 024, 025
 - Security-surface + severity discussion (this session, 2026-10-23)
-- `src/agentic_dev_loop/engine/isolation.py` (DockerBackend, mount assembly)
+- `src/fabriek/engine/isolation.py` (DockerBackend, mount assembly)
 - unit-3 functional design (kernel-level sandboxing)

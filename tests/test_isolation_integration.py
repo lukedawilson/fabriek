@@ -13,15 +13,15 @@ import threading
 
 import pytest
 
-from agentic_dev_loop.core.config import IsolationConfig, MountSpec
-from agentic_dev_loop.engine.egress_policy import EgressPolicy, TargetEntry
-from agentic_dev_loop.engine.isolation import (
+from fabriek.core.config import IsolationConfig, MountSpec
+from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
+from fabriek.engine.isolation import (
     CONTAINER_REGISTRY, DockerBackend, SandboxExecutionRequest, SandboxError,
     SubprocessRunner, probe_docker, process_start,
     reap_orphaned_containers, resolve_effective_profile,
 )
-from agentic_dev_loop.engine.mounts import resolve_mount_set
-from agentic_dev_loop.engine.step_workspace import StepWorkspace
+from fabriek.engine.mounts import resolve_mount_set
+from fabriek.engine.step_workspace import StepWorkspace
 
 pytestmark = pytest.mark.docker
 

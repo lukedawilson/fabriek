@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine.loaders import (
+from fabriek.engine.loaders import (
     PlanDocumentLoader, mark_plan_completed, resolve_plan_docs, select_loader,
 )
-from agentic_dev_loop.engine.registry import Registry, default_registry
+from fabriek.engine.registry import Registry, default_registry
 
 
 class _Loader:

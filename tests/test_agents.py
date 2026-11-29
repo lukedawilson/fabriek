@@ -9,7 +9,7 @@ import pytest
 from openhands.sdk import LLM
 from openhands.sdk.agent.agent import Agent
 
-from agentic_dev_loop.engine.agents import load_agent, load_brief_agent
+from fabriek.engine.agents import load_agent, load_brief_agent
 
 
 @pytest.fixture
@@ -85,7 +85,7 @@ class TestLoadBriefAgent:
         assert [t.name for t in agent.tools] == ["terminal"]
 
 
-from agentic_dev_loop.engine.isolation import SandboxError
+from fabriek.engine.isolation import SandboxError
 
 
 class TestSandboxTerminalExecutor:
@@ -95,7 +95,7 @@ class TestSandboxTerminalExecutor:
     def test_executes_through_sandbox(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path),
                                      env={"PATH": "/bin"})
         obs = ex(TerminalAction(command="echo hi"), None)
@@ -107,7 +107,7 @@ class TestSandboxTerminalExecutor:
     def test_is_input_degrades(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path), env={})
         obs = ex(TerminalAction(command="x", is_input=True), None)
         assert obs.exit_code is None
@@ -117,7 +117,7 @@ class TestSandboxTerminalExecutor:
     def test_reset_degrades(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path), env={})
         obs = ex(TerminalAction(command="", reset=True), None)
         assert obs.exit_code is None
@@ -127,7 +127,7 @@ class TestSandboxTerminalExecutor:
     def test_git_mutation_refuses(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path), env={})
         with pytest.raises(SandboxError, match="AE-SBX-008"):
             ex(TerminalAction(command="git commit -m x"), None)
@@ -136,7 +136,7 @@ class TestSandboxTerminalExecutor:
         from openhands.sdk.conversation.state import ConversationExecutionStatus
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
 
         err = SandboxError("AE-SBX-019: sandbox infrastructure failure")
         fake_sandbox.infra_error = err
@@ -161,7 +161,7 @@ class TestSandboxTerminalExecutor:
     def test_timeout_propagates(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path), env={})
         fake_sandbox.script(lambda req: (None, "out", True))
         obs = ex(TerminalAction(command="sleep 5", timeout=1), None)
@@ -170,7 +170,7 @@ class TestSandboxTerminalExecutor:
     def test_network_reaches_request(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path),
                                      env={}, network=True)
         ex(TerminalAction(command="curl https://example.com"), None)
@@ -179,7 +179,7 @@ class TestSandboxTerminalExecutor:
     def test_network_defaults_off(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(fake_sandbox, workspace=str(tmp_path), env={})
         ex(TerminalAction(command="echo hi"), None)
         assert fake_sandbox.requests[0].network is False
@@ -189,7 +189,7 @@ class TestTerminalTimeoutOverride:
     def test_defaults_to_terminal_timeout(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(
             fake_sandbox, workspace=str(tmp_path), env={"PATH": "/bin"},
             terminal_timeout=900)
@@ -199,7 +199,7 @@ class TestTerminalTimeoutOverride:
     def test_action_timeout_wins(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(
             fake_sandbox, workspace=str(tmp_path), env={"PATH": "/bin"},
             terminal_timeout=900)
@@ -209,7 +209,7 @@ class TestTerminalTimeoutOverride:
     def test_unset_keeps_none(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(
             fake_sandbox, workspace=str(tmp_path), env={"PATH": "/bin"})
         ex(TerminalAction(command="echo hi"), None)
@@ -221,7 +221,7 @@ class TestRegisterSandboxTerminal:
         from openhands.sdk.tool.registry import resolve_tool
         from openhands.sdk.tool.spec import Tool
 
-        from agentic_dev_loop.engine.agents import (SandboxTerminalExecutor,
+        from fabriek.engine.agents import (SandboxTerminalExecutor,
                                              register_sandbox_terminal)
         register_sandbox_terminal(fake_sandbox, workspace=str(tmp_path),
                                   env={"X": None})

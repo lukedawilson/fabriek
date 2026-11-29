@@ -24,7 +24,7 @@ def test_vendored_carbon_tree_matches_manifest():
 def test_manifest_records_pin_and_fetch_date():
     import json
     manifest = json.loads(
-        (ROOT / "src" / "agentic_dev_loop" / "viz" / "vendor"
+        (ROOT / "src" / "fabriek" / "viz" / "vendor"
          / "manifest.json").read_text(encoding="ascii"))
     assert manifest["version"] == "2.65.0"
     assert manifest["fetched"]  # date string, recorded at vendor time

@@ -10,8 +10,8 @@ source of truth for the migration procedure. Do not skip sections.
 
 If `$1` is a directory, check in this order:
 
-- `<dir>/agentic-dev-loop/pipeline.yaml`
-- `<dir>/agentic-dev-loop/pipeline.yml`
+- `<dir>/fabriek/pipeline.yaml`
+- `<dir>/fabriek/pipeline.yml`
 - `<dir>/pipeline.yaml`
 - `<dir>/pipeline.yml`
 
@@ -22,7 +22,7 @@ fail with a clear message naming every path you checked. Do not guess.
 
 1. `CHANGELOG.md` - read every Breaking and Changed entry from 1.0.0a17 to
    Unreleased. These entries define the contract the pipeline must satisfy.
-2. `agentic-dev-loop/pipeline.yaml` - the dogfood pipeline. The changelog names
+2. `fabriek/pipeline.yaml` - the dogfood pipeline. The changelog names
    it as the migration example. Treat its step shapes as the reference.
 3. `README.md` (config table + Per-stage networking) and `docs/setup.md`
    (Mounts and egress section) - authoritative per-field semantics.
@@ -57,7 +57,7 @@ at minimum:
   `sync_excludes:` (a live log writer blocks every declared-rw sync-back with
   AE-SBX-016, permanently, because the baseline never re-snapshots).
 - Check for a live engine run against the target (`ps aux | grep
-  agentic-dev-loop`). If one is running, stop and tell the user to kill it
+  fabriek`). If one is running, stop and tell the user to kill it
   first. Never edit a pipeline while its run is live (sync-back race).
 - `git status --porcelain` in the target repo and note anything uncommitted.
 
@@ -87,7 +87,7 @@ From this repo:
 ```bash
 uv run python - <<'PY'
 import sys, yaml
-from agentic_dev_loop.core.config import PipelineConfig
+from fabriek.core.config import PipelineConfig
 cfg = yaml.safe_load(open("<pipeline>"))
 PipelineConfig.model_validate(cfg)
 print("config validates")

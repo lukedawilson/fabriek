@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.config import load_config
+from fabriek.core.config import load_config
 
 
 def _write(tmp_path: Path, body: str) -> Path:

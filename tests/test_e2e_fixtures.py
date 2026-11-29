@@ -1,5 +1,5 @@
 """Historical-fixture e2e: the failures that shaped the dev loop's policies,
-replayed against the SHIPPED example pipeline (agentic-dev-loop/) -
+replayed against the SHIPPED example pipeline (fabriek/) -
 a byte-identical copy per test, so state_dir, agents_dir and additional_files
 resolve exactly as they would in a consumer's repo.
 
@@ -18,14 +18,14 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine.agents import (BRIEF_AGENT_NAME,
+from fabriek.engine.agents import (BRIEF_AGENT_NAME,
                                            load_agent)
-from agentic_dev_loop.engine.cli import main
-from agentic_dev_loop.core.config import load_config
-from agentic_dev_loop.engine.llm import build_llm
-from agentic_dev_loop.engine.registry import default_registry
+from fabriek.engine.cli import main
+from fabriek.core.config import load_config
+from fabriek.engine.llm import build_llm
+from fabriek.engine.registry import default_registry
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "agentic-dev-loop"
+EXAMPLE = Path(__file__).resolve().parent.parent / "fabriek"
 
 
 # Scripted stand-in for the shipped example's mechanical test command. The
@@ -119,28 +119,28 @@ def _materialize_referenced_docs(pipeline_path: Path, workspace: Path) -> None:
 def consumer_repo(tmp_path, monkeypatch, fake_agents, fake_sandbox):
     """Byte-identical copy of the shipped example as a clean git repo,
     laid out like the real repo (README at the root, pipeline under
-    agentic-dev-loop/) so additional_files (../README.md), state_dir and
+    fabriek/) so additional_files (../README.md), state_dir and
     agents_dir all resolve exactly as they would in a consumer's repo."""
     repo = tmp_path / "repo"
-    (repo / "agentic-dev-loop").mkdir(parents=True)
+    (repo / "fabriek").mkdir(parents=True)
     # .pr is the pipeline's gitignored build-artifact dir. It must NOT ride
     # into the "shipped example" copy - a prior real run can leave stale
     # artifacts there, and committing them would flip commit_allowed to False
     # once clear_attempt_artifacts deletes the produced files.
-    shutil.copytree(EXAMPLE, repo / "agentic-dev-loop", dirs_exist_ok=True,
+    shutil.copytree(EXAMPLE, repo / "fabriek", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns(".pr"))
     # The active dogfood verdict prompts are staged back to the pre-unit-11
     # prose contract for the installed engine; the engine under test requires
     # record_verdict. The consumer copy takes the staged *.new contracts, so
     # the fixture exercises the new engine without touching the active files.
-    for staged_prompt in (repo / "agentic-dev-loop" / "sdk_agents").glob(
+    for staged_prompt in (repo / "fabriek" / "sdk_agents").glob(
             "*.agent.md.new"):
         staged_prompt.rename(staged_prompt.with_suffix(""))
     # The shipped example drops `state_dir` (the relocated default lives in the
     # user home, out of the workspace). The e2e fixture replays historical
     # artifact flows against it, so it declares an explicit in-repo state_dir
     # under tmp_path - never the real home (Q1 / §7.1).
-    example_pipeline = repo / "agentic-dev-loop" / "pipeline.yaml"
+    example_pipeline = repo / "fabriek" / "pipeline.yaml"
     example_pipeline.write_text(
         example_pipeline.read_text().replace(
             "agents_dir: sdk_agents", "agents_dir: sdk_agents\nstate_dir: .pr", 1))
@@ -161,7 +161,7 @@ def consumer_repo(tmp_path, monkeypatch, fake_agents, fake_sandbox):
     monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
     # Never kill a contributor's real process on that port (see module
     # docstring).
-    monkeypatch.setattr("agentic_dev_loop.engine.actions._listening_pids",
+    monkeypatch.setattr("fabriek.engine.actions._listening_pids",
                         lambda *a, **k: [])
     # Script the example's mechanical test command (see _fake_sandbox_run).
     _script_test()
@@ -179,7 +179,7 @@ def _stub_pipeline(tmp_path: Path, additional: list[str],
     """Minimal valid pipeline.yaml whose referenced files are all missing,
     for pinning the stub-derivation helper directly."""
     workspace = tmp_path / "repo"
-    pdir = workspace / "agentic-dev-loop"
+    pdir = workspace / "fabriek"
     pdir.mkdir(parents=True)
     pipeline = pdir / "pipeline.yaml"
     pipeline.write_text(textwrap.dedent(f"""
@@ -208,7 +208,7 @@ class TestHistoricalFixtures:
         _passing_scripts(fake_agents, qa=[
             ("write", "qa-report.md",
              "## CI analysis\n\nEverything is fine.\n\n**VERDICT: PASS**\n")])
-        rc = main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
         assert rc == 0
         assert fake_agents.agents_called() == [BRIEF_AGENT_NAME, "dev", "review", "qa"]
         assert "feat: construct plan plan.md (agent dev loop)" in _log(
@@ -225,7 +225,7 @@ class TestHistoricalFixtures:
             ("ok",),  # attempt 2 produces no final response
             ("write", "qa-report.md", "Fixed.\n\nVERDICT: PASS\n"),
         ])
-        rc = main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
         assert rc == 0
         attempt3_qa = fake_agents.messages_for("qa")[-1]
         assert "qa agent produced no final response on attempt 2." in attempt3_qa
@@ -239,7 +239,7 @@ class TestHistoricalFixtures:
         _passing_scripts(fake_agents, qa=[
             ("write_truncated", "qa-report.md",
              "Partial QA findings, cut short.\n\nVERDICT: PASS\n")])
-        rc = main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
         assert rc == 0
         assert fake_agents.agents_called().count("qa") == 1
         assert "(agent dev loop)" in _log(consumer_repo)
@@ -255,10 +255,10 @@ class TestHistoricalFixtures:
              "Line two of findings.\n"),
             ("write", "qa-report.md", "Decided.\n\nVERDICT: PASS\n"),
         ])
-        rc = main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
         assert rc == 1
         assert fake_agents.agents_called().count("qa") == 1
-        report = (consumer_repo / "agentic-dev-loop" / ".pr" / "last-error.md")
+        report = (consumer_repo / "fabriek" / ".pr" / "last-error.md")
         assert "no_verdict_tool" in report.read_text()
 
     def test_dirty_worktree_at_start_skips_commit_but_run_succeeds(
@@ -268,7 +268,7 @@ class TestHistoricalFixtures:
         a dirty-at-start run still succeeds, it just doesn't commit."""
         (consumer_repo / "plan.md").write_text("# Plan\n\nEdited by a human.\n")
         _passing_scripts(fake_agents)
-        rc = main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
         assert rc == 0
         assert "(agent dev loop)" not in _log(consumer_repo)
 
@@ -278,14 +278,14 @@ class TestHistoricalFixtures:
         (consumer_repo / "aidlc-docs" / "construction"
          / "unit-99").mkdir(parents=True)
         with pytest.raises(RuntimeError, match="yielded no docs"):
-            main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"),
+            main([str(consumer_repo / "fabriek" / "pipeline.yaml"),
                   "--aidlc-unit", "unit-99", "--no-viz"])
         assert fake_agents.calls == []
 
 
 class TestCommandGate:
     def _run(self, consumer_repo) -> int:
-        return main([str(consumer_repo / "agentic-dev-loop" / "pipeline.yaml"),
+        return main([str(consumer_repo / "fabriek" / "pipeline.yaml"),
                      "--plan", "plan.md", "--no-viz"])
 
     def test_gate_passes_through(self, consumer_repo, fake_agents):

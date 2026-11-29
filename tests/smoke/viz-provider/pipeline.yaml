@@ -4,7 +4,7 @@ profile: python
 # --provider argument (openhands or copilot). agents_dir and
 # additional_files are rewritten by tests/smoke/run_smoke.py to absolute
 # paths inside the disposable worktree.
-# Step shapes mirror agentic-dev-loop/pipeline.yaml (brief -> deps -> dev ->
+# Step shapes mirror fabriek/pipeline.yaml (brief -> deps -> dev ->
 # test -> review) with the restore, qa, and commit steps omitted: this smoke
 # only proves the provider can carry the plan, not the supply-chain gates.
 agents_dir: agents

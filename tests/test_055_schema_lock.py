@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.config import load_config
-from agentic_dev_loop.core.profiles import bundled_profile_names
-from agentic_dev_loop.engine.onboarding.init import run_init
+from fabriek.core.config import load_config
+from fabriek.core.profiles import bundled_profile_names
+from fabriek.engine.onboarding.init import run_init
 
 
 def _fixture(tmp_path: Path, profile: str) -> Path:
@@ -40,7 +40,7 @@ def test_bundled_profile_renders_a_loadable_pipeline(tmp_path: Path,
                                                      profile: str):
     root = _fixture(tmp_path, profile)
     assert run_init(["--profile", profile, "--yes", "--dir", str(root)]) == 0
-    cfg = load_config(root / "agentic-dev-loop" / "pipeline.yaml")
+    cfg = load_config(root / "fabriek" / "pipeline.yaml")
     assert cfg.profile == profile
     assert cfg.steps
     assert cfg.isolation is not None

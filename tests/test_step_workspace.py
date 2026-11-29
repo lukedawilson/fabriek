@@ -4,7 +4,7 @@
 import os
 import subprocess
 
-from agentic_dev_loop.engine.step_workspace import StepWorkspace
+from fabriek.engine.step_workspace import StepWorkspace
 
 
 def _repo(tmp_path):

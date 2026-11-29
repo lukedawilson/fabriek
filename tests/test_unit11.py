@@ -21,25 +21,25 @@ from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 from openhands.sdk.tool import list_registered_tools
 from openhands.sdk.tool.builtins.finish import FinishAction
 
-from agentic_dev_loop.core.config import PipelineConfig
-from agentic_dev_loop.core.failure import FailureClass
-from agentic_dev_loop.core.verdict import RECORD_VERDICT_TOOL, Verdict
-from agentic_dev_loop.engine.agents import (RecordVerdictAction,
+from fabriek.core.config import PipelineConfig
+from fabriek.core.failure import FailureClass
+from fabriek.core.verdict import RECORD_VERDICT_TOOL, Verdict
+from fabriek.engine.agents import (RecordVerdictAction,
                                             RecordVerdictTool, load_agent)
-from agentic_dev_loop.engine.completion import (classify_completion,
+from fabriek.engine.completion import (classify_completion,
                                                 completion_evidence,
                                                 count_actions)
-from agentic_dev_loop.engine.dryrun import _validate_agents
-from agentic_dev_loop.engine.graph import build_graph
-from agentic_dev_loop.engine.onboarding.templates import load_template
-from agentic_dev_loop.engine.provider_wire import (WireShapeError,
+from fabriek.engine.dryrun import _validate_agents
+from fabriek.engine.graph import build_graph
+from fabriek.engine.onboarding.templates import load_template
+from fabriek.engine.provider_wire import (WireShapeError,
                                                    merge_choices,
                                                    validate_finish_shape,
                                                    validate_response_shape,
                                                    validate_string_tool_results,
                                                    validate_tool_call_pairing)
-from agentic_dev_loop.engine.registry import default_registry
-from agentic_dev_loop.engine.stages import (Runtime, build_context,
+from fabriek.engine.registry import default_registry
+from fabriek.engine.stages import (Runtime, build_context,
                                             make_agent_node,
                                             make_command_node, make_router)
 
@@ -153,7 +153,7 @@ class TestRunAgent059Regression:
             def close(self):
                 pass
 
-        monkeypatch.setattr("agentic_dev_loop.engine.stages.Conversation",
+        monkeypatch.setattr("fabriek.engine.stages.Conversation",
                             lambda **kw: FakeConv(**kw))
         result = runtime.run_agent("review", "review it",
                                    step=runtime.cfg.steps[0])
@@ -418,7 +418,7 @@ class TestWireShape:
                 id="missing", name="terminal", arguments="{}",
                 origin="completion")])]
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.llm._ORIGINAL_COMPLETION",
+            "fabriek.engine.llm._ORIGINAL_COMPLETION",
             lambda self, messages, *a, **k: SimpleNamespace(raw_response=None))
         with pytest.raises(WireShapeError):
             llm.completion(dangling)
@@ -484,7 +484,7 @@ class TestDevAuditContract:
     def _texts():
         repo = Path(__file__).parent.parent
         return [
-            (repo / "agentic-dev-loop" / "sdk_agents" / "dev.agent.md")
+            (repo / "fabriek" / "sdk_agents" / "dev.agent.md")
             .read_text(encoding="utf-8"),
             load_template("dev.agent.md"),
         ]

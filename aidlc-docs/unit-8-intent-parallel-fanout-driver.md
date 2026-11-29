@@ -32,7 +32,7 @@ The loop today constructs one unit per run, strictly sequentially: 33 successful
 
 ## Evidence base (historical run-data analysis, Oct 20-29)
 
-Sources: checkpoint sqlite under `~/.agentic-dev-loop/runs/<hash>/` (22 attempts in 5367f0c488d8, 13 completed runs in 6cb529022644), `state/sandbox-audit.jsonl` (1469 agentic-dev-loop-construction events), construction commit log.
+Sources: checkpoint sqlite under `~/.fabriek/runs/<hash>/` (22 attempts in 5367f0c488d8, 13 completed runs in 6cb529022644), `state/sandbox-audit.jsonl` (1469 fabriek-construction events), construction commit log.
 
 - **Where the time went** (~36.6h measured step time): dev 30.2h (83%), review 3.3h (9%), qa 3.1h (8%), restore + test <15 min, brief unmeasured in the audit (15-60 min per run from checkpoint timestamps).
 - **Retry structure** (22 run clusters): median 2 dev executions per run; heavy tail of 4 runs with >=5 (worst 10-11); marathons: Oct-26 08:19-13:29 (5.2h, ~11 dev turns) and Oct-25/26 overnight (10 consecutive dev->restore cycles, ~4.5h, no test/review between).
@@ -50,11 +50,11 @@ Sources: checkpoint sqlite under `~/.agentic-dev-loop/runs/<hash>/` (22 attempts
 
 ## Recommended architecture (direction only - Functional Design resolves)
 
-Three components, all in the existing `agentic_dev_loop` package:
+Three components, all in the existing `fabriek` package:
 
 1. **`fanout.yaml` manifest** - Pydantic-validated, `extra="forbid"`, same style as StepConfig. Fields: `name`, `base_ref` (optional, default: branch where fanout starts), `concurrency` (simultaneous-run cap), `units` (slug, pipeline path, pipeline_args e.g. aidlc_unit, depends_on, optional conflict_attempts override), `integration: command` (one sandboxed command run after each clean rebase; covers the cross-unit validation gap each run's qa cannot see).
-2. **Fanout driver** (`engine/fanout.py` + a `fanout` CLI subcommand) - pure Python, no LLM. Scheduler (start units when their deps land, up to concurrency), landing controller (rebase -> gate -> re-attempt policy), state file (`~/.agentic-dev-loop/fanouts/<id>/state.json`) for `fanout --resume <id>`.
-3. **One engine extension** - `agentic-dev-loop <pipeline> --resume <thread-id> --at-step dev`: re-export the workspace from the worktree's current HEAD, re-enter the graph at dev, preserve brief/artifacts/notes, increment the attempt counter. Guarded: agent steps only, otherwise fail fast.
+2. **Fanout driver** (`engine/fanout.py` + a `fanout` CLI subcommand) - pure Python, no LLM. Scheduler (start units when their deps land, up to concurrency), landing controller (rebase -> gate -> re-attempt policy), state file (`~/.fabriek/fanouts/<id>/state.json`) for `fanout --resume <id>`.
+3. **One engine extension** - `fabriek <pipeline> --resume <thread-id> --at-step dev`: re-export the workspace from the worktree's current HEAD, re-enter the graph at dev, preserve brief/artifacts/notes, increment the attempt counter. Guarded: agent steps only, otherwise fail fast.
 
 **Branching and landing:** the driver creates one git worktree per unit run off `base_ref`, branches named `loop/fanout/<id>/<slug>`; each run's existing commit action lands on its own branch (verification: confirm the commit action commits in the invocation worktree). Landings are processed serially by the driver: rebase the unit branch onto the current base tip, then run the integration gate; pass -> fast-forward merge (linear history, one clean commit per unit); conflict or gate failure -> recovery. Recovery: reset the unit branch to the current base tip and re-attempt the unit run from its dev step on the new base (the existing resume machinery, re-entering at dev). Budgets: per-unit conflict_attempts (default 2), plus the run's own max_attempts. Dependencies are gates at start time, so a dependent never lands before its dependency; independent units may interleave on the base branch (harmless).
 
@@ -90,9 +90,9 @@ Three components, all in the existing `agentic_dev_loop` package:
 ## Sources
 
 - Brainstorming session (this session, 2026-10-31)
-- Historical run data: `~/.agentic-dev-loop/runs/5367f0c488d8/loop-checkpoints.sqlite`, `~/.agentic-dev-loop/runs/6cb529022644/`, `~/.agentic-dev-loop/state/sandbox-audit.jsonl`, construction commit log Oct 20-31
+- Historical run data: `~/.fabriek/runs/5367f0c488d8/loop-checkpoints.sqlite`, `~/.fabriek/runs/6cb529022644/`, `~/.fabriek/state/sandbox-audit.jsonl`, construction commit log Oct 20-31
 - planning-docs/029 (sync-back conflict absorb-and-merge)
 - `aidlc-docs/inception/application-design/unit-of-work-dependency.md`
 - `aidlc-docs/unit-4-intent-claude-code-backend.md` (withdrawn unit; parallel-fan-out insight)
-- `src/agentic_dev_loop/engine/graph.py`, `engine/stages.py`, `engine/isolation.py`, `core/config.py`
-- `agentic-dev-loop/pipeline.yaml` (dogfood pipeline)
+- `src/fabriek/engine/graph.py`, `engine/stages.py`, `engine/isolation.py`, `core/config.py`
+- `fabriek/pipeline.yaml` (dogfood pipeline)

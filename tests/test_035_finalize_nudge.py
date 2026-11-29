@@ -11,9 +11,9 @@ from pydantic import ValidationError
 from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 
-from agentic_dev_loop.core.config import PipelineConfig, load_config
-from agentic_dev_loop.engine.registry import default_registry
-from agentic_dev_loop.engine.stages import Runtime, _FinalizeNudgeController
+from fabriek.core.config import PipelineConfig, load_config
+from fabriek.engine.registry import default_registry
+from fabriek.engine.stages import Runtime, _FinalizeNudgeController
 
 
 def _base() -> dict:
@@ -205,7 +205,7 @@ class TestRunAgentFinalizeNudge:
             return conv
 
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.Conversation", factory)
+            "fabriek.engine.stages.Conversation", factory)
 
         result = runtime.run_agent("qa", "the task", max_iterations=10,
                                    step=runtime.cfg.steps[0])

@@ -224,7 +224,7 @@ class TestPostHeaders:
         headers = yank.post_headers()
         assert headers["Origin"] == "https://pypi.org"
         assert headers["Content-Type"] == "application/x-www-form-urlencoded"
-        assert headers["User-Agent"].startswith("agentic-dev-loop")
+        assert headers["User-Agent"].startswith("fabriek")
 
 
 class TestYankPostBody:

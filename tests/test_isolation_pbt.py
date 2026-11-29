@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from hypothesis import assume, given, strategies as st
 
-from agentic_dev_loop.engine.isolation import (
+from fabriek.engine.isolation import (
     EffectiveProfile, ProbeResult,
     docker_create_payload, is_git_mutation,
     resolve_effective_profile, resolve_sandbox_env,
@@ -102,5 +102,5 @@ class TestSelectBackendTotality:
     @given(platform=st.sampled_from(["darwin", "linux", "win32"]),
            api=st.text(min_size=1), ostype=st.sampled_from(["linux", "windows"]))
     def test_always_docker(self, platform, api, ostype):
-        from agentic_dev_loop.engine.isolation import DockerBackend
+        from fabriek.engine.isolation import DockerBackend
         assert select_backend(platform, ProbeResult(api, ostype)) is DockerBackend

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentic_dev_loop.engine.onboarding.templates import (
+from fabriek.engine.onboarding.templates import (
     TemplateError,
     load_template,
     render_dev_template,

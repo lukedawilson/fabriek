@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine import cli
-from agentic_dev_loop.engine.cli import main
+from fabriek.engine import cli
+from fabriek.engine.cli import main
 
 KEEPALIVE_LINE = "Pipeline finished: press ctrl+c to exit"
 
@@ -85,10 +85,10 @@ def repo(tmp_path, monkeypatch, fake_sandbox):
 @pytest.fixture
 def quiet_viz(monkeypatch):
     """Keep the real server and browser out of the CLI tests."""
-    monkeypatch.setattr("agentic_dev_loop.engine.graph.kill_listeners_on_port",
+    monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                         lambda *a, **k: None)
     monkeypatch.setattr(
-        "agentic_dev_loop.viz.serve_viz",
+        "fabriek.viz.serve_viz",
         lambda *a, **k: (types.SimpleNamespace(
             server_address=("127.0.0.1", 45123)), object()))
     monkeypatch.setattr(webbrowser, "open", lambda *a, **k: None)

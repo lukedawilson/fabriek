@@ -58,7 +58,7 @@ main thread e2dafd3d44164c97ad40369a86a0767d, 52 checkpoints).
 
 - Host: 14 cores, 24 GB RAM.
 - Exec containers run with 2 CPUs / 4 GB (engine defaults in
-  src/agentic_dev_loop/engine/isolation.py: DEFAULT_EXEC_CPUS=2.0,
+  src/fabriek/engine/isolation.py: DEFAULT_EXEC_CPUS=2.0,
   DEFAULT_EXEC_MEMORY="4g"). Provision containers get 4 CPUs / 8 GB. The
   consumer pipeline.yaml does not override these, so defaults apply.
 - The caps bind on command steps: dotnet test parallelises (14 -> 2 cores

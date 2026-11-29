@@ -15,11 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.config import IsolationConfig
-from agentic_dev_loop.core.config import MountSpec
-from agentic_dev_loop.engine.egress_policy import EgressPolicy, TargetEntry
-from agentic_dev_loop.engine.mounts import MountSet, resolve_mount_set
-from agentic_dev_loop.engine.isolation import (
+from fabriek.core.config import IsolationConfig
+from fabriek.core.config import MountSpec
+from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
+from fabriek.engine.mounts import MountSet, resolve_mount_set
+from fabriek.engine.isolation import (
     AUDIT_MAX_BYTES, CONTAINER_REGISTRY, CmdResult, DEFAULT_DEV_IMAGE,
     PROXY_CPUS, PROXY_MEMORY, PROXY_READY_ATTEMPTS, PROXY_USER,
     PROXY_BIND_TIMEOUT,
@@ -347,31 +347,31 @@ class TestExecContainerName:
 class TestProbeDocker:
     def test_success(self, monkeypatch):
         runner = FakeRunner(ok("1.54"), ok("linux"))
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
         r = probe_docker(runner)
         assert r == ProbeResult("1.54", "linux")
 
     def test_missing_docker(self, monkeypatch):
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: None)
         with pytest.raises(SandboxError, match="AE-SBX-001"):
             probe_docker(FakeRunner())
 
     def test_daemon_unreachable(self, monkeypatch):
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
         with pytest.raises(SandboxError, match="AE-SBX-002"):
             probe_docker(FakeRunner(fail(1, "Cannot connect")))
 
     def test_api_too_old(self, monkeypatch):
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
         with pytest.raises(SandboxError, match="AE-SBX-003"):
             probe_docker(FakeRunner(ok("1.24"), ok("linux")))
 
     def test_windows_containers(self, monkeypatch):
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
         with pytest.raises(SandboxError, match="AE-SBX-004"):
             probe_docker(FakeRunner(ok("1.54"), ok("windows")))
@@ -379,7 +379,7 @@ class TestProbeDocker:
 
 class TestResolveImageRef:
     def test_env_override_wins(self):
-        assert resolve_image_ref("pinned", environ={"AGENTIC_DEV_LOOP_DEV_IMAGE": "tag"}) == "tag"
+        assert resolve_image_ref("pinned", environ={"FABRIEK_DEV_IMAGE": "tag"}) == "tag"
 
     def test_profile_image_used(self):
         assert resolve_image_ref("img@sha256:x", environ={}) == "img@sha256:x"
@@ -659,7 +659,7 @@ class TestStartupSandbox:
     (052), never at startup."""
 
     def _cfg(self, tmp_path, with_setup=False):
-        from agentic_dev_loop.core.config import PipelineConfig
+        from fabriek.core.config import PipelineConfig
         steps = [{"name": "dev", "agent": "dev", "on_pass": "test"},
                  {"name": "test", "command": "make", "on_pass": "success"}]
         if with_setup:
@@ -674,7 +674,7 @@ class TestStartupSandbox:
     def test_startup_reaps_orphaned_containers(self, tmp_path, monkeypatch):
         """030: the reaper runs at startup, before any container creation, and
         removes a leaked exec container whose owning pid is dead."""
-        from agentic_dev_loop.engine.isolation import (CONTAINER_REGISTRY,
+        from fabriek.engine.isolation import (CONTAINER_REGISTRY,
                                                        startup_sandbox)
 
         ws = tmp_path / "ws"
@@ -689,9 +689,9 @@ class TestStartupSandbox:
             json.dumps({"run_id": "dead", "name": name, "pid": proc.pid,
                         "process_start": process_start(proc.pid),
                         "created_at": "now"}) + "\n")
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
             ok("1.54"),  # probe version
             ok("linux"),  # probe ostype
@@ -719,29 +719,29 @@ class TestStartupSandbox:
         mount set for steps, so enforcement needs the materialised export
         (AE-SBX-017). Omitting state_dir fails at the call - never silently
         degrades to the legacy workspace model."""
-        from agentic_dev_loop.engine.isolation import startup_sandbox
+        from fabriek.engine.isolation import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path)
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner()
         with pytest.raises(TypeError, match="state_dir"):
             startup_sandbox(cfg, workspace=ws, runner=runner)  # type: ignore[call-arg]
         assert runner.calls == []
 
     def test_sequence_no_provision_at_startup(self, tmp_path, monkeypatch):
-        from agentic_dev_loop.engine import isolation
-        from agentic_dev_loop.engine.isolation import startup_sandbox
+        from fabriek.engine import isolation
+        from fabriek.engine.isolation import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path, with_setup=True)
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
             ok("1.54"),           # probe version
             ok("linux"),          # probe ostype
@@ -764,8 +764,8 @@ class TestStartupSandbox:
         container. The bridge-network container for a network-declaring step
         starts lazily in the profile pool on the first networked request
         (covered by test_isolation_integration), never eagerly at startup."""
-        from agentic_dev_loop.core.config import PipelineConfig
-        from agentic_dev_loop.engine.isolation import startup_sandbox
+        from fabriek.core.config import PipelineConfig
+        from fabriek.engine.isolation import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
@@ -778,9 +778,9 @@ class TestStartupSandbox:
                        "on_pass": "success"}],
             "isolation": {"state_dir": str(tmp_path / "iso-state")},
         })
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
             ok("1.54"),           # probe version
             ok("linux"),          # probe ostype
@@ -799,16 +799,16 @@ class TestStartupSandbox:
         """025: a ``bundled:chromium-userns`` sentinel is expanded to the real
         packaged path before the exec payload is built, so the payload sees a
         plain path and emits the profile plus the cap-gated SYS_CHROOT add."""
-        from agentic_dev_loop.engine.isolation import startup_sandbox
-        from agentic_dev_loop.engine.seccomp import chromium_userns_profile_path
+        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.engine.seccomp import chromium_userns_profile_path
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path, with_setup=False)
         cfg.isolation.seccomp_profile = "bundled:chromium-userns"
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
             ok("1.54"),   # probe version
             ok("linux"),  # probe ostype
@@ -829,15 +829,15 @@ class TestStartupSandbox:
     def test_unknown_bundled_seccomp_name_fails_before_docker_probe(self, tmp_path, monkeypatch):
         """025: an unknown bundled:<name> fails loud at startup, before any
         Docker probe runs."""
-        from agentic_dev_loop.engine.isolation import startup_sandbox
+        from fabriek.engine.isolation import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path, with_setup=False)
         cfg.isolation.seccomp_profile = "bundled:unknown-name"
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner()
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             startup_sandbox(cfg, workspace=ws, state_dir=tmp_path / "run-state", runner=runner)
@@ -852,7 +852,7 @@ class TestBundledSeccompProfile:
     @staticmethod
     def _doc():
         from importlib.resources import files
-        traversable = files("agentic_dev_loop.engine.seccomp").joinpath(
+        traversable = files("fabriek.engine.seccomp").joinpath(
             "chromium-userns.json")
         return json.loads(traversable.read_text(encoding="utf-8"))
 
@@ -881,7 +881,7 @@ class TestBundledSeccompProfile:
         """023: the public helper returns a real, readable host path to the
         bundled profile (what a consumer passes as
         ``isolation.seccomp_profile``)."""
-        from agentic_dev_loop.engine.seccomp import chromium_userns_profile_path
+        from fabriek.engine.seccomp import chromium_userns_profile_path
 
         path = Path(chromium_userns_profile_path())
         assert path.is_file()
@@ -894,7 +894,7 @@ class TestResolveSeccompProfile:
     every known bundled name."""
 
     def test_bundled_sentinel_resolves_to_real_path(self):
-        from agentic_dev_loop.engine.seccomp import (chromium_userns_profile_path,
+        from fabriek.engine.seccomp import (chromium_userns_profile_path,
                                                      resolve_seccomp_profile)
 
         resolved = resolve_seccomp_profile("bundled:chromium-userns")
@@ -902,30 +902,30 @@ class TestResolveSeccompProfile:
         assert Path(resolved).is_file()
 
     def test_unknown_bundled_name_lists_known(self):
-        from agentic_dev_loop.engine.seccomp import resolve_seccomp_profile
+        from fabriek.engine.seccomp import resolve_seccomp_profile
 
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             resolve_seccomp_profile("bundled:unknown-name")
 
     def test_empty_bundled_name_lists_known(self):
-        from agentic_dev_loop.engine.seccomp import resolve_seccomp_profile
+        from fabriek.engine.seccomp import resolve_seccomp_profile
 
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             resolve_seccomp_profile("bundled:")
 
     def test_none_passes_through(self):
-        from agentic_dev_loop.engine.seccomp import resolve_seccomp_profile
+        from fabriek.engine.seccomp import resolve_seccomp_profile
 
         assert resolve_seccomp_profile(None) is None
 
     def test_raw_path_passes_through(self):
-        from agentic_dev_loop.engine.seccomp import resolve_seccomp_profile
+        from fabriek.engine.seccomp import resolve_seccomp_profile
 
         assert resolve_seccomp_profile(
             "/host/chromium-userns.json") == "/host/chromium-userns.json"
 
     def test_bundled_profile_path_unknown_name(self):
-        from agentic_dev_loop.engine.seccomp import bundled_profile_path
+        from fabriek.engine.seccomp import bundled_profile_path
 
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             bundled_profile_path("nope")
@@ -933,7 +933,7 @@ class TestResolveSeccompProfile:
     def test_sentinel_resolves_into_payload(self):
         """025: the resolved sentinel path reaches ``docker_create_payload``
         unchanged, producing the profile security-opt and the cap-add."""
-        from agentic_dev_loop.engine.seccomp import resolve_seccomp_profile
+        from fabriek.engine.seccomp import resolve_seccomp_profile
 
         resolved = resolve_seccomp_profile("bundled:chromium-userns")
         payload = docker_create_payload(
@@ -1017,7 +1017,7 @@ class TestUnit5RuntimeEnforcement:
     pool, proxy env injection, and sync-back - all through the fake runner."""
 
     def _cfg(self, tmp_path, steps=None):
-        from agentic_dev_loop.core.config import PipelineConfig
+        from fabriek.core.config import PipelineConfig
         steps = steps or [{"name": "dev", "agent": "dev", "on_pass": "test"},
                           {"name": "test", "command": "make", "on_pass": "success"}]
         return PipelineConfig.model_validate({
@@ -1030,7 +1030,7 @@ class TestUnit5RuntimeEnforcement:
     def test_startup_materialises_gitfree_export(self, tmp_path, monkeypatch):
         """BR-2: startup materialises the export under state_dir/exports and
         the .git dir is absent by construction."""
-        from agentic_dev_loop.engine.isolation import startup_sandbox
+        from fabriek.engine.isolation import startup_sandbox
 
         ws = tmp_path / "ws"
         (ws / "src").mkdir(parents=True)
@@ -1039,9 +1039,9 @@ class TestUnit5RuntimeEnforcement:
         (ws / ".git" / "HEAD").write_text("ref")
         state_dir = tmp_path / "run-state"
         cfg = self._cfg(tmp_path)
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""))
         sandbox = startup_sandbox(cfg, workspace=ws, runner=runner,
                                   state_dir=state_dir)
@@ -1529,7 +1529,7 @@ class TestDeclaredCachesAndSyncExcludes:
     engine's removal of the hardcoded cache whitelist."""
 
     def _cfg(self, tmp_path, **extra):
-        from agentic_dev_loop.core.config import PipelineConfig
+        from fabriek.core.config import PipelineConfig
         steps = [{"name": "dev", "agent": "dev", "on_pass": "success"}]
         data = {"name": "p", "llm": {"model": "m", "api_key_env": "K"},
                 "agents_dir": "agents", "steps": steps,
@@ -1539,12 +1539,12 @@ class TestDeclaredCachesAndSyncExcludes:
         return PipelineConfig.model_validate(data)
 
     def _startup(self, tmp_path, monkeypatch, cfg):
-        from agentic_dev_loop.engine.isolation import startup_sandbox
+        from fabriek.engine.isolation import startup_sandbox
         ws = tmp_path / "ws"
         ws.mkdir()
-        monkeypatch.setattr("agentic_dev_loop.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_DEV_IMAGE", "img:tag")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""))
         sandbox = startup_sandbox(cfg, workspace=ws,
                                   state_dir=tmp_path / "run-state",
@@ -1555,7 +1555,7 @@ class TestDeclaredCachesAndSyncExcludes:
         """052: declared caches are host-side. The host cache dir is created
         under {isolation.state_dir}/caches/<name>; the export gets only the
         mount target; the workspace path is never auto-created."""
-        from agentic_dev_loop.core.config import PipelineConfig
+        from fabriek.core.config import PipelineConfig
         iso_state = tmp_path / "iso-state"
         cfg = PipelineConfig.model_validate({
             "name": "p", "llm": {"model": "m", "api_key_env": "K"},
@@ -1585,8 +1585,8 @@ class TestDeclaredCachesAndSyncExcludes:
             sandbox.close()
 
     def test_no_engine_cache_whitelist_remains(self):
-        import agentic_dev_loop.engine.isolation as isolation
-        import agentic_dev_loop.engine.presets as presets
+        import fabriek.engine.isolation as isolation
+        import fabriek.engine.presets as presets
         assert not hasattr(presets, "CACHE_DIRS")
         assert not hasattr(isolation, "discover_cache_paths")
 
@@ -1681,8 +1681,8 @@ class TestCreatePayloadLabels:
                                   workspace=str(tmp_path))
         assert "--label" in p
         labels = [p[i + 1] for i, a in enumerate(p) if a == "--label"]
-        assert "agentic-dev-loop=true" in labels
-        assert "agentic-dev-loop.run=r1" in labels
+        assert "fabriek=true" in labels
+        assert "fabriek.run=r1" in labels
 
 
 class TestReaper:
@@ -2310,7 +2310,7 @@ class TestRegistryConcurrency:
         code = (
             "import sys, time\n"
             "from pathlib import Path\n"
-            "from agentic_dev_loop.engine.isolation import "
+            "from fabriek.engine.isolation import "
             "_append_registry_record\n"
             "time.sleep(0.2)\n"
             "_append_registry_record(Path(sys.argv[1]), {\n"
@@ -2344,7 +2344,7 @@ class TestRegistryConcurrency:
         code = (
             "import sys\n"
             "from pathlib import Path\n"
-            "from agentic_dev_loop.engine.isolation import "
+            "from fabriek.engine.isolation import "
             "_append_registry_record\n"
             "for i in range(100):\n"
             "    _append_registry_record(Path(sys.argv[1]), {\n"

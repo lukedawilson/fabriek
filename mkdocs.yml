@@ -1,8 +1,8 @@
-site_name: agentic-dev-loop
-site_description: Gated, sandboxed, resumable LLM construction loops
-site_url: https://lukedawilson.github.io/agentic-dev-loop/
-repo_url: https://github.com/lukedawilson/agentic-dev-loop
-repo_name: lukedawilson/agentic-dev-loop
+site_name: fabriek
+site_description: The code factory: gated, sandboxed, resumable agent loops over your codebase
+site_url: https://fabriek.io/
+repo_url: https://github.com/lukedawilson/fabriek
+repo_name: lukedawilson/fabriek
 edit_uri: edit/main/docs/
 
 theme:

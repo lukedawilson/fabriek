@@ -17,15 +17,15 @@ from pathlib import Path
 import pytest
 from openhands.sdk import LLM
 
-from agentic_dev_loop.core.config import PipelineConfig
-from agentic_dev_loop.engine.agent_error_guide import (
+from fabriek.core.config import PipelineConfig
+from fabriek.engine.agent_error_guide import (
     GUIDE_HEADING,
     GUIDE_RESOURCE,
     guide_section,
     load_guide,
 )
-from agentic_dev_loop.engine.registry import default_registry
-from agentic_dev_loop.engine.stages import (
+from fabriek.engine.registry import default_registry
+from fabriek.engine.stages import (
     Runtime,
     build_brief_context,
     build_context,
@@ -34,7 +34,7 @@ from agentic_dev_loop.engine.stages import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ISOLATION = REPO_ROOT / "src" / "agentic_dev_loop" / "engine" / "isolation.py"
+ISOLATION = REPO_ROOT / "src" / "fabriek" / "engine" / "isolation.py"
 
 # The source-of-truth agent-visible codes. AE-SBX-012/013/017/019 are emitted
 # from the same Sandbox.run surface but are internal: sticky infra failures
@@ -123,7 +123,7 @@ class TestBundledGuide:
     def test_loads_from_package_resource(self):
         from importlib.resources import files
 
-        expected = (files("agentic_dev_loop.engine")
+        expected = (files("fabriek.engine")
                     .joinpath(GUIDE_RESOURCE)
                     .read_text(encoding="utf-8"))
         assert load_guide() == expected

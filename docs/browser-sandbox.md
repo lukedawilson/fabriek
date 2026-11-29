@@ -37,7 +37,7 @@ answer, and how to prove the sandbox actually engaged.
 
   ```yaml
   isolation:
-    image: ghcr.io/lukedawilson/agentic-dev-loop/dev-dotnet-browser@sha256:...
+    image: ghcr.io/lukedawilson/fabriek/dev-dotnet-browser@sha256:...
   ```
 
 The engine does **not** vendor Chromium (size); the consumer brings the

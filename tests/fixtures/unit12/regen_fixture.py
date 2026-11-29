@@ -39,10 +39,10 @@ REPO_ROOT = FIXTURE_ROOT.parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from agentic_dev_loop.core.verdict import Verdict
-from agentic_dev_loop.engine import graph as graph_mod
-from agentic_dev_loop.engine.isolation import _request_digest, append_audit_record
-from agentic_dev_loop.engine.stages import AgentResult, Runtime, verdict_map
+from fabriek.core.verdict import Verdict
+from fabriek.engine import graph as graph_mod
+from fabriek.engine.isolation import _request_digest, append_audit_record
+from fabriek.engine.stages import AgentResult, Runtime, verdict_map
 from conftest import FakeSandbox
 
 BACKEND = "doc" + "ker"

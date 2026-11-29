@@ -1,7 +1,7 @@
 # pipeline.yaml reference
 
 One file declares the whole loop: the stage graph, the LLM connection,
-per-step isolation, secrets, and the commit policy. `agentic-dev-loop init`
+per-step isolation, secrets, and the commit policy. `fabriek init`
 scaffolds a working copy; this page is the complete reference.
 
 ## Full example
@@ -9,7 +9,7 @@ scaffolds a working copy; this page is the complete reference.
 ```yaml
 name: my-construction-loop
 extensions:
-  - agentic_dev_loop.engine.extensions.aidlc:AidlcExtension   # bundled AI-DLC doc loader
+  - fabriek.engine.extensions.aidlc:AidlcExtension   # bundled AI-DLC doc loader
 additional_files:
   - ../README.md                                       # shared context for every agent step
 
@@ -109,7 +109,7 @@ isolation:
   memory: 4g              # execution-container memory cap
   cpus: 2                 # execution-container cpu cap
   allow_git_mutations: false
-  state_dir: ~/.agentic-dev-loop/state   # host-side caches + audit (never mounted)
+  state_dir: ~/.fabriek/state   # host-side caches + audit (never mounted)
 ```
 
 - **`env:` (per step)** - `VAR: value` sets it in the sandbox; `VAR: null`
@@ -137,7 +137,7 @@ isolation:
   branch/tag create/delete, rebase); reads (`status`/`log`/`diff`) always
   work. `allow_git_mutations: true` re-allows them per-pipeline.
 - **`state_dir` (run state)** defaults to
-  `~/.agentic-dev-loop/runs/<pipeline-hash>/` - the checkpoint DB and
+  `~/.fabriek/runs/<pipeline-hash>/` - the checkpoint DB and
   `last-error.md` live there, **outside** the workspace mount, unreachable by
   the sandbox. An explicit `state_dir:` keeps working unchanged; pointing it
   inside the workspace is an author-accepted exposure.
@@ -381,7 +381,7 @@ steps:
 - **Providers.** `env` and `file` ship. The `file` provider reads a host
   file: `key` is the file path and `json_key` selects one string field (the
   whole file content when absent). A missing file fails fast naming
-  `agentic-dev-loop copilot-login`.
+  `fabriek copilot-login`.
 - **LLM keys.** The `llm:` block takes exactly one of `api_key_env` (the
   existing shape) or `api_key_secret` (a `SecretSpec`, file provider usable).
   Neither or both fails at load. The resolved LLM key joins the run's

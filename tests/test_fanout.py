@@ -11,16 +11,16 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine.extensions.aidlc import AidlcDocumentLoader
-from agentic_dev_loop.engine.fanout import (
+from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
+from fabriek.engine.fanout import (
     FanoutEntry, FanoutStatus, FanoutUsageError, aggregate_exit_code,
     build_fanout_parser, classify_outcome, collect_fanout_entries,
     consume_stream, create_worktree, default_slug, extract_viz_url,
     is_failed_line, is_finished_line, plan_fanout, render_plan, render_table,
     resolve_repo_root, run_fanout, validate_entries,
 )
-from agentic_dev_loop.engine.loaders import PlanDocumentLoader
-from agentic_dev_loop.engine.registry import Registry
+from fabriek.engine.loaders import PlanDocumentLoader
+from fabriek.engine.registry import Registry
 
 MINIMAL_YAML = """\
 name: fanout-test
@@ -54,8 +54,8 @@ def repo(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
-    (repo / "agentic-dev-loop").mkdir()
-    (repo / "agentic-dev-loop" / "pipeline.yaml").write_text(MINIMAL_YAML)
+    (repo / "fabriek").mkdir()
+    (repo / "fabriek" / "pipeline.yaml").write_text(MINIMAL_YAML)
     (repo / "plan-a.md").write_text("# Plan A")
     (repo / "plan-b.md").write_text("# Plan B")
     _git(repo, "add", "-A")
@@ -222,7 +222,7 @@ class TestPlanner:
             resolve_repo_root(tmp_path)
 
     def test_plan_re_roots_pipeline_and_argv(self, repo, tmp_path):
-        pipeline = repo / "agentic-dev-loop" / "pipeline.yaml"
+        pipeline = repo / "fabriek" / "pipeline.yaml"
         plan = plan_fanout(
             _two_entries(repo), pipeline=pipeline, repo_root=repo,
             base_ref="HEAD", worktree_root=tmp_path / "wt",
@@ -235,8 +235,8 @@ class TestPlanner:
         assert first.branch == "loop/fanout/a"
         assert first.worktree == tmp_path / "wt" / "fanout-a"
         assert first.pipeline == (tmp_path / "wt" / "fanout-a"
-                                  / "agentic-dev-loop" / "pipeline.yaml")
-        assert first.argv[:3] == (sys.executable, "-m", "agentic_dev_loop")
+                                  / "fabriek" / "pipeline.yaml")
+        assert first.argv[:3] == (sys.executable, "-m", "fabriek")
         assert first.argv[3] == str(first.pipeline)
         assert first.argv[4:6] == ("--plan",
                                    str((repo / "plan-a.md").resolve()))
@@ -251,7 +251,7 @@ class TestPlanner:
                         shared_flags=())
 
     def test_untracked_pipeline_is_usage_error(self, repo, tmp_path):
-        pipeline = repo / "agentic-dev-loop" / "extra.yaml"
+        pipeline = repo / "fabriek" / "extra.yaml"
         pipeline.write_text(MINIMAL_YAML)
         with pytest.raises(FanoutUsageError, match="not tracked"):
             plan_fanout(_two_entries(repo), pipeline=pipeline, repo_root=repo,
@@ -259,14 +259,14 @@ class TestPlanner:
                         shared_flags=())
 
     def test_unknown_base_ref_is_usage_error(self, repo, tmp_path):
-        pipeline = repo / "agentic-dev-loop" / "pipeline.yaml"
+        pipeline = repo / "fabriek" / "pipeline.yaml"
         with pytest.raises(FanoutUsageError, match="base ref"):
             plan_fanout(_two_entries(repo), pipeline=pipeline, repo_root=repo,
                         base_ref="no-such-ref", worktree_root=tmp_path / "wt",
                         shared_flags=())
 
     def test_render_plan_lists_entries(self, repo, tmp_path):
-        pipeline = repo / "agentic-dev-loop" / "pipeline.yaml"
+        pipeline = repo / "fabriek" / "pipeline.yaml"
         plan = plan_fanout(_two_entries(repo), pipeline=pipeline,
                            repo_root=repo, base_ref="HEAD",
                            worktree_root=tmp_path / "wt", shared_flags=())
@@ -274,7 +274,7 @@ class TestPlanner:
         assert "fanout plan: 2 entries" in text
         assert "loop/fanout/a" in text
         assert "loop/fanout/b" in text
-        assert str(pipeline) in text or "agentic-dev-loop/pipeline.yaml" in text
+        assert str(pipeline) in text or "fabriek/pipeline.yaml" in text
 
 
 class TestWorktrees:
@@ -285,7 +285,7 @@ class TestWorktrees:
         error = create_worktree(repo, worktree, "loop/fanout/a", base)
 
         assert error is None
-        assert (worktree / "agentic-dev-loop" / "pipeline.yaml").is_file()
+        assert (worktree / "fabriek" / "pipeline.yaml").is_file()
         branches = _git(repo, "branch", "--list", "loop/fanout/a").stdout
         assert "loop/fanout/a" in branches
 
@@ -349,7 +349,7 @@ class TestStreamMatchers:
 
     def test_failed_marker_is_exact(self):
         assert is_failed_line(
-            "agentic-dev-loop: pipeline failed - exiting with code 1")
+            "fabriek: pipeline failed - exiting with code 1")
         assert not is_failed_line("pipeline failed")
 
     def test_classify_outcome_matrix(self):
@@ -389,7 +389,7 @@ class TestStreamMatchers:
     def test_consume_stream_merges_failure_marker(self):
         child = self._child(
             "import sys\n"
-            "print('agentic-dev-loop: pipeline failed - exiting with code 1',"
+            "print('fabriek: pipeline failed - exiting with code 1',"
             " file=sys.stderr)\n"
             "print('Pipeline finished: press ctrl+c to exit')\n"
             "import time; time.sleep(5)\n")
@@ -417,8 +417,8 @@ class TestStreamMatchers:
 
 class TestRunFanoutUsage:
     def _write(self, root):
-        (root / "agentic-dev-loop").mkdir(parents=True, exist_ok=True)
-        (root / "agentic-dev-loop" / "pipeline.yaml").write_text(MINIMAL_YAML)
+        (root / "fabriek").mkdir(parents=True, exist_ok=True)
+        (root / "fabriek" / "pipeline.yaml").write_text(MINIMAL_YAML)
         (root / "a.md").write_text("# A")
         (root / "b.md").write_text("# B")
 
@@ -429,14 +429,14 @@ class TestRunFanoutUsage:
 
     def test_single_entry_is_exit_2(self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
-        code = run_fanout(["agentic-dev-loop/pipeline.yaml",
+        code = run_fanout(["fabriek/pipeline.yaml",
                            "--plan", "plan-a.md"])
         assert code == 2
         assert "single run" in capsys.readouterr().err
 
     def test_no_entries_is_exit_2(self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
-        code = run_fanout(["agentic-dev-loop/pipeline.yaml"])
+        code = run_fanout(["fabriek/pipeline.yaml"])
         assert code == 2
         assert "at least two" in capsys.readouterr().err
 
@@ -444,7 +444,7 @@ class TestRunFanoutUsage:
         (repo / "nested").mkdir()
         (repo / "nested" / "plan-a.md").write_text("# A2")
         monkeypatch.chdir(repo)
-        code = run_fanout(["agentic-dev-loop/pipeline.yaml",
+        code = run_fanout(["fabriek/pipeline.yaml",
                            "--plan", "plan-a.md",
                            "--plan", "nested/plan-a.md"])
         assert code == 2
@@ -453,7 +453,7 @@ class TestRunFanoutUsage:
     def test_non_repo_cwd_is_exit_2(self, tmp_path, monkeypatch, capsys):
         self._write(tmp_path)
         monkeypatch.chdir(tmp_path)
-        code = run_fanout(["agentic-dev-loop/pipeline.yaml",
+        code = run_fanout(["fabriek/pipeline.yaml",
                            "--plan", "a.md", "--plan", "b.md"])
         assert code == 2
         assert "not a git repository" in capsys.readouterr().err
@@ -461,7 +461,7 @@ class TestRunFanoutUsage:
     def test_unknown_flag_is_argparse_exit_2(self, repo, monkeypatch):
         monkeypatch.chdir(repo)
         with pytest.raises(SystemExit) as excinfo:
-            run_fanout(["agentic-dev-loop/pipeline.yaml", "--bogus"])
+            run_fanout(["fabriek/pipeline.yaml", "--bogus"])
         assert excinfo.value.code == 2
 
     def test_dry_run_prints_plan_without_creating_worktrees(
@@ -469,7 +469,7 @@ class TestRunFanoutUsage:
         monkeypatch.chdir(repo)
         root = tmp_path / "wt"
         code = run_fanout([
-            "agentic-dev-loop/pipeline.yaml",
+            "fabriek/pipeline.yaml",
             "--plan", "plan-a.md", "--plan", "plan-b.md",
             "--worktree-root", str(root), "--dry-run"])
 
@@ -483,7 +483,7 @@ class TestRunFanoutUsage:
     def test_pipeline_must_precede_options(self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
         code = run_fanout(["--plan", "plan-a.md", "--plan", "plan-b.md",
-                           "agentic-dev-loop/pipeline.yaml", "--dry-run"])
+                           "fabriek/pipeline.yaml", "--dry-run"])
         assert code == 2
         assert "before fanout options" in capsys.readouterr().err
 
@@ -491,7 +491,7 @@ class TestRunFanoutUsage:
             self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
         code = run_fanout([
-            "agentic-dev-loop/pipeline.yaml",
+            "fabriek/pipeline.yaml",
             "--plan", "plan-a.md", "--plan", "plan-b.md", "--dry-run"])
 
         assert code == 0
@@ -511,7 +511,7 @@ class TestMainEntryPoint:
         env["PYTHONPATH"] = os.pathsep.join(
             filter(None, [str(root / "src"), env.get("PYTHONPATH", "")]))
         result = subprocess.run(
-            [sys.executable, "-m", "agentic_dev_loop", "help"],
+            [sys.executable, "-m", "fabriek", "help"],
             cwd=root, env=env, capture_output=True, text=True)
         assert result.returncode == 0
-        assert "usage: agentic-dev-loop" in result.stdout
+        assert "usage: fabriek" in result.stdout

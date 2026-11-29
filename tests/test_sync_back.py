@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from agentic_dev_loop.engine.sync_back import merge_append_only, sync_back
+from fabriek.engine.sync_back import merge_append_only, sync_back
 
 
 def _digest(p):
@@ -198,7 +198,7 @@ class TestSyncExcludes:
         assert report.synced_paths == ()
 
     def test_plan_sync_back_deterministic_with_excludes(self):
-        from agentic_dev_loop.engine.sync_back import plan_sync_back
+        from fabriek.engine.sync_back import plan_sync_back
         changes = {
             "src/a.py": "modified",
             "src/bin/x.dll": "modified",

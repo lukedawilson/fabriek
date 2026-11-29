@@ -3,11 +3,11 @@ invariants, sync-back exclude planning."""
 
 from hypothesis import given, strategies as st
 
-from agentic_dev_loop.core.config import EgressSpec, MountSpec
-from agentic_dev_loop.engine.egress_policy import (
+from fabriek.core.config import EgressSpec, MountSpec
+from fabriek.engine.egress_policy import (
     TargetEntry, assemble_egress_policy,
 )
-from agentic_dev_loop.engine.mounts import resolve_mount_set
+from fabriek.engine.mounts import resolve_mount_set
 
 mount_specs = st.lists(
     st.builds(
@@ -64,7 +64,7 @@ class TestSyncBackExcludeDeterminism:
         st.sampled_from(["added", "modified", "deleted", "conflict"]),
         max_size=6))
     def test_plan_excludes_apply(self, changes):
-        from agentic_dev_loop.engine.sync_back import plan_sync_back
+        from fabriek.engine.sync_back import plan_sync_back
         plan = plan_sync_back(changes, ["."],
                               excludes=["**/bin/**", "**/obj/**"])
         for rel in plan.to_copy + plan.to_delete + plan.conflicts:

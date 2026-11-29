@@ -1,14 +1,14 @@
 ---
-description: Show the latest agentic-dev-loop run in this workspace as a mermaid graph with the current step highlighted, plus a bullet summary. Usage: /run-status
+description: Show the latest fabriek run in this workspace as a mermaid graph with the current step highlighted, plus a bullet summary. Usage: /run-status
 ---
 
-Report the status of the latest agentic-dev-loop run in this workspace. Render a mermaid flowchart with the current step highlighted, and a brief bullet summary below it.
+Report the status of the latest fabriek run in this workspace. Render a mermaid flowchart with the current step highlighted, and a brief bullet summary below it.
 
 ## Step 1: collect the run state
 
 Run the engine's run-status subcommand with no argument. It discovers the latest run across the whole run-state directory, so it finds the most recent run regardless of which pipeline path (including a smoke test's disposable temp pipeline) produced it:
 
-!`agentic-dev-loop run-status`
+!`fabriek run-status`
 
 The command prints two sections: `===MERMAID===` then `===SUMMARY===`.
 
@@ -20,4 +20,4 @@ The command prints two sections: `===MERMAID===` then `===SUMMARY===`.
 
 ## Errors
 
-- If `agentic-dev-loop` is not on PATH, report that the engine is not installed (`pipx install --pip-args="--pre" agentic-dev-loop`) and stop.
+- If `fabriek` is not on PATH, report that the engine is not installed (`pipx install --pip-args="--pre" fabriek`) and stop.

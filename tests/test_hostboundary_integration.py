@@ -10,14 +10,14 @@ from pathlib import Path
 import pytest
 from openhands.sdk import LLM
 
-from agentic_dev_loop.core.config import IsolationConfig, PipelineConfig
-from agentic_dev_loop.engine.isolation import (
+from fabriek.core.config import IsolationConfig, PipelineConfig
+from fabriek.engine.isolation import (
     DockerBackend, SandboxError, SubprocessRunner, probe_docker,
     resolve_effective_profile,
 )
-from agentic_dev_loop.engine.registry import Registry
-from agentic_dev_loop.engine.stages import Runtime, make_action_node
-from agentic_dev_loop.engine.step_workspace import StepWorkspace
+from fabriek.engine.registry import Registry
+from fabriek.engine.stages import Runtime, make_action_node
+from fabriek.engine.step_workspace import StepWorkspace
 
 pytestmark = pytest.mark.docker
 

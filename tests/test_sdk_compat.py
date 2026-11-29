@@ -1,7 +1,7 @@
 """SDK version guard + shim canary - see COMPAT-SHIMS.md before touching.
 
 The engine papers over OpenHands SDK reasoning-content bugs with import-time
-shims (src/agentic_dev_loop/llm.py). Those shims go stale silently when the SDK
+shims (src/fabriek/llm.py). Those shims go stale silently when the SDK
 changes. These tests make the change loud in both directions:
 
 - SDK upgraded outside the tested range → the version guard fails; re-verify
@@ -16,8 +16,8 @@ import pytest
 
 from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 
-from agentic_dev_loop.core.config import LlmConfig
-from agentic_dev_loop.engine.llm import _ORIGINAL_FORMAT_MESSAGES, build_llm
+from fabriek.core.config import LlmConfig
+from fabriek.engine.llm import _ORIGINAL_FORMAT_MESSAGES, build_llm
 
 KEY = "AGENT_ENGINE_TEST_KEY"
 TESTED_OPENHANDS_SDK = "1.17"
@@ -32,7 +32,7 @@ def test_openhands_sdk_within_tested_range():
     assert version.startswith(f"{TESTED_OPENHANDS_SDK}."), (
         f"openhands-sdk {version} is outside the tested range "
         f"~={TESTED_OPENHANDS_SDK}.0 - the reasoning-content shims in "
-        "src/agentic_dev_loop/llm.py target SDK 1.17.x bugs. Read "
+        "src/fabriek/llm.py target SDK 1.17.x bugs. Read "
         "COMPAT-SHIMS.md, re-verify each shim against the new SDK, remove "
         "any that are no longer needed, then update this pin."
     )
@@ -66,7 +66,7 @@ def test_canary_sdk_still_drops_reasoning_on_split_tool_call_turn(monkeypatch):
     assert "reasoning_content" not in out[2], (
         "The SDK now carries reasoning_content on every assistant tool-call "
         "message - the reasoning passback serializer in "
-        "src/agentic_dev_loop/engine/llm.py is dead code. Remove it and update "
+        "src/fabriek/engine/llm.py is dead code. Remove it and update "
         "COMPAT-SHIMS.md."
     )
 
@@ -76,7 +76,7 @@ def test_canary_sdk_terminal_seam_still_present():
     SDK still exposes `TerminalTool.create(executor=...)` plus a callable
     registry factory; fails once the SDK drops/changes either - the
     SandboxTerminalExecutor seam is then dead and must be replaced with an
-    agentic-dev-loop-owned terminal tool."""
+    fabriek-owned terminal tool."""
     import inspect
 
     from openhands.sdk.tool import register_tool
@@ -84,8 +84,8 @@ def test_canary_sdk_terminal_seam_still_present():
 
     assert "executor" in inspect.signature(TerminalTool.create).parameters, (
         "The SDK no longer accepts `executor=` in TerminalTool.create - the "
-        "SandboxTerminalExecutor seam in src/agentic_dev_loop/agents.py is dead. "
-        "Replace it with an agentic-dev-loop-owned terminal tool and update "
+        "SandboxTerminalExecutor seam in src/fabriek/agents.py is dead. "
+        "Replace it with an fabriek-owned terminal tool and update "
         "COMPAT-SHIMS.md.")
     assert callable(register_tool), (
         "The SDK's register_tool no longer accepts a callable factory - the "
@@ -106,7 +106,7 @@ def test_canary_sdk_turn_level_pause_seam_still_present():
 
     assert "callbacks" in inspect.signature(LocalConversation.__init__).parameters, (
         "The SDK's LocalConversation no longer accepts `callbacks=` - the 035 "
-        "finalize-nudge turn loop seam in src/agentic_dev_loop/engine/stages.py "
+        "finalize-nudge turn loop seam in src/fabriek/engine/stages.py "
         "is dead. Adopt the SDK's supported pause mechanism and update "
         "COMPAT-SHIMS.md.")
     run_src = inspect.getsource(LocalConversation.run)
@@ -116,7 +116,7 @@ def test_canary_sdk_turn_level_pause_seam_still_present():
         "events. Update COMPAT-SHIMS.md.")
     assert "ConversationExecutionStatus.PAUSED" in run_src, (
         "The SDK's LocalConversation.run no longer breaks on PAUSED - the 035 "
-        "finalize-nudge turn loop in src/agentic_dev_loop/engine/stages.py is dead. "
+        "finalize-nudge turn loop in src/fabriek/engine/stages.py is dead. "
         "Adopt the SDK's supported pause mechanism and update COMPAT-SHIMS.md.")
 
 
@@ -146,15 +146,15 @@ def test_canary_sdk_wire_checks_still_wrap_completion_and_responses():
     attribute, or a built-in validator that makes the wrappers dead) - replace
     the shim and update COMPAT-SHIMS.md."""
     from openhands.sdk import LLM
-    from agentic_dev_loop.engine import llm as engine_llm
+    from fabriek.engine import llm as engine_llm
 
-    assert getattr(LLM.completion, "_agentic_dev_loop_wire_checked", False), (
+    assert getattr(LLM.completion, "_fabriek_wire_checked", False), (
         "LLM.completion is no longer the engine's wire-checked wrapper - the "
-        "D-1/D-2 shim in src/agentic_dev_loop/engine/llm.py is dead. Replace "
+        "D-1/D-2 shim in src/fabriek/engine/llm.py is dead. Replace "
         "it and update COMPAT-SHIMS.md.")
-    assert getattr(LLM.responses, "_agentic_dev_loop_wire_checked", False), (
+    assert getattr(LLM.responses, "_fabriek_wire_checked", False), (
         "LLM.responses is no longer the engine's wire-checked wrapper - the "
-        "D-1/D-2 shim in src/agentic_dev_loop/engine/llm.py is dead. Replace "
+        "D-1/D-2 shim in src/fabriek/engine/llm.py is dead. Replace "
         "it and update COMPAT-SHIMS.md.")
     assert engine_llm._ORIGINAL_COMPLETION is not LLM.completion, (
         "The engine did not capture the SDK's original LLM.completion before "
@@ -169,9 +169,9 @@ def test_canary_sdk_transport_call_merge_still_wrapped():
     update COMPAT-SHIMS.md."""
     from openhands.sdk import LLM
 
-    from agentic_dev_loop.engine import llm as engine_llm
+    from fabriek.engine import llm as engine_llm
 
-    assert getattr(LLM._transport_call, "_agentic_dev_loop_merge_checked", False), (
+    assert getattr(LLM._transport_call, "_fabriek_merge_checked", False), (
         "LLM._transport_call is no longer the engine's merge-checked wrapper - "
         "the Copilot multi-choice merge shim in llm.py is dead. Replace it and "
         "update COMPAT-SHIMS.md.")
@@ -189,13 +189,13 @@ def test_canary_responses_wrapper_still_validates_the_surfaced_shape(
 
     from openhands.sdk import LLM
 
-    from agentic_dev_loop.engine.provider_wire import WireShapeError
+    from fabriek.engine.provider_wire import WireShapeError
 
     llm = LLM(model="openai/test-model", api_key="sk-test")
     malformed = SimpleNamespace(raw_response={
         "choices": [{"finish_reason": "tool_calls", "message": {}}]})
     monkeypatch.setattr(
-        "agentic_dev_loop.engine.llm._ORIGINAL_RESPONSES",
+        "fabriek.engine.llm._ORIGINAL_RESPONSES",
         lambda self, messages, *a, **k: malformed)
     with pytest.raises(WireShapeError):
         llm.responses([])

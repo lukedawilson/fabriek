@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "src" / "agentic_dev_loop" / "viz" / "assets"
+ASSETS = ROOT / "src" / "fabriek" / "viz" / "assets"
 
 NEW_CLASSES = [
     ".stat-band",

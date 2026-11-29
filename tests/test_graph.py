@@ -13,17 +13,17 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.config import load_config
-from agentic_dev_loop.engine.graph import _build_profile_llms, build_graph, run_pipeline
-from agentic_dev_loop.engine.llm import build_llm
-from agentic_dev_loop.engine.registry import Registry, default_registry, load_extensions
-from agentic_dev_loop.engine.stages import Runtime
-from agentic_dev_loop.viz import VizBus
+from fabriek.core.config import load_config
+from fabriek.engine.graph import _build_profile_llms, build_graph, run_pipeline
+from fabriek.engine.llm import build_llm
+from fabriek.engine.registry import Registry, default_registry, load_extensions
+from fabriek.engine.stages import Runtime
+from fabriek.viz import VizBus
 
 REFERENCE_YAML = """\
 name: reference-construction
 extensions:
-  - agentic_dev_loop.engine.extensions.aidlc:AidlcExtension
+  - fabriek.engine.extensions.aidlc:AidlcExtension
 additional_files:
   - coding-standards-ddd.yaml
 llm:
@@ -262,7 +262,7 @@ class TestRunPipeline:
         # A committed additional file that has been deleted is a *dirty tooling
         # file* (020) - the run-start integrity check names it before the
         # loader ever reads it.
-        from agentic_dev_loop.engine.hostboundary import HostBoundaryError
+        from fabriek.engine.hostboundary import HostBoundaryError
         (repo / "coding-standards-ddd.yaml").unlink()
         with pytest.raises(HostBoundaryError, match="coding-standards-ddd.yaml"):
             run_pipeline("pipeline.yaml", args())
@@ -284,7 +284,7 @@ class TestRunPipeline:
 
     def test_empty_loader_docs_fail_fast(self, repo, fake_agents):
         (repo / "empty.yaml").write_text(REFERENCE_YAML.replace(
-            "agentic_dev_loop.engine.extensions.aidlc:AidlcExtension",
+            "fabriek.engine.extensions.aidlc:AidlcExtension",
             "sample_ext:EmptyLoaderExtension"))
         git(repo, "add", "-A")
         git(repo, "commit", "-m", "add empty-loader pipeline")
@@ -422,7 +422,7 @@ class TestVizStream:
     def test_programmatic_bus_never_sweeps(self, repo, fake_agents, monkeypatch):
         script_all_pass(fake_agents)
         swept = []
-        monkeypatch.setattr("agentic_dev_loop.engine.graph.kill_listeners_on_port",
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                             lambda *a, **k: swept.append(a))
         ok, attempts = run_pipeline("pipeline.yaml", args(), viz_bus=VizBus())
         assert (ok, attempts) == (True, 1)

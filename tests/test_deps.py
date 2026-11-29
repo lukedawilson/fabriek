@@ -1,7 +1,7 @@
 """Dependency-policy injection and missing-dependency parsing (021)."""
 
-from agentic_dev_loop.core.config import PipelineConfig
-from agentic_dev_loop.engine.deps import (
+from fabriek.core.config import PipelineConfig
+from fabriek.engine.deps import (
     MISSING_DEPS_HEADER, extension_message, parse_missing_dependencies,
     policy_injection)
 

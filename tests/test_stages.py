@@ -18,10 +18,10 @@ from openhands.sdk.event.llm_convertible.action import ActionEvent
 from openhands.sdk.llm.message import MessageToolCall, TextContent
 from openhands.sdk.tool.builtins.finish import FinishAction
 
-from agentic_dev_loop.core.config import PipelineConfig
-from agentic_dev_loop.engine.isolation import SandboxError
-from agentic_dev_loop.engine.registry import Registry, default_registry
-from agentic_dev_loop.engine.stages import (
+from fabriek.core.config import PipelineConfig
+from fabriek.engine.isolation import SandboxError
+from fabriek.engine.registry import Registry, default_registry
+from fabriek.engine.stages import (
     ARTIFACT_CONTEXT_CAP, Runtime, _provision_step, _run_command, build_context,
     make_action_node, make_agent_node, make_bump_node, make_command_node,
     make_router,
@@ -88,14 +88,14 @@ class TestBuildContext:
         workspace is the repo root - the prompt path must reach the real
         state_dir; state_dir.name alone sends agents to the wrong directory
         (U18 burned 3 attempts on an unfindable ci-fix.md)."""
-        state_dir = tmp_path / "agentic-dev-loop" / ".pr"
+        state_dir = tmp_path / "fabriek" / ".pr"
         state_dir.mkdir(parents=True)
         rt = Runtime(cfg=make_cfg(STEPS), registry=default_registry(),
                      llm=LLM(model="openai/test-model", api_key="sk-test"),
                      agents_dir=tmp_path / "agents", state_dir=state_dir,
                      workspace=tmp_path)
         ctx = build_context(rt, {}, "s", [])
-        assert "check agent writes: `agentic-dev-loop/.pr/ci-fix.md`" in ctx
+        assert "check agent writes: `fabriek/.pr/ci-fix.md`" in ctx
         assert "\\" not in ctx  # prompt paths are container-addressed → POSIX
 
     def test_output_paths_absolute_when_state_dir_outside_workspace(self, tmp_path):
@@ -450,7 +450,7 @@ class TestCommandNode:
         def boom(*a, **k):
             raise RuntimeError("boom")
 
-        monkeypatch.setattr("agentic_dev_loop.engine.stages._run_command", boom)
+        monkeypatch.setattr("fabriek.engine.stages._run_command", boom)
         assert node(make_state()) == {"failed": True, "failed_step": "test"}
 
     def test_command_step_passes_resolved_mount_and_egress(self, runtime):
@@ -770,7 +770,7 @@ class TestRunAgent:
         self._write_agent(runtime)
         convs = []
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.Conversation",
+            "fabriek.engine.stages.Conversation",
             lambda **kw: convs.append(FakeConversation(ConversationExecutionStatus.FINISHED, **kw)) or convs[-1])
         result = runtime.run_agent("dev", "the task", max_iterations=200)
         assert result.ok and not result.truncated
@@ -783,7 +783,7 @@ class TestRunAgent:
     def test_unfinished_run_is_truncated(self, runtime, monkeypatch):
         self._write_agent(runtime)
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.Conversation",
+            "fabriek.engine.stages.Conversation",
             lambda **kw: FakeConversation(ConversationExecutionStatus.ERROR, **kw))
         result = runtime.run_agent("dev", "msg")
         assert result.ok and result.truncated
@@ -792,7 +792,7 @@ class TestRunAgent:
         self._write_agent(runtime)
         runtime.sandbox.infra_error = SandboxError("AE-SBX-019: boom")
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.Conversation",
+            "fabriek.engine.stages.Conversation",
             lambda **kw: FakeConversation(ConversationExecutionStatus.FINISHED, **kw))
         result = runtime.run_agent("dev", "msg")
         assert result.ok is False
@@ -990,7 +990,7 @@ class TestRunAgentProfileSelection:
 
     def _stub_conversation(self, monkeypatch):
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.Conversation",
+            "fabriek.engine.stages.Conversation",
             lambda **kw: FakeConversation(
                 ConversationExecutionStatus.FINISHED,
                 events=[_finish_event()], **kw))
@@ -1004,7 +1004,7 @@ class TestRunAgentProfileSelection:
         self._stub_conversation(monkeypatch)
         captured = {}
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.load_agent",
+            "fabriek.engine.stages.load_agent",
             lambda agents_dir, name, llm, **kw: (captured.setdefault("llm", llm)
                                            and object()))
 
@@ -1020,7 +1020,7 @@ class TestRunAgentProfileSelection:
         self._stub_conversation(monkeypatch)
         captured = {}
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.load_agent",
+            "fabriek.engine.stages.load_agent",
             lambda agents_dir, name, llm, **kw: (captured.setdefault("llm", llm)
                                            and object()))
 
@@ -1038,13 +1038,13 @@ class TestRunAgentProfileSelection:
         self._stub_conversation(monkeypatch)
         build_calls = []
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.build_llm",
+            "fabriek.engine.stages.build_llm",
             lambda cfg, reasoning_effort=None: (
                 build_calls.append((cfg.model, cfg.api_key_env, reasoning_effort))
                 or profile_llm))
         captured = {}
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.load_agent",
+            "fabriek.engine.stages.load_agent",
             lambda agents_dir, name, llm, **kw: (captured.setdefault("llm", llm)
                                            and object()))
 

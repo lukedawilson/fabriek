@@ -2,7 +2,7 @@
  * pipeline-layout.js - reference implementation of the viz pipeline layout.
  *
  * Pure function, no DOM access, ES5 (matches the inline-script style of
- * src/agentic_dev_loop/viz/server.py PAGE). Usable as a <script> (exposes
+ * src/fabriek/viz/server.py PAGE). Usable as a <script> (exposes
  * window.layoutPipeline) or via require()/import in tests.
  *
  * Contract

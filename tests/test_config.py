@@ -4,7 +4,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from agentic_dev_loop.core.config import (BRIEF_MAX_ITERATIONS,
+from fabriek.core.config import (BRIEF_MAX_ITERATIONS,
                                         BRIEF_PRODUCES, Route, SecretSpec,
                                         default_state_dir, load_config)
 
@@ -18,7 +18,7 @@ FULL_YAML = """\
 name: reference-construction
 
 extensions:
-  - agentic_dev_loop.engine.extensions.aidlc:AidlcExtension
+  - fabriek.engine.extensions.aidlc:AidlcExtension
 
 additional_files:
   - coding-standards-ddd.yaml
@@ -89,7 +89,7 @@ def test_full_schema_example_round_trips(tmp_path):
     cfg = load_config(p)
 
     assert cfg.name == "reference-construction"
-    assert cfg.extensions == ["agentic_dev_loop.engine.extensions.aidlc:AidlcExtension"]
+    assert cfg.extensions == ["fabriek.engine.extensions.aidlc:AidlcExtension"]
     assert cfg.additional_files == ["coding-standards-ddd.yaml"]
     assert cfg.state_dir == ".pr"
     assert cfg.max_attempts == 3
@@ -578,7 +578,7 @@ class TestIsolationConfig:
         setup hook into the export. Loading it fails loud with a migration
         message."""
         data = _base() | {"isolation": {"sandbox_venv_dir":
-                                        "~/.agentic-dev-loop/venvs/engine"}}
+                                        "~/.fabriek/venvs/engine"}}
         with pytest.raises(ValidationError, match="sandbox_venv_dir was removed"):
             _load(tmp_path, data)
 
@@ -862,7 +862,7 @@ class TestLlmHeadersAndKeyMechanisms:
     def test_both_key_mechanisms_rejected(self, tmp_path):
         data = _base()
         data["llm"]["api_key_secret"] = {
-            "from": "file", "key": "~/.agentic-dev-loop/auth/copilot.json",
+            "from": "file", "key": "~/.fabriek/auth/copilot.json",
             "json_key": "access_token"}
         with pytest.raises(ValidationError, match="exactly one"):
             _load(tmp_path, data)
@@ -871,7 +871,7 @@ class TestLlmHeadersAndKeyMechanisms:
         data = _base()
         del data["llm"]["api_key_env"]
         data["llm"]["api_key_secret"] = {
-            "from": "file", "key": "~/.agentic-dev-loop/auth/copilot.json",
+            "from": "file", "key": "~/.fabriek/auth/copilot.json",
             "json_key": "access_token"}
         cfg = _load(tmp_path, data)
         assert cfg.llm.api_key_env is None

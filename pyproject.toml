@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentic-dev-loop"
-version = "1.0.0rc8"
-description = "Turn an LLM into a gated, sandboxed, resumable construction loop over your codebase."
+name = "fabriek"
+version = "1.0.0-alpha.1"
+description = "The code factory (say fa-BREEK): turn an LLM into a gated, sandboxed, resumable construction loop over your codebase."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -72,11 +72,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/lukedawilson/agentic-dev-loop"
-Documentation = "https://lukedawilson.github.io/agentic-dev-loop/"
+Homepage = "https://github.com/lukedawilson/fabriek"
+Documentation = "https://fabriek.io/"
 
 [project.scripts]
-agentic-dev-loop = "agentic_dev_loop.engine.cli:main"
+fabriek = "fabriek.engine.cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -99,15 +99,15 @@ docs = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-agentic_dev_loop = ["py.typed"]
-"agentic_dev_loop.core.profiles" = ["data/*.yaml"]
-"agentic_dev_loop.engine" = ["*.md"]
-"agentic_dev_loop.engine.seccomp" = ["*.json"]
-"agentic_dev_loop.engine.onboarding" = ["recipes/*.yaml", "templates/*"]
+fabriek = ["py.typed"]
+"fabriek.core.profiles" = ["data/*.yaml"]
+"fabriek.engine" = ["*.md"]
+"fabriek.engine.seccomp" = ["*.json"]
+"fabriek.engine.onboarding" = ["recipes/*.yaml", "templates/*"]
 # The viz page loads Carbon web-component modules from /vendor/* at runtime;
 # server.py serves them from this directory on disk (see
 # tests/test_viz_wheel_contents.py).
-"agentic_dev_loop.viz" = ["vendor/*"]
+"fabriek.viz" = ["vendor/*"]
 
 [tool.pytest.ini_options]
 markers = [

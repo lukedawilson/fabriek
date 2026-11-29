@@ -122,8 +122,8 @@ What the unit deliberately does not do.
 
 ## Sequencing
 Order relative to other units; how the unit is run (for backend and
-full-stack units consumed by the agentic-dev-loop, check AGENTS.md for the
-plan trigger; yosk repos use `./trigger-agentic-dev-loop.sh --plan <this
+full-stack units consumed by the fabriek, check AGENTS.md for the
+plan trigger; yosk repos use `./trigger-fabriek.sh --plan <this
 file>`).
 
 ## Decisions (recorded ready)
@@ -196,7 +196,7 @@ own Review findings section.
 
 ## 6. Hand over
 
-Present the validated plan to the user. Do not run the agentic-dev-loop, do
+Present the validated plan to the user. Do not run the fabriek, do
 not implement, do not commit; the user decides the next step.
 
 ## Relationship to other skills

@@ -37,7 +37,7 @@ jobs:
         id: check-published
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if curl -fsS "https://pypi.org/pypi/agentic-dev-loop/${version}/json" >/dev/null 2>&1; then
+          if curl -fsS "https://pypi.org/pypi/fabriek/${version}/json" >/dev/null 2>&1; then
             echo "already_published=true" >> "$GITHUB_OUTPUT"
             echo "Version ${version} is already on PyPI; skipping publish and release."
           else

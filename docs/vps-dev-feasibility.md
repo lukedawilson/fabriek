@@ -86,7 +86,7 @@ time), which is exactly the right shape for a small box.
 
 Total addition: ~18-25 GB against 30 GB free. Fits, but the box needs
 discipline: one .venv-sandbox per repo (the engine already bind-mounts it from
-`~/.agentic-dev-loop/venvs/...` outside the workspace), `docker image prune`
+`~/.fabriek/venvs/...` outside the workspace), `docker image prune`
 after image refreshes, no duplicated node_modules. A second chromium cache
 (one per consumer repo) is a known cost of the current model.
 
@@ -185,7 +185,7 @@ No architecture blockers found. Unknowns: none material for dev.
    fall back to an empty global cache and fail. Needs a workspace-relative or
    env-expanded form before the the consumer repo loop can run on the box.
 2. **Secrets bootstrap**: a run reads a host env file passed with `--env FILE`
-   (for example `~/.config/consumer/agentic-dev-loop.env`, Kinde + API keys).
+   (for example `~/.config/consumer/fabriek.env`, Kinde + API keys).
    The box needs its own copy of that env file (or a unit-6 secrets story)
    before any loop run.
 3. **Kinde dev flows**: local dev callbacks are localhost-bound; on the box
@@ -283,8 +283,8 @@ here as "check at purchase time", not a quote.
      Linux).
    - Per-pipeline `isolation.memory` caps (2g dotnet, 1-1.5g python), swapfile
      (4 GB), staggered loop starts.
-   - Per-consumer secrets env files (the `~/.config/consumer/agentic-dev-loop.env`
-     pattern), sandbox venvs under `~/.agentic-dev-loop/venvs/`.
+   - Per-consumer secrets env files (the `~/.config/consumer/fabriek.env`
+     pattern), sandbox venvs under `~/.fabriek/venvs/`.
    - Viz per run behind an SSH tunnel now; unit 6 auth/TLS + per-run URLs
      later.
    - Artifact retention cron: prune run dirs/checkpoints older than N days so
@@ -318,7 +318,7 @@ here as "check at purchase time", not a quote.
 - `du` of agent-engine, the consumer repo, .venv-sandbox, qa/.browsers,
   .nuget-packages
 - aidlc-docs unit-5/6/7 intent documents
-- the consumer repo `agentic-dev-loop/pipeline.yaml` (NUGET_PACKAGES path, dev-dotnet
+- the consumer repo `fabriek/pipeline.yaml` (NUGET_PACKAGES path, dev-dotnet
   image, secrets block)
 - Hetzner Cloud pricing/availability reports (June 2026 adjustments; CX/CAX
   availability flagged)

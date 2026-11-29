@@ -1,6 +1,6 @@
 # SDK compat shims
 
-Import-time monkeypatches in `src/agentic_dev_loop/engine/llm.py` that paper over
+Import-time monkeypatches in `src/fabriek/engine/llm.py` that paper over
 OpenHands SDK bugs. Each targets a specific SDK version; each has a removal
 criterion and a pinning test. They are engine-side by design - they survive
 SDK reinstalls - but they go stale silently when the SDK changes, so the repo
@@ -47,7 +47,7 @@ is a **callable returning `Sequence[ToolDefinition]`** (`agents.py`).
 - **Version range**: `openhands-sdk==1.17.0` (tested).
 - **Removal criterion**: the SDK drops the `executor=` kwarg on
   `TerminalTool.create` or changes the callable-factory convention in
-  `register_tool` → replace the seam with an agentic-dev-loop-owned terminal
+  `register_tool` → replace the seam with an fabriek-owned terminal
   tool (the `terminal` name stops delegating to the SDK's `TerminalTool`).
 - **Pinning test**: `tests/test_sdk_compat.py::test_canary_sdk_terminal_seam_still_present`
   fails loudly when the seam disappears (same upgrade procedure as the shims).

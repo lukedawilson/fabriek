@@ -2,7 +2,7 @@
 
 import pytest
 
-from agentic_dev_loop.core.results import Result
+from fabriek.core.results import Result
 
 
 class TestResultOk:

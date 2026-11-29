@@ -13,7 +13,7 @@
 ## Relationship to existing units
 
 - **unit-7 (Linux-native sandboxing + egress protection):** this unit comes FIRST. The author develops on a Mac; the cloud Linux box is the natural environment to build and test the native Linux path. Unit 7's design assumptions (a Linux host with the engine installed) are exercised here first.
-- **Viz (unit-3 scope, src/agentic_dev_loop/viz/):** cloud deployment makes viz remotely accessible to the author - the first hosted deployment of the loop, distinct from the local-first desktop model of units 1-5.
+- **Viz (unit-3 scope, src/fabriek/viz/):** cloud deployment makes viz remotely accessible to the author - the first hosted deployment of the loop, distinct from the local-first desktop model of units 1-5.
 - **unit-4 withdrawn ingest-token design:** its token-authenticated ingest is a precedent for remote viz access.
 
 ## What the user wants (initial reading, to be refined at Functional Design)
@@ -34,4 +34,4 @@
 
 - Unit-5 NFR approval session (this session, 2026-10-25)
 - unit-6 combined intent (split by user directive 2026-10-25; see unit-7-intent-linux-native-sandboxing.md)
-- `src/agentic_dev_loop/viz/` (viz server scope, unit-3)
+- `src/fabriek/viz/` (viz server scope, unit-3)

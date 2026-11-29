@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-from agentic_dev_loop.engine.egress_policy import EgressPolicy, TargetEntry
-from agentic_dev_loop.engine.egress_proxy import EgressProxy
+from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
+from fabriek.engine.egress_proxy import EgressProxy
 
 
 class _Target(http.server.BaseHTTPRequestHandler):
@@ -328,7 +328,7 @@ def test_container_entrypoint_writes_events_file(tmp_path):
     import sys
     from pathlib import Path
 
-    src = Path(__file__).resolve().parents[1] / "src" / "agentic_dev_loop" / "engine"
+    src = Path(__file__).resolve().parents[1] / "src" / "fabriek" / "engine"
     events = tmp_path / "events.jsonl"
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -389,7 +389,7 @@ def test_container_entrypoint_relays_allowed_dial(tmp_path):
     threading.Thread(target=target.serve_forever, daemon=True).start()
     try:
         target_port = target.server_address[1]
-        src = Path(__file__).resolve().parents[1] / "src" / "agentic_dev_loop" / "engine"
+        src = Path(__file__).resolve().parents[1] / "src" / "fabriek" / "engine"
         events = tmp_path / "events.jsonl"
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))

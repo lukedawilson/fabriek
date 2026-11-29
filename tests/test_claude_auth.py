@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from agentic_dev_loop.engine import claude_auth
+from fabriek.engine import claude_auth
 
 CURL = shutil.which("curl")
 
@@ -61,7 +61,7 @@ class TestClientId:
             "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 
     def test_env_override(self, monkeypatch):
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_CLAUDE_CLIENT_ID",
+        monkeypatch.setenv("FABRIEK_CLAUDE_CLIENT_ID",
                            "00000000-0000-0000-0000-000000000000")
         assert claude_auth.client_id() == \
             "00000000-0000-0000-0000-000000000000"
@@ -100,7 +100,7 @@ class TestAuthorizeUrl:
         assert "redirect_uri=http://localhost:1234/callback" in url
 
     def test_client_id_env_override_reaches_the_url(self, monkeypatch):
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_CLAUDE_CLIENT_ID",
+        monkeypatch.setenv("FABRIEK_CLAUDE_CLIENT_ID",
                            "11111111-1111-1111-1111-111111111111")
         url = claude_auth.authorize_url(
             "http://localhost:1/callback", "c", "s")

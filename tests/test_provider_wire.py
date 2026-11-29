@@ -11,10 +11,10 @@ builds. No monkeypatch is involved.
 from openhands.sdk import LLM as SDK_LLM
 from openhands.sdk.llm.message import Message, TextContent
 
-from agentic_dev_loop.core.config import LlmConfig
-from agentic_dev_loop.engine import llm as engine_llm
-from agentic_dev_loop.engine.copilot_auth import COPILOT_BASE_URL
-from agentic_dev_loop.engine.provider_wire import (
+from fabriek.core.config import LlmConfig
+from fabriek.engine import llm as engine_llm
+from fabriek.engine.copilot_auth import COPILOT_BASE_URL
+from fabriek.engine.provider_wire import (
     CLAUDE_BASE_URL, CLAUDE_BILLING_HEADER, WIRE_ADAPTERS, adapter_for,
     claude_subscription, copilot_strings)
 
@@ -80,19 +80,19 @@ class TestClaudeSubscriptionPolicy:
             model="claude-opus-5-5",
             base_url=CLAUDE_BASE_URL,
         ))
-        assert llm._agentic_dev_loop_system_prefix == CLAUDE_BILLING_HEADER
+        assert llm._fabriek_system_prefix == CLAUDE_BILLING_HEADER
         assert llm.force_string_serializer is False
-        assert llm._agentic_dev_loop_merge_choices is False
+        assert llm._fabriek_merge_choices is False
 
     def test_non_claude_config_has_no_system_prefix(self, monkeypatch):
         monkeypatch.setenv(KEY, "test-key")
         llm = engine_llm.build_llm(_cfg())
-        assert llm._agentic_dev_loop_system_prefix is None
+        assert llm._fabriek_system_prefix is None
 
     def test_missing_base_url_has_no_system_prefix(self, monkeypatch):
         monkeypatch.setenv(KEY, "test-key")
         llm = engine_llm.build_llm(_cfg(model="claude-opus-5-5"))
-        assert llm._agentic_dev_loop_system_prefix is None
+        assert llm._fabriek_system_prefix is None
 
 
 class TestBillingPrefixWireShape:
@@ -108,7 +108,7 @@ class TestBillingPrefixWireShape:
             api_key="sk-ant-oat01-test",
             base_url=CLAUDE_BASE_URL,
         )
-        llm._agentic_dev_loop_system_prefix = CLAUDE_BILLING_HEADER
+        llm._fabriek_system_prefix = CLAUDE_BILLING_HEADER
         message = Message(role="user", content=[TextContent(text="hi")])
 
         out = llm.format_messages_for_llm([message])
@@ -123,7 +123,7 @@ class TestBillingPrefixWireShape:
             api_key="sk-ant-oat01-test",
             base_url=CLAUDE_BASE_URL,
         )
-        llm._agentic_dev_loop_system_prefix = CLAUDE_BILLING_HEADER
+        llm._fabriek_system_prefix = CLAUDE_BILLING_HEADER
         messages = [
             Message(role="system", content=[TextContent(text="real prompt")]),
             Message(role="user", content=[TextContent(text="hi")]),

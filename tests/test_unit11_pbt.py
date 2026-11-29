@@ -14,10 +14,10 @@ from openhands.sdk.event.llm_convertible.message import MessageEvent
 from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 from openhands.sdk.tool.builtins.finish import FinishAction
 
-from agentic_dev_loop.core.failure import FailureClass
-from agentic_dev_loop.core.verdict import Verdict
-from agentic_dev_loop.engine.completion import classify_completion, count_actions
-from agentic_dev_loop.engine.provider_wire import (WireShapeError,
+from fabriek.core.failure import FailureClass
+from fabriek.core.verdict import Verdict
+from fabriek.engine.completion import classify_completion, count_actions
+from fabriek.engine.provider_wire import (WireShapeError,
                                                    validate_finish_shape)
 
 SETTINGS = settings(max_examples=50, deadline=None, derandomize=True)

@@ -36,7 +36,7 @@ the diagram should make that visible at a glance.
 
 ## Scope
 
-All changes live in `src/agentic_dev_loop/`:
+All changes live in `src/fabriek/`:
 
 1. `viz/server.py`: `step_models(cfg)` helper; `topology_graph` DTO gains a
    `"models"` key; `serve_viz` and `_handler_class` forward it; `/topology`

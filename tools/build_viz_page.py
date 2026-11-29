@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the shipped viz page modules and verify generated-file drift.
 
-Reads the authored assets under ``src/agentic_dev_loop/viz/assets/`` and
-inlines them into ``src/agentic_dev_loop/viz/page.py`` (the stdlib-only
+Reads the authored assets under ``src/fabriek/viz/assets/`` and
+inlines them into ``src/fabriek/viz/page.py`` (the stdlib-only
 server imports ``PAGE`` and ``RUNS_PAGE`` from it). The browser-side
 ``pipeline-layout.js`` is emitted from the normative reference
 implementation so the committed copy cannot silently diverge from it.
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "src" / "agentic_dev_loop" / "viz" / "assets"
+ASSETS = ROOT / "src" / "fabriek" / "viz" / "assets"
 PAGE_HTML = ASSETS / "page.html"
 STYLES_CSS = ASSETS / "styles.css"
 PAGE_JS = ASSETS / "page.js"
@@ -35,8 +35,8 @@ LAYOUT_JS = ASSETS / "pipeline-layout.js"
 RUNS_HTML = ASSETS / "runs.html"
 RUNS_JS = ASSETS / "runs.js"
 ECHARTS_JS = ASSETS / "echarts.min.js"
-THEMES_CSS = ROOT / "src" / "agentic_dev_loop" / "viz" / "vendor" / "themes.css"
-PAGE_PY = ROOT / "src" / "agentic_dev_loop" / "viz" / "page.py"
+THEMES_CSS = ROOT / "src" / "fabriek" / "viz" / "vendor" / "themes.css"
+PAGE_PY = ROOT / "src" / "fabriek" / "viz" / "page.py"
 REFERENCE_LAYOUT = ROOT / "planning-docs" / "design" / "pipeline-layout.js"
 
 STYLE_LINK = '<link rel="stylesheet" href="styles.css">'

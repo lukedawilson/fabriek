@@ -25,16 +25,16 @@ from typing import Annotated, TypedDict
 
 import pytest
 
-from agentic_dev_loop import viz
-from agentic_dev_loop.core.config import PipelineConfig, load_config
-from agentic_dev_loop.viz import (MAX_LINE, PAGE, ConsoleCapture, HeartbeatThread,
+from fabriek import viz
+from fabriek.core.config import PipelineConfig, load_config
+from fabriek.viz import (MAX_LINE, PAGE, ConsoleCapture, HeartbeatThread,
                               NodeWatch, VizBus, _ReuseSafeServer, _Tee,
                               _handler_class, serve_viz, topology_graph,
                               topology_mermaid, translate)
-from agentic_dev_loop.viz.page import RUNS_PAGE
+from fabriek.viz.page import RUNS_PAGE
 
 MERMAID = "graph TD;\n\tdev(dev)\n\ttest(test)\n"
-SELF_PIPELINE = Path(__file__).parent.parent / "agentic-dev-loop" / "pipeline.yaml"
+SELF_PIPELINE = Path(__file__).parent.parent / "fabriek" / "pipeline.yaml"
 
 
 def _privileged_ports_enforced() -> bool:
@@ -649,7 +649,7 @@ class TestVendorRoute:
         _bus, _httpd, _thread, port = server
         status, body = http_get(port, "/vendor/ui-shell.min.js")
         assert status == 200
-        on_disk = (Path(__file__).parent.parent / "src" / "agentic_dev_loop"
+        on_disk = (Path(__file__).parent.parent / "src" / "fabriek"
                    / "viz" / "vendor"
                    / "ui-shell.min.js").read_text(encoding="ascii")
         assert body == on_disk
@@ -657,7 +657,7 @@ class TestVendorRoute:
     def test_serves_shared_chunk(self, server):
         _bus, _httpd, _thread, port = server
         manifest = json.loads(
-            (Path(__file__).parent.parent / "src" / "agentic_dev_loop" / "viz" / "vendor" / "manifest.json").read_text())
+            (Path(__file__).parent.parent / "src" / "fabriek" / "viz" / "vendor" / "manifest.json").read_text())
         chunk = next(n for n in manifest["files"] if n.startswith("16-"))
         status, body = http_get(port, "/vendor/" + chunk)
         assert status == 200
@@ -693,7 +693,7 @@ class TestServer:
                        'id="run-log"', 'id="stream-banner"', 'id="run-banner"',
                        'data-testid="theme-toggle"'):
             assert marker in body
-        assert "agentic-dev-loop viz" in body
+        assert "fabriek viz" in body
 
     def test_topology_json_round_trip(self, server):
         _bus, _httpd, _thread, port = server
@@ -1112,7 +1112,7 @@ main();
         match = self.INLINE_SCRIPT.search(PAGE)
         assert match, "inline page script not found in PAGE"
         script = match.group(0)[len("<script>\n"):-len("</script>")]
-        layout_js = (Path(__file__).parent.parent / "src" / "agentic_dev_loop"
+        layout_js = (Path(__file__).parent.parent / "src" / "fabriek"
                      / "viz" / "assets" / "pipeline-layout.js").read_text()
         js = ("var PAGE_SCRIPT = " + json.dumps(layout_js + "\n" + script)
               + ";\n" + "var EVENTS = " + json.dumps(events) + ";\n"
@@ -1625,7 +1625,7 @@ class TestVizPageAssets:
         proc = subprocess.run(
             [node, str(self.ROOT / "frontend" / "scripts"
                        / "lint-figma-primitives.mjs"),
-             "--assets", "src/agentic_dev_loop/viz/assets",
+             "--assets", "src/fabriek/viz/assets",
              "--register", "frontend/viz-register.md"],
             capture_output=True, text=True, cwd=self.ROOT, timeout=60)
         assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -1633,7 +1633,7 @@ class TestVizPageAssets:
 
 class TestProvider:
     def test_provider_name_mapping(self):
-        from agentic_dev_loop.engine.provider_wire import provider_name
+        from fabriek.engine.provider_wire import provider_name
         assert provider_name("https://api.githubcopilot.com/") == "Copilot"
         assert provider_name("https://api.deepseek.com") == "OpenAI"
         assert provider_name(None) == "OpenAI"

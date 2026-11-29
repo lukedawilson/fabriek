@@ -8,7 +8,7 @@
 ## Workspace State
 - **Existing Code**: Yes
 - **Reverse Engineering Needed**: Yes
-- **Workspace Root**: /Users/luke/dev/work/dev-tooling/agentic-dev-loop (repo moved from /Users/luke/dev/work/agent-engine; reverse-engineering artifacts predate the move and are stale for path references)
+- **Workspace Root**: /Users/luke/dev/work/dev-tooling/fabriek (repo moved from /Users/luke/dev/work/agent-engine; reverse-engineering artifacts predate the move and are stale for path references)
 
 ## Code Location Rules
 - **Application Code**: Workspace root (NEVER in aidlc-docs/)
@@ -16,7 +16,7 @@
 - **Structure patterns**: See code-generation.md Critical Rules
 
 ## Intent
-- **Primary Intent**: Guardrails and sandboxing for the agentic-dev-loop pipeline library, in two stages:
+- **Primary Intent**: Guardrails and sandboxing for the fabriek pipeline library, in two stages:
   1. SDK-level hardening - harden the existing tooling injection via what the OpenHands SDK provides
   2. Kernel-level sandboxing - kernel-enforced sandboxing for guardrails (namespaces/cgroups/seccomp via Docker)
 
@@ -98,7 +98,7 @@ Scope FR-2.1–FR-2.6 (always-on sandbox; Docker backend on ALL platforms - nati
 
 - [x] Functional Design - approved 2026-10-19 (FD-1 conservative default profile; FD-3c git-mutation block; FD-4 always-on directive; FD-5 interface-level fakes; artifacts in aidlc-docs/construction/unit-3/functional-design/ - amended in place during NFR stage)
 - [x] NFR Requirements - approved 2026-10-19 (NFR-1 per-step env; NFR-2 persistent-per-run; NFR-3 docker CLI; NFR-5 setup hook provision phase + stamp caching; NFR-6 CI ubuntu+windows; major directive: drop native backend, keep interface; artifacts in aidlc-docs/construction/unit-3/nfr-requirements/)
-- [x] Infrastructure Design - approved 2026-10-19 (ID-1 own dev image via CI/GHCR; ID-2 any compliant daemon, API ≥1.43, Linux-containers mode on Windows; ID-3 ~/.agentic-dev-loop/state, one stamp/key; ID-4 caps 4g/2cpu exec, 8g/4cpu provision, per-pipeline override; ID-5 JSONL audit + 5MB rotation; ID-6 GitHub-hosted ubuntu+windows CI; ID-7 repo-shipped docs/setup.md user guide; ID-8 terminology = kernel-level sandboxing; artifacts in aidlc-docs/construction/unit-3/infrastructure-design/ + construction/shared-infrastructure.md)
+- [x] Infrastructure Design - approved 2026-10-19 (ID-1 own dev image via CI/GHCR; ID-2 any compliant daemon, API ≥1.43, Linux-containers mode on Windows; ID-3 ~/.fabriek/state, one stamp/key; ID-4 caps 4g/2cpu exec, 8g/4cpu provision, per-pipeline override; ID-5 JSONL audit + 5MB rotation; ID-6 GitHub-hosted ubuntu+windows CI; ID-7 repo-shipped docs/setup.md user guide; ID-8 terminology = kernel-level sandboxing; artifacts in aidlc-docs/construction/unit-3/infrastructure-design/ + construction/shared-infrastructure.md)
 - [x] Code Generation - complete (implemented by the dev loop: isolation.py + Docker sandbox + per-step env/setup + SDK terminal seam; releases v0.3.0 → v1.0.0a5; plan-014 per-stage networking `network: true` added post-FD)
 - [x] Build and Test - full suite green incl. docker-marked integration tests (host daemon); validated end-to-end in the consumer repo unit-8 run (user: "tested it thoroughly in the consumer repo repo and it's working")
 - [ ] Operations (placeholder)
@@ -190,7 +190,7 @@ runs as an OpenAI-compatible endpoint on the existing OpenHands runtime.
   Fourth round same day: kimi-k3 failed end-to-end (run c278697c9263)
   because the Copilot gateway drops ARRAY-encoded tool results (fixed in
   the engine: force_string_serializer policy,
-  src/agentic_dev_loop/engine/provider_wire.py). The pins are now
+  src/fabriek/engine/provider_wire.py). The pins are now
   gpt-5.6-luna (pro, Responses API) and gpt-4.1 (lite, no
   reasoning_effort: any effort hard-400s on gpt-4.1), both engine-path
   probed; see planning-docs/059.
@@ -309,7 +309,7 @@ runs as an OpenAI-compatible endpoint on the existing OpenHands runtime.
 - Code Generation (2026-11-08): user-driven via the dev loop. Run succeeded
   on attempt 3/10 at 2026-11-08T20:13:21Z (all steps pass); commit 3c7aa12
   "feat: construct unit unit-12 (agent dev loop)" landed the full
-  implementation + fixture-based test rewrite: src/agentic_dev_loop/
+  implementation + fixture-based test rewrite: src/fabriek/
   reporting/{sources,metrics,render}.py, report subcommand,
   .opencode/commands/loop-report.md, tests/test_unit12_reporting.py (27
   tests), tests/fixtures/unit12/ (PROVENANCE.md + regen_fixture.py driving

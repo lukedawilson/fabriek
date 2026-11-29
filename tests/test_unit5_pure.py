@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.config import EgressSpec, MountSpec
-from agentic_dev_loop.engine.egress_policy import (
+from fabriek.core.config import EgressSpec, MountSpec
+from fabriek.engine.egress_policy import (
     ALLOWLIST, BROWSER, EgressPolicy, TargetEntry, assemble_egress_policy,
     match_target,
 )
-from agentic_dev_loop.engine.isolation import container_profile_key
-from agentic_dev_loop.engine.mounts import MountSet, resolve_mount_set
-from agentic_dev_loop.engine.step_workspace import plan_step_workspace
-from agentic_dev_loop.engine.sync_back import plan_sync_back
+from fabriek.engine.isolation import container_profile_key
+from fabriek.engine.mounts import MountSet, resolve_mount_set
+from fabriek.engine.step_workspace import plan_step_workspace
+from fabriek.engine.sync_back import plan_sync_back
 
 
 class TestResolveMountSet:

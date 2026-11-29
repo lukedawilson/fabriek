@@ -7,9 +7,9 @@ from pathlib import Path
 
 import yaml
 
-from agentic_dev_loop.core.config import load_config
-from agentic_dev_loop.engine.onboarding.init import detect, run_init
-from agentic_dev_loop.engine.stages import validate_brief_inputs
+from fabriek.core.config import load_config
+from fabriek.engine.onboarding.init import detect, run_init
+from fabriek.engine.stages import validate_brief_inputs
 
 
 def _python_repo(root: Path) -> Path:
@@ -71,7 +71,7 @@ def test_detect_dotnet_repo_ignores_node_modules(tmp_path: Path):
 def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     _python_repo(tmp_path)
     assert run_init(["--profile", "python", "--yes", "--dir", str(tmp_path)]) == 0
-    path = tmp_path / "agentic-dev-loop" / "pipeline.yaml"
+    path = tmp_path / "fabriek" / "pipeline.yaml"
     cfg = load_config(path)
     steps = {s.name: s for s in cfg.steps}
     assert steps["dev"].setup == (
@@ -80,17 +80,17 @@ def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     assert steps["test"].command == (
         '.venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"')
     assert cfg.profile == "python"
-    installed = importlib.metadata.version("agentic-dev-loop")
-    assert (tmp_path / "agentic-dev-loop" / ".engine-version").read_text().strip() == installed
-    assert not (tmp_path / "trigger-agentic-dev-loop.sh").exists()
-    assert (tmp_path / "agentic-dev-loop" / "sdk_agents" / "dev.agent.md").is_file()
+    installed = importlib.metadata.version("fabriek")
+    assert (tmp_path / "fabriek" / ".engine-version").read_text().strip() == installed
+    assert not (tmp_path / "trigger-fabriek.sh").exists()
+    assert (tmp_path / "fabriek" / "sdk_agents" / "dev.agent.md").is_file()
 
 
 def test_dotnet_init_renders_nine_steps_and_facts(tmp_path: Path):
     _dotnet_repo(tmp_path)
     assert run_init(["--profile", "dotnet-node", "--yes",
                      "--dir", str(tmp_path)]) == 0
-    path = tmp_path / "agentic-dev-loop" / "pipeline.yaml"
+    path = tmp_path / "fabriek" / "pipeline.yaml"
     raw = yaml.safe_load(path.read_text())
     names = [s["name"] for s in raw["steps"]]
     assert names == ["brief", "dev", "restore", "test", "editor-tests",
@@ -133,7 +133,7 @@ def test_rust_init_renders_loadable_pipeline(tmp_path: Path):
     (tmp_path / "Cargo.lock").write_text("\n", encoding="utf-8")
     assert run_init(["--profile", "rust", "--yes",
                      "--dir", str(tmp_path)]) == 0
-    path = tmp_path / "agentic-dev-loop" / "pipeline.yaml"
+    path = tmp_path / "fabriek" / "pipeline.yaml"
     raw = yaml.safe_load(path.read_text())
     names = [s["name"] for s in raw["steps"]]
     assert names == ["brief", "dev", "restore", "test", "review", "qa",
@@ -151,7 +151,7 @@ def test_rust_init_renders_loadable_pipeline(tmp_path: Path):
     cfg = load_config(path)
     assert cfg.profile == "rust"
     assert cfg.isolation.image.startswith(
-        "ghcr.io/lukedawilson/agentic-dev-loop/dev-rust@sha256:")
+        "ghcr.io/lukedawilson/fabriek/dev-rust@sha256:")
     assert cfg.caches == [".cargo-cache"]
 
 
@@ -160,7 +160,7 @@ def test_optional_gate_absent_reconnects_chain(tmp_path: Path):
     assert run_init(["--profile", "dotnet-node", "--yes",
                      "--dir", str(tmp_path)]) == 0
     raw = yaml.safe_load(
-        (tmp_path / "agentic-dev-loop" / "pipeline.yaml").read_text())
+        (tmp_path / "fabriek" / "pipeline.yaml").read_text())
     steps = {s["name"]: s for s in raw["steps"]}
     assert "conformance" not in steps
     assert steps["editor-tests"]["on_pass"] == "review"
@@ -171,8 +171,8 @@ def test_unknown_profile_exits_one(tmp_path: Path):
 
 
 def test_existing_pipeline_refuses(tmp_path: Path):
-    (tmp_path / "agentic-dev-loop").mkdir()
-    (tmp_path / "agentic-dev-loop" / "pipeline.yaml").write_text(
+    (tmp_path / "fabriek").mkdir()
+    (tmp_path / "fabriek" / "pipeline.yaml").write_text(
         "name: old\n", encoding="utf-8")
     assert run_init(["--profile", "python", "--yes", "--dir", str(tmp_path)]) == 1
 
@@ -184,7 +184,7 @@ def test_fresh_repo_without_agents_md_renders_valid_brief_inputs(tmp_path: Path)
     (tmp_path / "uv.lock").write_text("\n", encoding="utf-8")
     assert run_init(["--profile", "python", "--yes",
                      "--dir", str(tmp_path)]) == 0
-    path = tmp_path / "agentic-dev-loop" / "pipeline.yaml"
+    path = tmp_path / "fabriek" / "pipeline.yaml"
     cfg = load_config(path)
     brief = next(step for step in cfg.steps if step.name == "brief")
     assert brief.brief_inputs is not None
@@ -241,7 +241,7 @@ def test_init_custom_profile_and_recipe_paths(tmp_path: Path, monkeypatch):
     recipe = _custom_go_recipe(tmp_path)
     assert run_init(["--profile", str(profile), "--recipe", str(recipe),
                      "--yes", "--dir", str(tmp_path)]) == 0
-    path = tmp_path / "agentic-dev-loop" / "pipeline.yaml"
+    path = tmp_path / "fabriek" / "pipeline.yaml"
     raw = yaml.safe_load(path.read_text())
     assert raw["profile"] == "../my-go.yaml"
     names = [s["name"] for s in raw["steps"]]

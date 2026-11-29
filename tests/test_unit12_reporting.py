@@ -12,12 +12,12 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-import agentic_dev_loop.engine.cli as cli
+import fabriek.engine.cli as cli
 
 import pytest
 
-from agentic_dev_loop.engine.cli import main
-from agentic_dev_loop.reporting import (
+from fabriek.engine.cli import main
+from fabriek.reporting import (
     apply_filters,
     build_run_records,
     discover,
@@ -26,7 +26,7 @@ from agentic_dev_loop.reporting import (
     read_dir,
     render_markdown,
 )
-from agentic_dev_loop.reporting.sources import (
+from fabriek.reporting.sources import (
     AuditRecord,
     RunRecord,
     _join_audit,
@@ -290,7 +290,7 @@ def test_loop_report_wrapper_exists():
     path = (Path(__file__).resolve().parents[1]
             / ".opencode" / "commands" / "loop-report.md")
     text = path.read_text(encoding="utf-8")
-    assert "agentic-dev-loop report" in text
+    assert "fabriek report" in text
     assert "$ARGUMENTS" in text
 
 
@@ -336,7 +336,7 @@ class TestReportServer:
 
     def test_server_is_the_default_mode(self, monkeypatch, capsys):
         captured = {}
-        monkeypatch.setattr("agentic_dev_loop.viz.serve_history",
+        monkeypatch.setattr("fabriek.viz.serve_history",
                             self._fake_server(captured))
         monkeypatch.setattr(cli, "_wait_for_interrupt", _interrupt)
 
@@ -352,7 +352,7 @@ class TestReportServer:
 
     def test_default_port_is_8321(self, monkeypatch):
         captured = {}
-        monkeypatch.setattr("agentic_dev_loop.viz.serve_history",
+        monkeypatch.setattr("fabriek.viz.serve_history",
                             self._fake_server(captured))
         monkeypatch.setattr(cli, "_wait_for_interrupt", _interrupt)
 

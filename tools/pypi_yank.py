@@ -81,8 +81,8 @@ from typing import Optional
 from packaging.version import Version
 
 PYPI = "https://pypi.org"
-DEFAULT_PROJECT = "agentic-dev-loop"
-USER_AGENT = "agentic-dev-loop pypi-yank (maintainer script)"
+DEFAULT_PROJECT = "fabriek"
+USER_AGENT = "fabriek pypi-yank (maintainer script)"
 VERIFY_TRIES = 3
 VERIFY_WAIT = 2.0
 YANK_PAUSE = 0.5

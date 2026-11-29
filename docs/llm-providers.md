@@ -7,8 +7,8 @@ subscription runs on litellm's native Anthropic path.
 | Provider | Setup |
 | --- | --- |
 | **Any OpenAI-compatible endpoint** | API key via `api_key_env` + `base_url` in the `llm:` block: OpenAI, DeepSeek, or any OpenAI-compatible API. |
-| **GitHub Copilot subscription** | `agentic-dev-loop copilot-login` once, then point the `llm:` block at `https://api.githubcopilot.com` with the file-backed token. |
-| **Claude subscription** | `agentic-dev-loop claude-login` once, then point the `llm:` block at `https://api.anthropic.com` with the file-backed token. |
+| **GitHub Copilot subscription** | `fabriek copilot-login` once, then point the `llm:` block at `https://api.githubcopilot.com` with the file-backed token. |
+| **Claude subscription** | `fabriek claude-login` once, then point the `llm:` block at `https://api.anthropic.com` with the file-backed token. |
 
 ## OpenAI-compatible endpoints
 
@@ -36,8 +36,8 @@ new driver, no MCP, no subprocess. Log in once, then point an `llm:` block at
 the endpoint:
 
 ```bash
-agentic-dev-loop copilot-login    # device flow; writes the token (mode 600)
-agentic-dev-loop copilot-models   # the models this token's tier can use
+fabriek copilot-login    # device flow; writes the token (mode 600)
+fabriek copilot-models   # the models this token's tier can use
 ```
 
 ```yaml
@@ -46,7 +46,7 @@ llm:
   base_url: https://api.githubcopilot.com
   api_key_secret:
     from: file
-    key: ~/.agentic-dev-loop/auth/copilot.json
+    key: ~/.fabriek/auth/copilot.json
     json_key: access_token
   headers:
     Copilot-Integration-Id: vscode-chat
@@ -58,7 +58,7 @@ llms:
     base_url: https://api.githubcopilot.com
     api_key_secret:
       from: file
-      key: ~/.agentic-dev-loop/auth/copilot.json
+      key: ~/.fabriek/auth/copilot.json
       json_key: access_token
     headers:
       Copilot-Integration-Id: vscode-chat
@@ -94,9 +94,9 @@ Copilot specifics:
   endpoint rejects it with 400 `invalid apiVersion` at both endpoints.
 - The token is the Copilot subscription credential; the pinned OAuth client
   id belongs to OpenCode's app and is overridable with
-  `AGENTIC_DEV_LOOP_COPILOT_CLIENT_ID`.
+  `FABRIEK_COPILOT_CLIENT_ID`.
 - A token with the old `read:user` scope is refused (401/403): delete it and
-  re-run `agentic-dev-loop copilot-login`. The fail-fast names this fix.
+  re-run `fabriek copilot-login`. The fail-fast names this fix.
 - `model:` stays required. Confirm the models with `copilot-models` before a
   run.
 
@@ -106,16 +106,16 @@ A Claude Pro or Max subscription runs on Anthropic's own endpoint through
 litellm's native Anthropic path - no new driver, no MCP, no subprocess. The
 credential is the Claude Code OAuth token: subscription metering applies to
 it, while an API key bills at pay-as-you-go rates.
-`agentic-dev-loop claude-login` runs the same OAuth flow and writes the
+`fabriek claude-login` runs the same OAuth flow and writes the
 token file the engine reads (mode 600):
 
 ```bash
-agentic-dev-loop claude-login
+fabriek claude-login
 ```
 
 It opens the browser for the authorize step, serves a loopback callback,
 exchanges the authorization code, and writes
-`~/.agentic-dev-loop/auth/claude.json` with the access token, the refresh
+`~/.fabriek/auth/claude.json` with the access token, the refresh
 token, and the expiry. Re-run it when the token expires.
 
 ```yaml
@@ -124,7 +124,7 @@ llm:
   base_url: https://api.anthropic.com
   api_key_secret:
     from: file
-    key: ~/.agentic-dev-loop/auth/claude.json
+    key: ~/.fabriek/auth/claude.json
     json_key: access_token
 llms:
   flash:
@@ -132,7 +132,7 @@ llms:
     base_url: https://api.anthropic.com
     api_key_secret:
       from: file
-      key: ~/.agentic-dev-loop/auth/claude.json
+      key: ~/.fabriek/auth/claude.json
       json_key: access_token
 ```
 
@@ -155,9 +155,9 @@ Claude specifics:
 - The engine sends Anthropic's billing header automatically as the first
   system block of every request. Nothing to configure.
 - The OAuth client id is Claude Code's own first-party app id, overridable
-  with `AGENTIC_DEV_LOOP_CLAUDE_CLIENT_ID` if Anthropic rotates it.
+  with `FABRIEK_CLAUDE_CLIENT_ID` if Anthropic rotates it.
 - The token endpoint can rate limit the exchange; `claude-login` reports
   it and asks you to retry in a few minutes.
 - The token expires. When the engine's fail-fast names the credential file,
-  re-run `agentic-dev-loop claude-login`.
+  re-run `fabriek claude-login`.
 - `model:` stays required.

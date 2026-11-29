@@ -16,7 +16,7 @@ Before reading any test, establish which suites run in automation. Check:
 
 - `.github/workflows/` (deploy.yml, build-and-test.yml, frontend-lint.yml,
   bundle-gates.yml)
-- `agentic-dev-loop/pipeline.yaml`
+- `fabriek/pipeline.yaml`
 - `package.json` test scripts in `frontend/`, `frontend-editor/`, `scripts/`,
   and `spikes/**`
 

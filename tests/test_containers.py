@@ -11,8 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from agentic_dev_loop.engine.containers import containers_report
-from agentic_dev_loop.engine.isolation import (CONTAINER_REGISTRY, CmdResult,
+from fabriek.engine.containers import containers_report
+from fabriek.engine.isolation import (CONTAINER_REGISTRY, CmdResult,
                                                process_start)
 
 

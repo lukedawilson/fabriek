@@ -10,8 +10,8 @@ import os
 
 import pytest
 
-from agentic_dev_loop.engine.graph import run_pipeline
-from agentic_dev_loop.engine.secrets import SecretResolutionError
+from fabriek.engine.graph import run_pipeline
+from fabriek.engine.secrets import SecretResolutionError
 
 SECRET_YAML = """\
 name: secret-probe

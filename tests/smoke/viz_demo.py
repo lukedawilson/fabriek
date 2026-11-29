@@ -1,7 +1,7 @@
 """Manual smoke harness for the viz page: Storybook-style, minus the pipeline.
 
 Serves the real embedded page + the real self-loop topology (built from
-agentic-dev-loop/pipeline.yaml, no LLM construction), then publishes a scripted
+fabriek/pipeline.yaml, no LLM construction), then publishes a scripted
 run to the bus so every visual state can be eyeballed in the browser: pending
 -> running -> passed/failed nodes across the FULL chain (brief, deps, dev,
 restore, test, review, qa, commit, success), verdict badges (qa fails its
@@ -38,10 +38,10 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from agentic_dev_loop import viz  # noqa: E402 - src/ inserted first
-from agentic_dev_loop.core.config import load_config  # noqa: E402
+from fabriek import viz  # noqa: E402 - src/ inserted first
+from fabriek.core.config import load_config  # noqa: E402
 
-EXAMPLE = REPO_ROOT / "agentic-dev-loop" / "pipeline.yaml"
+EXAMPLE = REPO_ROOT / "fabriek" / "pipeline.yaml"
 SUBJECT = "plan demo.md"
 
 NODE_GAP = 1.0    # between nodes - the pace a watcher sees
@@ -61,7 +61,7 @@ def real_topology() -> dict:
 # step; success is the terminal.
 DEPS_LINES = (
     '$ python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"',
-    "Successfully installed agentic-dev-loop-0.10.5",
+    "Successfully installed fabriek-0.10.5",
 )
 RESTORE_LINES = (
     '$ .venv-sandbox/bin/python -m pip install --upgrade pip && '

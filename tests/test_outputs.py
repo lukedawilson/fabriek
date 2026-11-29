@@ -13,10 +13,10 @@ from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 from openhands.sdk.testing import TestLLM
 from openhands.sdk.tool.builtins.finish import FinishAction
 
-from agentic_dev_loop.engine.agents import load_agent
-from agentic_dev_loop.engine.outputs import CaptureError, CapturedOutput
+from fabriek.engine.agents import load_agent
+from fabriek.engine.outputs import CaptureError, CapturedOutput
 
-AGENTS_DIR = Path(__file__).parent.parent / "agentic-dev-loop" / "sdk_agents"
+AGENTS_DIR = Path(__file__).parent.parent / "fabriek" / "sdk_agents"
 
 
 def _agent_event(text: str) -> MessageEvent:

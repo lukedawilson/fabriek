@@ -1,6 +1,6 @@
 # Setup and troubleshooting
 
-The agentic-dev-loop sandbox is **always on**: the agent `terminal`
+The fabriek sandbox is **always on**: the agent `terminal`
 tool and command steps run inside a Docker-based, kernel-enforced boundary.
 There is no opt-out - the `isolation:` section configures the sandbox, it never
 disables it. This guide covers the host-side setup: the Docker engine, the
@@ -36,7 +36,7 @@ with a fail-fast message pointing here.
 ## 2. First run
 
 On first run the pipeline probes the daemon, then pulls the **digest-pinned**
-dev image (`ghcr.io/lukedawilson/agentic-dev-loop/dev`) and verifies its
+dev image (`ghcr.io/lukedawilson/fabriek/dev`) and verifies its
 digest - the supply-chain check refuses to continue on a mismatch. Later runs
 reuse the local image cache; the pull is retried (bounded) only on
 connection/timeout errors, never on auth/not-found.
@@ -46,7 +46,7 @@ For a pre-publish dev loop, point the
 engine at any image (tag or digest) via an environment override:
 
 ```bash
-export AGENTIC_DEV_LOOP_DEV_IMAGE=ghcr.io/lukedawilson/agentic-dev-loop/dev:latest
+export FABRIEK_DEV_IMAGE=ghcr.io/lukedawilson/fabriek/dev:latest
 ```
 
 The override wins over the pinned digest and over any per-pipeline
@@ -57,17 +57,17 @@ The override wins over the pinned digest and over any per-pipeline
 A new consumer repo starts with one command:
 
 ```bash
-agentic-dev-loop init --profile python        # or: --profile dotnet-node, rust
-agentic-dev-loop init --profile ./my-profile.yaml --recipe python
-agentic-dev-loop init --profile ./my-profile.yaml --recipe ./my-recipe.yaml
+fabriek init --profile python        # or: --profile dotnet-node, rust
+fabriek init --profile ./my-profile.yaml --recipe python
+fabriek init --profile ./my-profile.yaml --recipe ./my-recipe.yaml
 ```
 
 `init` detects solution files, `package.json` directories, lockfiles, README,
 AGENTS.md, and a conformance script; asks only what it cannot detect; and
-writes `agentic-dev-loop/pipeline.yaml`, the agent files,
-`agentic-dev-loop/.engine-version`, missing premise files, gitignore
+writes `fabriek/pipeline.yaml`, the agent files,
+`fabriek/.engine-version`, missing premise files, gitignore
 additions, and an env-file template. It refuses to overwrite an existing
-`agentic-dev-loop/` directory. See [Authoring a loop](authoring.md) for what
+`fabriek/` directory. See [Authoring a loop](authoring.md) for what
 the generated layout looks like.
 
 ### Custom images and unsupported toolchains
@@ -120,15 +120,15 @@ pipeline from both. `init` stores a path profile relative to the pipeline
 directory, so the committed pipeline resolves from any working directory.
 For an existing pipeline, two quicker knobs: `isolation.image:` in
 `pipeline.yaml` (see [pipeline.md](pipeline.md#isolation)) overrides just
-the image, and the `AGENTIC_DEV_LOOP_DEV_IMAGE` environment variable
+the image, and the `FABRIEK_DEV_IMAGE` environment variable
 (section 2) wins over everything, per run.
 
 `doctor` probes the host and repo before every run. Run it yourself: the CLI
 never runs doctor or upgrade for you.
 
 ```bash
-agentic-dev-loop doctor --fast      # per-run gate: hard failures abort
-agentic-dev-loop doctor --json      # machine-readable results
+fabriek doctor --fast      # per-run gate: hard failures abort
+fabriek doctor --json      # machine-readable results
 ```
 
 Hard checks: engine import/version, installed version equals the
@@ -139,7 +139,7 @@ premise files, the LLM key env var, declared secret env vars, and
 compose-service reachability. `--fast` skips checks needing more than one
 quick network round trip; the pin-vs-latest check stays in.
 
-`agentic-dev-loop upgrade` installs the latest release with pipx and rewrites
+`fabriek upgrade` installs the latest release with pipx and rewrites
 `.engine-version` to the installed version, so the host install and the
 committed pin converge in one explicit action. Run it when doctor reports a
 pin mismatch.
@@ -156,7 +156,7 @@ boundary (first entry, `goto dev` retries, all of it). To keep per-run warm-up
 to minutes, declare toolchain stores in the top-level `caches:` list (see
 [caches and sync-excludes](pipeline.md#caches-and-sync-excludes)) - the
 engine resolves each to a host-side dir under
-`~/.agentic-dev-loop/state/caches/<name>` and bind-mounts it rw into the
+`~/.fabriek/state/caches/<name>` and bind-mounts it rw into the
 export, so a fetch re-uses already-downloaded packages instead of re-fetching
 them.
 
@@ -167,11 +167,11 @@ a node cache dir) and point the toolchain at it with its cache env var (e.g.
 
 Stores are content-addressed by design, so sharing them across repos is correct
 and is the point. Cache pruning is manual for now: delete the dirs under
-`~/.agentic-dev-loop/state/caches/`.
+`~/.fabriek/state/caches/`.
 
 ## 5. Troubleshooting
 
-Run `agentic-dev-loop doctor --fast` first: it names the likeliest host-side cause and the fix command.
+Run `fabriek doctor --fast` first: it names the likeliest host-side cause and the fix command.
 
 Every fail-fast error points here (`AE-SBX-<NNN>`):
 
@@ -181,7 +181,7 @@ Every fail-fast error points here (`AE-SBX-<NNN>`):
 | AE-SBX-002 | daemon unreachable | start your engine (section 1) |
 | AE-SBX-003 | engine API < 1.43 | upgrade Docker (section 1) |
 | AE-SBX-004 | `OSType` != linux | switch Docker Desktop to Linux containers (section 1) |
-| AE-SBX-005 | no pinned digest, no env override | set `AGENTIC_DEV_LOOP_DEV_IMAGE` (section 2) |
+| AE-SBX-005 | no pinned digest, no env override | set `FABRIEK_DEV_IMAGE` (section 2) |
 | AE-SBX-006 | image pull failed after retries | check connectivity/credentials (section 2) |
 | AE-SBX-007 | post-pull digest mismatch | supply-chain check failed; re-pull |
 | AE-SBX-008 | git mutation blocked | set `isolation.allow_git_mutations: true` (see the [pipeline reference](pipeline.md#isolation)) |
@@ -194,11 +194,11 @@ Every fail-fast error points here (`AE-SBX-<NNN>`):
 | AE-SBX-020 | egress proxy start/attach failed | inspect the daemon stderr tail in the message (it names the real cause, e.g. "Address already in use") |
 
 The audit trail of every sandboxed execution is at
-`~/.agentic-dev-loop/state/sandbox-audit.jsonl` (rotates at 5 MB); run state
-is under `~/.agentic-dev-loop/runs/`.
+`~/.fabriek/state/sandbox-audit.jsonl` (rotates at 5 MB); run state
+is under `~/.fabriek/runs/`.
 
 The orphan-container reaper keeps a host-side registry at
-`~/.agentic-dev-loop/state/container-registry.jsonl` and, at startup, removes
+`~/.fabriek/state/container-registry.jsonl` and, at startup, removes
 engine exec containers whose owning process is gone (a crashed run can no
 longer leak `sleep infinity` containers).
 

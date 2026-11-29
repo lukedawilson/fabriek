@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine.actions import (_listening_pids, _parse_cwd_output, _pid_cwd,
+from fabriek.engine.actions import (_listening_pids, _parse_cwd_output, _pid_cwd,
                                   _trusted_hooks_dir, commit, git_worktree_clean,
                                   kill_listeners_on_port, tooling_exclude_pathspec)
 
@@ -333,7 +333,7 @@ class TestCommitNode:
         hook.chmod(0o755)
         # Point the trusted hooks dir at a tmp dir - never the real home.
         trusted = tmp_path / "trusted-hooks"
-        monkeypatch.setattr("agentic_dev_loop.engine.actions._trusted_hooks_dir",
+        monkeypatch.setattr("fabriek.engine.actions._trusted_hooks_dir",
                             lambda: str(trusted))
         monkeypatch.chdir(repo)
 
@@ -358,7 +358,7 @@ class TestCommitNode:
         hook.chmod(0o755)
         if not os.access(hook, os.X_OK):
             pytest.skip("tmp filesystem is mounted noexec; git ignores the hook")
-        monkeypatch.setattr("agentic_dev_loop.engine.actions._trusted_hooks_dir",
+        monkeypatch.setattr("fabriek.engine.actions._trusted_hooks_dir",
                             lambda: str(trusted))
         monkeypatch.chdir(repo)
 
@@ -399,7 +399,7 @@ class TestCommitNode:
         (repo / "feature.cs").write_text("x")
         monkeypatch.chdir(repo)
 
-        from agentic_dev_loop.engine import actions as actions_mod
+        from fabriek.engine import actions as actions_mod
         real_git = actions_mod._git
         calls = []
 
@@ -411,7 +411,7 @@ class TestCommitNode:
                     "fatal: cannot stat '.pr/loop-checkpoints.sqlite'")
             return real_git(args, cwd=cwd)
 
-        monkeypatch.setattr("agentic_dev_loop.engine.actions._git", fake_git)
+        monkeypatch.setattr("fabriek.engine.actions._git", fake_git)
 
         commit({"subject": "unit U2", "commit_allowed": True}, COMMIT_PARAMS)
 
@@ -431,7 +431,7 @@ class TestCommitNode:
         (repo / "feature.cs").write_text("x")
         monkeypatch.chdir(repo)
 
-        from agentic_dev_loop.engine import actions as actions_mod
+        from fabriek.engine import actions as actions_mod
         real_git = actions_mod._git
         add_calls = []
 
@@ -440,7 +440,7 @@ class TestCommitNode:
                 add_calls.append(list(args))
             return real_git(args, cwd=cwd)
 
-        monkeypatch.setattr("agentic_dev_loop.engine.actions._git", fake_git)
+        monkeypatch.setattr("fabriek.engine.actions._git", fake_git)
 
         commit({"subject": "unit U2", "commit_allowed": True,
                 "state_dir": str(outside)}, COMMIT_PARAMS)

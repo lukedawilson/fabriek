@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-import agentic_dev_loop.engine.cli as cli_mod
-from agentic_dev_loop.engine.cli import build_parser, main
+import fabriek.engine.cli as cli_mod
+from fabriek.engine.cli import build_parser, main
 
 PLAIN_YAML = """\
 name: tiny
@@ -117,7 +117,7 @@ class TestVersion:
             main(["--version"])
         assert e.value.code == 0
         assert capsys.readouterr().out.strip() == (
-            f"agentic-dev-loop {importlib.metadata.version('agentic-dev-loop')}"
+            f"fabriek {importlib.metadata.version('fabriek')}"
         )
 
 
@@ -190,7 +190,7 @@ class TestRun:
 
     def test_aidlc_run_leaves_docs_untouched(self, repo, fake_agents):
         write_pipeline(repo, "aidlc.yaml", with_extensions(
-            PLAIN_YAML, "agentic_dev_loop.engine.extensions.aidlc:AidlcExtension"))
+            PLAIN_YAML, "fabriek.engine.extensions.aidlc:AidlcExtension"))
         unit_dir = repo / "aidlc-docs" / "construction" / "unit-3"
         unit_dir.mkdir(parents=True)
         (unit_dir / "design.md").write_text("# Design")
@@ -242,9 +242,9 @@ class TestViz:
             return types.SimpleNamespace(server_address=("127.0.0.1", port)), \
                 object()
 
-        monkeypatch.setattr("agentic_dev_loop.engine.graph.kill_listeners_on_port",
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                             fake_sweep)
-        monkeypatch.setattr("agentic_dev_loop.viz.serve_viz", fake_serve_viz)
+        monkeypatch.setattr("fabriek.viz.serve_viz", fake_serve_viz)
         opened = []
         monkeypatch.setattr("webbrowser.open", opened.append)
 
@@ -264,7 +264,7 @@ class TestViz:
         assert captured["port"] == 8321
         assert captured["provider"] == "OpenAI"
         assert opened == ["http://127.0.0.1:8321"]
-        assert sweep_calls == [(8321, "agentic-dev-loop", repo.resolve())]
+        assert sweep_calls == [(8321, "fabriek", repo.resolve())]
         assert order == ["sweep", "serve"]
 
         events = []
@@ -282,10 +282,10 @@ class TestViz:
     def test_busy_preferred_port_falls_back_and_notices(self, repo, fake_agents,
                                                         monkeypatch, capsys):
         fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
-        monkeypatch.setattr("agentic_dev_loop.engine.graph.kill_listeners_on_port",
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                             lambda *a, **k: None)
         monkeypatch.setattr(
-            "agentic_dev_loop.viz.serve_viz",
+            "fabriek.viz.serve_viz",
             lambda *a, **k: (types.SimpleNamespace(
                 server_address=("127.0.0.1", 45123)), object()))
         opened = []
@@ -301,10 +301,10 @@ class TestViz:
                                                     monkeypatch, capsys):
         fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
         swept = []
-        monkeypatch.setattr("agentic_dev_loop.engine.graph.kill_listeners_on_port",
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                             lambda *a, **k: swept.append(a))
         monkeypatch.setattr(
-            "agentic_dev_loop.viz.serve_viz",
+            "fabriek.viz.serve_viz",
             lambda *a, **k: (types.SimpleNamespace(
                 server_address=("127.0.0.1", 45123)), object()))
         opened = []
@@ -322,9 +322,9 @@ class TestViz:
         called = []
         swept = []
         monkeypatch.setattr(
-            "agentic_dev_loop.viz.serve_viz",
+            "fabriek.viz.serve_viz",
             lambda *a, **k: called.append("serve") or (object(), object()))
-        monkeypatch.setattr("agentic_dev_loop.engine.graph.kill_listeners_on_port",
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                             lambda *a, **k: swept.append(a))
 
         code = main(["pipeline.yaml", "--plan", "plan.md", "--no-viz"])
@@ -371,11 +371,11 @@ class TestCliLightweightImports:
 
     def test_import_of_cli_does_not_import_sdk(self):
         assert self._clean_imports(
-            "import sys, agentic_dev_loop.engine.cli;"
+            "import sys, fabriek.engine.cli;"
             "print('openhands.sdk' in sys.modules);"
             "print('langgraph' in sys.modules);"
-            "print('agentic_dev_loop.engine.dryrun' in sys.modules);"
-            "print('agentic_dev_loop.engine.stages' in sys.modules)"
+            "print('fabriek.engine.dryrun' in sys.modules);"
+            "print('fabriek.engine.stages' in sys.modules)"
         ) == ["False", "False", "False", "False"]
 
     @pytest.mark.parametrize("call", ["main([])", "main(['help'])",
@@ -383,19 +383,19 @@ class TestCliLightweightImports:
     def test_help_paths_do_not_import_sdk(self, call):
         assert self._clean_imports(
             "import sys;"
-            "from agentic_dev_loop.engine.cli import main;"
+            "from fabriek.engine.cli import main;"
             f"assert {call} == 0;"
             "print('openhands.sdk' in sys.modules);"
             "print('langgraph' in sys.modules);"
-            "print('agentic_dev_loop.engine.dryrun' in sys.modules);"
-            "print('agentic_dev_loop.engine.stages' in sys.modules)"
+            "print('fabriek.engine.dryrun' in sys.modules);"
+            "print('fabriek.engine.stages' in sys.modules)"
         ) == ["False", "False", "False", "False"]
 
 
 class TestFanoutDispatch:
     def test_fanout_subcommand_delegates_without_loading_a_pipeline(
             self, monkeypatch):
-        import agentic_dev_loop.engine.fanout as fanout_mod
+        import fabriek.engine.fanout as fanout_mod
 
         seen = []
         monkeypatch.setattr(fanout_mod, "run_fanout",
@@ -407,7 +407,7 @@ class TestFanoutDispatch:
 
 class TestSigtermHandler:
     def test_first_sigterm_raises_system_exit_143(self, monkeypatch):
-        import agentic_dev_loop.engine.cli as cli_mod
+        import fabriek.engine.cli as cli_mod
 
         cli_mod._sigterm_in_progress = False
         with pytest.raises(SystemExit) as e:
@@ -416,7 +416,7 @@ class TestSigtermHandler:
         assert cli_mod._sigterm_in_progress is True
 
     def test_second_sigterm_hard_exits(self, monkeypatch):
-        import agentic_dev_loop.engine.cli as cli_mod
+        import fabriek.engine.cli as cli_mod
 
         cli_mod._sigterm_in_progress = True
         exited = []
@@ -433,7 +433,7 @@ class TestSigtermHandler:
 
     def test_run_path_installs_and_restores_handler(self, repo, fake_agents,
                                                     monkeypatch):
-        import agentic_dev_loop.engine.cli as cli_mod
+        import fabriek.engine.cli as cli_mod
 
         fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
         installed = []
@@ -454,15 +454,15 @@ TOP_HELP_COMMANDS = ["containers", "copilot-login", "copilot-models", "fanout",
                      "help"]
 
 SUBCOMMAND_PARSERS = [
-    ("containers", "agentic_dev_loop.engine.cli", "_containers_parser"),
-    ("copilot-login", "agentic_dev_loop.engine.cli", "_copilot_login_parser"),
-    ("copilot-models", "agentic_dev_loop.engine.cli", "_copilot_models_parser"),
-    ("fanout", "agentic_dev_loop.engine.fanout", "_fanout_parser"),
-    ("report", "agentic_dev_loop.engine.cli", "_report_parser"),
-    ("run-status", "agentic_dev_loop.engine.run_status", "_run_status_parser"),
-    ("init", "agentic_dev_loop.engine.onboarding.init", "_init_parser"),
-    ("doctor", "agentic_dev_loop.engine.onboarding.doctor", "_doctor_parser"),
-    ("upgrade", "agentic_dev_loop.engine.onboarding.upgrade", "_upgrade_parser"),
+    ("containers", "fabriek.engine.cli", "_containers_parser"),
+    ("copilot-login", "fabriek.engine.cli", "_copilot_login_parser"),
+    ("copilot-models", "fabriek.engine.cli", "_copilot_models_parser"),
+    ("fanout", "fabriek.engine.fanout", "_fanout_parser"),
+    ("report", "fabriek.engine.cli", "_report_parser"),
+    ("run-status", "fabriek.engine.run_status", "_run_status_parser"),
+    ("init", "fabriek.engine.onboarding.init", "_init_parser"),
+    ("doctor", "fabriek.engine.onboarding.doctor", "_doctor_parser"),
+    ("upgrade", "fabriek.engine.onboarding.upgrade", "_upgrade_parser"),
 ]
 
 
@@ -470,7 +470,7 @@ class TestHelp:
     def test_bare_invocation_prints_command_list(self, capsys):
         assert main([]) == 0
         out = capsys.readouterr().out
-        assert out.startswith("usage: agentic-dev-loop")
+        assert out.startswith("usage: fabriek")
         for name in TOP_HELP_COMMANDS:
             assert name in out
 
@@ -510,7 +510,7 @@ class TestTopHelpDrift:
 class TestDefaultPipeline:
     def test_default_pipeline_is_used(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        default = tmp_path / "agentic-dev-loop" / "pipeline.yaml"
+        default = tmp_path / "fabriek" / "pipeline.yaml"
         default.parent.mkdir()
         default.write_text("name: tiny\n")
         seen = {}
@@ -522,7 +522,7 @@ class TestDefaultPipeline:
         monkeypatch.setattr(cli_mod, "_registry_for", fake_registry)
         with pytest.raises(RuntimeError, match="registry reached"):
             main(["--dry-run"])
-        assert seen["path"] == Path("agentic-dev-loop/pipeline.yaml")
+        assert seen["path"] == Path("fabriek/pipeline.yaml")
 
     def test_missing_default_is_a_loud_error(self, tmp_path, monkeypatch,
                                              capsys):
@@ -532,7 +532,7 @@ class TestDefaultPipeline:
         assert main(["--dry-run"]) == 1
         assert called == []
         err = capsys.readouterr().err
-        assert ("no pipeline at agentic-dev-loop/pipeline.yaml and none given"
+        assert ("no pipeline at fabriek/pipeline.yaml and none given"
                 in err)
 
     def test_explicit_positional_wins_over_default(self, tmp_path,

@@ -1,6 +1,6 @@
 # Domain Model ERD (entire app)
 
-Cross-unit reference for the agentic-dev-loop domain model, drawn from the
+Cross-unit reference for the fabriek domain model, drawn from the
 unit domain inventories: unit-1 (output-passing fix), unit-2 (SDK-level
 hardening), unit-3 (always-on sandbox isolation), and the unit-5 proposal
 (workspace egress isolation), plus the core config surface and the plan-019
@@ -307,7 +307,7 @@ port, with start/stop owned by DockerBackend (ID-3).
 
 | Entity | Source unit / plan | Status |
 | --- | --- | --- |
-| PipelineConfig, StepConfig, IsolationConfig | core config (src/agentic_dev_loop/core/config.py) | shipped |
+| PipelineConfig, StepConfig, IsolationConfig | core config (src/fabriek/core/config.py) | shipped |
 | Step (conceptual: StepConfig + LoopState), Runtime, Verdict, CapturedOutput | unit-1 | shipped |
 | Registry | unit-2 | shipped |
 | SecretRef, SecretProvider | plan 019 | shipped |

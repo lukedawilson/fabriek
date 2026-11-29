@@ -5,14 +5,14 @@ import pytest
 
 from openhands.sdk import LLM
 
-from agentic_dev_loop.core.config import PipelineConfig
-from agentic_dev_loop.engine.agents import BRIEF_AGENT_NAME
-from agentic_dev_loop.engine.brief_coverage import (
+from fabriek.core.config import PipelineConfig
+from fabriek.engine.agents import BRIEF_AGENT_NAME
+from fabriek.engine.brief_coverage import (
     extract_anchors,
     missing_anchors,
 )
-from agentic_dev_loop.engine.registry import default_registry
-from agentic_dev_loop.engine.stages import (
+from fabriek.engine.registry import default_registry
+from fabriek.engine.stages import (
     Runtime,
     brief_inputs_hash,
     build_brief_context,

@@ -8,9 +8,9 @@ from pathlib import Path
 import msgpack
 import pytest
 
-from agentic_dev_loop.core.config import load_config
-from agentic_dev_loop.engine.cli import main
-from agentic_dev_loop.engine.run_status import (
+from fabriek.core.config import load_config
+from fabriek.engine.cli import main
+from fabriek.engine.run_status import (
     NoRunError,
     RunStatus,
     collect,
@@ -268,7 +268,7 @@ def test_cli_run_status_no_arg_discovers_latest(tmp_path, monkeypatch, capsys):
                                  step_verdicts={"dev": "pass",
                                                 "review": "APPROVED"})),
     ])
-    monkeypatch.setenv("AGENTIC_DEV_LOOP_RUNS_ROOT", str(runs_root))
+    monkeypatch.setenv("FABRIEK_RUNS_ROOT", str(runs_root))
     code = main(["run-status"])
     out = capsys.readouterr().out
     assert code == 0
@@ -278,6 +278,6 @@ def test_cli_run_status_no_arg_discovers_latest(tmp_path, monkeypatch, capsys):
 
 def test_default_commands_dir_respects_env(monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    from agentic_dev_loop.engine.run_status import default_commands_dir
+    from fabriek.engine.run_status import default_commands_dir
     assert default_commands_dir() == (Path.home() / ".config" / "opencode"
                                       / "commands")

@@ -208,15 +208,15 @@ flowchart LR
 
 ## Codebase anchor map (files this unit touches)
 
-- src/agentic_dev_loop/core/config.py - ProviderProfile + per-provider configs
-- src/agentic_dev_loop/engine/stages.py - Conversation-driving body moves into
+- src/fabriek/core/config.py - ProviderProfile + per-provider configs
+- src/fabriek/engine/stages.py - Conversation-driving body moves into
   OpenHandsRuntime; runner switches to AgentRuntime.run
-- src/agentic_dev_loop/engine/agents.py - SandboxTerminalExecutor becomes the
+- src/fabriek/engine/agents.py - SandboxTerminalExecutor becomes the
   SandboxToolBridge core; catalog bindings
-- src/agentic_dev_loop/engine/outputs.py - CapturedOutput.from_runtime_result
-- src/agentic_dev_loop/engine/isolation.py - unchanged (shared seam)
-- src/agentic_dev_loop/engine/graph.py - unchanged (viz already engine-fed)
-- src/agentic_dev_loop/engine/llm.py - build_llm stays OpenHands-only; driver
+- src/fabriek/engine/outputs.py - CapturedOutput.from_runtime_result
+- src/fabriek/engine/isolation.py - unchanged (shared seam)
+- src/fabriek/engine/graph.py - unchanged (viz already engine-fed)
+- src/fabriek/engine/llm.py - build_llm stays OpenHands-only; driver
   factory decides
 - pyproject.toml - optional extras [claude]/[copilot]
 - COMPAT-SHIMS.md + tests/test_sdk_compat.py - new SDK shims + pinning tests

@@ -285,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         prog="publish",
-        description="Cut and publish an agentic-dev-loop release.",
+        description="Cut and publish an fabriek release.",
     )
     selector = parser.add_mutually_exclusive_group(required=True)
     selector.add_argument(

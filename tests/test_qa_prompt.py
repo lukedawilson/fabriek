@@ -4,7 +4,7 @@ accepts."""
 
 from pathlib import Path
 
-QA_PROMPT = (Path(__file__).parent.parent / "agentic-dev-loop" / "sdk_agents"
+QA_PROMPT = (Path(__file__).parent.parent / "fabriek" / "sdk_agents"
              / "qa.agent.md")
 
 

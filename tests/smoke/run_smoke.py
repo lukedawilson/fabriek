@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test the agentic-dev-loop engine FROM SOURCE against a smoke plan.
+"""Smoke-test the fabriek engine FROM SOURCE against a smoke plan.
 
 Runs the engine straight from this repository's source tree (PYTHONPATH=src,
 no wheel, no pip install) in a DISPOSABLE GIT WORKTREE of this repo, so the
@@ -50,7 +50,7 @@ SRC_DIR = REPO_ROOT / "src"
 #
 # Model pins (probed 2026-11-06 against the real endpoints):
 # - openhands = DeepSeek: pro deepseek-v4-pro, flash deepseek-flash with
-#   reasoning_effort medium (mirrors agentic-dev-loop/pipeline.yaml).
+#   reasoning_effort medium (mirrors fabriek/pipeline.yaml).
 # - copilot = claude-opus-5.5 (pro) / claude-sonnet-5.5 (flash): re-testing
 #   the Anthropic models against the post-unit-11 engine. History: these
 #   Anthropic pins (claude-opus-5.5 pro / claude-sonnet-5.5 flash) collapsed
@@ -59,7 +59,7 @@ SRC_DIR = REPO_ROOT / "src"
 #   silently drops ARRAY-encoded tool-result content, which the
 #   openhands SDK sends by default for kimi (the dev agent worked blind;
 #   see the force_string_serializer policy in
-#   src/agentic_dev_loop/engine/provider_wire.py, still applied to
+#   src/fabriek/engine/provider_wire.py, still applied to
 #   every Copilot config). Engine-path probe of the new pins
 #   (2026-11-06): gpt-4.1 on the chat path makes clean tool calls with
 #   string tool content and no reasoning_effort (any effort hard-400s
@@ -116,7 +116,7 @@ PROVIDER_BLOCKS = {
         "  base_url: https://api.githubcopilot.com\n"
         "  api_key_secret:\n"
         "    from: file\n"
-        "    key: ~/.agentic-dev-loop/auth/copilot.json\n"
+        "    key: ~/.fabriek/auth/copilot.json\n"
         "    json_key: access_token\n"
         "  headers:\n"
         "    Copilot-Integration-Id: vscode-chat\n"
@@ -128,7 +128,7 @@ PROVIDER_BLOCKS = {
         "    base_url: https://api.githubcopilot.com\n"
         "    api_key_secret:\n"
         "      from: file\n"
-        "      key: ~/.agentic-dev-loop/auth/copilot.json\n"
+        "      key: ~/.fabriek/auth/copilot.json\n"
         "      json_key: access_token\n"
         "    headers:\n"
         "      Copilot-Integration-Id: vscode-chat\n"
@@ -141,7 +141,7 @@ PROVIDER_BLOCKS = {
         "  base_url: https://api.anthropic.com\n"
         "  api_key_secret:\n"
         "    from: file\n"
-        "    key: ~/.agentic-dev-loop/auth/claude.json\n"
+        "    key: ~/.fabriek/auth/claude.json\n"
         "    json_key: access_token\n"
         "llms:\n"
         "  flash:\n"
@@ -149,7 +149,7 @@ PROVIDER_BLOCKS = {
         "    base_url: https://api.anthropic.com\n"
         "    api_key_secret:\n"
         "      from: file\n"
-        "      key: ~/.agentic-dev-loop/auth/claude.json\n"
+        "      key: ~/.fabriek/auth/claude.json\n"
         "      json_key: access_token\n"
     ),
 }
@@ -223,8 +223,8 @@ def preflight_llm(text: str,
         path = Path(key).expanduser()
         if not path.is_file():
             hint = {
-                "copilot": "run `agentic-dev-loop copilot-login` first",
-                "claude": "run `agentic-dev-loop claude-login` first",
+                "copilot": "run `fabriek copilot-login` first",
+                "claude": "run `fabriek claude-login` first",
             }.get(provider or "", "create the provider's credential file")
             raise SmokePreflightError(
                 f"llm api_key_secret file not found: {path} - {hint}")
@@ -233,7 +233,7 @@ def preflight_llm(text: str,
 def _engine_auth():
     if str(SRC_DIR) not in sys.path:
         sys.path.insert(0, str(SRC_DIR))
-    from agentic_dev_loop.engine import copilot_auth
+    from fabriek.engine import copilot_auth
     return copilot_auth
 
 
@@ -270,7 +270,7 @@ def preflight_copilot_model(text: str, *, token_reader=None,
         raise SmokePreflightError(
             f"model(s) {', '.join(repr(m) for m in missing)} not in this "
             f"token's Copilot model list ({', '.join(models)}) - run "
-            "`agentic-dev-loop copilot-models` and pin available models")
+            "`fabriek copilot-models` and pin available models")
 
 
 def free_port() -> int:
@@ -357,7 +357,7 @@ def main() -> int:
              "template")
     parser.add_argument(
         "--worktree-dir", type=Path, default=None,
-        help="worktree path (default: ~/.agentic-dev-loop/smoke/worktrees/"
+        help="worktree path (default: ~/.fabriek/smoke/worktrees/"
              "<config-dir-name>-<timestamp>)")
     parser.add_argument(
         "--keep-worktree", action="store_true",
@@ -399,7 +399,7 @@ def main() -> int:
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     worktree = args.worktree_dir or (
-        Path("~/.agentic-dev-loop/smoke/worktrees").expanduser()
+        Path("~/.fabriek/smoke/worktrees").expanduser()
         / f"{config_dir.name}-{stamp}")
     if worktree.exists():
         fail(f"worktree already exists: {worktree}")
@@ -419,7 +419,7 @@ def main() -> int:
 
         bootstrap = (
             "import sys\n"
-            "from agentic_dev_loop.engine.cli import main as cli_main\n"
+            "from fabriek.engine.cli import main as cli_main\n"
             "sys.exit(cli_main(sys.argv[1:]))\n")
         cmd = [
             str(engine_python), "-c", bootstrap,

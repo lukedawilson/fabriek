@@ -36,4 +36,4 @@
 - unit-6 combined intent (split by user directive 2026-10-25; see unit-6-intent-cloud-deployment.md)
 - unit-3 functional design (FD-2, FD-2b, FD-2c - native backend decisions)
 - unit-5 functional design Q1 amendment + NFR-2/NFR-6 supersede notes (proxy everywhere for now)
-- `src/agentic_dev_loop/engine/isolation.py` (Sandbox surface, DockerBackend)
+- `src/fabriek/engine/isolation.py` (Sandbox surface, DockerBackend)

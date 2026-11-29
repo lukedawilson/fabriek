@@ -1,6 +1,6 @@
-/* Carbon re-skin for the agentic-dev-loop docs site.
+/* Carbon re-skin for the fabriek docs site.
    Tokens and component recipes mirror the engine's run visualisation
-   (src/agentic_dev_loop/viz/assets/styles.css) so the docs and the viz
+   (src/fabriek/viz/assets/styles.css) so the docs and the viz
    share one visual language. Material keeps its own DOM; this file
    re-themes it. */
 

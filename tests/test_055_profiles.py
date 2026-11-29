@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.profiles import (
+from fabriek.core.profiles import (
     Profile,
     ProfileError,
     ProfileIsolation,
@@ -42,7 +42,7 @@ def test_check_engine_min_blocks_with_exact_message():
         check_engine_min("0.10.0", "0.9.2")
     assert str(exc.value) == (
         'profile requires engine >= 0.10.0; installed 0.9.2. '
-        'Upgrade: run agentic-dev-loop upgrade'
+        'Upgrade: run fabriek upgrade'
     )
 
 
@@ -81,7 +81,7 @@ def test_bundled_rust_profile_loads():
     assert profile.isolation.cpus == 2
     assert profile.isolation.seccomp_profile is None
     assert profile.isolation.image.startswith(
-        "ghcr.io/lukedawilson/agentic-dev-loop/dev-rust@sha256:")
+        "ghcr.io/lukedawilson/fabriek/dev-rust@sha256:")
     assert profile.caches == [".cargo-cache"]
     assert profile.premise_files == []
     assert "target/" in profile.gitignore_additions
@@ -116,7 +116,7 @@ def test_unknown_bundled_profile_lists_names():
 
 
 def test_bundled_profile_name_must_match_filename(tmp_path: Path, monkeypatch):
-    import agentic_dev_loop.core.profiles as profiles
+    import fabriek.core.profiles as profiles
 
     data_dir = tmp_path / "data"
     data_dir.mkdir()
@@ -172,7 +172,7 @@ def test_models_are_strict():
 
 
 def test_resolve_profile_ref_anchors_path_shaped_refs(tmp_path: Path):
-    pipeline_dir = tmp_path / "agentic-dev-loop"
+    pipeline_dir = tmp_path / "fabriek"
     pipeline_dir.mkdir()
     profile = tmp_path / "my.yaml"
     profile.write_text(

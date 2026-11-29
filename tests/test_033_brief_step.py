@@ -11,11 +11,11 @@ from pydantic import ValidationError
 
 from openhands.sdk import LLM
 
-from agentic_dev_loop.core.config import PipelineConfig, load_config
-from agentic_dev_loop.engine.agents import BRIEF_AGENT_NAME
-from agentic_dev_loop.engine.graph import run_pipeline
-from agentic_dev_loop.engine.registry import default_registry
-from agentic_dev_loop.engine.stages import (
+from fabriek.core.config import PipelineConfig, load_config
+from fabriek.engine.agents import BRIEF_AGENT_NAME
+from fabriek.engine.graph import run_pipeline
+from fabriek.engine.registry import default_registry
+from fabriek.engine.stages import (
     Runtime,
     build_brief_context,
     brief_inputs_hash,
@@ -503,7 +503,7 @@ class TestDryRunBriefInputs:
         agents = repo / "agents"
         agents.mkdir()
         monkeypatch.chdir(repo)
-        from agentic_dev_loop.engine.dryrun import dry_run
+        from fabriek.engine.dryrun import dry_run
         with pytest.raises(FileNotFoundError, match="NO-SUCH.md"):
             dry_run("pipeline.yaml",
                     argparse.Namespace(plan=None, resume=None,
@@ -526,7 +526,7 @@ class TestDryRunBriefInputs:
         agents = repo / "agents"
         agents.mkdir()
         monkeypatch.chdir(repo)
-        from agentic_dev_loop.engine.dryrun import dry_run
+        from fabriek.engine.dryrun import dry_run
         assert dry_run("pipeline.yaml",
                        argparse.Namespace(plan=None, resume=None,
                                           max_attempts=None)) == 0

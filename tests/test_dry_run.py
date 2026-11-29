@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine.cli import main
-from agentic_dev_loop.engine.isolation import DEFAULT_DEV_IMAGE_REF
+from fabriek.engine.cli import main
+from fabriek.engine.isolation import DEFAULT_DEV_IMAGE_REF
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -57,16 +57,16 @@ def repo(tmp_path, monkeypatch):
     (agents / "review.agent.md").write_text(
         "---\nname: review\ntools: [terminal, record_verdict]\n---\nYou are the review agent.\n")
     monkeypatch.chdir(repo)
-    monkeypatch.delenv("AGENTIC_DEV_LOOP_DEV_IMAGE", raising=False)
+    monkeypatch.delenv("FABRIEK_DEV_IMAGE", raising=False)
     return repo
 
 
-def run_cli(repo: Path, *args: str, strip=("AGENTIC_DEV_LOOP_DEV_IMAGE",)):
+def run_cli(repo: Path, *args: str, strip=("FABRIEK_DEV_IMAGE",)):
     env = {k: v for k, v in os.environ.items() if k not in strip}
     env["PYTHONPATH"] = SRC + os.pathsep + env.get("PYTHONPATH", "")
     return subprocess.run(
         [sys.executable, "-c",
-         "import sys; from agentic_dev_loop.engine.cli import main; "
+         "import sys; from fabriek.engine.cli import main; "
          "sys.exit(main(sys.argv[1:]))",
          *args],
         cwd=repo, capture_output=True, text=True, env=env)
@@ -92,7 +92,7 @@ class TestDryRun:
 
     def test_works_with_openai_key_stripped(self, repo):
         result = run_cli(repo, "pipeline.yaml", "--dry-run", "--plan", "plan.md",
-                         strip=("AGENTIC_DEV_LOOP_DEV_IMAGE", "OPENAI_API_KEY"))
+                         strip=("FABRIEK_DEV_IMAGE", "OPENAI_API_KEY"))
         assert result.returncode == 0, result.stderr
         assert "dry run complete" in result.stdout
 

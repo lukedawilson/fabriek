@@ -1,9 +1,11 @@
-# agentic-dev-loop
+# fabriek
 
-Turn an LLM into a gated, sandboxed, resumable construction loop over your codebase
+The code factory: gated, sandboxed, resumable agent loops over your codebase
 {: .adl-subtitle }
 
-The [README](https://github.com/lukedawilson/agentic-dev-loop/blob/main/README.md)
+fabriek is Dutch for factory, say **fa-BREEK**.
+
+The [README](https://github.com/lukedawilson/fabriek/blob/main/README.md)
 carries the pitch, the key features, and a quickstart; the pages below are the
 manual.
 

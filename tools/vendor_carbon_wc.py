@@ -6,7 +6,7 @@ walks their transitive relative chunk imports (the graph is flat and closed,
 probed 2026-11-10: 58 files, zero bare imports), fetches the Carbon theme
 sheet, ASCII-sanitises everything, SHA-256 pins every file in
 ``manifest.json``, and writes the tree to
-``src/agentic_dev_loop/viz/assets/vendor/``.
+``src/fabriek/viz/assets/vendor/``.
 
 The theme sheet (``themes.css``) is only served at a mutable ``latest`` URL
 (versioned paths 404), so the vendored bytes plus their recorded SHA-256 and
@@ -31,7 +31,7 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VENDOR = ROOT / "src" / "agentic_dev_loop" / "viz" / "vendor"
+VENDOR = ROOT / "src" / "fabriek" / "viz" / "vendor"
 MANIFEST = VENDOR / "manifest.json"
 
 VERSION = "2.65.0"

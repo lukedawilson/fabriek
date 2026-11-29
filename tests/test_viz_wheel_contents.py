@@ -1,8 +1,8 @@
-"""Regression guard: the built wheel must ship agentic_dev_loop/viz/vendor/.
+"""Regression guard: the built wheel must ship fabriek/viz/vendor/.
 
 The viz page loads five Carbon web-component modules from /vendor/*.min.js,
 served from disk by server.py's _vendor_file(). pyproject.toml's
-[tool.setuptools.package-data] must include "agentic_dev_loop.viz" =
+[tool.setuptools.package-data] must include "fabriek.viz" =
 ["vendor/*"], otherwise wheel installs (pipx, pip from PyPI) lack vendor/ and
 every /vendor/* endpoint 404s. Without the modules, cds-header / cds-tile /
 cds-accordion never upgrade and half the viz renders blank (observed with
@@ -24,12 +24,12 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-VENDOR_DIR = REPO_ROOT / "src" / "agentic_dev_loop" / "viz" / "vendor"
+VENDOR_DIR = REPO_ROOT / "src" / "fabriek" / "viz" / "vendor"
 
 
 def test_wheel_contains_viz_vendor_files(tmp_path: Path) -> None:
     expected = {
-        f"agentic_dev_loop/viz/vendor/{p.name}"
+        f"fabriek/viz/vendor/{p.name}"
         for p in VENDOR_DIR.iterdir()
         if p.is_file()
     }
@@ -58,6 +58,6 @@ def test_wheel_contains_viz_vendor_files(tmp_path: Path) -> None:
     missing = sorted(expected - names)
     assert not missing, (
         f"wheel is missing viz vendor assets {missing}; add "
-        '"agentic_dev_loop.viz" = ["vendor/*"] to [tool.setuptools.package-data] '
+        '"fabriek.viz" = ["vendor/*"] to [tool.setuptools.package-data] '
         "in pyproject.toml"
     )

@@ -8,8 +8,8 @@ import shutil
 
 import pytest
 
-from agentic_dev_loop.core.config import IsolationConfig
-from agentic_dev_loop.engine.isolation import (
+from fabriek.core.config import IsolationConfig
+from fabriek.engine.isolation import (
     DockerBackend, SandboxExecutionRequest, SandboxError, SubprocessRunner,
     probe_docker, resolve_effective_profile, resolve_sandbox_env,
 )

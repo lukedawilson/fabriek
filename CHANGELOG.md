@@ -13,6 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Step `env:` values now expand the `{export}` token to the sandbox's container-side export root, so recipes can point absolute-path tool env vars (CARGO_HOME, GOPATH, ...) at bind-mounted cache directories.
 - Custom toolchains: `init --recipe` (and `load_recipe`) now accept a consumer recipe file path, mirroring `--profile`. Path-shaped `profile:` refs are stored pipeline-relative by `init` and resolved relative to the pipeline file's directory at load time, so path-based profiles work from any working directory.
 
+## [1.0.0-alpha.1] - 2026-11-29
+
+### Changed
+
+- Renamed the project from `agentic-dev-loop` to `fabriek` (say fa-BREEK, Dutch for factory): the PyPI project, the import package and CLI entry point (`fabriek`), the docs domain (fabriek.io), and the sandbox image paths (ghcr.io/lukedawilson/fabriek) all moved. Pipelines, verdicts, gates, and the command surface (init, doctor, upgrade, copilot-login, claude-login) are unchanged.
+
+### Consumer adoption
+
+- Installs do not follow the rename: uninstall the old package (`pipx uninstall agentic-dev-loop`, or the equivalent pip command) and install `fabriek` (`pipx install --pip-args="--pre" fabriek`).
+- Sandbox image pins keep resolving: the images are re-published under ghcr.io/lukedawilson/fabriek with the same digests, and the old ghcr.io/lukedawilson/agentic-dev-loop packages remain valid, so pipelines pinned to the old paths keep working.
+- State does not migrate: runs, checkpoints, and extension state live under a new `~/.fabriek` directory. Environment variables renamed: `AGENTIC_DEV_LOOP_RUNS_ROOT` -> `FABRIEK_RUNS_ROOT`, `AGENTIC_DEV_LOOP_STATE_DIR` -> `FABRIEK_STATE_DIR`, `AGENTIC_DEV_LOOP_DEV_IMAGE` -> `FABRIEK_DEV_IMAGE`, `AGENTIC_DEV_LOOP_CLAUDE_CLIENT_ID` -> `FABRIEK_CLAUDE_CLIENT_ID`.
+- `upgrade` cannot cross the rename: run the install command above once, then `fabriek upgrade` works as before.
+
 ## [1.0.0rc8] - 2026-11-27
 
 ### Changed

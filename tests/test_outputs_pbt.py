@@ -7,8 +7,8 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from agentic_dev_loop.engine.outputs import CapturedOutput
-from agentic_dev_loop.core.verdict import Verdict, VerdictError
+from fabriek.engine.outputs import CapturedOutput
+from fabriek.core.verdict import Verdict, VerdictError
 
 VERDICTS = {"PASS": "pass", "FAIL": "fail"}
 

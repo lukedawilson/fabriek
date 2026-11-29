@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from agentic_dev_loop.engine import cli
-from agentic_dev_loop.engine.copilot_auth import CopilotAuthError
+from fabriek.engine import cli
+from fabriek.engine.copilot_auth import CopilotAuthError
 
 
 class TestCopilotLogin:
@@ -34,7 +34,7 @@ class TestCopilotLogin:
 
     def test_auth_error_returns_one(self, monkeypatch, capsys):
         def boom(token_path=None):
-            raise CopilotAuthError("run `agentic-dev-loop copilot-login`")
+            raise CopilotAuthError("run `fabriek copilot-login`")
 
         monkeypatch.setattr(cli, "login", boom)
         assert cli.main(["copilot-login"]) == 1
@@ -74,7 +74,7 @@ class TestCopilotModels:
 
     def test_auth_error_returns_one(self, monkeypatch, capsys):
         def boom(_p=None):
-            raise CopilotAuthError("run `agentic-dev-loop copilot-login`")
+            raise CopilotAuthError("run `fabriek copilot-login`")
 
         monkeypatch.setattr(cli, "read_token", boom)
         assert cli.main(["copilot-models"]) == 1

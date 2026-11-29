@@ -10,7 +10,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from agentic_dev_loop.viz.layout import (
+from fabriek.viz.layout import (
     CH, GAP, LANE, LANE_PAD, LANE_TOP, NH, NW, STEP, layout_pipeline,
 )
 

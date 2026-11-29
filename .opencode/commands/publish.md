@@ -1,5 +1,5 @@
 ---
-description: Cut and publish an agentic-dev-loop release - bump version, update changelog, commit, tag, push; the v* tag push triggers release.yml (tests -> PyPI -> GitHub Release). Usage: /publish [--major|--minor|--patch|<version>] [--description "text"]
+description: Cut and publish an fabriek release - bump version, update changelog, commit, tag, push; the v* tag push triggers release.yml (tests -> PyPI -> GitHub Release). Usage: /publish [--major|--minor|--patch|<version>] [--description "text"]
 ---
 
 MANDATE: if the release includes any change that requires consumer

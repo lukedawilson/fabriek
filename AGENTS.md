@@ -1,4 +1,4 @@
-# agentic-dev-loop - instructions for agents
+# fabriek - instructions for agents
 
 ## Default development mode - ASK BEFORE CODING
 
@@ -87,7 +87,7 @@ or anything a consumer reads): no history of removed or unsupported features
 ("every Windows code path was removed"), no internal planning-doc IDs
 (`planning-docs/059`, `(054)`), no probe or validation narratives
 ("probe-validated against the live endpoint on 2026-11-06"), and no
-version-pinned install commands (`pip install "agentic-dev-loop==X.Y.Z"`) -
+version-pinned install commands (`pip install "fabriek==X.Y.Z"`) -
 use unpinned installs so the docs can never reference an obsolete release.
 Public docs describe the product as it is now, not how it got there.
 
@@ -200,7 +200,7 @@ temporary directories and real implementations instead.
 
 ## SDK compat shims
 
-Import-time monkeypatches in `src/agentic_dev_loop/llm.py` paper over OpenHands
+Import-time monkeypatches in `src/fabriek/llm.py` paper over OpenHands
 SDK bugs. They go stale silently when the SDK changes - **`COMPAT-SHIMS.md`**
 is the registry (each shim's removal criterion, target SDK version, pinning
 test) and `tests/test_sdk_compat.py` guards both directions: the version guard

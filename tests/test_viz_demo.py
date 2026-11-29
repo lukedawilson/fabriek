@@ -10,12 +10,12 @@ demo-drift bug). ``run_scenario`` never sleeps here: the module's
 import queue
 from pathlib import Path
 
-from agentic_dev_loop import viz
-from agentic_dev_loop.core.config import load_config
+from fabriek import viz
+from fabriek.core.config import load_config
 
 from tests.smoke import viz_demo
 
-SELF_PIPELINE = Path(__file__).parent.parent / "agentic-dev-loop" / "pipeline.yaml"
+SELF_PIPELINE = Path(__file__).parent.parent / "fabriek" / "pipeline.yaml"
 
 
 class TestDemoScenario:

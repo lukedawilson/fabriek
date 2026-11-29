@@ -4,31 +4,31 @@ A consumer repo needs a pipeline file and the agent files it names, both
 committed before the first run. `init` writes them; the layout is:
 
 ```
-<repo>/agentic-dev-loop/pipeline.yaml
-<repo>/agentic-dev-loop/sdk_agents/dev.agent.md
-<repo>/agentic-dev-loop/sdk_agents/review.agent.md
-<repo>/agentic-dev-loop/sdk_agents/qa.agent.md
+<repo>/fabriek/pipeline.yaml
+<repo>/fabriek/sdk_agents/dev.agent.md
+<repo>/fabriek/sdk_agents/review.agent.md
+<repo>/fabriek/sdk_agents/qa.agent.md
 ```
 
-## Start with `agentic-dev-loop init`
+## Start with `fabriek init`
 
 ```bash
-agentic-dev-loop init --profile python        # or: --profile dotnet-node
+fabriek init --profile python        # or: --profile dotnet-node
 ```
 
 `init` writes the onboarding surface from a bundled toolchain profile:
-`agentic-dev-loop/pipeline.yaml`, the three agent files,
-`agentic-dev-loop/.engine-version` (the exact installed engine version), any
+`fabriek/pipeline.yaml`, the three agent files,
+`fabriek/.engine-version` (the exact installed engine version), any
 missing premise files, gitignore additions, and an env-file template. It
 detects solution files, `package.json` directories, lockfiles, README, and
 AGENTS.md, asks only what detection cannot answer, and refuses to overwrite
-an existing `agentic-dev-loop/` directory. A consumer-authored profile file
+an existing `fabriek/` directory. A consumer-authored profile file
 can be passed by path instead of a bundled name.
 
-`agentic-dev-loop doctor --fast` probes the host and repo before you run:
+`fabriek doctor --fast` probes the host and repo before you run:
 hard failures stop you here (engine pin mismatch, engine runtime
 availability, API version, git repo, `.env*` files); warnings print and
-continue. `agentic-dev-loop upgrade` installs the latest engine release and
+continue. `fabriek upgrade` installs the latest engine release and
 rewrites the pin, so the host install and the committed pin converge in one
 explicit action. Run both yourself; the CLI never runs them for you.
 
@@ -120,7 +120,7 @@ Validate before the first run - dry-run loads and prints the resolved plan
 with no LLM, no Docker, no state writes:
 
 ```bash
-agentic-dev-loop agentic-dev-loop/pipeline.yaml --dry-run
+fabriek fabriek/pipeline.yaml --dry-run
 ```
 
 Then commit the tooling and run for real.

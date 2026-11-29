@@ -1,5 +1,5 @@
 ---
-description: Report accumulated agentic-dev-loop run history. Aggregate by default, or pass a 12-hex run id for a deep dive. Optional --since/--until/--status filters. Usage: /loop-report [run-id] [--since ISO] [--until ISO] [--status STATUS]
+description: Report accumulated fabriek run history. Aggregate by default, or pass a 12-hex run id for a deep dive. Optional --since/--until/--status filters. Usage: /loop-report [run-id] [--since ISO] [--until ISO] [--status STATUS]
 ---
 
 Report the run history recorded by the engine's read-only reporting command.
@@ -8,7 +8,7 @@ Report the run history recorded by the engine's read-only reporting command.
 
 Pass the user's arguments through to the engine:
 
-!`agentic-dev-loop report $ARGUMENTS`
+!`fabriek report $ARGUMENTS`
 
 ## Step 2: present the result
 
@@ -20,5 +20,5 @@ Pass the user's arguments through to the engine:
 
 ## Errors
 
-- If `agentic-dev-loop` is not on PATH, report that the engine is not
-  installed (`pipx install --pip-args="--pre" agentic-dev-loop`) and stop.
+- If `fabriek` is not on PATH, report that the engine is not
+  installed (`pipx install --pip-args="--pre" fabriek`) and stop.

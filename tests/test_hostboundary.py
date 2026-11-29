@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.core.config import PipelineConfig
-from agentic_dev_loop.engine.hostboundary import (
+from fabriek.core.config import PipelineConfig
+from fabriek.engine.hostboundary import (
     HostBoundaryError, check_orchestrator_install, check_tooling_integrity,
     tooling_rel_paths,
 )
@@ -48,12 +48,12 @@ class TestOrchestratorInstall:
         ws = tmp_path / "ws"
         ws.mkdir()
         check_orchestrator_install(ws, engine_file=tmp_path / "engine"
-                                   / "agentic_dev_loop" / "__init__.py")
+                                   / "fabriek" / "__init__.py")
 
     def test_inside_workspace_is_refused_naming_path(self, tmp_path):
         ws = tmp_path / "ws"
         ws.mkdir()
-        engine = ws / ".venv" / "lib" / "agentic_dev_loop" / "__init__.py"
+        engine = ws / ".venv" / "lib" / "fabriek" / "__init__.py"
         with pytest.raises(HostBoundaryError) as excinfo:
             check_orchestrator_install(ws, engine_file=engine)
         message = str(excinfo.value)
@@ -63,7 +63,7 @@ class TestOrchestratorInstall:
     def test_editable_src_install_refused(self, tmp_path):
         ws = tmp_path / "ws"
         ws.mkdir()
-        engine = ws / "src" / "agentic_dev_loop" / "__init__.py"
+        engine = ws / "src" / "fabriek" / "__init__.py"
         with pytest.raises(HostBoundaryError):
             check_orchestrator_install(ws, engine_file=engine)
 
@@ -73,15 +73,15 @@ class TestToolingRelPaths:
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = _cfg(agents_dir="agents", additional_files=["shared/spec.yaml"])
-        base = ws / "agentic-dev-loop"
+        base = ws / "fabriek"
         pipeline = base / "pipeline.yaml"
         rels = tooling_rel_paths(cfg, pipeline, base, ws)
         assert rels == [
-            "agentic-dev-loop/.engine-version",
-            "agentic-dev-loop/agents",
-            "agentic-dev-loop/pipeline.yaml",
-            "agentic-dev-loop/shared/spec.yaml",
             "aidlc-docs",
+            "fabriek/.engine-version",
+            "fabriek/agents",
+            "fabriek/pipeline.yaml",
+            "fabriek/shared/spec.yaml",
             "tools",
         ]
 
@@ -90,8 +90,8 @@ class TestToolingRelPaths:
         ws.mkdir()
         cfg = _cfg()
         rels = tooling_rel_paths(cfg, ws / "pipeline.yaml", ws, ws)
-        assert "agentic-dev-loop/.engine-version" in rels
-        assert "trigger-agentic-dev-loop.sh" not in rels
+        assert "fabriek/.engine-version" in rels
+        assert "trigger-fabriek.sh" not in rels
 
     def test_outside_workspace_paths_are_excluded(self, tmp_path):
         ws = tmp_path / "ws"

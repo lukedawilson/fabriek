@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from agentic_dev_loop.engine import cli
-from agentic_dev_loop.engine.claude_auth import ClaudeAuthError
+from fabriek.engine import cli
+from fabriek.engine.claude_auth import ClaudeAuthError
 
 
 class TestClaudeLogin:
@@ -32,7 +32,7 @@ class TestClaudeLogin:
 
     def test_auth_error_returns_one(self, monkeypatch, capsys):
         def boom(token_path=None):
-            raise ClaudeAuthError("run `agentic-dev-loop claude-login`")
+            raise ClaudeAuthError("run `fabriek claude-login`")
 
         monkeypatch.setattr(cli, "claude_login", boom)
         assert cli.main(["claude-login"]) == 1

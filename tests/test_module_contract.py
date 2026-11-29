@@ -15,17 +15,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-import agentic_dev_loop
+import fabriek
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC = REPO_ROOT / "src"
 
-FORBIDDEN = ("agentic_dev_loop.engine", "agentic_dev_loop.viz",
+FORBIDDEN = ("fabriek.engine", "fabriek.viz",
              "openhands", "langgraph", "langchain", "docker")
 
 # `viz` may import `core` (dependency-light pydantic/PyYAML) but never the
 # heavy engine/SDK deps.
-VIZ_FORBIDDEN = ("agentic_dev_loop.engine", "openhands", "langgraph",
+VIZ_FORBIDDEN = ("fabriek.engine", "openhands", "langgraph",
                  "langchain", "docker")
 
 
@@ -46,24 +46,24 @@ def _forbidden_imports(py_dir: Path, forbidden: tuple[str, ...]) -> list[str]:
 
 
 def test_core_import_graph_guard():
-    core_dir = Path(agentic_dev_loop.core.__file__).parent
+    core_dir = Path(fabriek.core.__file__).parent
     assert _forbidden_imports(core_dir, FORBIDDEN) == []
 
 
 def test_viz_import_graph_guard():
-    import agentic_dev_loop.viz
-    viz_dir = Path(agentic_dev_loop.viz.__file__).parent
+    import fabriek.viz
+    viz_dir = Path(fabriek.viz.__file__).parent
     assert _forbidden_imports(viz_dir, VIZ_FORBIDDEN) == []
 
 
 def test_core_fresh_import_loads_no_heavy_deps():
     code = (
         "import sys, json\n"
-        "import agentic_dev_loop.core\n"
+        "import fabriek.core\n"
         "heavy = sorted(m for m in sys.modules if any(\n"
         "    m == p or m.startswith(p + '.') for p in "
         "['openhands', 'langgraph', 'langchain', 'docker', "
-        "'agentic_dev_loop.engine', 'agentic_dev_loop.viz']))\n"
+        "'fabriek.engine', 'fabriek.viz']))\n"
         "print(json.dumps(heavy))\n"
     )
     env = os.environ.copy()
@@ -78,11 +78,11 @@ def test_core_fresh_import_loads_no_heavy_deps():
 def test_core_profiles_fresh_import_loads_no_heavy_deps():
     code = (
         "import sys, json\n"
-        "import agentic_dev_loop.core.profiles\n"
+        "import fabriek.core.profiles\n"
         "heavy = sorted(m for m in sys.modules if any(\n"
         "    m == p or m.startswith(p + '.') for p in "
         "['openhands', 'langgraph', 'langchain', 'docker', "
-        "'agentic_dev_loop.engine', 'agentic_dev_loop.viz']))\n"
+        "'fabriek.engine', 'fabriek.viz']))\n"
         "print(json.dumps(heavy))\n"
     )
     env = os.environ.copy()
@@ -97,11 +97,11 @@ def test_core_profiles_fresh_import_loads_no_heavy_deps():
 def test_viz_fresh_import_loads_no_heavy_deps():
     code = (
         "import sys, json\n"
-        "import agentic_dev_loop.viz\n"
+        "import fabriek.viz\n"
         "heavy = sorted(m for m in sys.modules if any(\n"
         "    m == p or m.startswith(p + '.') for p in "
         "['openhands', 'langgraph', 'langchain', 'docker', "
-        "'agentic_dev_loop.engine']))\n"
+        "'fabriek.engine']))\n"
         "print(json.dumps(heavy))\n"
     )
     env = os.environ.copy()

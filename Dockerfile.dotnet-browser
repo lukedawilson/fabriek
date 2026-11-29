@@ -18,7 +18,7 @@
 # whenever this file (or Dockerfile.dotnet) changes on main; the digest is
 # reported for pinning in the consumer's isolation.image.
 
-FROM ghcr.io/lukedawilson/agentic-dev-loop/dev-dotnet:10.0
+FROM ghcr.io/lukedawilson/fabriek/dev-dotnet:10.0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         fontconfig fontconfig-config fonts-liberation \

@@ -19,9 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.viz import VizBus, serve_history, serve_viz
-from agentic_dev_loop.viz import runs_view
-from agentic_dev_loop.viz.page import PAGE, RUNS_PAGE
+from fabriek.viz import VizBus, serve_history, serve_viz
+from fabriek.viz import runs_view
+from fabriek.viz.page import PAGE, RUNS_PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "unit12"
@@ -33,8 +33,8 @@ def runs_env(tmp_path, monkeypatch):
     state = tmp_path / "state"
     shutil.copytree(FIXTURES / "runs", runs)
     shutil.copytree(FIXTURES / "state", state)
-    monkeypatch.setenv("AGENTIC_DEV_LOOP_RUNS_ROOT", str(runs))
-    monkeypatch.setenv("AGENTIC_DEV_LOOP_STATE_DIR", str(state))
+    monkeypatch.setenv("FABRIEK_RUNS_ROOT", str(runs))
+    monkeypatch.setenv("FABRIEK_STATE_DIR", str(state))
     return runs, state
 
 
@@ -236,7 +236,7 @@ class TestBuildPipeline:
         assert '<a class="hdr-link" href="/history">Runs</a>' not in RUNS_PAGE
 
     def test_vendored_echarts_is_pinned_and_ascii(self):
-        vendor = (ROOT / "src" / "agentic_dev_loop" / "viz" / "assets"
+        vendor = (ROOT / "src" / "fabriek" / "viz" / "assets"
                   / "echarts.min.js")
         data = vendor.read_bytes()
         assert len(data) == 1122885
@@ -251,7 +251,7 @@ class TestBuildPipeline:
         # rendered nothing (empty SVG shell), leaving the key-stat gauges
         # blank on the runs page. The vendored bundle must render real
         # gauge output.
-        vendor = (ROOT / "src" / "agentic_dev_loop" / "viz" / "assets"
+        vendor = (ROOT / "src" / "fabriek" / "viz" / "assets"
                   / "echarts.min.js")
         driver = r"""
 const fs = require("fs");

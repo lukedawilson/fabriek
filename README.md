@@ -1,13 +1,15 @@
-# agentic-dev-loop
+# fabriek
 
-> **Turn an LLM into a gated, sandboxed, resumable construction loop over your codebase.**
+> **The code factory: gated, sandboxed, resumable agent loops over your codebase.**
+
+fabriek is Dutch for factory, say **fa-BREEK**.
 
 Describe your pipeline in one YAML file - agent steps, mechanical test gates, and
-trusted actions - and `agentic-dev-loop` runs it end to end: agent and command steps get
+trusted actions - and `fabriek` runs it end to end: agent and command steps get
 kernel-level sandboxing via Docker, verdicts route the graph, every boundary is
 checkpointed, and nothing gets committed until every gate passes.
 
-![The live graph view - pipeline graph with fail loopbacks, summary tiles, per-stage consoles, and event log](https://raw.githubusercontent.com/lukedawilson/agentic-dev-loop/main/docs/viz-pipeline.png)
+![The live graph view - pipeline graph with fail loopbacks, summary tiles, per-stage consoles, and event log](https://raw.githubusercontent.com/lukedawilson/fabriek/main/docs/viz-pipeline.png)
 
 ## Key features
 
@@ -57,38 +59,38 @@ Docker engine does:
 | --- | --- |
 | Python | >= 3.12 |
 | Docker engine | Engine API >= 1.43 (Engine 24). Any compliant engine works - Docker Desktop, OrbStack, Colima, Rancher Desktop, podman docker-compat. On Windows, run under WSL2: the repo must live on the WSL filesystem, not /mnt/c. |
-| LLM API key | The env var named by your pipeline's `api_key_env` (e.g. `OPENAI_API_KEY`) must be set - a missing key fails fast, naming it. Alternatively, `agentic-dev-loop copilot-login` authenticates a Copilot subscription, and a Claude Pro or Max subscription runs on Anthropic's own endpoint after `agentic-dev-loop claude-login` (see [LLM providers](https://lukedawilson.github.io/agentic-dev-loop/llm-providers/)). |
+| LLM API key | The env var named by your pipeline's `api_key_env` (e.g. `OPENAI_API_KEY`) must be set - a missing key fails fast, naming it. Alternatively, `fabriek copilot-login` authenticates a Copilot subscription, and a Claude Pro or Max subscription runs on Anthropic's own endpoint after `fabriek claude-login` (see [LLM providers](https://fabriek.io/llm-providers/)). |
 
 ### Installation
 
 ```bash
-pipx install --pip-args="--pre" agentic-dev-loop   # latest release is currently a pre-release
-agentic-dev-loop --version
+pipx install --pip-args="--pre" fabriek   # latest release is currently a pre-release
+fabriek --version
 ```
 
 Install with **pipx**: the engine's venv lives outside the workspace, so it
 is unmounted from the sandbox and never agent-writable. On the first run the
 engine pulls the digest-pinned dev image and verifies its digest. Setup
-details and troubleshooting live in the [setup guide](https://lukedawilson.github.io/agentic-dev-loop/setup/).
+details and troubleshooting live in the [setup guide](https://fabriek.io/setup/).
 
 ### Your first loop
 
 ```bash
 cd <your-repo>
-agentic-dev-loop init --profile python                     # writes the pipeline + agents
+fabriek init --profile python                     # writes the pipeline + agents
 # or: --profile dotnet-node, rust
 # or any toolchain image: --profile ./my-profile.yaml --recipe ./my-recipe.yaml
 export OPENAI_API_KEY=...                                  # whatever api_key_env names
-agentic-dev-loop agentic-dev-loop/pipeline.yaml --dry-run  # validate - no LLM, no Docker
-agentic-dev-loop agentic-dev-loop/pipeline.yaml            # run it
+fabriek fabriek/pipeline.yaml --dry-run  # validate - no LLM, no Docker
+fabriek fabriek/pipeline.yaml            # run it
 ```
 
-`init` scaffolds `agentic-dev-loop/pipeline.yaml` plus the agent files it
+`init` scaffolds `fabriek/pipeline.yaml` plus the agent files it
 names; `--dry-run` loads and validates with no LLM, no Docker, and no state
 writes. Bundled profiles cover `python`, `dotnet-node`, and `rust`; for any
 other toolchain, pass your own profile and recipe files and point the
 profile's `isolation.image` at your image (see the
-[setup guide](https://lukedawilson.github.io/agentic-dev-loop/setup/)). A minimal pipeline looks like:
+[setup guide](https://fabriek.io/setup/)). A minimal pipeline looks like:
 
 ```yaml
 name: my-construction-loop
@@ -126,26 +128,26 @@ steps:
 
 Every field - per-step isolation, mounts and egress, secrets, dependency
 policy, named LLM profiles - is in the
-[pipeline.yaml reference](https://lukedawilson.github.io/agentic-dev-loop/pipeline/).
+[pipeline.yaml reference](https://fabriek.io/pipeline/).
 
 ## Documentation
 
 | Page | What it covers |
 | --- | --- |
-| [Architecture](https://lukedawilson.github.io/agentic-dev-loop/architecture/) | The five layers, one full run end to end, and the host-boundary security model |
-| [CLI](https://lukedawilson.github.io/agentic-dev-loop/cli/) | Run flags, resuming, the live view, reports, container management, and onboarding commands |
-| [pipeline.yaml](https://lukedawilson.github.io/agentic-dev-loop/pipeline/) | The complete configuration reference: steps, isolation, secrets, networking, dependency policy |
-| [LLM providers](https://lukedawilson.github.io/agentic-dev-loop/llm-providers/) | OpenAI-compatible endpoints (OpenAI, DeepSeek, and others), the GitHub Copilot subscription, and the Claude subscription |
-| [Authoring a loop](https://lukedawilson.github.io/agentic-dev-loop/authoring/) | From `init` to a committed pipeline: agent files, stage lineup, adaptation checklist |
-| [Setup and troubleshooting](https://lukedawilson.github.io/agentic-dev-loop/setup/) | Docker engines, the dev image, caching, error codes |
-| [Browser sandbox](https://lukedawilson.github.io/agentic-dev-loop/browser-sandbox/) | Running a browser inside the sandbox |
-| [Known issues](https://lukedawilson.github.io/agentic-dev-loop/known-issues/) | Container lifecycle edge cases |
+| [Architecture](https://fabriek.io/architecture/) | The five layers, one full run end to end, and the host-boundary security model |
+| [CLI](https://fabriek.io/cli/) | Run flags, resuming, the live view, reports, container management, and onboarding commands |
+| [pipeline.yaml](https://fabriek.io/pipeline/) | The complete configuration reference: steps, isolation, secrets, networking, dependency policy |
+| [LLM providers](https://fabriek.io/llm-providers/) | OpenAI-compatible endpoints (OpenAI, DeepSeek, and others), the GitHub Copilot subscription, and the Claude subscription |
+| [Authoring a loop](https://fabriek.io/authoring/) | From `init` to a committed pipeline: agent files, stage lineup, adaptation checklist |
+| [Setup and troubleshooting](https://fabriek.io/setup/) | Docker engines, the dev image, caching, error codes |
+| [Browser sandbox](https://fabriek.io/browser-sandbox/) | Running a browser inside the sandbox |
+| [Known issues](https://fabriek.io/known-issues/) | Container lifecycle edge cases |
 
 ## Contributing
 
-Read [AGENTS.md](https://github.com/lukedawilson/agentic-dev-loop/blob/main/AGENTS.md) first -
+Read [AGENTS.md](https://github.com/lukedawilson/fabriek/blob/main/AGENTS.md) first -
 it is the instruction set for both human and agent contributors - then see
-[CONTRIBUTING.md](https://github.com/lukedawilson/agentic-dev-loop/blob/main/CONTRIBUTING.md)
+[CONTRIBUTING.md](https://github.com/lukedawilson/fabriek/blob/main/CONTRIBUTING.md)
 for the development workflow and the OpenCode commands.
 
 ---

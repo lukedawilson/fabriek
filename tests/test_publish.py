@@ -22,7 +22,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentic-dev-loop"
+name = "fabriek"
 version = "{version}"
 description = "test"
 requires-python = ">=3.12"

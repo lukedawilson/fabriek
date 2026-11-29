@@ -11,7 +11,7 @@ import urllib.error
 
 import pytest
 
-from agentic_dev_loop.engine import copilot_auth
+from fabriek.engine import copilot_auth
 
 
 class FakeResponse:
@@ -60,7 +60,7 @@ class TestClientIdAndScope:
         assert copilot_auth.DEFAULT_CLIENT_ID == "Iv1.b507a08c87ecfe98"
 
     def test_client_id_env_override(self, monkeypatch):
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_COPILOT_CLIENT_ID", "Iv1.mine")
+        monkeypatch.setenv("FABRIEK_COPILOT_CLIENT_ID", "Iv1.mine")
         assert copilot_auth.client_id() == "Iv1.mine"
 
 
@@ -122,7 +122,7 @@ class TestDeviceFlow:
                 printer=lambda _s: None)
 
     def test_client_id_override_used_in_request(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("AGENTIC_DEV_LOOP_COPILOT_CLIENT_ID", "Iv1.mine")
+        monkeypatch.setenv("FABRIEK_COPILOT_CLIENT_ID", "Iv1.mine")
         calls = _install(monkeypatch, [
             DEVICE,
             {"access_token": "ghu_x"},

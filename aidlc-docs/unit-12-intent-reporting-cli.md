@@ -1,7 +1,7 @@
 # Unit 12 Intent: Reporting CLI (run-history metrics + opencode wrapper + markdown report)
 
 - **Status**: INTENT (drafted 2026-11-08, brainstorming session); all design sections approved by user 2026-11-08
-- **Source**: brainstorming session 2026-11-08 on run-history analytics; data inventory of ~/.agentic-dev-loop (27 historical runs)
+- **Source**: brainstorming session 2026-11-08 on run-history analytics; data inventory of ~/.fabriek (27 historical runs)
 - **Directive** (user, 2026-11-08, verbatim): "Start an intent for an aidlc unit on reporting.
 
 The run history provides valuable data that could be used to help understand the performace of the dev loop, for example:
@@ -19,11 +19,11 @@ Let's do some brainstorming and then feed into the unit intent"
 
 ## Background: what run history contains
 
-Per run (~/.agentic-dev-loop/runs/<run_id>/, 27 runs today): attempt-brief.md,
+Per run (~/.fabriek/runs/<run_id>/, 27 runs today): attempt-brief.md,
 implementation-summary.md, loop-checkpoints.sqlite (universal - present in every
 run), review-findings.md and qa-report.md (only runs that reached those steps),
 last-error.md (crashed runs), exports/ (workspace snapshot - huge, never to be
-scanned by reporting). Global (~/.agentic-dev-loop/state/): sandbox-audit.jsonl
+scanned by reporting). Global (~/.fabriek/state/): sandbox-audit.jsonl
 (per-execution timings and exit codes, rotated at 5MB, so only recent runs are
 covered), egress-events jsonl, setup stamps.
 
@@ -108,7 +108,7 @@ engine or the run history today.
 
 ## Architecture
 
-New module src/agentic_dev_loop/reporting/:
+New module src/fabriek/reporting/:
 
 - sources.py: reads the run-state dir and normalizes each run into a "run
   record" (checkpoint sqlite decode, sandbox-audit, prose artifacts). Never

@@ -10,10 +10,10 @@ import yaml
 import pytest
 from pydantic import ValidationError
 
-from agentic_dev_loop.core.config import (PipelineConfig, SecretSpec,
+from fabriek.core.config import (PipelineConfig, SecretSpec,
                                           load_config)
-from agentic_dev_loop.engine.isolation import resolve_sandbox_env
-from agentic_dev_loop.engine.secrets import (
+from fabriek.engine.isolation import resolve_sandbox_env
+from fabriek.engine.secrets import (
     REDACTED, EnvProvider, FileProvider, SecretResolutionError,
     redact_values, resolve_secrets, scan_env_files, step_secret_env)
 

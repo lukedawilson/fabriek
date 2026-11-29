@@ -2,7 +2,7 @@
 configured section headings, so the prompt and the coverage gate share one
 list and cannot drift apart (the 043 divergence class)."""
 
-from agentic_dev_loop.engine.brief_prompt import render_brief_prompt
+from fabriek.engine.brief_prompt import render_brief_prompt
 
 SECTIONS = ["Repo rules digest", "Unit scope digest",
             "Environment facts", "Open risks"]

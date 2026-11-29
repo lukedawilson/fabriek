@@ -32,7 +32,7 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ghcr.io/lukedawilson/agentic-dev-loop/dev:latest
+          tags: ghcr.io/lukedawilson/fabriek/dev:latest
       - name: Build and push (dev-dotnet)
         uses: docker/build-push-action@v6
         with:
@@ -40,7 +40,7 @@ jobs:
           file: Dockerfile.dotnet
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ghcr.io/lukedawilson/agentic-dev-loop/dev-dotnet:10.0
+          tags: ghcr.io/lukedawilson/fabriek/dev-dotnet:10.0
       - name: Build and push (dev-dotnet-browser)
         uses: docker/build-push-action@v6
         with:
@@ -48,7 +48,7 @@ jobs:
           file: Dockerfile.dotnet-browser
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ghcr.io/lukedawilson/agentic-dev-loop/dev-dotnet-browser:10.0
+          tags: ghcr.io/lukedawilson/fabriek/dev-dotnet-browser:10.0
       - name: Build and push (dev-rust)
         uses: docker/build-push-action@v6
         with:
@@ -56,14 +56,14 @@ jobs:
           file: Dockerfile.rust
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ghcr.io/lukedawilson/agentic-dev-loop/dev-rust:1.100
+          tags: ghcr.io/lukedawilson/fabriek/dev-rust:1.100
       - name: Report digests for pinning
         run: |
           echo "Published platforms:"
-          docker buildx imagetools inspect ghcr.io/lukedawilson/agentic-dev-loop/dev:latest --format '{{range .Manifest.Manifests}}  - {{.Platform.OS}}/{{.Platform.Architecture}}{{println}}{{end}}'
+          docker buildx imagetools inspect ghcr.io/lukedawilson/fabriek/dev:latest --format '{{range .Manifest.Manifests}}  - {{.Platform.OS}}/{{.Platform.Architecture}}{{println}}{{end}}'
           echo ""
           echo "Pinned digests:"
           for IMAGE in dev:latest dev-dotnet:10.0 dev-dotnet-browser:10.0 dev-rust:1.100; do
-            DIGEST=$(docker buildx imagetools inspect ghcr.io/lukedawilson/agentic-dev-loop/${IMAGE} --format '{{.Manifest.Digest}}')
-            echo "ghcr.io/lukedawilson/agentic-dev-loop/${IMAGE%%:*}@${DIGEST}"
+            DIGEST=$(docker buildx imagetools inspect ghcr.io/lukedawilson/fabriek/${IMAGE} --format '{{.Manifest.Digest}}')
+            echo "ghcr.io/lukedawilson/fabriek/${IMAGE%%:*}@${DIGEST}"
           done

@@ -10,7 +10,7 @@ import yaml
 import pytest
 from pydantic import ValidationError
 
-from agentic_dev_loop.core.config import load_config
+from fabriek.core.config import load_config
 
 
 def _base() -> dict:

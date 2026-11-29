@@ -15,7 +15,7 @@
 ## Intent
 
 Replace the viz page - the embedded `PAGE` string in
-`src/agentic_dev_loop/viz/server.py`, plus a small additive change to
+`src/fabriek/viz/server.py`, plus a small additive change to
 `GET /topology` - with the design normatively specified in
 `planning-docs/design/viz-redesign-spec.md`:
 
@@ -50,7 +50,7 @@ Rules source: `.opencode/skills/frontend-development/SKILL.md` (imported
 ### V-0. Structural scope finding (frames everything below)
 
 The skill's own description binds "ANY change under **frontend/**". The viz
-lives at `src/agentic_dev_loop/viz/server.py` as an embedded HTML/CSS/JS string
+lives at `src/fabriek/viz/server.py` as an embedded HTML/CSS/JS string
 served by a stdlib-only Python server (spec TS-4). The enforcement linter
 (`frontend/scripts/lint-figma-primitives.mjs`) requires a live `frontend/`
 app (`frontend/src`, `index.html`, `node_modules/@carbon/*`) that this repo
@@ -125,4 +125,4 @@ compliance is enforced.
 
 - `planning-docs/design/README.md`, `viz-redesign-spec.md` (normative), `tokens.css` (normative values), `pipeline-layout.js` (normative algorithm), `prototype/index.html` (visual oracle)
 - `.opencode/skills/frontend-development/SKILL.md`; `frontend/scripts/lint-figma-primitives.mjs`
-- `src/agentic_dev_loop/viz/server.py` (current PAGE; 1273 lines), `tests/test_viz.py` (1519 lines)
+- `src/fabriek/viz/server.py` (current PAGE; 1273 lines), `tests/test_viz.py` (1519 lines)

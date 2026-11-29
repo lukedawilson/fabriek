@@ -32,6 +32,8 @@ jobs:
         run: pip install ".[docs]"
       - name: Build
         run: mkdocs build --strict
+      - name: Add CNAME
+        run: cp CNAME site/CNAME
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

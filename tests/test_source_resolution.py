@@ -8,16 +8,16 @@ conftest sys.path insertion stops working.
 
 from pathlib import Path
 
-import agentic_dev_loop
+import fabriek
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REPO_SRC = REPO_ROOT / "src"
 
 
 def test_import_resolves_to_working_tree():
-    resolved = Path(agentic_dev_loop.__file__).resolve()
+    resolved = Path(fabriek.__file__).resolve()
     assert resolved.is_relative_to(REPO_SRC), (
-        f"agentic_dev_loop imported from {resolved}, not the working tree "
+        f"fabriek imported from {resolved}, not the working tree "
         f"({REPO_SRC}) - conftest's src/ sys.path insertion is not effective"
     )
 

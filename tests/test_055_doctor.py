@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agentic_dev_loop.core.profiles import (
+from fabriek.core.profiles import (
     PremiseFile,
     Profile,
     ProfileIsolation,
 )
-from agentic_dev_loop.engine.onboarding.checks import collect_checks
-from agentic_dev_loop.engine.onboarding.doctor import run_doctor
+from fabriek.engine.onboarding.checks import collect_checks
+from fabriek.engine.onboarding.doctor import run_doctor
 
 
 class FakeProbes:
@@ -49,7 +49,7 @@ class FakeProbes:
 
 
 def _pipeline(workspace: Path, api_key_env: str = "PATH") -> Path:
-    out = workspace / "agentic-dev-loop"
+    out = workspace / "fabriek"
     out.mkdir(parents=True, exist_ok=True)
     path = out / "pipeline.yaml"
     path.write_text(
@@ -64,7 +64,7 @@ def _pipeline(workspace: Path, api_key_env: str = "PATH") -> Path:
 
 
 def _pin(workspace: Path, version: str) -> None:
-    out = workspace / "agentic-dev-loop"
+    out = workspace / "fabriek"
     out.mkdir(parents=True, exist_ok=True)
     (out / ".engine-version").write_text(version + "\n", encoding="utf-8")
 
@@ -95,7 +95,7 @@ def test_installed_pin_mismatch_is_hard_with_fix_text(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert code == 1
     assert "HARD" in out
-    assert "run agentic-dev-loop upgrade" in out
+    assert "run fabriek upgrade" in out
 
 
 def test_missing_placeholder_on_path_is_hard(tmp_path: Path, capsys):

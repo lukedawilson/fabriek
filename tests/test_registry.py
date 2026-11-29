@@ -2,8 +2,8 @@
 
 import pytest
 
-from agentic_dev_loop.engine import actions
-from agentic_dev_loop.engine.registry import (
+from fabriek.engine import actions
+from fabriek.engine.registry import (
     Registry, default_registry, load_extensions,
     validate_action_mounts_egress, validate_action_network,
 )
@@ -182,14 +182,14 @@ class TestExtensionsDir:
     def test_bundled_engine_extension_not_refused_when_engine_in_workspace(
             self, tmp_path):
         """020: the workspace-resident refusal is for consumer-trusted code;
-        engine-bundled modules (agentic_dev_loop.*) are trusted built-ins
+        engine-bundled modules (fabriek.*) are trusted built-ins
         already guarded by check_orchestrator_install, so they must load even
         when the engine resolves under the workspace (the dogfood layout)."""
         from pathlib import Path as P
         repo_root = P(__file__).resolve().parents[1]
         reg = Registry()
         load_extensions(
-            ["agentic_dev_loop.engine.extensions.aidlc:AidlcExtension"], reg,
+            ["fabriek.engine.extensions.aidlc:AidlcExtension"], reg,
             workspace=repo_root)
         assert any(loader.name == "ai-dlc" for loader in reg.document_loaders)
 

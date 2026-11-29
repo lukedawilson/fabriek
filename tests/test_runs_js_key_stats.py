@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNS_JS = ROOT / "src" / "agentic_dev_loop" / "viz" / "assets" / "runs.js"
+RUNS_JS = ROOT / "src" / "fabriek" / "viz" / "assets" / "runs.js"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None, reason="node required to exercise runs.js"

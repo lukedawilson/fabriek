@@ -57,7 +57,7 @@ anything agent-writable out of that process:
   naming the file.
 - **The engine installs outside the workspace.** Install with pipx so the
   venv is unmounted from the sandbox; a startup self-check refuses to run if
-  `agentic_dev_loop` resolves under the workspace.
+  `fabriek` resolves under the workspace.
 - **Tooling is read-only by the loop.** At run start the pipeline file,
   `agents_dir`, `additional_files`, `aidlc-docs/`, and `tools/` must be
   git-clean relative to HEAD, and the `commit` action excludes those paths

@@ -6,8 +6,8 @@ import pytest
 from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 from openhands.sdk.llm.utils.model_features import get_features
 
-from agentic_dev_loop.core.config import LlmConfig
-from agentic_dev_loop.engine.llm import build_llm
+from fabriek.core.config import LlmConfig
+from fabriek.engine.llm import build_llm
 
 KEY = "AGENT_ENGINE_TEST_KEY"
 
@@ -25,7 +25,7 @@ class TestBuildLlm:
 
     def test_builds_llm_from_config(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             result = build_llm(_cfg(base_url="https://api.deepseek.com"))
 
         assert result is mock_cls.return_value
@@ -37,7 +37,7 @@ class TestBuildLlm:
 
     def test_timeout_passed_through_when_set(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg(timeout=30))
 
         assert mock_cls.call_args.kwargs["timeout"] == 30
@@ -46,7 +46,7 @@ class TestBuildLlm:
         """054 (D6): a named profile is a full LlmConfig - model, endpoint,
         key, effort all come from the profile, never the default block."""
         monkeypatch.setenv("REVIEW_KEY", "sk-review")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(LlmConfig(
                 model="openai/deepseek-v4-pro",
                 base_url="https://api.deepseek.com",
@@ -67,28 +67,28 @@ class TestReasoningEffortResolution:
 
     def test_step_override_wins_over_profile(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg(reasoning_effort="low"), reasoning_effort="xhigh")
 
         assert mock_cls.call_args.kwargs["reasoning_effort"] == "xhigh"
 
     def test_profile_value_applies_without_step_override(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg(reasoning_effort="medium"))
 
         assert mock_cls.call_args.kwargs["reasoning_effort"] == "medium"
 
     def test_unset_everywhere_passes_none(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg())
 
         assert mock_cls.call_args.kwargs["reasoning_effort"] is None
 
     def test_none_profile_value_is_passed_through(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg(reasoning_effort="none"))
 
         assert mock_cls.call_args.kwargs["reasoning_effort"] == "none"
@@ -245,7 +245,7 @@ class TestFileBackedKeyAndHeaders:
 
     def test_file_secret_resolves_to_api_key(self, tmp_path):
         cfg = self._secret_cfg(self._write_token(tmp_path))
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(cfg)
         assert mock_cls.call_args.kwargs["api_key"] == "ghu_test"
 
@@ -256,18 +256,18 @@ class TestFileBackedKeyAndHeaders:
 
     def test_headers_forwarded_verbatim(self, tmp_path):
         cfg = self._secret_cfg(self._write_token(tmp_path))
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(cfg)
         assert mock_cls.call_args.kwargs["extra_headers"] == self.HEADERS
 
     def test_default_headers_are_empty(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg())
         assert mock_cls.call_args.kwargs["extra_headers"] == {}
 
     def test_env_key_still_works_without_secret(self, monkeypatch):
         monkeypatch.setenv(KEY, "sk-test")
-        with patch("agentic_dev_loop.engine.llm.LLM") as mock_cls:
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg())
         assert mock_cls.call_args.kwargs["api_key"] == "sk-test"

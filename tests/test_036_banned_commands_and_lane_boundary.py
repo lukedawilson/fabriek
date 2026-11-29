@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentic_dev_loop.core.paths import path_allowed
-from agentic_dev_loop.engine.allowlist import load_engine_allowlist
-from agentic_dev_loop.engine.forbidden import (match_forbidden_command,
+from fabriek.core.paths import path_allowed
+from fabriek.engine.allowlist import load_engine_allowlist
+from fabriek.engine.forbidden import (match_forbidden_command,
                                                 resolve_forbidden_rules)
-from agentic_dev_loop.engine.sync_back import sync_back
+from fabriek.engine.sync_back import sync_back
 
 
 def _digest(p: Path) -> str:
@@ -70,7 +70,7 @@ class TestSandboxTerminalDenyList:
                                                               tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(
             fake_sandbox, workspace=str(tmp_path), env={},
             forbidden_commands=resolve_forbidden_rules([]))
@@ -82,7 +82,7 @@ class TestSandboxTerminalDenyList:
     def test_custom_regex_returns_pattern_label(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
-        from agentic_dev_loop.engine.agents import SandboxTerminalExecutor
+        from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(
             fake_sandbox, workspace=str(tmp_path), env={},
             forbidden_commands=resolve_forbidden_rules([r"rm\s+-rf"]))
@@ -191,7 +191,7 @@ class TestForbiddenCommandsConfig:
     def _load(self, tmp_path, data):
         path = tmp_path / "pipeline.yaml"
         path.write_text(yaml.safe_dump(data), encoding="utf-8")
-        from agentic_dev_loop.core.config import load_config
+        from fabriek.core.config import load_config
         return load_config(path)
 
     def _base(self):

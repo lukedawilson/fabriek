@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_dev_loop.engine.onboarding.recipes import (
+from fabriek.engine.onboarding.recipes import (
     RecipeError,
     bundled_recipe_names,
     load_recipe,
@@ -106,7 +106,7 @@ def test_rust_recipe_gate_set_and_commands():
 
 
 def test_package_registries_preset_covers_cargo_sparse_index():
-    from agentic_dev_loop.engine.presets import EGRESS_PRESETS
+    from fabriek.engine.presets import EGRESS_PRESETS
     assert "index.crates.io" in EGRESS_PRESETS["package-registries"]
     assert "static.crates.io" in EGRESS_PRESETS["package-registries"]
 

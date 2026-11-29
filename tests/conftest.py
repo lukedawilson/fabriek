@@ -16,7 +16,7 @@ if _REPO_ROOT not in sys.path:
 
 # This repo dogfoods its own published wheel in .venv. The suite must test
 # the WORKING TREE, not the installed wheel - insert src/ ahead of anything
-# else (idempotently) so `import agentic_dev_loop` always resolves to the
+# else (idempotently) so `import fabriek` always resolves to the
 # source being developed. Pinned by tests/test_source_resolution.py.
 _SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC_DIR not in sys.path:
@@ -24,13 +24,13 @@ if _SRC_DIR not in sys.path:
 
 import pytest
 
-from agentic_dev_loop.engine.isolation import (Sandbox, SandboxExecutionRequest,
+from fabriek.engine.isolation import (Sandbox, SandboxExecutionRequest,
                                         SandboxExecutionResult, SandboxError,
                                         is_git_mutation)
-from agentic_dev_loop.engine.proc import kill_process_tree
-from agentic_dev_loop.engine.stages import AgentResult, verdict_map
-from agentic_dev_loop.core.failure import FailureClass
-from agentic_dev_loop.core.verdict import (Verdict, VerdictChannelError,
+from fabriek.engine.proc import kill_process_tree
+from fabriek.engine.stages import AgentResult, verdict_map
+from fabriek.core.failure import FailureClass
+from fabriek.core.verdict import (Verdict, VerdictChannelError,
                                            VerdictError)
 
 
@@ -71,7 +71,7 @@ class FakeAgents:
             return self._invoke(agent, message, runtime, max_iterations, step)
 
         monkeypatch.setattr(
-            "agentic_dev_loop.engine.stages.Runtime.run_agent", _fake)
+            "fabriek.engine.stages.Runtime.run_agent", _fake)
 
     def set(self, agent: str, behaviors: list[tuple]) -> None:
         self.script[agent] = list(behaviors)
@@ -214,7 +214,7 @@ def fake_sandbox(monkeypatch):
     startup seam so ``run_pipeline``/``main`` get a scriptable fake instead of
     a real Docker backend (FD-5)."""
     sandbox = FakeSandbox()
-    monkeypatch.setattr("agentic_dev_loop.engine.graph.startup_sandbox",
+    monkeypatch.setattr("fabriek.engine.graph.startup_sandbox",
                         lambda *a, **k: sandbox)
     return sandbox
 
@@ -224,7 +224,7 @@ def _writable_home(tmp_path_factory):
     """Point HOME at a writable temp dir for the whole session.
 
     The commit action and the default state dir write under
-    ``~/.agentic-dev-loop``, and the OpenHands SDK writes ``~/.openhands``.
+    ``~/.fabriek``, and the OpenHands SDK writes ``~/.openhands``.
     Some containers run the suite as a non-root uid with ``HOME=/root``
     (mode 700, unwritable), so those real paths fail with PermissionError.
     A writable HOME is what CI already provides; tests that pin a specific
