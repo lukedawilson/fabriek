@@ -1,5 +1,5 @@
 site_name: fabriek
-site_description: The code factory: gated, sandboxed, resumable agent loops over your codebase
+site_description: "The code factory: gated, sandboxed, resumable agent loops over your codebase"
 site_url: https://fabriek.io/
 repo_url: https://github.com/lukedawilson/fabriek
 repo_name: lukedawilson/fabriek
