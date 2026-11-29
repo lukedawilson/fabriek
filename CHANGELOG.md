@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The legacy `agentic-dev-loop` PyPI project now resolves to a deprecation stub: a final `1.0.0` release (published by the one-shot `deprecate-old.yml` workflow) raises on import and points installers at fabriek, and all earlier releases are yanked. Pinned installs of old versions keep working.
+- The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
 ## [1.0.0a2] - 2026-11-29
 
