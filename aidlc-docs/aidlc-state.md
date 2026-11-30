@@ -32,6 +32,7 @@
 - **Security Baseline**: Yes - enabled (Requirements Analysis, 2026-10-17)
 - **Property-Based Testing**: Yes (Partial) - pure functions + serialization round-trips only (Requirements Analysis, 2026-10-17)
 - **External Surfaces Validation**: Yes - enabled (rule set from the unit-10 postmortem, 2026-11-06; applies whenever the design depends on an SDK, external API, or auth flow)
+- **Evidence-First Infrastructure**: Yes - enabled (all rules blocking; EVI-03 applies when the repository terraform-provisions Coolify, N/A otherwise; effective from the next Infrastructure Design stage; 2026-11-30)
 
 ## Stage Progress
 - [x] Workspace Detection - 2026-10-17T10:58:41Z

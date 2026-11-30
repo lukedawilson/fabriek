@@ -14,11 +14,13 @@ Map logical software components to actual infrastructure choices for deployment 
 - Read functional design from `aidlc-docs/construction/{unit-name}/functional-design/`
 - Read NFR design from `aidlc-docs/construction/{unit-name}/nfr-design/` (if exists)
 - Identify logical components needing infrastructure
+- Run the EVI-01 evidence survey (evidence-first-infrastructure extension) and record its results in the plan file
 
 ### Step 2: Create Infrastructure Design Plan
 - Generate plan with checkboxes [] for infrastructure design
 - Focus on mapping to actual services (AWS, Azure, GCP, on-premise)
 - Each step should have a checkbox []
+- The plan gains Evidence survey, Spike plan (when EVI-02 applies), and Coolify model delta sections
 
 ### Step 3: Generate Context-Appropriate Questions
 **DIRECTIVE**: Thoroughly analyze the functional and NFR design to identify ALL areas where clarification would improve infrastructure decisions. Be proactive in asking questions to ensure comprehensive infrastructure coverage.
@@ -55,6 +57,8 @@ Map logical software components to actual infrastructure choices for deployment 
 - Create `aidlc-docs/construction/{unit-name}/infrastructure-design/infrastructure-design.md`
 - Create `aidlc-docs/construction/{unit-name}/infrastructure-design/deployment-architecture.md`
 - If shared infrastructure: Create `aidlc-docs/construction/shared-infrastructure.md`
+- Before generating artifacts: resolve EVI-02 spikes and their verbatim-transfer check
+- After generating artifacts: update the Coolify model per EVI-03 and run `python3 tools/check-coolify-model.py`
 
 ### Step 7: Present Completion Message
 - Present completion message in this structure:
@@ -88,6 +92,8 @@ Map logical software components to actual infrastructure choices for deployment 
 
 ---
 ```
+
+- The completion message is gated on the **Infrastructure Evidence Findings** list exactly as Domain Standards findings gate theirs: no **Continue to Next Stage** while findings exist
 
 ### Step 8: Wait for Explicit Approval
 - Do not proceed until the user explicitly approves the infrastructure design
