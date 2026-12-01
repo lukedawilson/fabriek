@@ -72,6 +72,11 @@ def test_dotnet_node_recipe_gate_set_and_commands():
         "detect": "tools/run-conformance.sh"}
     assert steps["qa"]["egress"] == {"class": "browser"}
     assert steps["qa"]["env"] == {"PLAYWRIGHT_BROWSERS_PATH": "qa/.browsers"}
+    for name in ("dev", "restore", "test"):
+        assert steps[name]["env"] == {
+            "NUGET_PACKAGES": "{export}/.nuget-packages",
+            "DOTNET_ROLL_FORWARD": "Major",
+        }
     assert steps["qa"]["mounts"] == [{"path": ".", "mode": "rw"}]
     assert len(doc["dev_impossible_set"]) == 4
     for name in ("brief", "dev", "review"):
@@ -158,3 +163,10 @@ def test_load_recipe_missing_path_lists_bundled_names():
         load_recipe("no/such/recipe.yaml")
     assert "no/such/recipe.yaml" in str(exc.value)
     assert "bundled recipes" in str(exc.value)
+
+
+def test_package_registries_preset_covers_github_packages():
+    from fabriek.engine.presets import EGRESS_PRESETS
+    targets = EGRESS_PRESETS["package-registries"]
+    assert "nuget.pkg.github.com" in targets
+    assert "pkg-containers.githubusercontent.com" in targets

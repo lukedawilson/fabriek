@@ -40,6 +40,10 @@ DETECTED_SOURCES = {
     "__FRONTEND_DIR__": "frontend_dirs",
     "__CARGO_DIR__": "cargo_manifests",
 }
+FLAG_FOR_TOKEN = {
+    "__SOLUTION__": "--solution",
+    "__FRONTEND_DIR__": "--frontend-dir",
+}
 DEFAULT_LLM = {
     "model": "openai/deepseek-v4-pro",
     "base_url": "https://api.deepseek.com",
@@ -161,8 +165,28 @@ def _prompt_choice(question: str, candidates: list[str], yes: bool) -> str:
     return candidates[choice - 1]
 
 
-def _resolve_tokens(recipe: dict, detection: Detection,
-                    yes: bool) -> dict[str, str]:
+def _yes_missing_error(token: str, flag: str | None) -> str:
+    if flag:
+        return (f"--yes cannot answer {token}: nothing was detected; pass "
+                f"{flag} PATH or run init interactively")
+    return (f"--yes cannot answer this question: {token} "
+            "(nothing detected)")
+
+
+def _yes_multiple_error(token: str, flag: str | None,
+                        candidates: list[str]) -> str:
+    listing = ", ".join(candidates)
+    if flag:
+        return (f"--yes cannot choose between {len(candidates)} candidates "
+                f"for {token}: {listing}; pass {flag} PATH to choose one")
+    return (f"--yes cannot choose between {len(candidates)} candidates for "
+            f"{token}: {listing}")
+
+
+def _resolve_tokens(recipe: dict, detection: Detection, yes: bool,
+                    token_values: dict[str, str] | None = None
+                    ) -> dict[str, str]:
+    token_values = token_values or {}
     placeholders = recipe.get("placeholders") or {}
     values: dict[str, str] = {}
     for token, spec in placeholders.items():
@@ -171,12 +195,20 @@ def _resolve_tokens(recipe: dict, detection: Detection,
         source = DETECTED_SOURCES.get(token)
         if source is None:
             raise InitError(f"recipe token {token} has no detection source")
+        if token in token_values:
+            values[token] = token_values[token]
+            continue
         candidates = getattr(detection, source)
+        flag = FLAG_FOR_TOKEN.get(token)
         if len(candidates) == 1:
             values[token] = candidates[0]
         elif len(candidates) > 1:
+            if yes:
+                raise InitError(_yes_multiple_error(token, flag, candidates))
             values[token] = _prompt_choice(f"choose {token}", candidates, yes)
         else:
+            if yes:
+                raise InitError(_yes_missing_error(token, flag))
             values[token] = _prompt(
                 f"{token} (nothing detected; enter a value)", None, yes)
 
@@ -263,7 +295,8 @@ def _prune_brief_includes(steps: list[dict], root: Path) -> None:
 
 def _render(profile: Profile, recipe: dict, detection: Detection,
             root: Path, answers: dict, installed: str) -> tuple[dict, dict]:
-    values = _resolve_tokens(recipe, detection, answers["yes"])
+    values = _resolve_tokens(recipe, detection, answers["yes"],
+                             answers.get("token_values"))
     steps = _drop_optional(_substitute(recipe["steps"], values), root)
     _prune_brief_includes(steps, root)
     _rewire(steps)
@@ -364,7 +397,8 @@ def _append_gitignore(path: Path, additions: list[str]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _answers(root: Path, profile_ref: str, yes: bool) -> dict:
+def _answers(root: Path, profile_ref: str, yes: bool,
+             token_values: dict[str, str] | None = None) -> dict:
     name = _prompt("pipeline name", root.name or "repo", yes)
     llm = {
         "model": _prompt("LLM model", DEFAULT_LLM["model"], yes),
@@ -386,6 +420,7 @@ def _answers(root: Path, profile_ref: str, yes: bool) -> dict:
         "llm": llm,
         "secrets": secrets,
         "profile_ref": profile_ref,
+        "token_values": dict(token_values or {}),
     }
 
 
@@ -402,6 +437,12 @@ def _init_parser() -> argparse.ArgumentParser:
                         help="accept defaults without prompting")
     parser.add_argument("--dir", default=".",
                         help="repo root to write into (default: .)")
+    parser.add_argument("--solution", default=None,
+                        help="solution file for the dotnet-node recipe "
+                             "(skips detection and prompting)")
+    parser.add_argument("--frontend-dir", default=None,
+                        help="frontend directory for the dotnet-node recipe "
+                             "(skips detection and prompting)")
     return parser
 
 
@@ -438,7 +479,12 @@ def run_init(argv: list[str]) -> int:
                 "recipe declares no value for token(s): "
                 + ", ".join(sorted(missing_tokens)))
         detection = detect(root)
-        answers = _answers(root, profile_ref, args.yes)
+        token_values: dict[str, str] = {}
+        if args.solution:
+            token_values["__SOLUTION__"] = args.solution
+        if args.frontend_dir:
+            token_values["__FRONTEND_DIR__"] = args.frontend_dir
+        answers = _answers(root, profile_ref, args.yes, token_values)
         pipeline, texts = _render(profile, recipe, detection, root, answers,
                                   installed)
         written = _write(root, profile, pipeline, texts, detection, installed)

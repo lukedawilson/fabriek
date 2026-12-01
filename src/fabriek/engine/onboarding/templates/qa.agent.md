@@ -134,6 +134,8 @@ turns building synthetic fixtures or debugging the harness.
 
 - NEVER modify any file under src/ or any project file. Report-only. Your
   report goes in your **final response** - do not write a report file.
+  Never write the report file into the workspace: the engine files the artifact
+  from your final response.
 - NEVER run `git commit`, `git push`, or any other git mutation. The
   pipeline commits the work itself, and only after QA PASS.
 - NEVER run `pytest` or any test command EXCEPT commands the plan's QA

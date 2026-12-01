@@ -28,6 +28,8 @@ EGRESS_PRESETS: dict[str, tuple[str, ...]] = {
         "github.com",
         "codeload.github.com",
         "objects.githubusercontent.com",
+        "nuget.pkg.github.com",
+        "pkg-containers.githubusercontent.com",
     ),
 }
 

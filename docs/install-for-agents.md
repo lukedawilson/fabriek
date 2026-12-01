@@ -34,6 +34,24 @@ Fixed rules:
   the engine resolves the value host-side and scrubs it from every output
   it writes.
 
+## Get set up
+
+After `fabriek init`, run `fabriek doctor` in the repo before the first run.
+Every finding prints the exact command or edit that fixes it, so an agent can
+run or report it without guessing. `fabriek doctor --fix` applies the safe,
+reversible fixes (today: injecting a missing pip-installed extension) and
+prints each command before running it; credential and identity fixes still
+print their command for you to run.
+
+Two setup decisions no check can automate:
+
+- Private package feed auth: add the feed to `NuGet.Config` with a personal
+  access token (PAT), then enable single sign-on (SSO) for the organization
+  so the token is authorized for the feed before restore reaches it.
+- Converting existing `.github/agents` definitions into the loop's agents
+  directory: this is a consumer-side sync script that writes to an absolute
+  `agents_dir`, not a `fabriek` command.
+
 ## API-key endpoint
 
 ```yaml

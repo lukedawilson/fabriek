@@ -43,6 +43,7 @@ steps:
       - playwright
     setup: 'cd __FRONTEND_DIR__ && npm ci && cd .. && dotnet restore __SOLUTION__'
     mounts: [{path: ".", mode: rw}]
+    env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
     on_pass: restore
   - name: restore
     kind: command
@@ -51,6 +52,7 @@ steps:
     network: true
     egress: {presets: [package-registries]}
     mounts: [{path: ".", mode: rw}]
+    env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
     on_pass: test
     on_fail: {goto: dev, retry: true}
   - name: test
@@ -60,6 +62,7 @@ steps:
     network: true
     egress: {presets: [package-registries]}
     mounts: [{path: ".", mode: rw}]
+    env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
     on_pass: editor-tests
     on_fail: {goto: dev, retry: true}
   - name: editor-tests

@@ -56,3 +56,14 @@ def test_dev_template_missing_heading_reports_actual_headings():
                             impossible_set=[], sandbox_notes=[])
     message = str(exc.value)
     assert "WORKFLOW" in message
+
+
+def test_dev_and_qa_templates_forbid_writing_the_artifact():
+    dev = render_dev_template(
+        load_template("dev.agent.md"),
+        impossible_set=[], sandbox_notes=[])
+    assert "never write the produces file" in dev.lower()
+    assert "engine files the artifact" in dev.lower()
+    qa = load_template("qa.agent.md")
+    assert "never write the report file" in qa.lower()
+    assert "engine files the artifact" in qa.lower()

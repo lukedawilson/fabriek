@@ -6,11 +6,13 @@ only probes a test may replace; everything else runs real.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
 import socket
 import subprocess
+import sys
 import urllib.request
 from dataclasses import dataclass
 from importlib import util as importlib_util
@@ -19,6 +21,8 @@ from pathlib import Path
 import yaml
 
 from fabriek.core.profiles import Profile, ProfileError, parse_version
+
+from ..copilot_auth import TOKEN_PATH, read_token
 
 __all__ = ["Check", "HostProbes", "collect_checks"]
 
@@ -35,6 +39,8 @@ class Check:
     ok: bool
     message: str = ""
     fix_text: str = ""
+    fix_cmd: str = ""
+    fix_safe: bool = False
 
 
 class HostProbes:
@@ -96,6 +102,54 @@ class HostProbes:
                                 text=True, check=False)
         return result.returncode == 0
 
+    def git_identity(self) -> tuple[bool, str]:
+        values: dict[str, str] = {}
+        missing: list[str] = []
+        for key in ("user.name", "user.email"):
+            try:
+                result = subprocess.run(
+                    ["git", "config", key], capture_output=True, text=True,
+                    check=False)
+            except OSError as exc:
+                return (False, f"git not runnable: {exc}")
+            values[key] = result.stdout.strip()
+            if result.returncode != 0 or not values[key]:
+                missing.append(key)
+        if missing:
+            return (False, "git identity not configured: "
+                    + ", ".join(missing))
+        return (True, "git identity configured")
+
+    def copilot_token(self) -> str:
+        return read_token()
+
+    def extension_imports(self, refs: list[str], extensions_dir: str
+                          ) -> list[tuple[str, str]]:
+        ext_path = str(Path(extensions_dir).expanduser().resolve())
+        added = ext_path not in sys.path
+        if added:
+            sys.path.insert(0, ext_path)
+        failures: list[tuple[str, str]] = []
+        try:
+            for ref in refs:
+                module_name, sep, class_name = ref.partition(":")
+                if not sep or not module_name or not class_name:
+                    failures.append((
+                        ref, f"invalid extension ref {ref!r} - expected "
+                             "'module:Class'"))
+                    continue
+                try:
+                    importlib.import_module(module_name)
+                except Exception as exc:
+                    failures.append((ref, f"{type(exc).__name__}: {exc}"))
+        finally:
+            if added and ext_path in sys.path:
+                sys.path.remove(ext_path)
+        return failures
+
+    def run_fix(self, command: str) -> int:
+        return subprocess.run(command, shell=True, check=False).returncode
+
 
 def _hard(name: str, ok: bool, message: str = "",
           fix_text: str = "") -> Check:
@@ -105,6 +159,11 @@ def _hard(name: str, ok: bool, message: str = "",
 def _warn(name: str, ok: bool, message: str = "",
           fix_text: str = "") -> Check:
     return Check(name, "warn", ok, message, fix_text)
+
+
+def _action(name: str, ok: bool, message: str = "", fix_text: str = "",
+            fix_cmd: str = "", fix_safe: bool = False) -> Check:
+    return Check(name, "action", ok, message, fix_text, fix_cmd, fix_safe)
 
 
 def _parseable(text: str) -> bool:
@@ -151,6 +210,64 @@ def _read_compose_services(workspace: Path) -> list[tuple[str, int]]:
                     continue
         return found
     return []
+
+
+def _copilot_shaped(llm) -> bool:
+    spec = llm.api_key_secret
+    if spec is None or spec.from_ != "file":
+        return False
+    return Path(spec.key).expanduser() == TOKEN_PATH.expanduser()
+
+
+def _pipeline_uses_copilot_token(pipeline) -> bool:
+    configs = [pipeline.llm, *pipeline.llms.values()]
+    return any(_copilot_shaped(config) for config in configs)
+
+
+def _extension_path(module_name: str, extensions_dir: str) -> Path | None:
+    base = Path(extensions_dir).expanduser()
+    rel = module_name.replace(".", os.sep)
+    for candidate in (base / f"{rel}.py", base / rel):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _action_checks(pipeline, probes: HostProbes) -> list[Check]:
+    checks: list[Check] = []
+
+    if _pipeline_uses_copilot_token(pipeline):
+        try:
+            probes.copilot_token()
+        except Exception as exc:
+            checks.append(_action("copilot-token", False, str(exc),
+                                  "run fabriek copilot-login"))
+        else:
+            checks.append(_action("copilot-token", True,
+                                  "Copilot token readable"))
+
+    if pipeline.extensions:
+        for ref, error in probes.extension_imports(
+                pipeline.extensions, pipeline.extensions_dir):
+            module_name = ref.partition(":")[0]
+            path = _extension_path(module_name, pipeline.extensions_dir)
+            if path is not None:
+                checks.append(_action(
+                    f"extension:{ref}", False,
+                    f"extension {ref} failed to import: {error}",
+                    f"repair the file-drop extension {path} and re-run "
+                    "fabriek doctor"))
+            else:
+                checks.append(_action(
+                    f"extension:{ref}", False,
+                    f"extension {ref} is not importable: {error}",
+                    f"run 'pipx inject fabriek {module_name}' (pip-installed "
+                    f"extension) or place '{module_name}.py' in "
+                    f"{Path(pipeline.extensions_dir).expanduser()} "
+                    "(file-drop extension)",
+                    fix_cmd=f"pipx inject fabriek {module_name}",
+                    fix_safe=True))
+    return checks
 
 
 def collect_checks(profile: Profile | None, pipeline, installed: str,
@@ -223,6 +340,12 @@ def collect_checks(profile: Profile | None, pipeline, installed: str,
         else "refused .env* files: " + ", ".join(env_files),
         "move secrets to the host environment"))
 
+    git_ok, git_message = probes.git_identity()
+    checks.append(_action(
+        "git-identity", git_ok, git_message,
+        'set it with: git config --global user.name "Your Name" && '
+        'git config --global user.email "you@example.com"'))
+
     if not fast and pipeline is not None and pipeline.isolation is not None:
         image = pipeline.isolation.image
         if image:
@@ -252,15 +375,18 @@ def collect_checks(profile: Profile | None, pipeline, installed: str,
 
     if pipeline is not None:
         key_env = pipeline.llm.api_key_env
-        checks.append(_warn(
-            f"llm-key:{key_env}", bool(os.environ.get(key_env)),
-            f"LLM key env var not set: {key_env}",
-            f"export {key_env}=..."))
+        if key_env is not None:
+            checks.append(_warn(
+                f"llm-key:{key_env}", bool(os.environ.get(key_env)),
+                f"LLM key env var not set: {key_env}",
+                f"export {key_env}=..."))
         for ref, spec in pipeline.secrets.items():
             checks.append(_warn(
                 f"secret:{ref}", bool(os.environ.get(spec.key)),
                 f"secret env var not set: {spec.key}",
                 f"export {spec.key}=..."))
+
+        checks.extend(_action_checks(pipeline, probes))
 
     if not fast:
         for service, port in _read_compose_services(workspace):

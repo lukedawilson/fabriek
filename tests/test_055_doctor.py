@@ -10,6 +10,8 @@ from fabriek.core.profiles import (
     Profile,
     ProfileIsolation,
 )
+from fabriek.core.config import load_config
+from fabriek.engine.copilot_auth import CopilotAuthError
 from fabriek.engine.onboarding.checks import collect_checks
 from fabriek.engine.onboarding.doctor import run_doctor
 
@@ -23,6 +25,10 @@ class FakeProbes:
         self.release = "0.10.0"
         self.service = True
         self.command = True
+        self.git_iden = (True, "git identity configured")
+        self.copilot = "token"
+        self.ext_failures = []
+        self.fix_codes = []
         for key, value in overrides.items():
             setattr(self, key, value)
 
@@ -46,6 +52,21 @@ class FakeProbes:
 
     def command_ok(self, command):
         return self.command
+
+    def git_identity(self):
+        return self.git_iden
+
+    def copilot_token(self):
+        if isinstance(self.copilot, BaseException):
+            raise self.copilot
+        return self.copilot
+
+    def extension_imports(self, refs, extensions_dir):
+        return list(self.ext_failures)
+
+    def run_fix(self, command):
+        self.fix_codes.append(command)
+        return 0
 
 
 def _pipeline(workspace: Path, api_key_env: str = "PATH") -> Path:
@@ -160,4 +181,157 @@ def test_json_shape(tmp_path: Path, capsys):
                       probes=FakeProbes(), installed="0.10.0") == 0
     payload = json.loads(capsys.readouterr().out)
     assert isinstance(payload, list) and payload
-    assert set(payload[0]) == {"name", "severity", "ok", "message", "fix_text"}
+    assert set(payload[0]) == {
+        "name", "severity", "ok", "message", "fix_text",
+        "fix_cmd", "fix_safe"}
+
+
+def _pipeline_with(workspace: Path, extra: str) -> Path:
+    out = workspace / "fabriek"
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "pipeline.yaml"
+    path.write_text(
+        "name: fixture\n"
+        "deps_policy: open\n"
+        "llm: {model: openai/x, api_key_env: PATH}\n"
+        f"{extra}"
+        "agents_dir: agents\n"
+        "steps:\n"
+        "  - {name: dev, agent: dev, on_pass: success}\n",
+        encoding="utf-8")
+    return path
+
+
+def test_action_check_prints_but_exits_zero(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    _pin(tmp_path, "0.10.0")
+    probes = FakeProbes(git_iden=(False, "git identity not configured"))
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=probes, installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "ACTION: git-identity" in out
+    assert "git config --global user.name" in out
+    assert "git config --global user.email" in out
+
+
+def test_extension_missing_emits_pipx_fix_and_file_drop_alternative(
+        tmp_path: Path, capsys):
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+    _pipeline_with(tmp_path, "extensions: [missing_mod:Ext]\n"
+                             f"extensions_dir: {ext_dir}\n")
+    _pin(tmp_path, "0.10.0")
+    probes = FakeProbes(ext_failures=[
+        ("missing_mod:Ext", "ModuleNotFoundError: no module named "
+                            "'missing_mod'")])
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=probes, installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "ACTION: extension:missing_mod:Ext" in out
+    assert "pipx inject fabriek missing_mod" in out
+    assert "missing_mod.py" in out
+
+
+def test_fix_flag_runs_only_safe_fixes(tmp_path: Path, capsys):
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+    _pipeline_with(tmp_path, "extensions: [missing_mod:Ext]\n"
+                             f"extensions_dir: {ext_dir}\n")
+    _pin(tmp_path, "0.10.0")
+    probes = FakeProbes(
+        git_iden=(False, "git identity not configured"),
+        ext_failures=[("missing_mod:Ext", "ModuleNotFoundError")])
+    code = run_doctor(["--fast", "--fix"], workspace=tmp_path,
+                      probes=probes, installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "fixing: pipx inject fabriek missing_mod" in out
+    assert probes.fix_codes == ["pipx inject fabriek missing_mod"]
+
+
+def test_broken_file_drop_extension_has_no_safe_fix(tmp_path: Path):
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+    (ext_dir / "broken_mod.py").write_text("x = (\n", encoding="utf-8")
+    path = _pipeline_with(tmp_path, "extensions: [broken_mod:Ext]\n"
+                                    f"extensions_dir: {ext_dir}\n")
+    probes = FakeProbes(ext_failures=[
+        ("broken_mod:Ext", "SyntaxError: unexpected EOF")])
+    checks = collect_checks(None, load_config(path), "0.10.0", True,
+                            workspace=tmp_path, probes=probes)
+    ext = [c for c in checks if c.name.startswith("extension:")][0]
+    assert ext.ok is False
+    assert ext.fix_cmd == ""
+    assert ext.fix_safe is False
+    assert "broken_mod.py" in ext.fix_text
+
+
+def test_api_key_pipeline_emits_no_copilot_check(tmp_path: Path):
+    path = _pipeline(tmp_path)
+    probes = FakeProbes(
+        copilot=CopilotAuthError("Copilot token not found"))
+    checks = collect_checks(None, load_config(path), "0.10.0", True,
+                            workspace=tmp_path, probes=probes)
+    assert not [c for c in checks if c.name == "copilot-token"]
+
+
+def test_copilot_profile_failure_names_login_fix(tmp_path: Path, capsys):
+    _pipeline_with(
+        tmp_path,
+        "llms:\n"
+        "  copilot:\n"
+        "    model: openai/x\n"
+        "    api_key_secret:\n"
+        "      from: file\n"
+        "      key: ~/.fabriek/auth/copilot.json\n"
+        "      json_key: access_token\n")
+    _pin(tmp_path, "0.10.0")
+    probes = FakeProbes(
+        copilot=CopilotAuthError(
+            "Copilot token not found - run `fabriek copilot-login`"))
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=probes, installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "ACTION: copilot-token" in out
+    assert "fabriek copilot-login" in out
+
+
+def _pipeline_copilot(workspace: Path) -> Path:
+    out = workspace / "fabriek"
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "pipeline.yaml"
+    path.write_text(
+        "name: fixture\n"
+        "deps_policy: open\n"
+        "llm:\n"
+        "  model: openai/x\n"
+        "  api_key_secret:\n"
+        "    from: file\n"
+        "    key: ~/.fabriek/auth/copilot.json\n"
+        "    json_key: access_token\n"
+        "agents_dir: agents\n"
+        "steps:\n"
+        "  - {name: dev, agent: dev, on_pass: success}\n",
+        encoding="utf-8")
+    return path
+
+
+def test_default_block_copilot_emits_copilot_check(tmp_path: Path, capsys):
+    path = _pipeline_copilot(tmp_path)
+    _pin(tmp_path, "0.10.0")
+    probes = FakeProbes(
+        copilot=CopilotAuthError(
+            "Copilot token not found - run `fabriek copilot-login`"))
+    checks = collect_checks(None, load_config(path), "0.10.0", True,
+                            workspace=tmp_path, probes=probes)
+    copilot = [c for c in checks if c.name == "copilot-token"]
+    assert copilot and copilot[0].ok is False
+    assert "fabriek copilot-login" in copilot[0].fix_text
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=probes, installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "ACTION: copilot-token" in out

@@ -33,13 +33,22 @@ def _installed_version() -> str | None:
 
 def _print_failures(checks: list[Check]) -> None:
     failures = [check for check in checks if not check.ok]
-    for severity in ("hard", "warn"):
+    for severity in ("hard", "warn", "action"):
         for check in failures:
             if check.severity != severity:
                 continue
             print(f"{severity.upper()}: {check.name}: {check.message}")
             if check.fix_text:
                 print(f"  fix: {check.fix_text}")
+
+
+def _run_fixes(checks: list[Check], probes: HostProbes) -> None:
+    for check in checks:
+        if check.ok or not check.fix_safe or not check.fix_cmd:
+            continue
+        print(f"fixing: {check.fix_cmd}")
+        code = probes.run_fix(check.fix_cmd)
+        print(f"  fix result: exit {code}")
 
 
 def _doctor_parser() -> argparse.ArgumentParser:
@@ -51,6 +60,8 @@ def _doctor_parser() -> argparse.ArgumentParser:
                              "round trip")
     parser.add_argument("--json", action="store_true",
                         help="emit machine-readable JSON results")
+    parser.add_argument("--fix", action="store_true",
+                        help="run the safe, reversible fixes after printing")
     return parser
 
 
@@ -90,5 +101,7 @@ def run_doctor(argv: list[str], *, workspace: Path | None = None,
         print(json.dumps([asdict(check) for check in checks]))
     else:
         _print_failures(checks)
+        if args.fix:
+            _run_fixes(checks, probes)
     return 1 if any(
         check.severity == "hard" and not check.ok for check in checks) else 0

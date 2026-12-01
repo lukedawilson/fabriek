@@ -45,6 +45,8 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
    gate-relevant check (unit tests, dependency audit), columns
    `Local result | Why not runnable here | Verified by gate`. Do not rely on
    writing a summary file; your final response is the channel.
+   Never write the produces file (implementation-summary.md) into the
+   workspace: the engine files the artifact from your final response.
 
 ## READ DISCIPLINE
 

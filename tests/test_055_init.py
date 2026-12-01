@@ -256,3 +256,55 @@ def test_init_custom_profile_and_recipe_paths(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(elsewhere)
     again = load_config(path)
     assert again.isolation.image == "ghcr.io/acme/go-dev:1.24"
+
+
+def test_init_flags_supply_detected_tokens_without_prompt(tmp_path: Path):
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--solution", "src/Custom.sln",
+                     "--frontend-dir", "web",
+                     "--dir", str(tmp_path)]) == 0
+    raw = yaml.safe_load(
+        (tmp_path / "fabriek" / "pipeline.yaml").read_text())
+    steps = {s["name"]: s for s in raw["steps"]}
+    assert steps["dev"]["setup"] == (
+        "cd web && npm ci && cd .. && dotnet restore src/Custom.sln")
+    assert steps["test"]["command"] == (
+        'dotnet test src/Custom.sln --filter "Category!=Database"')
+
+
+def test_init_explicit_flag_wins_over_detection(tmp_path: Path):
+    _dotnet_repo(tmp_path)
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--solution", "other/Other.sln",
+                     "--frontend-dir", "web",
+                     "--dir", str(tmp_path)]) == 0
+    raw = yaml.safe_load(
+        (tmp_path / "fabriek" / "pipeline.yaml").read_text())
+    steps = {s["name"]: s for s in raw["steps"]}
+    assert steps["dev"]["setup"] == (
+        "cd web && npm ci && cd .. && dotnet restore other/Other.sln")
+
+
+def test_yes_with_no_detected_solution_names_the_flag(tmp_path: Path, capsys):
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--dir", str(tmp_path)]) == 1
+    assert "--solution" in capsys.readouterr().err
+
+
+def test_yes_with_no_detected_frontend_names_the_flag(tmp_path: Path, capsys):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "App.sln").write_text("\n", encoding="utf-8")
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--dir", str(tmp_path)]) == 1
+    assert "--frontend-dir" in capsys.readouterr().err
+
+
+def test_yes_with_multiple_solutions_names_the_flag(tmp_path: Path, capsys):
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / f"{name.upper()}.sln").write_text("\n")
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "frontend" / "package.json").write_text("{}")
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--dir", str(tmp_path)]) == 1
+    assert "--solution" in capsys.readouterr().err
