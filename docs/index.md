@@ -15,6 +15,9 @@ manual.
   reference: steps, isolation, secrets, networking, dependency policy
 - [LLM providers](llm-providers.md) - OpenAI-compatible endpoints and the
   GitHub Copilot subscription
+- [Installing for agents](install-for-agents.md) - the LLM credential
+  decision tree: API key, Copilot subscription, or Claude subscription,
+  with the exact `llm:` block for each
 - [Authoring a loop](authoring.md) - from `init` to a committed pipeline:
   agent files, stage lineup, adaptation checklist
 - [Setup and troubleshooting](setup.md) - Docker engines, the dev image,

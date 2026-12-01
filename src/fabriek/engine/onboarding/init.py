@@ -453,8 +453,12 @@ def _print_next_steps(pipeline_path: Path) -> None:
     print(textwrap.dedent(f"""\
         Wrote {pipeline_path}
         Next steps:
-          1. Export the LLM key named by api_key_env in the host environment
-             (or pass --env FILE, a host env file outside the workspace).
+          1. Point the llm block at your credential: export the key named by
+             api_key_env in the host environment (or pass --env FILE, a host
+             env file outside the workspace), or run `fabriek copilot-login`
+             / `fabriek claude-login` for a subscription and use the
+             api_key_secret file shape instead
+             (https://fabriek.io/install-for-agents/).
           2. Review fabriek/pipeline.yaml and the agent files under
              fabriek/sdk_agents/.
           3. Validate: fabriek fabriek/pipeline.yaml --dry-run
