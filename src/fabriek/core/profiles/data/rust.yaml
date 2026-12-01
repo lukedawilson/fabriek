@@ -2,7 +2,7 @@ name: rust
 engine_min: 0.9.2
 description: Rust project; cargo build and test in a rust-toolchain sandbox
 isolation:
-  image: ghcr.io/lukedawilson/fabriek/dev-rust@sha256:e6c37442c3ca9f1cd72774d3da62c5a7ec14e58cf34b09f7f51ba390e67c499f
+  image: ghcr.io/lukedawilson/fabriek/dev-rust@sha256:0794cf826645b6243f1dceb9618a3b0a6294689938165ee5d60632994abb27c4
   cpus: 2
 caches:
   - .cargo-cache

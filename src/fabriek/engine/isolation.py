@@ -54,7 +54,7 @@ DEFAULT_DEV_IMAGE = "ghcr.io/lukedawilson/fabriek/dev"
 # Digest-pinned; filled after first publish (KD-2). An empty ref fails fast at
 # runtime unless FABRIEK_DEV_IMAGE overrides it - never a silent
 # `latest` fallback.
-DEFAULT_DEV_IMAGE_REF = "ghcr.io/lukedawilson/fabriek/dev@sha256:890105209c127446caf20ce3dc05f0c0f5527e9d679e18cc0075e6b0ee917434"
+DEFAULT_DEV_IMAGE_REF = "ghcr.io/lukedawilson/fabriek/dev@sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe"
 IMAGE_ENV_OVERRIDE = "FABRIEK_DEV_IMAGE"
 
 DEFAULT_EXEC_MEMORY = "4g"

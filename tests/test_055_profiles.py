@@ -60,7 +60,7 @@ def test_bundled_python_profile_loads():
     assert profile.name == "python"
     assert profile.isolation.cpus == 2
     assert profile.isolation.image.endswith(
-        "sha256:890105209c127446caf20ce3dc05f0c0f5527e9d679e18cc0075e6b0ee917434")
+        "sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe")
     assert profile.gitignore_additions == [".venv-sandbox/"]
     assert profile.caches == []
 

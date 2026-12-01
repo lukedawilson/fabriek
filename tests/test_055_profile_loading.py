@@ -33,7 +33,7 @@ def test_profile_python_resolves_image_and_cpus(tmp_path: Path):
     assert cfg.isolation.cpus == 2
     image = cfg.isolation.image or ""
     assert image.endswith(
-        "sha256:890105209c127446caf20ce3dc05f0c0f5527e9d679e18cc0075e6b0ee917434")
+        "sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe")
 
 
 def test_pipeline_isolation_overrides_profile_scalars(tmp_path: Path):
