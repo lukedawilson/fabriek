@@ -25,6 +25,8 @@ checkpointed, and nothing gets committed until every gate passes.
   run and resume it from the exact checkpoint with `--resume`, notes intact.
 - **Watchable.** A live browser graph view with per-stage consoles and an
   event log, a browsable run history, and markdown reports.
+
+  ![The history view - aggregate loop-health and TDD metrics with filters](https://raw.githubusercontent.com/lukedawilson/fabriek/main/docs/viz-history.png)
 - **Gated commits.** A single commit point that fires only when every gate
   passed and the worktree was clean at start.
 - **Supply-chain careful.** A digest-pinned dev image, a locked-by-default
