@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.0.0rc1] - 2026-12-01
+
+### Changed
+
+- Fanout with repeated --plan values now fails at planning time when a plan file is missing, with the same message as the single-run path.
+
 ## [1.0.0a2] - 2026-11-29
 
 ### Changed
