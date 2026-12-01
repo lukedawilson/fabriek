@@ -76,8 +76,11 @@ class PlanDocumentLoader:
 
     def fanout_entries(self, args: argparse.Namespace):
         """One fanout entry per repeated --plan value (None when absent).
-        The child reads the doc host-side, so the path may live anywhere."""
-        from .fanout import FanoutEntry, default_slug
+        The child reads the doc host-side, so the path may live anywhere,
+        but every path must exist as a file before any entry is built: a
+        typoed path fails the fanout at planning time, before any worktree
+        or branch exists, with the same message as the single-run path."""
+        from .fanout import FanoutEntry, FanoutUsageError, default_slug
         values = getattr(args, "plan", None)
         if not values:
             return None
@@ -86,6 +89,8 @@ class PlanDocumentLoader:
         entries = []
         for value in values:
             path = Path(value)
+            if not path.is_file():
+                raise FanoutUsageError(f"Plan doc not found: {path}")
             entries.append(FanoutEntry(
                 slug=default_slug(path.stem),
                 label=f"plan {path.name}",

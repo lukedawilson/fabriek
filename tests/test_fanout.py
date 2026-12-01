@@ -120,6 +120,19 @@ class TestPlanLoaderFanout:
         assert [e.label for e in entries] == ["plan foo.md", "plan bar baz.md"]
         assert entries[0].invocation == ("--plan", str(plan_a.resolve()))
 
+    def test_fanout_entries_missing_plan_is_usage_error(self, tmp_path):
+        import argparse
+        existing = tmp_path / "present.md"
+        existing.write_text("# Present")
+        missing = tmp_path / "plan.md."
+        args = argparse.Namespace(plan=[existing, missing])
+
+        with pytest.raises(
+                FanoutUsageError, match="Plan doc not found") as excinfo:
+            PlanDocumentLoader().fanout_entries(args)
+
+        assert str(missing) in str(excinfo.value)
+
     def test_no_flags_yields_none(self):
         import argparse
         assert PlanDocumentLoader().fanout_entries(
@@ -145,9 +158,11 @@ class TestAidlcLoaderFanout:
 
 
 class TestCollectEntries:
-    def test_mixed_loaders_are_registry_ordered(self):
+    def test_mixed_loaders_are_registry_ordered(self, tmp_path):
+        plan = tmp_path / "a.md"
+        plan.write_text("# A")
         registry = _registry_with(PlanDocumentLoader(), AidlcDocumentLoader())
-        argv = ["--aidlc-unit", "unit-8", "--plan", "a.md"]
+        argv = ["--aidlc-unit", "unit-8", "--plan", str(plan)]
         args = build_fanout_parser(registry, argv).parse_args(argv)
 
         entries = collect_fanout_entries(registry, args)
@@ -433,6 +448,28 @@ class TestRunFanoutUsage:
                            "--plan", "plan-a.md"])
         assert code == 2
         assert "single run" in capsys.readouterr().err
+
+    def test_missing_plan_exits_2_before_any_worktree(
+            self, repo, monkeypatch, capsys):
+        monkeypatch.chdir(repo)
+        code = run_fanout(["fabriek/pipeline.yaml",
+                           "--plan", "plan-a.md.",
+                           "--plan", "plan-b.md.", "--no-viz"])
+
+        assert code == 2
+        assert "Plan doc not found" in capsys.readouterr().err
+        branches = _git(repo, "branch", "--list", "loop/fanout/*").stdout
+        assert branches.strip() == ""
+        assert not list(repo.parent.glob("fanout-*"))
+
+    def test_single_missing_plan_exits_2(self, repo, monkeypatch, capsys):
+        monkeypatch.chdir(repo)
+        code = run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-z.md."])
+
+        assert code == 2
+        err = capsys.readouterr().err
+        assert "Plan doc not found" in err
+        assert "at least two" not in err
 
     def test_no_entries_is_exit_2(self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
