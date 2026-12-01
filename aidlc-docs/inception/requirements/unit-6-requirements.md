@@ -106,6 +106,26 @@ unit-6-requirement-verification-questions.md.
   - A later open-core split stays feasible: sole authorship, and the Sandbox
     interface, SecretSpec seam, and CLI client are the cut lines.
 
+### GitHub integration (FR-6.12)
+
+- **FR-6.12 GitHub integration (cluster mode)**: after the control-plane commit,
+  the worker opens a PR from the run's branch and posts a report comment using
+  the GitHub REST API with the tenant-scoped PAT. The comment carries the run
+  summary, per-step verdicts, QA outcomes, outstanding questions/issues, and a
+  link to the per-run viz view. One PR per branch: re-runs append a comment
+  instead of creating a second PR. Local mode is unchanged (branch only).
+
+### Notifications (FR-6.13)
+
+- **FR-6.13 Notifications (cluster mode)**: a notification seam (SecretSpec
+  pattern) fires on run completed, run failed, and gate waiting-for-review.
+  First provider: Teams incoming webhook (free with the tenant's existing
+  M365). The webhook URL is a per-tenant secret ref resolved at worker
+  runtime; the pipeline config never carries webhook values. Delivery
+  failure is loud-logged and never changes the run outcome (the PR comment
+  and viz remain the durable record). Email providers (ACS Email, SMTP) are
+  deferred behind the same seam; Azure offers no free email channel.
+
 ## Non-Functional Requirements
 
 - **NFR-6.1 Compatibility**: pipeline.yaml format unchanged; the pipx CLI may gain new

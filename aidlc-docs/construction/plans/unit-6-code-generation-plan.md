@@ -44,32 +44,39 @@ Unit 6 builds the cluster-mode path: one codebase, three modes (local unchanged,
 - CREATE `src/fabriek/cluster/secret_provider.py` (Kubernetes secrets provider behind the seam).
 - CREATE `tests/test_cluster_secret_provider.py` (T2: real kind cluster secrets).
 
-### Step 6 - Viz: landing page, viewer scoping, reporting (FR-6.5, FD-5, FD-6, NFR-6.2)
+### Step 6 - GitHub integration + notifications (FR-6.12, FR-6.13)
+- CREATE `src/fabriek/cluster/github_client.py`: open PR from the run's branch (one PR per branch; re-runs append a comment), post the report comment (run summary, per-step verdicts, QA outcomes, outstanding questions/issues, viz link) via the GitHub REST API using the tenant-scoped PAT.
+- CREATE `src/fabriek/cluster/report.py`: renders the PR comment markdown from the run store + audit JSONL + gate verdicts (pure logic, cluster-free).
+- CREATE `tests/test_report.py` (pure logic) and `tests/test_github_client.py` (GitHub REST API mocked at the network boundary - permitted per the repo mock policy; the k8s boundary is the one that must be real kind).
+- CREATE `src/fabriek/cluster/notify.py`: notification seam (provider interface, SecretSpec pattern); Teams webhook provider renders the message card and POSTs to the per-tenant webhook URL resolved from the secret store; events: run completed / failed / gate waiting for review; delivery failure loud-logged, run outcome unchanged.
+- CREATE `tests/test_notify.py` (message-card rendering pure logic; the HTTP POST mocked at the network boundary).
+
+### Step 7 - Viz: landing page, viewer scoping, reporting (FR-6.5, FD-5, FD-6, NFR-6.2)
 - MODIFY `src/fabriek/viz/server.py` (landing route), `src/fabriek/viz/page.py` (run list + cards), `src/fabriek/viz/runs_view.py` (per-run live view with timeline, log pane, gate, sync-back panels).
 - CREATE reporting view: aggregates per repo (FD-5), time-window filter, drill-down.
 - CREATE a viz data-access layer: every read carries viewer_id (self-declared first slice; Entra replaces at ingress later).
 - data-testid attributes on interactive elements (automation-friendly rule).
 
-### Step 7 - CLI additive subcommands (NFR-6.1, FR-6.8)
+### Step 8 - CLI additive subcommands (NFR-6.1, FR-6.8)
 - MODIFY `src/fabriek/engine/cli.py`: `fabriek cluster apply` (deploy manifests) and `fabriek run --cluster` (submit); stepping-stone path: local CLI drives the remote cluster via kubeconfig + RBAC before the full control plane.
 - CREATE `fabriek cluster test-auth` subcommand: host-side, az-authenticated once - creates the test namespace + service account + namespaced Role/RoleBinding, requests a token via the TokenRequest API (kubernetes==36.0.3), and emits a token-auth kubeconfig for the loop. The loop then needs no Azure binaries (QA tier T3); the az exec-auth path stays host-side manual (T4).
 - CREATE `tests/test_cli_cluster.py` (arg parsing + stepping-stone wiring).
 
-### Step 8 - Fanout integration (FR-6.9)
+### Step 9 - Fanout integration (FR-6.9)
 - MODIFY `src/fabriek/engine/fanout.py`: cluster mode submits N runs to the submission API (driver stays local CLI; elastic cap); local fanout unchanged.
 - CREATE `tests/test_fanout_cluster.py`.
 
-### Step 9 - Deploy manifests + packaging (FR-6.5/6.6, NFR-6.5/6.7, TS-6.7, infra design ID-1..ID-10)
+### Step 10 - Deploy manifests + packaging (FR-6.5/6.6, NFR-6.5/6.7, TS-6.7, infra design ID-1..ID-10)
 - CREATE `src/fabriek/cluster/manifests/*.yaml`: fabriek-system namespace (submission API Deployment+ClusterIP Service, run-store 5Gi PVC, workers Deployment, viz Deployment+Service, retention CronJob, worker RBAC), per-run namespace template (PSA enforce=restricted, workspace PVC ~50Gi, NetworkPolicy template). No LoadBalancer/Ingress ever (network visibility model).
 - CREATE `src/fabriek/cluster/deploy.py` (`fabriek cluster apply` implementation).
 - MODIFY `pyproject.toml`: optional `[cloud]` extra with kubernetes==36.0.3.
 
-### Step 10 - Documentation
+### Step 11 - Documentation
 - CREATE `aidlc-docs/construction/unit-6/code/` summaries (one markdown per component group).
 - README: out of scope here (product-level update belongs to release; public-facing artefacts must show the product as it is now).
 
 ## Generation sequence rules
 
-- Steps run in order 1..10; each step: red tests -> implementation -> refactor -> green, with the plan's checkbox ticked only when the step's tests pass.
+- Steps run in order 1..11; each step: red tests -> implementation -> refactor -> green, with the plan's checkbox ticked only when the step's tests pass.
 - Brownfield: modify in place, never create suffixed copies.
 - Code lives under src/ and tests/; documentation under aidlc-docs/construction/unit-6/code/.

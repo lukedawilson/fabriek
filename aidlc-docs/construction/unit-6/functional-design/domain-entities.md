@@ -65,6 +65,24 @@ Enum: PENDING, POD_PENDING, POD_RUNNING, GATE_REVIEW, PASSED, FAILED, RETRYING.
 - run_id, branch, commit_sha, pushed_at. Written by the control-plane commit
   action using tenant-scoped git credentials.
 
+## PullRequest (cluster mode only)
+
+- run_id, branch, base_ref, pr_number, pr_url, opened_at. One PR per branch;
+  re-runs on the same branch append a comment instead of creating another PR.
+
+## PrComment
+
+- pr_number, run_id, comment_url, posted_at. Carries the report summary, per-step
+  verdicts, and outstanding questions/issues; append-only (a run never edits an
+  earlier run's comment).
+
+## NotificationEvent (cluster mode only)
+
+- run_id, tenant_id, event_type (run_completed / run_failed /
+  gate_waiting_review), channel (teams_webhook first slice), posted_at,
+  delivery (ok / failed). Delivery failure is loud-logged; the run outcome is
+  the source of truth, never the notification.
+
 ## FanoutBatch (plan-067 integration)
 
 - batch_id, driver_identity, child_run_ids, cap (elastic cap from the fanout

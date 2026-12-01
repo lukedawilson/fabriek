@@ -1433,3 +1433,20 @@ Where is unit 12?"
 **Context**: CONSTRUCTION - unit 6; FR-6.11 pulled forward before feature construction.
 
 ---
+
+## Unit-6 GitHub integration (FR-6.12) recorded
+**Timestamp**: 2026-12-01T10:00:00Z
+**User Input**: "Given this is in the cloud, we need to do something with the changes. Proposal: GitHub integration, Open PR, PR comment would include a report/summary, including any outstanding questions or issues"
+**Answers**: Q1 cloud mode only (local stays branch-only); Q2 GitHub REST API via tenant-scoped PAT; Q3 report + questions comment (run summary, per-step verdicts, QA outcomes, outstanding questions/issues, viz link); Q4 append to existing PR (one PR per branch, never a second PR).
+**AI Response**: Recorded as FR-6.12 in unit-6-requirements.md; FD artifacts amended (business-logic-model.md lifecycle gains PR-OPEN/PR-COMMIT for cluster mode; domain-entities.md gains PullRequest + PrComment; business-rules.md gains pull-request-and-report rules incl. PAT scope requirement and append-only comments); code-generation-plan.md gains Step 6 (github_client.py + report.py, GitHub API mocked at the network boundary, report rendering pure-logic) and steps renumbered to 11. All files ASCII-verified.
+**Context**: CONSTRUCTION - unit 6, design amendment during Code Generation hold.
+
+---
+
+## FR-6.13 Notifications recorded (Teams webhook)
+**Timestamp**: 2026-12-01T10:15:00Z
+**User Input**: "Teams webhook is fine, I've built them already"
+**AI Response**: FR-6.13 recorded across artifacts: notification seam (SecretSpec pattern), Teams webhook provider first, events run completed/failed/gate waiting-for-review, webhook URL = per-tenant secret ref, delivery failure loud-logged and never changes the run outcome, cluster mode only first slice. Added to unit-6-requirements.md, business-logic-model.md (list item 8, retention renumbered to 9), domain-entities.md (NotificationEvent), business-rules.md (notification rules), code-generation-plan.md (Step 6 extended: notify.py + test_notify.py). Email providers (ACS Email pay-as-you-go, SMTP) deferred behind the same seam.
+**Context**: CONSTRUCTION - unit 6 design amendment before Code Generation Part 2.
+
+---

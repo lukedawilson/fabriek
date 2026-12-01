@@ -36,7 +36,11 @@ flowchart TD
     R --> X[RUNNING]
     X --> SB[SYNC-BACK]
     SB --> CM["COMMIT (control-plane side)"]
-    CM --> D[COMPLETED]
+    CM --> PR{cluster mode?}
+    PR -->|yes| PO[PR-OPEN]
+    PO --> PC[PR-COMMENT]
+    PC --> D[COMPLETED]
+    PR -->|no| D
     X --> F[FAILED]
     C --> F
     P --> F
@@ -62,7 +66,17 @@ flowchart TD
    as its own branch).
 6. **Commit**: the commit action executes control-plane side with tenant-scoped git
    credentials.
-7. **Retention**: a control-plane cron job applies the retention policy; local-mode
+7. **Pull request and report** (cluster mode only): after the commit, the worker
+   opens a PR from the run's branch and posts a report comment (run summary,
+   per-step verdicts, QA outcomes, outstanding questions/issues, link to the
+   per-run viz view). If a PR already exists for the branch (re-run or re-adopt),
+   a new comment is appended; a second PR is never created. Local mode ends at
+   the branch.
+8. **Notifications** (cluster mode only): the worker posts a Teams webhook
+   message on run completed, run failed, and gate waiting-for-review. The
+   webhook URL is a per-tenant secret ref resolved at worker runtime. Delivery
+   failure is loud-logged; it never changes the run outcome.
+9. **Retention**: a control-plane cron job applies the retention policy; local-mode
    retention config maps to the cron job's schedule.
 
 ## Worker adoption and failure

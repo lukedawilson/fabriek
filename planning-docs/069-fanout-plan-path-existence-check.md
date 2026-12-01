@@ -1,6 +1,6 @@
 # Plan 069: Fanout plan path existence check
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Fanout validates that every `--plan` path exists before planning
 anything, using the same check and message the single-run path uses, so a

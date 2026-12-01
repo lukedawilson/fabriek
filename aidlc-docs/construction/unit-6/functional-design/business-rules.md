@@ -72,6 +72,36 @@ Each rule names the probe or requirement fact it rests on.
 
 ## Tenant scoping rules
 
+## Pull request and report rules (FR-6.12, cluster mode only)
+
+- PR and report steps run in cluster mode only; the local path ends at the
+  pushed branch (NFR-6.1).
+- One PR per branch: the worker looks up an existing PR for the branch and
+  appends a comment per run instead of creating a second PR.
+- The report comment carries: run summary (pipeline, ref, duration), per-step
+  verdicts, QA outcomes, outstanding questions/issues, and a link to the
+  per-run viz view.
+- The tenant PAT must cover the consumer repo (contents) plus pull-request
+  comment scopes; a PAT lacking pull-request scope is a loud configuration
+  error at the PR step.
+- PR or comment failures are loud and fail the run; the branch and commit
+  already pushed are left intact (reporting the failure is the run's job,
+  not rolling anything back).
+- Report content is generated from the run store + audit JSONL + gate
+  verdicts; the same sources feed the central viz reporting view.
+
+## Notification rules (FR-6.13, cluster mode only)
+
+- Notifications fire on run completed, run failed, and gate waiting-for-review;
+  cluster mode only, first slice (local mode sends nothing).
+- The Teams webhook URL is a per-tenant secret ref resolved at worker runtime
+  via the SecretSpec seam; the pipeline config never carries webhook values.
+- Delivery failure is loud-logged (worker log + audit JSONL) and does not
+  change the run outcome; the PR comment and viz remain the durable record.
+- The provider renders the message card (run id, repo, ref, outcome, viz
+  link); the card schema follows the Teams webhook type the tenant has
+  configured.
+
 - Every run request must carry a tenant id (the control plane rejects requests
   without one). Owner id is opaque, set at submission (CLI --owner or API field),
   stored on the run, and used by every viz read (FD-6).
