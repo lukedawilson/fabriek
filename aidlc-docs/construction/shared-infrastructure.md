@@ -6,7 +6,7 @@ unit-3 Infrastructure Design (2026-10-19). Units 1-2 had no infrastructure
 
 ## 1. Docker sandbox runtime
 
-- **What**: any compliant Docker daemon (engine API ≥ 1.43 / Engine 24) reachable via the `docker` CLI; Windows requires Linux-containers mode.
+- **What**: any compliant Docker daemon (engine API >= 1.43 / Engine 24) reachable via the `docker` CLI; Windows requires Linux-containers mode.
 - **Who uses it**: every unit-3+ pipeline run (always-on isolation) and all CI jobs.
 - **Governed by**: `aidlc-docs/construction/unit-3/infrastructure-design/infrastructure-design.md` (engine baseline, container hardening, resource caps).
 
@@ -37,7 +37,7 @@ unit-3 Infrastructure Design (2026-10-19). Units 1-2 had no infrastructure
 
 ## Amendment (2026-10-19) - package rename
 
-- Package references updated `agent-engine` → `agentic-dev-loop` throughout (module paths, default image `ghcr.io/lukedawilson/agentic-dev-loop/dev`, env var `AGENTIC_DEV_LOOP_DEV_IMAGE`, user state dirs `~/.agentic-dev-loop/*`). No design change.
+- Package references updated `agent-engine` -> `agentic-dev-loop` throughout (module paths, default image `ghcr.io/lukedawilson/agentic-dev-loop/dev`, env var `AGENTIC_DEV_LOOP_DEV_IMAGE`, user state dirs `~/.agentic-dev-loop/*`). No design change.
 
 ## 6. Provider auth store (added 2026-11-05, unit-10)
 
@@ -50,3 +50,21 @@ unit-3 Infrastructure Design (2026-10-19). Units 1-2 had no infrastructure
 - **What**: `[project.optional-dependencies] claude` / `copilot` (floor-pinned SDKs, COMPAT-SHIMS registered); CI runs a base extras-free job plus a compat/contract job installing both extras (ubuntu + windows). Live harness smoke is a `live_harness`-marked opt-in suite (`RUN_LIVE_HARNESS=1`), manual at the dogfood gate, never in CI.
 - **Who uses it**: any pipeline with `provider: claude` / `provider: copilot`; the CI jobs and gate procedure.
 - **Governed by**: `aidlc-docs/construction/unit-10/infrastructure-design/infrastructure-design.md`.
+
+## 8. Cluster-mode runtime (added 2026-11-30, unit-6)
+
+- **What**: AKS cluster(s) running the cloud-native control plane (`fabriek-system` namespace: submission API, workers, viz, retention cron) plus per-run sandbox namespaces (PSA enforce=restricted, deny-all NetworkPolicy + DNS + allowlist, per-run ~50Gi PVC). Dev = personal free-tier AKS (fabriek-probe, eastus, v1.36.5); target = employer internal AKS with a 4 vCPU/16GB-class autoscaled user pool.
+- **Who uses it**: cluster-mode runs (SaaS/enterprise modes); local mode is untouched.
+- **Governed by**: `aidlc-docs/construction/unit-6/infrastructure-design/`.
+
+## 9. ACR mirror registry (added 2026-11-30, unit-6)
+
+- **What**: ACR Basic (dev: fabriekprobeacr) holding `az acr import` mirrors of the digest-pinned GHCR images; digests byte-identical to GHCR; clusters pull with no imagePullSecret after attach-acr.
+- **Who uses it**: every cluster-mode step pod; the deploy runbook per release.
+- **Governed by**: `aidlc-docs/construction/unit-6/infrastructure-design/` (ID-6) and the deploy runbook in deployment-architecture.md.
+
+## 10. Cluster manifests + deploy runbook (added 2026-11-30, unit-6)
+
+- **What**: versioned plain YAML manifests for the control plane and `fabriek cluster apply` CLI path; manual per-release `az acr import` + digest comparison steps.
+- **Who uses it**: anyone deploying cluster mode.
+- **Governed by**: `aidlc-docs/construction/unit-6/infrastructure-design/deployment-architecture.md`.

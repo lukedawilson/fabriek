@@ -16,8 +16,8 @@ Unit 6 builds the cluster-mode path: one codebase, three modes (local unchanged,
 
 ## Steps
 
-### Step 1 - License flip (FR-6.11)
-- MODIFY `LICENSE`: Apache-2.0 -> AGPL-3.0 text (ASCII-only).
+### Step 1 - License flip (FR-6.11) - DONE 2026-12-01 (commit 8b77cb1)
+- [x] MODIFY `LICENSE`: Apache-2.0 -> AGPL-3.0 text (ASCII-only).
 - MODIFY `pyproject.toml`: license field + classifiers -> AGPL-3.0.
 - MODIFY source file headers where they state Apache-2.0 -> AGPL-3.0.
 - Tests: existing `tests/test_repo_ascii.py` keeps passing. No new tests.

@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: CONSTRUCTION - all active units closed: units 1-3, 5, 9, 11, 12, 13 COMPLETE; units 4 and 10 WONTSHIP; units 6-8 remain intent-only. Unit-11 and unit-13 closure recorded 2026-11-11 per operator directive ("Units 11 and 13 are done").
+- **Current Stage**: CONSTRUCTION - unit 6 Code Generation (plan approved-part pending; PART 2 ON HOLD per user "Plan only, hold code"). Licensing Decision gate resolved 2026-11-30: B (AGPLv3 + dual licensing); LICENSE flipped to AGPL-3.0 2026-12-01 (commit 8b77cb1, pushed). Infrastructure Design APPROVED 2026-12-01.
 
 ## Workspace State
 - **Existing Code**: Yes
@@ -24,7 +24,7 @@
 - **Total Stages**: 12 planned
 - **Stages to Execute**: Application Design, Units Generation, Functional Design, NFR Requirements, Infrastructure Design, Code Generation, Build and Test
 - **Stages to Skip**: User Stories (user confirmed), NFR Design (no perf/HA work; container infra covered by Infrastructure Design)
-- **Unit Order**: Unit 1 output-passing fix + file-tool removal → Unit 2 SDK hardening → Unit 3 kernel-level sandboxing (vertical slices) → Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) → Unit 5 workspace egress isolation (per-step mount granularity + egress allowlists; intent drafted 2026-10-24) → Unit 6 cloud deployment (intent recorded 2026-10-25; comes first - the cloud Linux box is the test environment for the native path) → Unit 7 Linux-native sandboxing + egress protection (intent recorded 2026-10-25)
+- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) -> Unit 5 workspace egress isolation (per-step mount granularity + egress allowlists; intent drafted 2026-10-24) -> Unit 6 cloud deployment (intent recorded 2026-10-25; comes first - the cloud Linux box is the test environment for the native path) -> Unit 7 Linux-native sandboxing + egress protection (intent recorded 2026-10-25)
 
 ## Extension Configuration
 - **Domain Standards**: Yes - enabled (Requirements Analysis, 2026-10-17)
@@ -33,6 +33,16 @@
 - **Property-Based Testing**: Yes (Partial) - pure functions + serialization round-trips only (Requirements Analysis, 2026-10-17)
 - **External Surfaces Validation**: Yes - enabled (rule set from the unit-10 postmortem, 2026-11-06; applies whenever the design depends on an SDK, external API, or auth flow)
 - **Evidence-First Infrastructure**: Yes - enabled (all rules blocking; EVI-03 applies when the repository terraform-provisions Coolify, N/A otherwise; effective from the next Infrastructure Design stage; 2026-11-30)
+
+###  INCEPTION PHASE (unit-6 re-entry, 2026-11-30)
+
+- [x] Workspace Detection - 2026-11-30T15:44:29Z (resumed; unit 6 retargeted per planning-docs/068; unit 7 superseded)
+- [x] Requirements Analysis - 2026-11-30 (unit-6 verification questions Q1-Q6 answered inline: scope A, ceiling D, worker failure A, auth A, images A, local compat A; requirements recorded in aidlc-docs/inception/requirements/unit-6-requirements.md; APPROVED by the user 2026-11-30)
+- [ ] User Stories - proposed SKIP (internal tooling; consistent with the original 2026-10-17 decision)
+- [x] Workflow Planning - approved 2026-11-30 (execution plan at aidlc-docs/inception/plans/execution-plan.md; unit-10 plan archived as execution-plan-unit-10-archived.md; stages: FD EXECUTE with EXTSRF probes first, NFR Requirements EXECUTE, NFR Design SKIP, Infrastructure Design EXECUTE, Code Generation + Build and Test EXECUTE)
+- [x] Licensing Decision - RESOLVED 2026-11-30: B (AGPLv3 + commercial dual licensing; one codebase, build unchanged; LICENSE becomes AGPL-3.0 with unit 6 construction; later open-core split remains available). Recorded in FR-6.11.
+
+---
 
 ## Stage Progress
 - [x] Workspace Detection - 2026-10-17T10:58:41Z
@@ -44,7 +54,7 @@
 - [x] Units Generation - approved 2026-10-17 (numeric unit names unit-1/2/3; story-map maps FR/NFR IDs; artifacts in aidlc-docs/inception/application-design/)
 - [ ] NFR Design - SKIP (no perf/HA; infra in Infrastructure Design)
 
-### 🟢 CONSTRUCTION PHASE
+###  CONSTRUCTION PHASE
 
 Per-unit construction stages (5 stages per unit: Functional Design, NFR Requirements, NFR Design, Infrastructure Design, Code Generation; Build and Test is the global final step).
 
@@ -95,18 +105,18 @@ Scope FR-1.1 (tool-surface semantics - `tools:` as sole capability allowlist; no
 - [x] Build and Test - full suite green: 391 passed (mechanical `test` command substance)
 
 ### unit-3 (kernel-level sandboxing, always-on) - COMPLETE (2026-10-21)
-Scope FR-2.1–FR-2.6 (always-on sandbox; Docker backend on ALL platforms - native bwrap/Landlock path dropped 2026-10-19, Sandbox surface retained as extension seam; fail-fast when no runtime; host-side commit; agent git-mutation blocking; per-step env + setup provision phase)
+Scope FR-2.1-FR-2.6 (always-on sandbox; Docker backend on ALL platforms - native bwrap/Landlock path dropped 2026-10-19, Sandbox surface retained as extension seam; fail-fast when no runtime; host-side commit; agent git-mutation blocking; per-step env + setup provision phase)
 
 - [x] Functional Design - approved 2026-10-19 (FD-1 conservative default profile; FD-3c git-mutation block; FD-4 always-on directive; FD-5 interface-level fakes; artifacts in aidlc-docs/construction/unit-3/functional-design/ - amended in place during NFR stage)
 - [x] NFR Requirements - approved 2026-10-19 (NFR-1 per-step env; NFR-2 persistent-per-run; NFR-3 docker CLI; NFR-5 setup hook provision phase + stamp caching; NFR-6 CI ubuntu+windows; major directive: drop native backend, keep interface; artifacts in aidlc-docs/construction/unit-3/nfr-requirements/)
-- [x] Infrastructure Design - approved 2026-10-19 (ID-1 own dev image via CI/GHCR; ID-2 any compliant daemon, API ≥1.43, Linux-containers mode on Windows; ID-3 ~/.fabriek/state, one stamp/key; ID-4 caps 4g/2cpu exec, 8g/4cpu provision, per-pipeline override; ID-5 JSONL audit + 5MB rotation; ID-6 GitHub-hosted ubuntu+windows CI; ID-7 repo-shipped docs/setup.md user guide; ID-8 terminology = kernel-level sandboxing; artifacts in aidlc-docs/construction/unit-3/infrastructure-design/ + construction/shared-infrastructure.md)
-- [x] Code Generation - complete (implemented by the dev loop: isolation.py + Docker sandbox + per-step env/setup + SDK terminal seam; releases v0.3.0 → v1.0.0a5; plan-014 per-stage networking `network: true` added post-FD)
+- [x] Infrastructure Design - approved 2026-10-19 (ID-1 own dev image via CI/GHCR; ID-2 any compliant daemon, API >=1.43, Linux-containers mode on Windows; ID-3 ~/.fabriek/state, one stamp/key; ID-4 caps 4g/2cpu exec, 8g/4cpu provision, per-pipeline override; ID-5 JSONL audit + 5MB rotation; ID-6 GitHub-hosted ubuntu+windows CI; ID-7 repo-shipped docs/setup.md user guide; ID-8 terminology = kernel-level sandboxing; artifacts in aidlc-docs/construction/unit-3/infrastructure-design/ + construction/shared-infrastructure.md)
+- [x] Code Generation - complete (implemented by the dev loop: isolation.py + Docker sandbox + per-step env/setup + SDK terminal seam; releases v0.3.0 -> v1.0.0a5; plan-014 per-stage networking `network: true` added post-FD)
 - [x] Build and Test - full suite green incl. docker-marked integration tests (host daemon); validated end-to-end in the consumer repo unit-8 run (user: "tested it thoroughly in the consumer repo repo and it's working")
 - [ ] Operations (placeholder)
 
 ### unit-4 (Claude Dynamic Workflows driver) - WONTSHIP/WONTDO (2026-10-22)
 
-Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as wontship/wontdo"). Rationale: the Claude Workflow tool's no-filesystem/no-shell sandbox makes the adapter agent-mediated at every seam (command gates, viz events, prompts) - not worth the divergence from engine-mode guarantees. NO Claude adapter ships (not even viz-only). The core/engine/viz module split IS KEPT (independent value: dependency contracts, guard tests, light installs). Adapter-surface removal = planning-docs/017-remove-unit-4-adapter.md → release 1.0.0a7 (renumbered 2026-10-22; setup-stamp/venv hardening split out to planning-docs/016-sandbox-venv-hardening.md). Historical docs (requirements FR-4.x, unit-4 construction artifacts, intent doc) remain as history.
+Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as wontship/wontdo"). Rationale: the Claude Workflow tool's no-filesystem/no-shell sandbox makes the adapter agent-mediated at every seam (command gates, viz events, prompts) - not worth the divergence from engine-mode guarantees. NO Claude adapter ships (not even viz-only). The core/engine/viz module split IS KEPT (independent value: dependency contracts, guard tests, light installs). Adapter-surface removal = planning-docs/017-remove-unit-4-adapter.md -> release 1.0.0a7 (renumbered 2026-10-22; setup-stamp/venv hardening split out to planning-docs/016-sandbox-venv-hardening.md). Historical docs (requirements FR-4.x, unit-4 construction artifacts, intent doc) remain as history.
 
 ### unit-5 (workspace egress isolation) - COMPLETE (2026-10-25)
 
@@ -120,17 +130,19 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Post-QA hardening (2026-10-25): fail-closed-on-proxy-death test added and implemented (EgressProxy.is_alive + AE-SBX-018 in _run_profile; BR-11.3 - no networked execution runs without egress enforcement)
 - Next: Unit 6 (cloud deployment) - intent only; deferred amendments still open (requirements.md / unit-of-work.md opt-in wording, story-map rows for units 5-7)
 
-### unit-6 (cloud deployment) - INTENT ONLY (recorded 2026-10-25)
+### unit-6 (cloud deployment) - RETARGETED to cloud-native direction (2026-11-30)
 
 - Intent document: aidlc-docs/unit-6-intent-cloud-deployment.md (split from the combined unit-6 intent by user directive 2026-10-25)
-- Scope (per user): a simple deployment path (e.g. Hetzner VPS or Render-like) with viz accessible to the author - plans built locally, loop run in the cloud
+- Original scope (per user): a simple deployment path (e.g. Hetzner VPS or Render-like) with viz accessible to the author - plans built locally, loop run in the cloud
 - Ordering rationale (user, 2026-10-25, verbatim): "that comes before the linux native unit (we need it to test the linux native stuff since I have a mac)" - the cloud Linux box is the test environment for the unit-7 native path
+- RETARGETED 2026-11-30: the user brainstormed a pivot ("Brainstorm a change of direction where we make it cloud-native instead (e.g. kubernetes, ECS, any similar provider, Azure, whatever)"). Direction record: planning-docs/068-cloud-native-three-mode-direction.md (approved by the user, committed 0bdab63). Unit 6 now covers the cloud-native control plane: three modes (local unchanged / hosted SaaS multi-tenant / enterprise self-host single-tenant), one codebase, one Sandbox interface with a K8sBackend (pod-per-step), submission API, in-cluster workers, central viz service, tenancy seam designed now. Unit 6 re-enters the AI-DLC workflow at Requirements Analysis (INCEPTION).
 
-### unit-7 (Linux-native sandboxing + egress protection) - INTENT ONLY (recorded 2026-10-25)
+### unit-7 (Linux-native sandboxing + egress protection) - SUPERSEDED (2026-11-30)
 
 - Intent document: aidlc-docs/unit-7-intent-linux-native-sandboxing.md (split from the combined unit-6 intent by user directive 2026-10-25)
-- Scope (per user): Linux-native sandboxing (no Docker); Linux-native egress protection (the kernel-level enforcement deferred from unit-5)
+- Original scope (per user): Linux-native sandboxing (no Docker); Linux-native egress protection (the kernel-level enforcement deferred from unit-5)
 - Ordering rationale (user, 2026-10-25): after unit-6 - built and tested on the unit-6 cloud box
+- SUPERSEDED 2026-11-30 by planning-docs/068 (approved by the user): the cloud-native direction's pod-per-step backend plus deny-all NetworkPolicy achieves no-Docker step isolation and kernel-level egress protection without a separate unit. Residual item R-2 folds into the unit-6 K8sBackend. Unit 7 will not be constructed; its intent doc remains as history.
 
 ### unit-9 (viz redesign) - COMPLETE (2026-11-04)
 
@@ -369,3 +381,29 @@ runs as an OpenAI-compatible endpoint on the existing OpenHands runtime.
   section still said dev-loop run pending until the 2026-11-11 catch-up).
 - Operator directive 2026-11-11: "Units 11 and 13 are done" - unit marked
   complete.
+
+### unit-6 Functional Design (2026-11-30)
+
+- Functional Design [x] APPROVED by the user 2026-11-30. Artifacts:
+  aidlc-docs/construction/unit-6/functional-design/{business-logic-model,
+  business-rules,domain-entities,frontend-components}.md + validated-model.md
+  (V1-V17) + probe-runbook.md. All five EXTSRF probes executed on the
+  personal free-tier AKS cluster (fabriek-probe, parked via az aks stop);
+  no blocking findings. FD answers: FD-1 personal free-tier AKS (employer
+  cluster remains eventual target), FD-2 manual triggers, FD-3 fanout driver
+  local, FD-4 ~50Gi default PVC, FD-5 aggregation per repo, FD-6 opaque
+  viewer id header.
+
+### unit-6 NFR Requirements (2026-11-30)
+- [x] APPROVED (user: "agreed, k8s client library it is", 2026-11-30T21:10:00Z)
+- Artifacts: aidlc-docs/construction/unit-6/nfr-requirements/{nfr-requirements.md, tech-stack-decisions.md}
+- Tech stack: kubernetes==36.0.3 (software-selection, docs k8s-client-selection.md + k8s-client-spike-results.md + k8s-client-test-results.md); stdlib ThreadingHTTPServer API; API-owned SQLite; K8s secrets first slice (Key Vault later behind SecretSpec); internal-only exposure; logs+JSONL+viz; src/fabriek/cluster/ + [cloud] extra.
+
+### unit-6 Infrastructure Design (2026-12-01)
+- [x] APPROVED (user: "approved", 2026-12-01T09:10:00Z)
+- Artifacts: aidlc-docs/construction/unit-6/infrastructure-design/{infrastructure-design.md, deployment-architecture.md}; shared-infrastructure.md items 8-10 added
+- Key decisions: ClusterIP-only viz/API (no public surface ever), API-driven worker autoscale 1-30 (20-30 run target), per-run PVC ~50Gi + 5Gi API PVC, az acr import supply chain, plain YAML + fabriek cluster apply, employer pool 4 vCPU/16GB + autoscaler.
+- Infrastructure Evidence Findings: none (all claims carry provenance to V1-V17).
+
+### unit-6 License flip (2026-12-01, ahead of generation)
+- [x] FR-6.11 executed early at user request: LICENSE = AGPL-3.0 text, pyproject license = "AGPL-3.0". Commit 8b77cb1, pushed. Published PyPI/GHCR artifacts stay Apache-2.0 (prospective).

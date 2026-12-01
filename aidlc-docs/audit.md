@@ -9,7 +9,7 @@
 ## Workspace Detection - Findings
 **Timestamp**: 2026-10-17T10:58:41Z
 **User Input**: N/A (automated stage execution)
-**AI Response**: Scan complete. aidlc-docs/aidlc-state.md does not exist (new project assessment). Existing code found: Python library (agent-engine, src/agent_engine/, ~2,650 LOC across 13 modules), pyproject.toml (setuptools), LangGraph + OpenHands SDK stack, tests/ suite (16 test files), example consumer in agent-engine/. brownfield = true. No reverse engineering artifacts in aidlc-docs/inception/reverse-engineering/ → next phase = Reverse Engineering.
+**AI Response**: Scan complete. aidlc-docs/aidlc-state.md does not exist (new project assessment). Existing code found: Python library (agent-engine, src/agent_engine/, ~2,650 LOC across 13 modules), pyproject.toml (setuptools), LangGraph + OpenHands SDK stack, tests/ suite (16 test files), example consumer in agent-engine/. brownfield = true. No reverse engineering artifacts in aidlc-docs/inception/reverse-engineering/ -> next phase = Reverse Engineering.
 **Context**: INCEPTION - Workspace Detection. aidlc-docs/ directory structure created (inception/{plans,requirements,user-stories,application-design,reverse-engineering}, construction/{plans,build-and-test}, operations).
 
 ---
@@ -18,7 +18,7 @@
 **Timestamp**: 2026-10-17T10:58:41Z
 **User Input**: N/A (automated stage execution)
 **AI Response**: Presented welcome message + workspace detection completion message. Brownfield project, Reverse Engineering needed, no artifacts present. Proceeding automatically to Reverse Engineering per workspace-detection.md Step 6.
-**Context**: INCEPTION - Workspace Detection → Reverse Engineering transition.
+**Context**: INCEPTION - Workspace Detection -> Reverse Engineering transition.
 
 ---
 
@@ -36,7 +36,7 @@
 ## Requirements Analysis - Q2 answer
 - 2026-10-17T11:12:00Z - Q2 (Stage 2 platform): **C** - container runtime. "C is better, because we will want to support Linux (and even, sigh, Windows)". Docker Engine API as abstraction; runtime per platform.
 
-## Requirements Analysis - Q3–Q7 answers
+## Requirements Analysis - Q3-Q7 answers
 - 2026-10-17T11:20:00Z - Q3 (isolation scope): **B** - terminal tool + command steps; everything else host-side (trusted code)
 - Q4 (profile defaults): DEFERRED to FD. Intent: isolation OPTIONAL, no forced container use
 - Q5 (compat posture): Stage 2 = opt-in (user statement). Stage 1 = pending Q5a
@@ -51,7 +51,7 @@
 - 2026-10-17T11:52:00Z - PBT extension: **B (Partial)** - pure functions + serialization round-trips only. Full rules loaded
 
 ## Requirements Analysis - Q11-follow-up (file_editor gap)
-- 2026-10-17T12:00:00Z - Follow-up (file_editor host-side surface): **A** - drop file_editor entirely. User rationale: it exists only to write the agent's report, and that mechanism "has failed anyway, since it often forgets to write the report. So we need a better mechanism for it to feed back its findings." → new requirement (Q12).
+- 2026-10-17T12:00:00Z - Follow-up (file_editor host-side surface): **A** - drop file_editor entirely. User rationale: it exists only to write the agent's report, and that mechanism "has failed anyway, since it often forgets to write the report. So we need a better mechanism for it to feed back its findings." -> new requirement (Q12).
 
 ## Requirements Analysis - Q12 (findings-feedback mechanism)
 - 2026-10-17T12:05:00Z - **A** - pipeline captures the agent's final SDK response and writes the artifact itself; verdict parsing reads from the captured response. NOTE: parsing-logic details deferred to Functional Design (existing parsing has had bugs - dedicated FD discussion). Capture mechanism itself = Stage-1 requirement.
@@ -68,7 +68,7 @@
 - Proceeding to Workflow Planning.
 
 ## Workflow Planning - executed
-- 2026-10-17T12:20:00Z - execution-plan.md generated at aidlc-docs/inception/plans/execution-plan.md (risk Medium; US/NFRD skip; AD/UG/FD/NFRA/ID/CG/BT execute; unit order Unit1→Unit2→Unit3 vertical slices). aidlc-state.md updated with Execution Plan Summary. Review requested.
+- 2026-10-17T12:20:00Z - execution-plan.md generated at aidlc-docs/inception/plans/execution-plan.md (risk Medium; US/NFRD skip; AD/UG/FD/NFRA/ID/CG/BT execute; unit order Unit1->Unit2->Unit3 vertical slices). aidlc-state.md updated with Execution Plan Summary. Review requested.
 
 ## Workflow Planning - Approval
 **Timestamp**: 2026-10-17T12:25:00Z
@@ -98,7 +98,7 @@
   1. Q-AD4: IsolationBackend protocol REPLACED by single concrete `Sandbox` type (Docker Engine API; platform variance internal). Interface extracted only when a second backend (native Linux namespaces) lands.
   2. Q-AD5: FakeBackend seam REMOVED (testability-driven structure forbidden); pure parts unit-tested, real Docker in opt-in integration tests.
   3. Q-AD6: parser returns typed Result[Verdict] (NO_VERDICT/AMBIGUOUS) - no exceptions for expected conditions.
-  4. services.md descent audit: Outputs/IsolationProvider services REMOVED (one caller = no service) → CapturedOutput.from_agent_result static constructor, Sandbox.for_config static method. Zero new services.
+  4. services.md descent audit: Outputs/IsolationProvider services REMOVED (one caller = no service) -> CapturedOutput.from_agent_result static constructor, Sandbox.for_config static method. Zero new services.
   5. requirements.md: open question added - Unit 3 FD "Linux: Docker vs native namespace isolation".
 - Files amended: application-design-plan.md, components.md, component-methods.md, services.md, component-dependency.md, application-design.md, requirements.md.
 
@@ -163,7 +163,7 @@
 
 ## Construction - unit-2 Functional Design answers
 - 2026-10-18T00:00:00Z - FD-1 task_tracker: **B** - drop the instruction; dev stays terminal-only (least-privilege; pipeline owns cross-step progress). User later confirmed "drop task list tool".
-- FD-2 tool set: **B** - capabilities + FinishTool + ThinkTool. `tools:` = exact capability allowlist; FinishTool (done signal) + ThinkTool (reasoning scaffold) always present as infra. Empty `tools:` → think + finish only. User confirmed "keep think tool available".
+- FD-2 tool set: **B** - capabilities + FinishTool + ThinkTool. `tools:` = exact capability allowlist; FinishTool (done signal) + ThinkTool (reasoning scaffold) always present as infra. Empty `tools:` -> think + finish only. User confirmed "keep think tool available".
 - FD-2b filter_tools_regex: **A** - drop it; explicit allowlist is the whole story.
 - FD-3 command shell: **A** - hybrid (shlex argv when no metacharacters, shell=True for complex, env hygiene in both).
 - FD-4 reserved names: **A** - collision = any name in the SDK global registry (list_registered_tools) + non-empty identifier.
@@ -179,7 +179,7 @@
 - 2026-10-18T00:00:00Z - NFR-1 environment hygiene: **C** - Hybrid. Fixed known-safe whitelist (PATH + minimal vars) + author-extensible allowlist (new optional config key); secrets excluded by default.
 
 ## Construction - unit-2 NFR Requirements artifacts generated
-- 2026-10-18T00:00:00Z - Generated nfr-requirements.md (5 NFRs: env hygiene, input validation, fail-closed, PBT, backward compat; scalability/performance/availability/maintainability/usability N/A; security dispositions: SECURITY-05/06/12/15 applicable, rest N/A) + tech-stack-decisions.md (6 decisions: no new deps, whitelist+allowlist env, proc module, add_tool validation, shutil.which, optional config key; 3 deferred to unit-3) under aidlc-docs/construction/unit-2/nfr-requirements/. FD artifacts updated (child_env → whitelist+allowlist; BR-7 → one optional additive key). Review requested.
+- 2026-10-18T00:00:00Z - Generated nfr-requirements.md (5 NFRs: env hygiene, input validation, fail-closed, PBT, backward compat; scalability/performance/availability/maintainability/usability N/A; security dispositions: SECURITY-05/06/12/15 applicable, rest N/A) + tech-stack-decisions.md (6 decisions: no new deps, whitelist+allowlist env, proc module, add_tool validation, shutil.which, optional config key; 3 deferred to unit-3) under aidlc-docs/construction/unit-2/nfr-requirements/. FD artifacts updated (child_env -> whitelist+allowlist; BR-7 -> one optional additive key). Review requested.
 
 ## Construction - unit-2 NFR Requirements approval
 - 2026-10-18T00:00:00Z - User response (raw): "Include OPENAI_API_KEY by default in the allowlist. Then approve and continue" - NFR-1 refined: the LLM API key (`llm.api_key_env`) is **included by default** in the child env (not scrubbed). Env-allowlist key pinned as `env_allowlist: list[str] = []` (pipeline-level, optional, additive). Artifacts updated (nfr-requirements.md, tech-stack-decisions.md, FD business-rules/logic-model/domain-entities). NFR Requirements APPROVED; proceeding to Infrastructure Design.
@@ -200,22 +200,22 @@
 - 2026-10-19T00:00:00Z - Root-caused why the dev loop retried to exhaustion: `_final_agent_text` read `conv.events`, which the SDK never provides (the events live on `conv.state.events`), so every agent response was captured empty ("no final response"). Fixed by delegating to the SDK's own `get_agent_final_response(conv.state.events)`; added a real-Conversation integration test (`TestLLM` scripted to finish) so synthetic fixtures can't mask it again. Also fixed `--max-attempts` being dropped on `--resume` (re-applied via `graph.update_state`). Both committed (`34b4891`, `4062fdf`).
 
 ## Construction - unit-2 Code Generation complete (dev loop succeeded)
-- 2026-10-19T00:00:00Z - Dev loop completed on attempt 16 (first with the capture fix): dev → test → review → qa all passed, qa VERDICT: PASS, outcome=success. Full suite green: 391 passed. Auto-commit skipped by policy (worktree dirty at run start) - unit-2 code committed manually by user. Files: new `src/agent_engine/proc.py` + `tests/test_proc.py`; modified `registry.py`, `actions.py`, `stages.py`, `config.py`, `agents.py`, `sdk_agents/dev.agent.md`, and test files.
+- 2026-10-19T00:00:00Z - Dev loop completed on attempt 16 (first with the capture fix): dev -> test -> review -> qa all passed, qa VERDICT: PASS, outcome=success. Full suite green: 391 passed. Auto-commit skipped by policy (worktree dirty at run start) - unit-2 code committed manually by user. Files: new `src/agent_engine/proc.py` + `tests/test_proc.py`; modified `registry.py`, `actions.py`, `stages.py`, `config.py`, `agents.py`, `sdk_agents/dev.agent.md`, and test files.
 
 ## Construction - unit-3 Functional Design session resumption
-- 2026-10-19T09:54:51Z - Resumed workflow. aidlc-state.md current stage: CONSTRUCTION - unit-2 complete (approved 2026-10-19), next = unit-3 Functional Design. Loaded: core-workflow.md, session-continuity.md, functional-design.md rules; unit-of-work.md (unit-3 definition), unit-of-work-story-map.md (FR-2.1–2.6 assignments), requirements.md (FR-2.1–2.6), unit-3-functional-design-plan.md (domain exposition drafted, FD-1–FD-5 open), unit-2 FD artifacts (format reference). Extensions enabled per state: domain-standards, security-baseline (scoped), resiliency (scoped), PBT (partial).
+- 2026-10-19T09:54:51Z - Resumed workflow. aidlc-state.md current stage: CONSTRUCTION - unit-2 complete (approved 2026-10-19), next = unit-3 Functional Design. Loaded: core-workflow.md, session-continuity.md, functional-design.md rules; unit-of-work.md (unit-3 definition), unit-of-work-story-map.md (FR-2.1-2.6 assignments), requirements.md (FR-2.1-2.6), unit-3-functional-design-plan.md (domain exposition drafted, FD-1-FD-5 open), unit-2 FD artifacts (format reference). Extensions enabled per state: domain-standards, security-baseline (scoped), resiliency (scoped), PBT (partial).
 - 2026-10-19T09:54:51Z - User request (raw): "continue unit 3" - proceeding with unit-3 Functional Design stage; presenting FD open questions inline, one at a time, writing answers back to the plan after each.
 
 ## Construction - unit-3 Functional Design answers
 - 2026-10-19T09:54:51Z - FD-1 default isolation profile: **A** - network-egress blocked + writes restricted to the bind-mounted workspace/state_dir (most conservative default).
-- 2026-10-19T09:54:51Z - FD-2 Linux backend: **B** - Docker on macOS/Windows + native namespace isolation on Linux. Two backends ⇒ shared Sandbox interface extracted now; FR-2.2 scope amendment required (abstraction = Sandbox surface; Docker Engine API = macOS/Windows backend). Follow-up FD-2b raised re: native-backend toolchain source.
+- 2026-10-19T09:54:51Z - FD-2 Linux backend: **B** - Docker on macOS/Windows + native namespace isolation on Linux. Two backends => shared Sandbox interface extracted now; FR-2.2 scope amendment required (abstraction = Sandbox surface; Docker Engine API = macOS/Windows backend). Follow-up FD-2b raised re: native-backend toolchain source.
 - 2026-10-19T09:54:51Z - User input (raw): "Make sure we have some way to test the linux side - I don't have a linux box at the moment" - Linux-testability constraint recorded; resolution drafted in plan (pure-function unit tests run everywhere; native-backend integration tests run on a GitHub Actions Linux runner and/or an optional local lima VM; macOS dev loop exercises the Docker backend only; backend-selection logic unit-tested via fake availability probe).
 - 2026-10-19T09:54:51Z - FD-2b native toolchain: **A** - host toolchain inside namespaces; no image on Linux (matches the no-daemon motivation).
 - 2026-10-19T09:54:51Z - FD-2c Linux failure mode: **A** - native-only on Linux, fail fast; explicit backend-selection knob in config feeds FD-4.
 - 2026-10-19T09:54:51Z - FD-3 preliminary: User response (raw): "(1) but commit is also inside (it's a destructive action). What do you mean by 'action steps'?" - user wants the commit action inside the boundary; asked for clarification of step-type terminology. Assistant explained step types from code (agent/command/action; actions.py = commit, kill_listeners_on_port, git_worktree_clean); follow-up FD-3b raised.
 - 2026-10-19T09:54:51Z - FD-3b: User response (raw): "No, in that case, the commit ACTION doesn't need to be 'in'. What's necessary is to block the agents doing arbitrary commits themselves unless we allow it" - commit action stays host-side (FR-2.6 unchanged); NEW requirement: the sandbox profile blocks agent-initiated git mutations inside the sandbox by default, with an author-controlled allow mechanism. Follow-up FD-3c raised (block scope + allow shape). Residual risk accepted + recorded: agent-influenced git hooks can still execute host-side during the trusted commit action.
-- 2026-10-19T09:54:51Z - FD-3c git-mutation block: **A** - block all repo-mutating git operations by default (commit, push, reset, branch/tag create/delete, stash, merge, rebase, worktree add …); reads always allowed; one profile knob re-allows mutations per-pipeline.
-- 2026-10-19T09:54:51Z - FD-4 always-on directive: User response (raw): "Sandboxing is always-on. We're not giving developers a foot-gun here, this is an opinionated harness that runs stuff in isolation. If you don't like it, use claude code and have your agents hack your bank account if you want :-)" - **MAJOR SCOPE CHANGE**: isolation is mandatory, not opt-in. Consequences recorded: FR-2.3 becomes "no usable runtime ⇒ fail fast always" (hard prerequisite for every run, including the self-hosted dev loop); unit-of-work.md unit-3 "OPT-IN - not requested ⇒ behavior unchanged" wording overturned; NFR-1 backward-compat now = pipeline semantics unchanged but a sandbox runtime is a new environment requirement; config section becomes always-on sandbox configuration (not an opt-in flag); fail-fast messages must name the missing runtime and how to install it. FD-4 re-posed accordingly.
+- 2026-10-19T09:54:51Z - FD-3c git-mutation block: **A** - block all repo-mutating git operations by default (commit, push, reset, branch/tag create/delete, stash, merge, rebase, worktree add ...); reads always allowed; one profile knob re-allows mutations per-pipeline.
+- 2026-10-19T09:54:51Z - FD-4 always-on directive: User response (raw): "Sandboxing is always-on. We're not giving developers a foot-gun here, this is an opinionated harness that runs stuff in isolation. If you don't like it, use claude code and have your agents hack your bank account if you want :-)" - **MAJOR SCOPE CHANGE**: isolation is mandatory, not opt-in. Consequences recorded: FR-2.3 becomes "no usable runtime => fail fast always" (hard prerequisite for every run, including the self-hosted dev loop); unit-of-work.md unit-3 "OPT-IN - not requested => behavior unchanged" wording overturned; NFR-1 backward-compat now = pipeline semantics unchanged but a sandbox runtime is a new environment requirement; config section becomes always-on sandbox configuration (not an opt-in flag); fail-fast messages must name the missing runtime and how to install it. FD-4 re-posed accordingly.
 - 2026-10-19T09:54:51Z - FD-4b config defaults: **A** - optional `isolation:` section with opinionated defaults (default profile, pinned default image, auto-detected backend with override knob); sandbox active regardless.
 - 2026-10-19T09:54:51Z - FD-5 testability: **A** - fake at the Sandbox interface level; pure translation logic tested everywhere; real-backend integration tests marked and opt-in (Docker: daemon-present machines; native: CI Linux runner / lima VM), never silently skipped. All FD questions answered; proceeding to artifact generation.
 
@@ -233,7 +233,7 @@
 - 2026-10-19T12:32:00Z - NFR-1 answered. User (raw): "I thought we decided this already! The pipeline.yaml steps get respective env sections with the env vars their corresponding steps can see". Follow-up (per-step env doesn't exist today; unit-2 shipped global env_allowlist): **A** - per-step `env:` mapping on StepConfig (VAR: value | null=inherit). Resolved: sandbox env = fixed safe base + declared env only; env_allowlist never leaks into sandbox; LLM key never auto-included inside; host-side steps keep child_env unless they declare env. Resolves BR-9.1/BR-9.2.
 - 2026-10-19T12:34:00Z - NFR-2 answered: **A** - persistent per run. Docker: lazy container at first sandboxed exec, `docker exec` per request, destroyed at pipeline end + error paths; native: bwrap per request. Per-command statelessness preserved; lifecycle backend-internal. BR-1.3 amended (per-request exec, per-run container lifecycle).
 - 2026-10-19T12:36:00Z - NFR-3 answered: **A** - `docker` CLI subprocess via `shutil.which("docker")`; CLI handles unix socket/npipe/WSL2/contexts; zero new runtime dependencies. Structured data via CLI output (create/start return codes + IDs, `docker inspect --format`).
-- 2026-10-19T12:38:00Z - NFR-4 answered: **A** - tiered. bwrap + unprivileged user namespaces mandatory (fail fast with install instructions); Landlock best-effort (kernel ≥ 5.13, else loud one-time warning); seccomp via bwrap's built-in `--seccomp` filter, no libseccomp dependency.
+- 2026-10-19T12:38:00Z - NFR-4 answered: **A** - tiered. bwrap + unprivileged user namespaces mandatory (fail fast with install instructions); Landlock best-effort (kernel >= 5.13, else loud one-time warning); seccomp via bwrap's built-in `--seccomp` filter, no libseccomp dependency.
 - 2026-10-19T12:52:00Z - NFR-5 discussion. User (raw): "Let's stop and discuss - this is a significant architectural fork". Assistant decomposed the fork (provisioning source vs runtime policy; agent-vs-command asymmetry). User (raw): "The code could be anything - nodejs, react, C#, we're not platform-specific. So all the sandboxes need to be able to somehow access a working dev environment. We could give each step in pipeline.yaml a pre-command or hook which prepares everything and gives it to the sandbox" with `setup: npm i && npm run build` / `setup: dotnet build` examples.
 - 2026-10-19T12:58:00Z - NFR-5 refined design agreed. User confirmed: (1) setup runs inside the backend environment, never host (ABI correctness); (2) separate provision container with network ON vs execution container `--network none`; (3) one pinned dev image (python+node+git) + per-pipeline `image:` override; (5) accepted risk: agent can mutate setup outputs in the rw workspace, containment still holds. Caching (point 4) open - user asked "why not just leverage docker's caching?".
 - 2026-10-19T13:00:00Z - MAJOR DIRECTIVE. User (raw): "Also, drop native linux sandboxing from this intent (but keep the interface)". Docker becomes the only backend on all platforms; Sandbox interface retained as extension seam. Consequences: BR-3.2 removed; backend-selection simplifies (no `backend:` override knob); bwrap_argv/landlock_ruleset/seccomp_policy dropped; NFR-4 withdrawn; Linux CI = Docker-backend tests on ubuntu-latest. FD amendments to be applied to business-rules/domain-entities/business-logic-model during NFR artifact generation.
@@ -251,14 +251,14 @@
 ## Construction - unit-3 Infrastructure Design started
 - 2026-10-19T13:41:15Z - Started Infrastructure Design stage. Plan created at aidlc-docs/construction/plans/unit-3-infrastructure-design-plan.md (logical components listed; 7-category applicability analysis: Deployment PARTIAL, Compute YES, Storage YES, Messaging N/A, Networking YES, Monitoring PARTIAL, Shared YES). Repo confirmed PUBLIC (lukedawilson/agent-engine) - GHCR anonymous pulls viable.
 - 2026-10-19T13:42:30Z - ID-1 dev image source: **A** - own agent-engine/dev image published to GHCR via CI, digest-pinned, rebuilt on toolchain bumps.
-- 2026-10-19T13:43:45Z - ID-2 engine baseline: **A** - any compliant daemon with engine API version floor (≥1.43/Engine 24); Windows: OSType probe fails fast in Windows-containers mode with switch instructions.
+- 2026-10-19T13:43:45Z - ID-2 engine baseline: **A** - any compliant daemon with engine API version floor (>=1.43/Engine 24); Windows: OSType probe fails fast in Windows-containers mode with switch instructions.
 - 2026-10-19T13:45:00Z - ID-3 state_dir: **A** - ~/.agent-engine/state (per-user); one stamp per setup key under state_dir/stamps/; manual CLI clean command; provision outputs stay in workspace.
 - 2026-10-19T13:46:15Z - ID-4 resource caps: **A** - default caps on both containers (execution 4g/2cpu, provision 8g/4cpu), per-pipeline override via isolation section.
 - 2026-10-19T13:48:00Z - ID-5 audit sink: **A** - JSONL at state_dir/sandbox-audit.jsonl (per-execution records) + console via existing logger; 5MB rotation with one rolled file; host-side only.
 - 2026-10-19T13:49:30Z - ID-6 CI runners: **A** - GitHub-hosted ubuntu-latest + windows-latest; CI publishes dev image to GHCR and runs Docker-backend integration tests. All 6 ID questions answered; proceeding to artifact generation.
 
 ## Construction - unit-3 Infrastructure Design artifacts
-- 2026-10-19T13:55:00Z - Generated infrastructure-design.md (component→infra mapping, category dispositions, engine baseline, image/supply chain, resource caps, storage layout, audit sink, container hardening flag table, CI, open CG considerations) and deployment-architecture.md (topology + runtime-sequence mermaid, per-OS environment matrices, fresh-machine steps, failure-mode table).
+- 2026-10-19T13:55:00Z - Generated infrastructure-design.md (component->infra mapping, category dispositions, engine baseline, image/supply chain, resource caps, storage layout, audit sink, container hardening flag table, CI, open CG considerations) and deployment-architecture.md (topology + runtime-sequence mermaid, per-OS environment matrices, fresh-machine steps, failure-mode table).
 - 2026-10-19T13:55:00Z - shared-infrastructure.md warranted: dev image + GHCR registry + CI workflows + per-user state dir are repo-wide shared infra (units 1-2 had none). Created at aidlc-docs/construction/shared-infrastructure.md.
 - 2026-10-19T13:55:00Z - Plan checkboxes complete. Awaiting user review/approval of infrastructure design.
 - 2026-10-19T14:05:00Z - Change request during infra-design review. User raw: "Also need to provide proper setup instructions for the users' agents, since setup is more complex (e.g. on setting up the dev images, writing the pipeline.yaml file, etc.)". ID-7 answer **A**: user onboarding guide ships WITH the repo (docs/setup.md linked from README); outline fixed in infra design, written at Code Generation. Artifacts amended (infrastructure-design.md new deliverable section + outline; deployment-architecture.md points fail-fast messages at the guide).
@@ -278,16 +278,16 @@
 ## Construction - unit-3 loop-mechanics hardening (docs-first amendments)
 - 2026-10-19T14:52:00Z - User intent (raw): "I don't want insurance, I want to be sure an agent won't break the loop mechanics mid-run, or start sandboxing before it has all the right setup etc."
 - 2026-10-19T14:52:00Z - Q1 loop-mechanics exposure: **A** - (1) sandbox mount set = workspace ONLY (iso state dir unmounted: stamps/audit become host-only, unreachable); (2) PipelineConfig.state_dir default relocates to user-level ~/.agent-engine/runs/<pipeline-hash>/ (out of the mount entirely; explicit state_dir configs keep working). Remaining decisions pending: eager-vs-lazy startup setup; commit-action trusted hooksPath.
-- 2026-10-19T14:55:00Z - Q2 startup setup: **A** - eager startup: probe → digest-verified image → create+start execution container → pre-provision every declared setup (stamp-cached, --refresh respected) → then build graph and run steps. Zero infra operations mid-run; mid-run failure = step result or loud daemon death.
-- 2026-10-19T14:57:00Z - Q3 commit hooks: **A** - trusted commit action runs `git -c core.hooksPath=<agent-engine-managed trusted dir>`; FD BR-7 residual reclassified accepted→mitigated. All three hardening decisions made; applying one consistent amendment batch to implementation-spec.md, CG plan, FD/infra/NFR artifacts, and test plan.
+- 2026-10-19T14:55:00Z - Q2 startup setup: **A** - eager startup: probe -> digest-verified image -> create+start execution container -> pre-provision every declared setup (stamp-cached, --refresh respected) -> then build graph and run steps. Zero infra operations mid-run; mid-run failure = step result or loud daemon death.
+- 2026-10-19T14:57:00Z - Q3 commit hooks: **A** - trusted commit action runs `git -c core.hooksPath=<agent-engine-managed trusted dir>`; FD BR-7 residual reclassified accepted->mitigated. All three hardening decisions made; applying one consistent amendment batch to implementation-spec.md, CG plan, FD/infra/NFR artifacts, and test plan.
 - 2026-10-19T15:00:00Z - User requirement (raw): "Also, the plan needs to involve updating pipeline.yaml in this repo so it works with this Brave New World" - the repo's own pipeline must keep working under always-on sandboxing (state_dir relocation, per-step env/setup, git-mutation policy, sandboxed command steps). Adding pipeline.yaml migration to the plan + spec.
 
 ## Construction - unit-3 package-rename amendment batch
-- 2026-10-19T18:45:00Z - User: "Yes, fix the unit 3 docs" (and confirmed OPENAI_API_KEY is exported in ~/.zshrc - LLM requirement satisfied). Applied docs-only rename batch: `src/agent_engine` → `src/fabriek`; `agent-engine` → `agentic-dev-loop` (incl. default image `ghcr.io/lukedawilson/agentic-dev-loop/dev`, matching the renamed GitHub repo); `AGENT_ENGINE_DEV_IMAGE` → `FABRIEK_DEV_IMAGE`; `~/.agent-engine/*` → `~/.agentic-dev-loop/*`. Files: implementation-spec.md, 3 FD artifacts, 2 NFR artifacts, 2 infra artifacts, shared-infrastructure.md, unit-3 CG plan, unit-3 infra plan, aidlc-state.md (descriptive lines only - raw user quotes and workspace path untouched). Unit-1/2 construction docs left as historical records (ID-8 precedent). Verified: zero old-name hits in unit-3 docs.
+- 2026-10-19T18:45:00Z - User: "Yes, fix the unit 3 docs" (and confirmed OPENAI_API_KEY is exported in ~/.zshrc - LLM requirement satisfied). Applied docs-only rename batch: `src/agent_engine` -> `src/fabriek`; `agent-engine` -> `agentic-dev-loop` (incl. default image `ghcr.io/lukedawilson/agentic-dev-loop/dev`, matching the renamed GitHub repo); `AGENT_ENGINE_DEV_IMAGE` -> `FABRIEK_DEV_IMAGE`; `~/.agent-engine/*` -> `~/.agentic-dev-loop/*`. Files: implementation-spec.md, 3 FD artifacts, 2 NFR artifacts, 2 infra artifacts, shared-infrastructure.md, unit-3 CG plan, unit-3 infra plan, aidlc-state.md (descriptive lines only - raw user quotes and workspace path untouched). Unit-1/2 construction docs left as historical records (ID-8 precedent). Verified: zero old-name hits in unit-3 docs.
 
 ## Construction - unit-3 marked COMPLETE; unit-4 kickoff
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - User: "Mark unit 3 as complete - tested it thoroughly in the consumer repo repo and it's working. Then onto unit 4. The two parts of fabriek that we can drive from Claude Dynamic Workflows are: Parsing the pipeline.yaml file and creating the workflow steps from it; The visualiser web ui. We cannot do docker-sandboxing from Claude Code and won't try to. Proposal: Split the pipeline model, engine and viz into separate, composable modules; Build a claude skill, /fabriek, with a bundled workflow js file, which uses the pipeline model and viz"
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - aidlc-state.md updated: unit-3 → COMPLETE (Code Generation + Build and Test checked; duplicate empty Code Generation line removed); Unit Order extended with unit-4; Current Stage = Unit 4 Requirements Analysis in progress; unit-4 section added with scope + stage checkboxes.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - aidlc-state.md updated: unit-3 -> COMPLETE (Code Generation + Build and Test checked; duplicate empty Code Generation line removed); Unit Order extended with unit-4; Current Stage = Unit 4 Requirements Analysis in progress; unit-4 section added with scope + stage checkboxes.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Requirements Analysis Q1 (command steps in workflow mode) answered: "A" - subagents execute command steps in workflow mode; each command step becomes a subagent step running the command in Claude Code's own environment, reporting exit code/verdict; no engine process at runtime. Answer written to plans/unit-4-requirements-plan.md.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Requirements Analysis Q2 (module split boundaries) answered: "A but call it .core instead of .model. wdyt? If you don't like it, push back" - three-module split accepted with light module named fabriek.core (user's naming call; 'model' collides with LLM-model vocabulary); creep risk mitigated via documented module contract + guard test. Assistant accepted with that one caveat.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Requirements Analysis Q3 (workflow JS mechanism) answered: "B" - parse at runtime via a subagent; bundled workflow JS is generic (step 1 = parse subagent runs the .core one-liner, emits steps JSON into workflow state; subsequent steps read it); covers mid-run edits + shared pipelines.
@@ -301,9 +301,9 @@
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Functional Design STARTED: plans/unit-4-functional-design-plan.md created (unit context, DDD domain exposition, FD-1..FD-5 open questions, step checkboxes).
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-1 (projection shape) answered: "B / Should check the agent prompts exist and fail if they don't" - embed step data, reference prompts (.agent.md re-read at spawn); NEW requirement: build-time prompt-existence check (core projection validates agent prompt files resolve, fails loudly if missing - engine-mode fail-fast mirror).
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-2 (retry loop) answered: "A" - explicit retry note: JS attempt counter in workflow state; failing subagent's final output = retry note injected into next dev attempt's prompt (engine notes-channel mirror).
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-3 (commit clean-at-start in workflow mode) answered: "A" - capture at workflow start: first JS step records git status --porcelain emptiness → commit_allowed in workflow state; commit shim gates on it. Exact engine semantics.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-3 (commit clean-at-start in workflow mode) answered: "A" - capture at workflow start: first JS step records git status --porcelain emptiness -> commit_allowed in workflow state; commit shim gates on it. Exact engine semantics.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-4 (viz ingest + URL flow) answered: "A" - token-authenticated ingest: server-generated token into workflow state; subagents POST with header; read-only SSE view tokenless; localhost-bound.
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-5 (skill packaging + build trigger) answered: "A " - wheel-shipped skill (SKILL.md + workflow JS template + docs in PyPI wheel); fabriek install-skill copies to ~/.claude/skills/fabriek/; /fabriek → Claude follows SKILL.md → python -m fabriek.core.project → writes generated workflow JS → creates CC workflow; JS header records core version + pipeline hash.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD-5 (skill packaging + build trigger) answered: "A " - wheel-shipped skill (SKILL.md + workflow JS template + docs in PyPI wheel); fabriek install-skill copies to ~/.claude/skills/fabriek/; /fabriek -> Claude follows SKILL.md -> python -m fabriek.core.project -> writes generated workflow JS -> creates CC workflow; JS header records core version + pipeline hash.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 FD artifacts generated under aidlc-docs/construction/unit-4/functional-design/: business-logic-model.md (build/run flows, KD-1..10, pure functions, mermaid, PBT targets), business-rules.md (BR-1..13 + security-baseline mapping: Enforced 02/03/05/06/07/09/10/11/12/13/15, N/A 01/04/08/14), domain-entities.md (trace list, WorkflowProjection/generated-JS/IngestToken/commit-shim, descent audit 11 rows all Correct, FR-4.1..4.9 traceability, deferred metering). Plan checkboxes complete; awaiting review.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Functional Design APPROVED: "approved". Next stage = Unit 4 NFR Requirements.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 NFR Requirements STARTED: plans/unit-4-nfr-requirements-plan.md created (NFR-1..NFR-6 open questions, step checkboxes).
@@ -323,19 +323,19 @@
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - ID-1 REFINEMENT: "Well, only separate scripts if necessary - the point is we need to support Windows as well" - answer reframed requirement-first: Windows support mandatory (posix+powershell); separate script only where necessary - and it IS necessary because the light workflow install (core+viz, no openhands-sdk) forces extras inversion (base = light, [engine] extra = main CLI). Base ships fabriek-workflow (posix+powershell); [engine] adds fabriek.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 ID-2 (generated workflow JS placement) answered: "A" - stable workspace file .fabriek/workflow.js consumed by CC creation flow.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 ID-3 (skill layout + upgrade behaviour) answered: "A" - idempotent overwrite; install-skill copies SKILL.md + JS template to ~/.claude/skills/fabriek/, version marker file; skill files never user-edited.
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 ID-4 (CI wiring) answered: "B" - dedicated workflow-mode job on ubuntu+windows: install [workflow] extra only → project fixture pipeline → render → golden compare; proves no hidden engine imports; existing engine job + release.yml unchanged.
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 ID-5 (consumer migration mechanics) answered: "A" - docs + in-repo updates at implementation; CHANGELOG old→new import table; in-repo pipeline.yaml extensions string + docs examples updated; the consumer repo gets documented upgrade note; no script.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 ID-4 (CI wiring) answered: "B" - dedicated workflow-mode job on ubuntu+windows: install [workflow] extra only -> project fixture pipeline -> render -> golden compare; proves no hidden engine imports; existing engine job + release.yml unchanged.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 ID-5 (consumer migration mechanics) answered: "A" - docs + in-repo updates at implementation; CHANGELOG old->new import table; in-repo pipeline.yaml extensions string + docs examples updated; the consumer repo gets documented upgrade note; no script.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Infrastructure Design artifacts generated: infrastructure-design.md (topology, extras inversion, skill install, version stamping, failure modes, mandatory category applicability table) + deployment-architecture.md (per-OS install flows, workflow build/run layout, CI jobs incl. new workflow-mode job, migration mechanics) under aidlc-docs/construction/unit-4/infrastructure-design/. shared-infrastructure.md NOT produced (shared infra = N/A, justified). Awaiting approval.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Infrastructure Design APPROVED: "approved" + "Commit and push all docs and continue". Next stage = Unit 4 Code Generation.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Code Generation Part 1: plan written at aidlc-docs/construction/plans/unit-4-code-generation-plan.md (14 TDD steps, story traceability, files created/modified/unchanged, KD-1..7). AWAITING explicit user approval before any code.
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Round 2 (Claude Workflow-tool feedback): evaluation delivered - Claude's API claims verified (meta literal-first, no fs/shell/network in script body, primitives agent/pipeline/parallel/phase/log, agent()→null on stop, determinism sandbox); shipped template is workflow.cli-runner-only, NOT Workflow-tool-compatible (SKILL.md claim false for its stated consumer); P0 set + two-template approach accepted; 3 push-backs (viz deletion = scope reduction; BR-5 = choice not physics; commit optional ok). R2-Q1 (viz) answered: "without viz, this whole adapter is pointless. So either it's possible to do viz, or we forget about plugging this into Claude" - resolved: viz IS possible via agent mediation (agent launches server with topology parsed by core; step-agents POST events best-effort; final agent terminates or TTL); viz = non-negotiable requirement for CC target.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 Round 2 (Claude Workflow-tool feedback): evaluation delivered - Claude's API claims verified (meta literal-first, no fs/shell/network in script body, primitives agent/pipeline/parallel/phase/log, agent()->null on stop, determinism sandbox); shipped template is workflow.cli-runner-only, NOT Workflow-tool-compatible (SKILL.md claim false for its stated consumer); P0 set + two-template approach accepted; 3 push-backs (viz deletion = scope reduction; BR-5 = choice not physics; commit optional ok). R2-Q1 (viz) answered: "without viz, this whole adapter is pointless. So either it's possible to do viz, or we forget about plugging this into Claude" - resolved: viz IS possible via agent mediation (agent launches server with topology parsed by core; step-agents POST events best-effort; final agent terminates or TTL); viz = non-negotiable requirement for CC target.
 
 ## Construction - unit-4 marked WONTSHIP/WONTDO
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - User: "In fact, forget it. Let's rip it out and mark unit 4 as wontship/wontdo. Is the refactoring into separate modules still beneficial, or should we just revert the whole release?"
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Decision: keep the core/engine/viz module split; rip out ONLY the Claude-adapter surface (projection, workflow package, commit shim, viz ingest, skill, unit-4 tests, workflow entry points/extras); no yank of a6 (UTF-8 fix + split are real) - removal ships as 1.0.0a7. Rationale recorded in planning-docs/016-remove-unit-4-adapter.md.
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Bookkeeping applied: aidlc-state.md unit-4 section → WONTSHIP/WONTDO (duplicate stale checkboxes removed); requirements.md Stage 4 heading annotated WONTSHIP. Code removal deferred to user go-ahead.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Bookkeeping applied: aidlc-state.md unit-4 section -> WONTSHIP/WONTDO (duplicate stale checkboxes removed); requirements.md Stage 4 heading annotated WONTSHIP. Code removal deferred to user go-ahead.
 - $(date -u +%Y-%m-%dT%H:%M:%SZ) - Unit-4 removal packaging decision: user agreed ("Yes agreed") to restore the pre-unit-4 packaging shape - openhands-sdk/openhands-tools/acp-cap/langgraph/langgraph-checkpoint-sqlite move back into base [project.dependencies]; extras reduced to dev only; README pins plain ==1.0.0a7; workflow/commit entry points removed. Recorded in planning-docs/016-remove-unit-4-adapter.md Packaging section.
-- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Plan split + revert: setup-stamp/venv hardening extracted to planning-docs/016-sandbox-venv-hardening.md; removal plan renumbered 016-remove → planning-docs/017-remove-unit-4-adapter.md; aidlc-state.md pointer updated. Dev agent's uncommitted removal edits (README/audit/pyproject@1.0.0a7/core/engine/viz files + deleted unit-4 adapter files) REVERTED to HEAD fb4ce5c per user directive "Revert those, then commit and push the docs"; agent's untracked tests/test_module_contract.py removed. Removal code work remains deferred to 017.
+- $(date -u +%Y-%m-%dT%H:%M:%SZ) - Plan split + revert: setup-stamp/venv hardening extracted to planning-docs/016-sandbox-venv-hardening.md; removal plan renumbered 016-remove -> planning-docs/017-remove-unit-4-adapter.md; aidlc-state.md pointer updated. Dev agent's uncommitted removal edits (README/audit/pyproject@1.0.0a7/core/engine/viz files + deleted unit-4 adapter files) REVERTED to HEAD fb4ce5c per user directive "Revert those, then commit and push the docs"; agent's untracked tests/test_module_contract.py removed. Removal code work remains deferred to 017.
 
 ## Unit-5 Functional Design STARTED
 **Timestamp**: 2026-10-25T08:51:18Z
@@ -1165,5 +1165,271 @@ Where is unit 12?"
 - "Yes, update the aidlc state docs to match reality, then commit and push"
 **AI Response**: Produced the outstanding inventory: all planning docs closed (016/028/045 superseded by 052; 057 never existed); aidlc units 6-8 intent-only; unit-12 COMPLETE (2026-11-09, commit 3c7aa12). User corrected that units 11 and 13 are done. Updated aidlc-docs/aidlc-state.md: Current Stage line rewritten (all active units closed); unit-11 marked COMPLETE with the fix-pass record (ed901a7 addressing M2/M3/m4/m5, f03ebfc prompt flip, smoke run bdbd5597cbd6) and the 2026-11-11 operator directive closing the round-1 acceptance items; unit-13 marked COMPLETE with the Code Generation record (01d1e42, shipped in v0.14.0+); stale round-1 and staging bullets corrected. Committed and pushed.
 **Context**: CONSTRUCTION - state-file catch-up; unit-11 and unit-13 closure records were missing until now.
+
+---
+
+## Cloud-native pivot brainstorm and AI-DLC flow start (2026-11-30)
+**Timestamp**: 2026-11-30T15:44:29Z
+**User Input** (session 2026-11-30, complete raw inputs):
+- "There is an intent to make Fabreik cloud-native. Please summarise what's there"
+- "Brainstorm a change of direction where we make it cloud-native instead (e.g. kubernetes, ECS, any similar provider, Azure, whatever)"
+- Brainstorm question-tool answers: Q1 motivation "Mostly 1 and 5, with 2 also relevant (current employer uses Azure+K8S, but want a flexible design)"; Q2 first deployment "Me + team, internal (Recommended)"; Q3 sandbox substrate "Pod-per-step, K8s-native (Recommended)"; Q4 trigger "Undecided, defer"; Q5 first-slice done "AKS loop + local path intact"; Q6 architecture "A: One codebase, three modes (Recommended)"; Q7 sections 1-2 approved with three questions (fanout; enterprise self-host on one codebase; SaaS substrate deferred); Q8 fanout answers approved; Q9 "Defer licensing decision"; Q10 sections 3-4 approved with question "where would the orchestration run? In its own master pod?"; Q11 topology answered (viz landing page listing in-progress runs; reporting tab placement needs figuring out); Q12 "Approved (1), make sure you use the AI-DLC flow to proceed from here"
+- "fabriek is heading toward a hosted service rather than a personal tool - Not exactly, I'd want both: a local install like now, plus a deployed service that customers pay to use, plus maybe an enterprise plan where they host it in their own cloud"
+- "Approved (1), make sure you use the AI-DLC flow to proceed from here"
+**AI Response**: Brainstorm executed (12 questions, all answered). Direction doc planning-docs/068-cloud-native-three-mode-direction.md written, ASCII-verified (pre-commit em-dash check passed), committed locally as 0bdab63 (not pushed). Per the user directive the AI-DLC flow now starts: Workspace Detection resumed the existing brownfield project; unit 6 retargeted from simple cloud deployment to the cloud-native control-plane direction per 068; unit 7 superseded by 068 (pod-per-step + NetworkPolicy achieve no-Docker kernel egress). State file updated accordingly.
+**Context**: INCEPTION re-entry for retargeted unit 6 (cloud-native three-mode direction, planning-docs/068).
+
+---
+
+## Unit-6 Requirements Analysis - session continuity answer
+**Timestamp**: 2026-11-30T15:44:29Z
+**User Input**: "A"
+**AI Response**: User chose A (Continue with Requirements Analysis for retargeted unit 6). Per the Welcome Back notes the user implicitly accepted: skip the Reverse Engineering rerun (plan 068 + docs/architecture.md as current-state baseline) and Standard requirements depth (consolidate the brainstorm answers, no re-asking). Extension opt-ins were NOT re-presented: aidlc-state.md Extension Configuration already records all six extensions resolved (Domain Standards, Resiliency Baseline scoped, Security Baseline, Property-Based Testing partial, External Surfaces Validation, Evidence-First Infrastructure). Proceeding to the requirements-verification questions for unit 6.
+**Context**: INCEPTION - unit-6 Requirements Analysis stage.
+
+---
+
+## Unit-6 Requirements Analysis - verification answers
+**Timestamp**: 2026-11-30T15:44:29Z
+**User Input** (question tool, six answers in one batch):
+- Q1 requirements scope: "Three modes + first slice (Recommended)"
+- Q2 concurrency ceiling: "No quantified ceiling"
+- Q3 worker failure: "Re-adopt and resume (Recommended)"
+- Q4 first-slice auth: "Network isolation only (Recommended)"
+- Q5 image supply chain: "Same GHCR digests (Recommended)"
+- Q6 local-mode compat: "Format unchanged, CLI additive (Recommended)"
+**AI Response**: Answers written back to aidlc-docs/inception/requirements/unit-6-requirement-verification-questions.md [Answer]: tags. Requirements document generated: aidlc-docs/inception/requirements/unit-6-requirements.md (FR-6.1..6.10, NFR-6.1..6.7; three modes as standing requirements with first-slice construction scope; no quantified concurrency ceiling; worker re-adopt-and-resume; network-isolation-only auth in the first slice; same GHCR digests; format-unchanged CLI-additive local compat). Both files verified ASCII-clean (no non-ASCII bytes, no U+2014). State file updated with the unit-6 INCEPTION re-entry section. Approval prompt presented to the user.
+**Context**: INCEPTION - unit-6 Requirements Analysis stage; awaiting user approval of requirements.md.
+
+---
+
+## Unit-6 Requirements Analysis - approval
+**Timestamp**: 2026-11-30T15:44:29Z
+**User Input**: "approved"
+**AI Response**: Requirements Analysis approved. aidlc-docs/inception/requirements/unit-6-requirements.md (FR-6.1..6.10, NFR-6.1..6.7) is now the approved requirements record. State file updated: unit-6 Requirements Analysis [x]. Proceeding to Workflow Planning.
+**Context**: INCEPTION - unit-6 Requirements Analysis stage complete; Workflow Planning next.
+
+---
+
+## Unit-6 Workflow Planning - plan created
+**Timestamp**: 2026-11-30T15:55:00Z
+**User Input**: (none - continuation)
+**AI Response**: Created aidlc-docs/inception/plans/execution-plan.md for unit 6 (cloud-native direction). Previous execution plan (unit-10, WONTSHIP) archived to aidlc-docs/inception/plans/execution-plan-unit-10-archived.md. Plan presented to user for review.
+**Context**: INCEPTION - unit-6 Workflow Planning stage; awaiting user approval of execution plan.
+
+---
+
+## Unit-6 Workflow Planning - approval + licensing gate
+**Timestamp**: 2026-11-30T16:10:00Z
+**User Input**: "approved\nAlso, we _do_ need to settle the licencing question before we build anything, because one of the options is a repo split"
+**AI Response**: Workflow Planning approved. New blocking gate recorded: licensing decision before any construction (an open-core split changes where unit 6 code lands). Execution plan updated with a Licensing Decision stage between Workflow Planning and Functional Design; state file updated. Presented licensing options A-D inline per the AGENTS.md chat override.
+**Context**: INCEPTION - Workflow Planning complete; Licensing Decision gate open.
+
+---
+
+## Unit-6 Licensing Decision - recording-location correction
+**Timestamp**: 2026-11-30T16:15:00Z
+**User Input**: "The answer is recorded in planning-docs/068 section  - wtf are you talking about? This is AI-DLC, we don't create planning-docs there!!!"
+**AI Response**: Correction accepted. The licensing decision will be recorded in the AI-DLC artifacts (aidlc-docs/inception/requirements/unit-6-requirements.md as a licensing requirement, the execution plan gate, and aidlc-state.md), not in planning-docs/068. planning-docs/068 keeps its section 9 as the brainstorm-time open question. State file and execution plan wording fixed; question re-presented with the corrected recording location.
+**Context**: INCEPTION - Licensing Decision gate; question re-asked with corrected recording location.
+
+---
+
+## Unit-6 Licensing Decision - answer withdrawn, options re-shown
+**Timestamp**: 2026-11-30T16:25:00Z
+**User Input**: "Wait. Changed my mind. SHow me the options again.\nalso, can we change the licence later? i.e. split out into separate repos?"
+**AI Response**: Previous answer D (open-core split) treated as withdrawn; nothing was recorded in the AI-DLC artifacts for it. Answered the reversibility question (sole authorship makes later relicensing/splitting unilateral until external contributors; published Apache code stays Apache; a later split is cheaper than a later unsplit, and the existing Sandbox/SecretSpec/CLI seams are the cut lines). Options re-presented with the later-split feasibility stated.
+**Context**: INCEPTION - Licensing Decision gate still open; awaiting a new answer.
+
+---
+
+## Unit-6 Licensing Decision - resolved
+**Timestamp**: 2026-11-30T16:35:00Z
+**User Input**: "B: AGPLv3 + dual licensing (Recommended)"
+**AI Response**: Licensing Decision gate resolved: B (AGPLv3 + commercial dual licensing). Recorded in unit-6-requirements.md (new FR-6.11), execution plan, and state file. Consequence: one codebase, build unchanged; LICENSE becomes AGPL-3.0 with unit 6 construction; already-published Apache artifacts stay Apache; CLA before external contributions; later open-core split remains available. Proceeding to Functional Design (EXTSRF probes first).
+**Context**: INCEPTION - Licensing Decision gate closed; next stage Functional Design.
+
+---
+
+## Unit-6 Functional Design - start
+**Timestamp**: 2026-11-30T16:45:00Z
+**AI Response**: Functional Design stage started. FD plan written to aidlc-docs/construction/plans/unit-6-functional-design-plan.md (EXTSRF probes first per NFR-6.6; FD questions FD-1..FD-6; artifact list). Awaiting inline answers to FD-1..FD-6.
+**Context**: CONSTRUCTION - unit-6 Functional Design, question collection phase.
+
+---
+
+## Unit-6 Functional Design - FD-6 follow-up question
+**Timestamp**: 2026-11-30T17:05:00Z
+**User Input**: "What shape does the viewer-identity seam take in the first slice (no auth enforcement, seam implemented from day one)?\nSo long as it runs inside Azure k8s, it inherits the Azure entraid auth, right?"
+**AI Response**: Answered: no, application-level Entra ID auth is not inherited by running in AKS. AKS provides Entra ID auth for kubectl/cluster management and Workload Identity for pod-to-Azure-API auth (the secret provider will use this), but end-user auth for the viz/submission API must be added explicitly (normally ingress-level OIDC). The first-slice seam (FD-6 A: opaque viewer header, no enforcement) stays; a later Entra integration verifies the token at the ingress and sets the header. Auth provider choice stays deferred per NFR-6.2. Also surfaced the environment gap: no az CLI on this machine and kubeconfig contexts are AWS EKS, not AKS; asked how to reach the dev AKS for probes.
+**Context**: CONSTRUCTION - unit-6 Functional Design, question collection phase.
+
+---
+
+## Unit-6 Functional Design - owner id origin question
+**Timestamp**: 2026-11-30T17:20:00Z
+**User Input**: "Where does owner id come from? Is it per-user, per IP address, what?"
+**AI Response**: Answered: the owner id is an opaque string set at run submission (CLI --owner flag/config or API call), stored on the run record; per-user in shape, self-declared in the first slice (NFR-6.2: nothing verifies it), not derived from IP or any machine signal. When Entra auth lands, the ingress overwrites the declared value with the verified identity; downstream unchanged.
+**Context**: CONSTRUCTION - unit 6 Functional Design, question collection phase (FD-5 premise).
+
+---
+
+## Unit-6 Functional Design - FD-5 aggregate dimension resolved
+**Timestamp**: 2026-11-30T17:30:00Z
+**User Input**: "Aggregation is per-repo"
+**AI Response**: FD-5 recorded: the reporting view aggregates across the viewer's (owner's) runs grouped by consumer repo, time-window filterable, per-run detail drill-down; landing page stays the viewer-scoped run listing linking into the reporting view. All six FD questions answered (FD-1 A, FD-2 A, FD-3 A, FD-4 A, FD-5 per-repo, FD-6 A); plan file checkboxes updated. Next: EXTSRF probes (NFR-6.6) against the employer dev AKS once the user has run az login.
+**Context**: CONSTRUCTION - unit 6 Functional Design; questions complete, EXTSRF probes next.
+
+---
+
+## Unit-6 Functional Design - probe environment changed
+**Timestamp**: 2026-11-30T17:50:00Z
+**User Input**: "Can we set up a free azure k8s cluster (personal) for now so I can test against it? Testing against the employer one requires permissions I don't yet have"
+**AI Response**: FD-1 answer changed from employer dev AKS to a personal-subscription free-tier AKS cluster; plan file [Answer] updated with the validated-model boundary (AKS platform semantics transfer; employer-tenant configuration stays unverified). Setup verified via docs: AKS Free tier = $0 cluster management (--tier free), pay only for node VMs; system pool needs >=2 vCPU/4 GB (B-series excluded); az aks stop/start preserves cluster state 12 months to keep costs near zero; ACR Basic ~$5/month for the mirroring probe; Azure free account $200/30-day credit covers it.
+**Context**: CONSTRUCTION - unit 6 Functional Design; EXTSRF probe environment re-scoped to a personal free-tier AKS cluster.
+
+---
+
+## Unit-6 Functional Design - probe environment: Azure ready
+**Timestamp**: 2026-11-30T18:10:00Z
+**User Input**: "Azure set up, az login run"
+**AI Response**: Verified the active Azure login. Proceeding to create the probe environment in the personal subscription: resource group, free-tier AKS cluster (1 node Standard_D2s_v3, Azure CNI + Azure Network Policy Manager), then kubectl credentials. ACR Basic will be created when the mirroring probe runs.
+**Context**: CONSTRUCTION - unit 6 Functional Design; EXTSRF probe environment creation on the personal subscription.
+
+---
+
+## Unit-6 Functional Design - approval
+**Timestamp**: 2026-11-30T18:55:00Z
+**User Input**: "approved"
+**AI Response**: Functional Design approved. Artifacts in aidlc-docs/construction/unit-6/functional-design/ (business-logic-model.md, business-rules.md, domain-entities.md, frontend-components.md, validated-model.md V1-V17, probe-runbook.md). No blocking external-surface findings; the one tracked unverified item (consumer step tooling as non-root) is deferred to code-generation verification. Proceeding to NFR Requirements.
+**Context**: CONSTRUCTION - unit 6 Functional Design stage complete; NFR Requirements next.
+
+---
+
+## Unit-6 NFR Requirements - questions answered, software-selection invoked
+**Timestamp**: 2026-11-30T19:10:00Z
+**User Input**: "[question tool batch] NFR-Q1: /software-selection | NFR-Q2: A | NFR-Q3: A | NFR-Q4: A | NFR-Q5: A | NFR-Q6: A | NFR-Q7: A"
+**AI Response**: Q2-Q7 answers recorded (stdlib API+viz; K8s secrets first slice; SQLite owned by API; internal-only exposure; logs+JSONL+viz, no Prometheus; same package src/fabriek/cluster/ with [cloud] extra). NFR-Q1: the user invoked the /software-selection slash command for the kubernetes client library choice; command definition read from .opencode/commands/software-selection.md (6 gated phases: criteria -> longlist -> community verification -> natural-gap shortlist -> optional integration test -> recommendation into spikes/); starting Phase 1 (criteria + gate).
+**Context**: CONSTRUCTION - unit 6 NFR Requirements stage; tech-stack selection for the K8s client library routed through /software-selection.
+
+---
+
+## Software-selection (K8s client library) - Phase 1 gate approved
+**Timestamp**: 2026-11-30T19:25:00Z
+**User Input**: "approved"
+**AI Response**: Phase 1 (criteria) approved; proceeded to Phase 2. Longlist researched and scored; working doc: aidlc-docs/construction/unit-6/nfr-requirements/k8s-client-selection.md. Phase 2 gate presentation follows (scored longlist with deal-breaker flags; two disqualified, three pending verification).
+**Context**: NFR Requirements stage, /software-selection for the K8s client library, Phase 1 -> Phase 2.
+
+---
+
+## Unit-6 NFR Requirements - software-selection Phase 2 + Phase 3
+**Timestamp**: 2026-11-30T20:00:00Z
+**User Input**: "Proceed with the top 3"
+**AI Response**: Phase 2 approved; Phase 3 community verification scoped to kubernetes official, lightkube, kr8s. Findings recorded in k8s-client-selection.md: official client exec-regression history (incl. #2595 v36.0.0 AKS+kubelogin 401, fixed in v36.0.3), lightkube community vacuum + single maintainer + open #107 packaging bug, kr8s exec confirmed documented but base64-assumption bug + 10-month release gap. Adjusted ranking: official 176.5 > lightkube 175.5 > kr8s 170.5 > kubectl wrapper 160 > kubernetes_asyncio 157 > pykube-ng ~150. No deal-breakers. Phase 3 gate presented.
+**Context**: /software-selection workflow for the K8s client library (NFR-Q1); Phase 4 (natural-gap shortlist) next, gated.
+
+---
+
+## Unit-6 NFR Requirements - software-selection Phase 3 gate approved
+**Timestamp**: 2026-11-30T20:05:00Z
+**User Input**: "yes"
+**AI Response**: Phase 3 community-adjusted scores approved; proceeding to Phase 4 (natural-gap shortlist).
+**Context**: /software-selection workflow for the kubernetes client library (NFR-Q1). Working doc: aidlc-docs/construction/unit-6/nfr-requirements/k8s-client-selection.md.
+
+---
+
+## Unit-6 NFR Requirements - software-selection Phase 4 approved, Phase 5 running
+**Timestamp**: 2026-11-30T20:10:00Z
+**User Input**: "Yes, run phase 5"
+**AI Response**: Phase 4 shortlist validated: kubernetes official (176.5), lightkube (175.5), kr8s (170.5); primary cut at 10.5 gap (kr8s -> kubectl wrapper). Phase 5 integration test approved and started: start fabriek-probe cluster, per-library exec-auth kubeconfig test (list pods + watch a pod to completion) against the az-produced kubeconfig; test plan at aidlc-docs/construction/unit-6/nfr-requirements/k8s-client-test-plan.md.
+**Context**: CONSTRUCTION - unit 6 NFR Requirements; /software-selection workflow Phase 5 of 6.
+
+---
+
+## Unit-6 software-selection Phase 5 executed
+**Timestamp**: 2026-11-30T20:35:00Z
+**User Input**: (earlier) "Yes, run phase 5"
+**AI Response**: Phase 5 integration tests run against fabriek-probe v1.36.5: kubernetes 36.0.3 PASS (no adaptations); lightkube 1.0.2 PASS (1.0 API: Client.watch (type,obj) tuples, resources/models split, log generator); kr8s 0.20.15 PASS with UserWarning (1.28-1.35 supported, not 1.36.5). kr8s C6 2.5->2.0 (total 170.0); others unchanged; C1 exec auth passed for all three. Ranking: kubernetes 176.5 > lightkube 175.5 > kr8s 170.0. Results in aidlc-docs/construction/unit-6/nfr-requirements/k8s-client-test-results.md. Cluster stopped (az aks stop --no-wait). Phase 5 gate presented.
+**Context**: CONSTRUCTION - unit 6 NFR Requirements; /software-selection for the k8s client library.
+
+---
+
+## Unit-6 software-selection Phase 5 gate approved + Phase 6 recommendation
+**Timestamp**: 2026-11-30T20:45:00Z
+**User Input**: "approved" (Phase 5 results gate)
+**AI Response**: Phase 6 recommendation issued: kubernetes official client-python pinned kubernetes==36.0.3 (176.5) > lightkube 175.5 (fallback) > kr8s 170.0 (excluded until 1.36+ support). Mitigations: exact pin, version-guard test modeled on test_sdk_compat.py, K8sBackend single seam, [cloud] extra. Recorded in k8s-client-spike-results.md and the working doc. NFR-Q1 [Answer] filled in the NFR plan.
+**Context**: CONSTRUCTION - unit 6 NFR Requirements; /software-selection workflow complete.
+
+---
+
+## Unit-6 NFR Requirements artifacts generated
+**Timestamp**: 2026-11-30T20:55:00Z
+**User Input**: (n/a - stage artifact generation)
+**AI Response**: NFR Requirements artifacts written: aidlc-docs/construction/unit-6/nfr-requirements/nfr-requirements.md (baseline NFR-6.1..6.7 + security/performance/availability/scalability/reliability/maintainability/usability/compliance sections, all probe-anchored) and tech-stack-decisions.md (TS-6.1..6.7 incl. kubernetes==36.0.3, stdlib API, K8s secrets, API-owned SQLite, internal-only exposure, logs+JSONL+viz, src/fabriek/cluster/ [cloud] extra). State file Current Stage updated. NFR Requirements completion message presented.
+**Context**: CONSTRUCTION - unit 6 NFR Requirements stage; next = Infrastructure Design (NFR Design SKIPPED per execution plan).
+
+---
+
+## Unit-6 NFR Requirements approved
+**Timestamp**: 2026-11-30T21:10:00Z
+**User Input**: "agreed, k8s client library it is"
+**AI Response**: NFR Requirements stage approved. Tech stack locked: kubernetes==36.0.3 (via gated /software-selection), stdlib submission API, API-owned SQLite, K8s secrets first slice, internal-only exposure, logs+JSONL+viz, src/fabriek/cluster/ [cloud] extra. Proceeding to Infrastructure Design (NFR Design SKIPPED per execution plan). Evidence-First Infrastructure extension rules loaded (EVI-01 survey, EVI-02 spike mandate, EVI-03 Coolify N/A).
+**Context**: CONSTRUCTION - unit 6, stage transition NFR Requirements -> Infrastructure Design.
+
+---
+
+## Unit-6 Infrastructure Design questions answered
+**Timestamp**: 2026-11-30T21:20:00Z
+**User Input**: "[question tool batch] INFRA-Q1: Plain YAML + apply script (Recommended) | INFRA-Q2: Larger nodes | INFRA-Q3: PAT in a K8s secret (Recommended) | INFRA-Q4: 5Gi PVC, default storage class (Recommended) | INFRA-Q5: az acr import into employer ACR (Recommended) | INFRA-Q6: Manual per release, runbook step (Recommended) | INFRA-Q7: We want to be able to run many loops at once, so autoscale is probably needed (many could be 20-30)"
+**AI Response**: Answers recorded in aidlc-docs/construction/plans/unit-6-infrastructure-design-plan.md. INFRA-Q7 design decision: API-driven worker autoscaling on queue depth (API patches worker Deployment replicas, cap 30), cluster autoscaler on employer user pool; 20-30 concurrent-run target supersedes the earlier 4-loop feasibility ceiling. INFRA-Q2: employer pool = 4 vCPU/16GB-class nodes with autoscaler; personal probe cluster stays D2s_v4.
+**Context**: CONSTRUCTION - unit 6 Infrastructure Design; EVI-01 survey recorded (probes V1-V17 = hard evidence; EVI-03 N/A no Coolify terraform; no EVI-02 spikes required).
+
+---
+
+## Unit-6 Infrastructure Design review - network visibility amendment
+**Timestamp**: 2026-12-01T09:00:00Z
+**User Input**: "Regarding viz, it's fine for it to not have auth, but it must not be visible outside of the employer's corporate network. I think azure aks pods won't be"
+**AI Response**: Confirmed: AKS pods hold private VNet IPs only; no public path exists without an explicitly created LoadBalancer Service or Ingress (observed on fabriek-probe: node internal IP 10.224.0.4, no external IP). Amended both artifacts to make corporate-network-only visibility an explicit invariant: ID-5 now states viz + submission API are ClusterIP-only, no LoadBalancer/Ingress ever, access via Entra-authenticated port-forward; deployment-architecture.md gained a Network visibility model section (public surface later = a design change requiring a new unit, not a manifest edit). Re-presented the Infrastructure Design completion message.
+**Context**: CONSTRUCTION - unit 6 Infrastructure Design, review feedback round.
+
+---
+
+## Unit-6 Infrastructure Design approved
+**Timestamp**: 2026-12-01T09:10:00Z
+**User Input**: "approved" (after the network-visibility amendment round: viz + submission API ClusterIP-only, no LoadBalancer/Ingress ever, port-forward access only, corporate reachability employer-controlled)
+**AI Response**: Infrastructure Design stage approved. Proceeding to Code Generation (next stage per execution plan; ASK-BEFORE-CODING gate applies before any code file is written).
+**Context**: CONSTRUCTION - unit 6, stage transition Infrastructure Design -> Code Generation.
+
+---
+
+## Unit-6 Code Generation - ASK-BEFORE-CODING gate
+**Timestamp**: 2026-12-01T09:15:00Z
+**User Input**: (gate question posed via question tool)
+**AI Response**: Code Generation stage is next (Part 1 planning = documents; Part 2 generation = code). Per the repo default (ASK BEFORE CODING in AGENTS.md), asking the user whether they want inline implementation before any code file is written: options A full AI-DLC Code Generation (plan + code + tests), B plan only / hold code, C hold entirely.
+**Context**: CONSTRUCTION - unit 6, stage transition Infrastructure Design -> Code Generation.
+
+---
+
+## Unit-6 Code Generation plan presented (Part 1)
+**Timestamp**: 2026-12-01T09:25:00Z
+**User Input**: (earlier, gate question) "Plan only, hold code"
+**AI Response**: Code generation plan written to aidlc-docs/construction/plans/unit-6-code-generation-plan.md (10 steps: license flip -> Sandbox interface extension -> K8sBackend -> control plane API/store/workers -> cluster secret provider -> viz landing/reporting/scoping -> CLI additive -> fanout -> manifests + packaging -> docs). Plan approval prompt presented. Per the user's "Plan only, hold code" choice, generation (Part 2) remains on hold until a separate explicit authorization even after plan approval.
+**Context**: CONSTRUCTION - unit 6 Code Generation, Part 1 planning.
+
+---
+
+## Unit-6 code-gen plan amended: real local k8s for tests + test-auth CLI
+**Timestamp**: 2026-12-01T09:45:00Z
+**User Input**: "No hand-rolled fakes, use an official local k8s" + "Fine, can you do this through the cli?" (re token-auth kubeconfig for QA)
+**AI Response**: Plan amended. (1) Test policy: no hand-rolled fakes at the k8s boundary; k8s-boundary tests run against a real local kind cluster (T2), reachable in-loop via host.docker.internal; added test-tiering T1 in-loop pure-logic / T2 in-loop kind / T3 QA-phase real AKS with token-auth kubeconfig + egress (API server IP:443 + ACR + DNS) / T4 manual host-side az exec-auth + Azure credentials. Steps 3/4/5 test files reworded from fake client to real kind. (2) Step 7 gained `fabriek cluster test-auth`: host-side az-authed once, creates test ns + SA + namespaced Role/RoleBinding, requests token via TokenRequest API (kubernetes 36.0.3), emits token-auth kubeconfig for the loop - no Azure binaries in-loop.
+**Context**: CONSTRUCTION - unit 6 Code Generation, plan-only (code held).
+
+---
+
+## License flip executed (unit 6, early)
+**Timestamp**: 2026-12-01T09:40:00Z
+**User Input**: "Yes, do it inline (obviously no TDD)" / "Then commit and push"
+**AI Response**: LICENSE replaced with official AGPL-3.0 text (661 lines, ASCII-verified, no em dashes); pyproject.toml license field -> "AGPL-3.0"; header step no-op (no first-party headers state Apache; third-party vendor files untouched). tests/test_repo_ascii.py passed via .venv/bin/python; pre-commit em-dash check passed. Committed as 8b77cb1 "chore(license): relicense from Apache-2.0 to AGPL-3.0" (LICENSE + pyproject.toml only) and pushed (main 302bd1d..8b77cb1). Session artifacts (state/audit/plans) updated but left uncommitted.
+**Context**: CONSTRUCTION - unit 6; FR-6.11 pulled forward before feature construction.
 
 ---
