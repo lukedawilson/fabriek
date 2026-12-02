@@ -81,10 +81,14 @@ unit-6-requirement-verification-questions.md.
   pods.
 - **FR-6.8 Stepping stone**: before the full control plane, the local CLI drives the
   remote cluster directly (K8s backend + kubeconfig + RBAC).
-- **FR-6.9 Fanout integration**: the plan-067 fanout driver submits N runs to the
-  control plane instead of spawning child processes, with an elastic cap. Driver
-  placement (local vs control-plane-resident) and branch landing location are open FD
-  items.
+- **FR-6.9 Fanout integration**: the unified orchestrator (plan 073, which dropped
+  the separate fanout subcommand and non-fanout mode) collects work entries with the
+  same loaders local mode uses, then submits one run per entry to the control plane,
+  with an elastic cap. In cluster mode the orchestrator creates no local worktrees:
+  each run gets a fresh clone volume instead. The driver stays local (the CLI on the
+  operator's machine), and cloud runs sync back to branches named
+  `loop/fanout/<slug>`, matching the local convention. These close the plan-067 open
+  FD items (driver placement, branch landing).
 
 ### Secrets (FR-6.10)
 
@@ -128,8 +132,11 @@ unit-6-requirement-verification-questions.md.
 
 ## Non-Functional Requirements
 
-- **NFR-6.1 Compatibility**: pipeline.yaml format unchanged; the pipx CLI may gain new
-  subcommands or options but every existing invocation keeps working (Q6 answer A).
+- **NFR-6.1 Compatibility**: pipeline.yaml format unchanged except the
+  `merge_on_conflict` option removed by plan 073 (engine-owned run worktrees make
+  sync-back the only writer, so conflicts are structurally impossible); the pipx CLI
+  stays additive: new cluster subcommands and options only, nothing repurposed, and
+  every supported existing invocation keeps working (Q6 answer A).
 - **NFR-6.2 First-slice auth**: cluster-network isolation only; the viewer-identity seam
   is implemented from day one but no auth provider is enforced yet; auth provider
   selection stays deferred to FD (Q4 answer A).

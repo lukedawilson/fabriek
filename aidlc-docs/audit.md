@@ -1450,3 +1450,12 @@ Where is unit 12?"
 **Context**: CONSTRUCTION - unit 6 design amendment before Code Generation Part 2.
 
 ---
+
+---
+
+## Unit-6 plan reviewed against engine changes (plan 073 + follow-ups)
+**Timestamp**: 2026-12-02T12:00:00Z
+**User Input**: "Several changes have landed since these artefacts were written - review your plan against the changes (particularly dropping non-fanout mode)" then "Yes, apply, commit and push"
+**Review**: Diffs since 8507c69 (HEAD efec931). Plan 073-worktree-isolated-runs (a617fb8) dropped non-fanout mode: the `fabriek fanout` subcommand is gone and every invocation runs the unified orchestrator (`run_fanout`), except child runs (FABRIEK_FANOUT_TOKEN) and in-loop worktrees (branch prefix `loop/`). Worktrees are engine-owned (fanout-<slug>, branch loop/fanout/<slug>); child completion uses the per-run token protocol; sync-back is simplified (merge_on_conflict and all conflict machinery removed; sync-back is the only writer, conflicts structurally impossible). Also landed: empty ambient env values no longer beat --env files, NuGet CDN egress preset, dotnet-node frontend gating, deepseek-flash default scaffold, seccomp superset plan, rc2/rc3, version-clash guard.
+**Stale artifacts corrected**: FR-6.9 (driver-stays-local is now the only mode; open items driver placement + branch landing closed: driver local, cloud branches loop/fanout/<slug>, fresh clone volume replaces local worktrees), NFR-6.1 (merge_on_conflict removed; CLI additive only), business-logic-model.md (Client = unified orchestrator submitting one run per entry; submission carries entry context; sync-back conflict-free by construction), frontend-components.md (submit hint now the --cluster invocation), code-generation-plan.md Step 8 (cluster dispatch hooks the orchestrator path, not a separate run --cluster route) and Step 9 (no local worktrees in cluster mode; token protocol local-child-only; cloud completion from the run store). Unaffected: Sandbox seam (Steps 2/3), infrastructure design, domain entities.
+**Context**: CONSTRUCTION - unit 6, design amendment during Code Generation hold; docs only, no code changed.

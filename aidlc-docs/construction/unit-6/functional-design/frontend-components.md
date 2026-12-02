@@ -5,12 +5,23 @@ by the viewer id header (FD-6); the existing local per-run page (viz/page.py,
 viz/runs_view.py) is the starting point for the live view. Local mode viz is
 unchanged.
 
+## Design system
+
+All three views use the Carbon design system, as the rest of the viz does: the
+vendored Carbon web components in src/fabriek/viz/vendor/ (data-table, checkbox,
+button, tag, tile, notification, tooltip, ui-shell, and the rest) with their cds-*
+custom elements and --cds-* design tokens, and the existing theme zones
+(cds-theme-zone-g100 dark default, cds-theme-zone-white light) with the persisted
+theme toggle (localStorage 'adl-theme'). No invented CSS: no new CSS frameworks,
+no hand-rolled component styles where a Carbon component or token exists; new
+markup reuses the existing viz page shell and stylesheet conventions.
+
 ## LandingPage
 
 - Purpose: entry point; lists the viewer's in-progress and recent runs.
 - Data: run list scoped by viewer id (owner id match), newest first.
 - Layout: header (viewer identity placeholder, reporting link), run list, submit
-  hint (CLI command snippet for `fabriek submit`).
+  hint (CLI command snippet for `fabriek <pipeline.yaml> --cluster`).
 - Components: LandingPage (page), RunList, RunCard.
 - RunCard fields: repo name, git ref, state chip (color per RunState), age,
   step progress, link to PerRunView.

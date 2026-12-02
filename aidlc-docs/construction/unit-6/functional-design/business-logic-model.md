@@ -8,8 +8,11 @@ through the control plane, workers, and step pods in cluster mode.
 
 ## The cast
 
-- **Client**: the submitter, either the local fabriek CLI (`fabriek submit`) or a
-  direct submission API call (FD-2: manual triggers only in the first slice).
+- **Client**: the unified fanout orchestrator (plan 073): every CLI invocation runs
+  the orchestrator, which collects work entries with the same loaders local mode
+  uses. In cluster mode the orchestrator is the submitter, sending one run per entry
+  to the submission API (FD-2: manual triggers only in the first slice). A direct
+  submission API call is equivalent.
 - **Submission API**: control-plane ingress endpoint that accepts run requests and
   writes them to the run store.
 - **Run store**: the database of runs, doubling as the queue (no broker in the first
@@ -48,12 +51,17 @@ flowchart TD
     SB --> F
 ```
 
-1. **Submission**: the request names the consumer repo URL, a git ref, the owner id,
-   secret refs (never values), and optional pipeline overrides. The API writes a
-   SUBMITTED run with tenant id attached.
+1. **Submission**: the orchestrator submits one run per work entry; the request
+   carries the entry context (its document path and resolved options) plus the
+   consumer repo URL, a git ref, the owner id, secret refs (never values), and
+   optional pipeline overrides. The API writes a SUBMITTED run with tenant id
+   attached.
 2. **Clone**: a worker claims the run (lease), clones the consumer repo at the ref
    into a fresh clone volume (the local .git-blindness rule becomes a fresh-clone
-   volume in cluster mode), and discovers pipeline.yaml.
+   volume in cluster mode), and discovers pipeline.yaml. The worker exports the
+   working tree into the run's workspace volume, the only volume step pods mount;
+   the clone volume holding .git stays control-plane side (the local
+   workspace-vs-export split).
 3. **Provision**: the worker asks the control plane for a sandbox namespace
    (namespace, NetworkPolicy, PVC, RBAC bindings), then runs the provision phase as
    an init-style setup pod; the venv lives on the per-run PVC.
@@ -63,7 +71,9 @@ flowchart TD
    pod identity tags, applies the test/review gates exactly as local mode, and moves
    to the next step.
 5. **Sync-back**: results land as a branch (FD-3: each fanout child run syncs back
-   as its own branch).
+   as its own branch, `loop/fanout/<slug>`). Sync-back is conflict-free by
+   construction: plan 073 made the run worktree engine-owned and sync-back its only
+   writer, so the `merge_on_conflict` option no longer exists.
 6. **Commit**: the commit action executes control-plane side with tenant-scoped git
    credentials.
 7. **Pull request and report** (cluster mode only): after the commit, the worker

@@ -58,12 +58,12 @@ Unit 6 builds the cluster-mode path: one codebase, three modes (local unchanged,
 - data-testid attributes on interactive elements (automation-friendly rule).
 
 ### Step 8 - CLI additive subcommands (NFR-6.1, FR-6.8)
-- MODIFY `src/fabriek/engine/cli.py`: `fabriek cluster apply` (deploy manifests) and `fabriek run --cluster` (submit); stepping-stone path: local CLI drives the remote cluster via kubeconfig + RBAC before the full control plane.
+- MODIFY `src/fabriek/engine/cli.py`: `fabriek cluster apply` (deploy manifests) and a `--cluster` dispatch option in the ORCHESTRATOR path. Plan 073 removed the separate single-run path: `main()` routes every invocation to `run_fanout` (except child runs and in-loop worktrees), so cluster submission hooks the orchestrator, not a separate `fabriek run --cluster` route. Stepping-stone path: local CLI drives the remote cluster via kubeconfig + RBAC before the full control plane.
 - CREATE `fabriek cluster test-auth` subcommand: host-side, az-authenticated once - creates the test namespace + service account + namespaced Role/RoleBinding, requests a token via the TokenRequest API (kubernetes==36.0.3), and emits a token-auth kubeconfig for the loop. The loop then needs no Azure binaries (QA tier T3); the az exec-auth path stays host-side manual (T4).
 - CREATE `tests/test_cli_cluster.py` (arg parsing + stepping-stone wiring).
 
 ### Step 9 - Fanout integration (FR-6.9)
-- MODIFY `src/fabriek/engine/fanout.py`: cluster mode submits N runs to the submission API (driver stays local CLI; elastic cap); local fanout unchanged.
+- MODIFY `src/fabriek/engine/fanout.py`: with the `--cluster` dispatch, the orchestrator submits N runs to the submission API (driver stays local CLI, same entry collection and elastic cap); it creates no local worktrees in cluster mode (the fresh clone volume replaces them). Local fanout unchanged. The per-run token protocol stays local-child-only; cloud completion comes from the run store.
 - CREATE `tests/test_fanout_cluster.py`.
 
 ### Step 10 - Deploy manifests + packaging (FR-6.5/6.6, NFR-6.5/6.7, TS-6.7, infra design ID-1..ID-10)
