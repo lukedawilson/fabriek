@@ -26,6 +26,7 @@ from fabriek.engine.stages import (
     make_action_node, make_agent_node, make_bump_node, make_command_node,
     make_router,
 )
+from fabriek.engine.visualizer import NoRuleVisualizer
 
 
 def make_cfg(steps, **over):
@@ -779,6 +780,16 @@ class TestRunAgent:
         assert conv.kwargs["max_iteration_per_run"] == 200
         assert conv.kwargs["workspace"] == str(runtime.workspace)
         assert conv.closed
+
+    def test_run_agent_uses_no_rule_visualizer(self, runtime, monkeypatch):
+        self._write_agent(runtime)
+        convs = []
+        monkeypatch.setattr(
+            "fabriek.engine.stages.Conversation",
+            lambda **kw: convs.append(FakeConversation(ConversationExecutionStatus.FINISHED, **kw)) or convs[-1])
+        runtime.run_agent("dev", "the task")
+        (conv,) = convs
+        assert conv.kwargs["visualizer"] is NoRuleVisualizer
 
     def test_unfinished_run_is_truncated(self, runtime, monkeypatch):
         self._write_agent(runtime)

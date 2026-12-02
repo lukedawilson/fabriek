@@ -54,6 +54,7 @@ from fabriek.core.verdict import (RECORD_VERDICT_TOOL, Verdict,
 from .proc import (child_env, host_shell_execution, kill_process_tree,
                    needs_shell, split_command)
 from .registry import Registry
+from .visualizer import NoRuleVisualizer
 
 if TYPE_CHECKING:
     from openhands.sdk import LLM
@@ -207,7 +208,8 @@ class Runtime:
                 callbacks.append(finalize_controller.on_event)
             conv = Conversation(agent=agent, workspace=str(self.workspace),
                                 max_iteration_per_run=max_iterations,
-                                callbacks=callbacks or None)
+                                callbacks=callbacks or None,
+                                visualizer=NoRuleVisualizer)
             if finalize_controller is not None:
                 finalize_controller.attach(conv)
             conv.send_message(message)
