@@ -21,3 +21,4 @@ uv.lock
 *.swp
 
 .hypothesis/
+.deja/
