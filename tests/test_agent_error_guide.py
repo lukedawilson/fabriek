@@ -143,6 +143,15 @@ class TestBundledGuide:
         codes = _guide_codes(load_guide())
         assert Counter(codes) == Counter(AGENT_VISIBLE_CODES)
 
+    def test_sbx_019_tells_agent_not_to_retry(self):
+        """019 is sticky: the backend rethrows the stored infra error
+        without invoking Docker, so a retry can never recover."""
+        text = load_guide()
+        row = next(line for line in text.splitlines()
+                   if line.strip().startswith("| AE-SBX-019 "))
+        assert "do not retry" in row
+        assert "retry once" not in row
+
     def test_engine_agent_path_codes_pair_with_guide(self):
         visible = _agent_path_error_codes() - INTERNAL_SANDBOX_CODES
         assert visible == AGENT_VISIBLE_CODES

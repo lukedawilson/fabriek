@@ -943,6 +943,16 @@ class TestBundledSeccompProfile:
             if rule.get("includes", {}).get("minKernel") == "4.8")
         assert fixture_rule in self._doc()["syscalls"]
 
+    def test_no_caps_arch_prctl_rule_preserved(self):
+        """070: the fixture's arch_prctl rule (arches amd64/x32, no cap
+        gate) must be copied verbatim; gating it on CAP_SYS_ADMIN would
+        drop the call under the always-on --cap-drop ALL and reintroduce
+        the x86_64 loader failure."""
+        fixture_rule = next(
+            rule for rule in self._fixture()["syscalls"]
+            if "arch_prctl" in rule.get("names", []))
+        assert fixture_rule in self._doc()["syscalls"]
+
     def test_profile_path_helper_resolves_to_bundled_json(self):
         """023: the public helper returns a real, readable host path to the
         bundled profile (what a consumer passes as
