@@ -116,6 +116,12 @@ def test_package_registries_preset_covers_cargo_sparse_index():
     assert "static.crates.io" in EGRESS_PRESETS["package-registries"]
 
 
+def test_package_registries_preset_covers_nuget_blob_cdn():
+    from fabriek.engine.presets import EGRESS_PRESETS
+    assert ("nugetregistryv2prod.blob.core.windows.net"
+            in EGRESS_PRESETS["package-registries"])
+
+
 def test_unknown_recipe_raises():
     with pytest.raises(RecipeError):
         load_recipe("nope")

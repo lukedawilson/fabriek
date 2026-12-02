@@ -605,6 +605,18 @@ class TestEnvFlag:
         assert os.environ["NEW_SECRET"] == "from-file"
         assert os.environ["TEST_LLM_KEY"] == "sk-test"
 
+    def test_env_file_beats_empty_ambient_value(self, repo, tmp_path,
+                                                monkeypatch):
+        env_file = tmp_path / "secrets.env"
+        env_file.write_text("GITHUB_TOKEN=real-token\n", encoding="utf-8")
+        monkeypatch.setenv("GITHUB_TOKEN", "")
+        _capture_registry(monkeypatch)
+
+        with pytest.raises(RuntimeError, match="registry reached"):
+            main(["pipeline.yaml", "--env", str(env_file)])
+
+        assert os.environ["GITHUB_TOKEN"] == "real-token"
+
     def test_env_file_inside_workspace_is_refused(self, repo, monkeypatch,
                                                   capsys):
         (repo / "secrets.env").write_text("NEW_SECRET=1\n", encoding="utf-8")

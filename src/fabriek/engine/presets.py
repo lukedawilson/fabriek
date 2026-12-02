@@ -30,6 +30,7 @@ EGRESS_PRESETS: dict[str, tuple[str, ...]] = {
         "objects.githubusercontent.com",
         "nuget.pkg.github.com",
         "pkg-containers.githubusercontent.com",
+        "nugetregistryv2prod.blob.core.windows.net",
     ),
 }
 

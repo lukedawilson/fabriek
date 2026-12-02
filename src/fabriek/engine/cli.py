@@ -414,6 +414,7 @@ def _load_env_file(path: Path) -> str | None:
     The file must live outside the workspace (doctor refuses workspace
     ``.env*`` files; the run path uses the same boundary). Values already set
     in the environment win, so a file never overrides the operator's shell.
+    An empty ambient value counts as unset.
     Returns an error message, or ``None`` on success.
     """
     target = path.expanduser().resolve()
@@ -436,7 +437,7 @@ def _load_env_file(path: Path) -> str | None:
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
-        if key not in os.environ:
+        if key not in os.environ or not os.environ[key]:
             os.environ[key] = value
     return None
 
