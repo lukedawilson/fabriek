@@ -1,6 +1,8 @@
 # Plan 070: seccomp-superset-and-exec-liveness
 
-> **Status: READY**
+> **Status: COMPLETED**
+
+Implementation note: the code changes are committed on the branch above. The remaining work for this run is checking and reviewing the implementation, not writing it.
 
 ## Goal
 

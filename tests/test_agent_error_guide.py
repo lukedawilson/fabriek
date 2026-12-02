@@ -36,14 +36,14 @@ from fabriek.engine.stages import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ISOLATION = REPO_ROOT / "src" / "fabriek" / "engine" / "isolation.py"
 
-# The source-of-truth agent-visible codes. AE-SBX-012/013/017/019 are emitted
-# from the same Sandbox.run surface but are internal: sticky infra failures
-# (012/019) stop the run before the agent can respond, and 013/017 are
-# engine-invariant/config errors that never describe a command the agent can
-# correct.
+# The source-of-truth agent-visible codes. AE-SBX-012/013/017 are emitted
+# from the same Sandbox.run surface but are internal: 012/013 fail closed
+# before the agent can respond, and 017 never describes a command the agent
+# can correct. AE-SBX-019 is visible: the agent receives it as a tool error
+# and must be able to follow its remediation.
 AGENT_VISIBLE_CODES = {"AE-SBX-008", "AE-SBX-010", "AE-SBX-016",
-                        "AE-SBX-018", "AE-SBX-020"}
-INTERNAL_SANDBOX_CODES = {"AE-SBX-012", "AE-SBX-013", "AE-SBX-017", "AE-SBX-019",
+                        "AE-SBX-018", "AE-SBX-019", "AE-SBX-020"}
+INTERNAL_SANDBOX_CODES = {"AE-SBX-012", "AE-SBX-013", "AE-SBX-017",
                             "AE-SBX-021"}
 
 _CODE_RE = re.compile(r"AE-SBX-\d{3}")
@@ -110,12 +110,12 @@ def _agent_path_error_codes() -> set[str]:
     found: set[str] = set()
     for node in target_nodes:
         for child in ast.walk(node):
-            if isinstance(child, ast.Raise) and isinstance(child.exc, ast.Call):
-                fn = child.exc.func
-                if isinstance(fn, ast.Name) and fn.id == "SandboxError":
-                    for part in ast.walk(child.exc):
-                        if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                            found.update(_CODE_RE.findall(part.value))
+            if (isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Name)
+                    and child.func.id == "SandboxError"):
+                for part in ast.walk(child):
+                    if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                        found.update(_CODE_RE.findall(part.value))
     return found
 
 
@@ -142,6 +142,15 @@ class TestBundledGuide:
     def test_every_visible_code_has_exactly_one_line(self):
         codes = _guide_codes(load_guide())
         assert Counter(codes) == Counter(AGENT_VISIBLE_CODES)
+
+    def test_sbx_019_tells_agent_not_to_retry(self):
+        """019 is sticky: the backend rethrows the stored infra error
+        without invoking Docker, so a retry can never recover."""
+        text = load_guide()
+        row = next(line for line in text.splitlines()
+                   if line.strip().startswith("| AE-SBX-019 "))
+        assert "do not retry" in row
+        assert "retry once" not in row
 
     def test_engine_agent_path_codes_pair_with_guide(self):
         visible = _agent_path_error_codes() - INTERNAL_SANDBOX_CODES

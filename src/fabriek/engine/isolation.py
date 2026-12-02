@@ -881,6 +881,11 @@ class DockerBackend(Sandbox):
             raise SandboxError(
                 f"AE-SBX-010: container run failed: "
                 f"{res.stderr.strip() or res.stdout.strip()}")
+        try:
+            self._require_container_running(self._container)
+        except SandboxError:
+            self._runner.run(["docker", "rm", "-f", self._container], timeout=60)
+            raise
         self._started = True
         if not self._network_enabled:
             return
@@ -898,6 +903,14 @@ class DockerBackend(Sandbox):
             raise SandboxError(
                 f"AE-SBX-013: networked container run failed: "
                 f"{net_res.stderr.strip() or net_res.stdout.strip()}")
+        try:
+            self._require_container_running(self._network_container)
+        except SandboxError:
+            self._runner.run(["docker", "rm", "-f", self._network_container],
+                             timeout=60)
+            self._runner.run(["docker", "rm", "-f", self._container], timeout=60)
+            self._started = False
+            raise
         self._network_started = True
 
     def _ensure_run_network(self) -> None:
@@ -946,6 +959,11 @@ class DockerBackend(Sandbox):
             raise SandboxError(
                 f"AE-SBX-010: container run failed: "
                 f"{res.stderr.strip() or res.stdout.strip()}")
+        try:
+            self._require_container_running(self._container)
+        except SandboxError:
+            self._runner.run(["docker", "rm", "-f", self._container], timeout=60)
+            raise
         self._started = True
         if not self._baseline:
             self._baseline = _snapshot(Path(self._export_root),
@@ -1065,16 +1083,16 @@ class DockerBackend(Sandbox):
         self._audit(request, result, container, infra_reason=reason)
         if reason is not None:
             tail = (res.stderr or res.stdout or "").strip()[-2000:]
-            message = (
-                f"AE-SBX-019: sandbox infrastructure failure: {reason}. The "
-                "exec container cannot run commands; this is a Docker "
-                "engine/VM problem, not a command failure. Check the engine "
-                "health (docker info, docker system df) and restart Docker "
-                "Desktop if the VM reports I/O errors (docs/setup.md)."
+            detail = f" {tail}" if tail else ""
+            err = SandboxError(
+                f"AE-SBX-019: sandbox infrastructure failure: {reason}. "
+                f"The exec container {container} cannot run commands; this "
+                "is a Docker engine/VM problem, not a command failure. Check "
+                "the Docker engine health on the host "
+                f"(docker inspect {container}, docker info, docker system df) "
+                "(docs/setup.md, section 5)."
+                f"{detail}"
             )
-            if tail:
-                message += f" {tail}"
-            err = SandboxError(message)
             self._infra_error = err
             raise err
         return result
@@ -1109,6 +1127,13 @@ class DockerBackend(Sandbox):
             raise SandboxError(
                 f"AE-SBX-010: container run failed: "
                 f"{res.stderr.strip() or res.stdout.strip()}")
+        try:
+            self._require_container_running(name)
+        except SandboxError:
+            self._runner.run(["docker", "rm", "-f", name], timeout=60)
+            if proxy_name is not None:
+                self._rm_container(proxy_name)
+            raise
         return _ProfileContainer(name=name, mount_set=mount_set,
                                  egress_policy=policy, proxy_name=proxy_name,
                                  started=True)
@@ -1228,6 +1253,18 @@ class DockerBackend(Sandbox):
             time.sleep(PROXY_READY_DELAY)
         return False
 
+
+    def _require_container_running(self, name: str) -> None:
+        """Verify a just-created container is alive (AE-SBX-010): a container
+        that exits right after ``run -d`` must fail here, not later at exec."""
+        res = self._runner.run(
+            ["docker", "inspect", "-f", "{{.State.Running}}", name],
+            timeout=30)
+        if res.exit_code != 0 or res.stdout.strip() != "true":
+            detail = (res.stderr or res.stdout or "").strip()[-500:]
+            raise SandboxError(
+                f"AE-SBX-010: container run failed: container {name} is not "
+                f"running after create ({detail})")
 
     def _proxy_alive(self, name: str) -> bool:
         """Query the daemon for proxy liveness (038 AE-SBX-018)."""

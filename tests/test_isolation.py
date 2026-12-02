@@ -446,23 +446,43 @@ class TestCreateExecutionContainer:
     def test_eager_create_and_start(self, tmp_path):
         """``docker run -d --rm`` collapses create + start into one call (D1):
         exactly one runner invocation, no separate ``docker start``."""
-        runner = FakeRunner(ok("cid"))
+        runner = FakeRunner(ok("cid"), ok("true"))
         backend = _backend(tmp_path, runner)
         backend.create_execution_container()
         assert runner.calls[0][:2] == ["docker", "run"]
         assert "--detach" in runner.calls[0] and "--rm" in runner.calls[0]
         assert "--network" in runner.calls[0] and "none" in runner.calls[0]
-        assert len(runner.calls) == 1
+        assert len(runner.calls) == 2
+
+    def test_dead_container_after_create_raises_and_reclaims(self, tmp_path):
+        """070: a container that dies right after ``run -d`` fails at create
+        (AE-SBX-010, naming the container) and is reclaimed, never leaked."""
+        runner = FakeRunner(ok("cid"), ok("false"))
+        backend = _backend(tmp_path, runner)
+        with pytest.raises(SandboxError, match="AE-SBX-010") as exc:
+            backend.create_execution_container()
+        assert backend._container in str(exc.value)
+        assert backend._started is False
+        assert ["rm", "-f", backend._container] in [c[1:] for c in runner.calls]
+
+    def test_liveness_inspect_failure_raises(self, tmp_path):
+        """070: an inspect that cannot report state is a create failure too."""
+        runner = FakeRunner(ok("cid"), fail(1, "no such object"))
+        backend = _backend(tmp_path, runner)
+        with pytest.raises(SandboxError, match="AE-SBX-010"):
+            backend.create_execution_container()
+        assert backend._started is False
 
     def test_networked_second_container_eagerly_created(self, tmp_path):
         """038: a network-declaring startup creates the per-run internal
         network, the network-none container, and the internal-network
         container - zero infra work is deferred to the run phase."""
-        runner = FakeRunner(ok("net"), ok("cid-none"), ok("cid-net"))
+        runner = FakeRunner(ok("net"), ok("cid-none"), ok("true"),
+                            ok("cid-net"), ok("true"))
         backend = _backend(tmp_path, runner, network=True)
         backend.create_execution_container()
-        assert len(runner.calls) == 3
-        net_create, none_argv, net_argv = runner.calls
+        assert len(runner.calls) == 5
+        net_create, none_argv, _base_alive, net_argv, _net_alive = runner.calls
         assert net_create[:3] == ["docker", "network", "create"]
         assert "--internal" in net_create and backend._run_net in net_create
         assert "--network" in none_argv and "none" in none_argv
@@ -472,7 +492,7 @@ class TestCreateExecutionContainer:
         assert net_argv[net_argv.index("--name") + 1].endswith("-exec-net")
 
     def test_networked_container_failure_is_loud_and_reclaims_main(self, tmp_path):
-        runner = FakeRunner(ok("net"), ok("cid-none"),
+        runner = FakeRunner(ok("net"), ok("cid-none"), ok("true"),
                             fail(125, "network unavailable"))
         backend = _backend(tmp_path, runner, network=True)
         with pytest.raises(SandboxError, match="AE-SBX-013"):
@@ -486,7 +506,7 @@ class TestCreateExecutionContainer:
     def test_seccomp_profile_plumbed_through_backend(self, tmp_path):
         """023: the isolation config's seccomp_profile reaches the exec
         container argv (both network modes use the same payload builder)."""
-        runner = FakeRunner(ok("cid"))
+        runner = FakeRunner(ok("cid"), ok("true"))
         backend = _backend(tmp_path, runner,
                            seccomp_profile="/host/chromium-userns.json")
         backend.create_execution_container()
@@ -698,6 +718,7 @@ class TestStartupSandbox:
             ok(""),  # reaper: docker rm -f
             ok(""),  # image inspect
             ok(""),  # docker run (exec container)
+            ok("true"),
         )
         sandbox = startup_sandbox(cfg, workspace=ws,
                                   state_dir=tmp_path / "run-state",
@@ -747,12 +768,13 @@ class TestStartupSandbox:
             ok("linux"),          # probe ostype
             ok(""),               # image inspect (pull)
             ok(""),               # docker run -d --rm (exec container)
+            ok("true"),
             ok(""),               # docker run provision
         )
         sandbox = startup_sandbox(cfg, workspace=ws, state_dir=tmp_path / "run-state", runner=runner)
         try:
             kinds = [c[1] for c in runner.calls]
-            assert kinds == ["version", "info", "image", "run"]
+            assert kinds == ["version", "info", "image", "run", "inspect"]
             # 052: setup runs at the step boundary, never at startup.
             assert not [c for c in runner.calls
                         if "python -m venv .venv-sandbox" in c]
@@ -786,6 +808,7 @@ class TestStartupSandbox:
             ok("linux"),          # probe ostype
             ok(""),               # image inspect
             ok(""),               # docker run -d --rm (base export container)
+            ok("true"),
         )
         sandbox = startup_sandbox(cfg, workspace=ws, state_dir=tmp_path / "run-state", runner=runner)
         try:
@@ -814,6 +837,7 @@ class TestStartupSandbox:
             ok("linux"),  # probe ostype
             ok(""),       # image inspect
             ok(""),       # docker run -d --rm (exec container)
+            ok("true"),
         )
         sandbox = startup_sandbox(cfg, workspace=ws, state_dir=tmp_path / "run-state", runner=runner)
         try:
@@ -874,8 +898,60 @@ class TestBundledSeccompProfile:
 
     def test_privileged_syscalls_stay_gated(self):
         privileged = {"mount", "umount", "umount2", "setns", "reboot",
-                      "kexec_load", "bpf", "ptrace", "chroot"}
+                      "kexec_load", "bpf", "ptrace", "chroot",
+                      "acct", "iopl", "ioperm", "kcmp", "process_madvise",
+                      "process_vm_readv", "process_vm_writev", "arch_prctl",
+                      "modify_ldt", "personality", "swapcontext", "set_tls",
+                      "breakpoint", "cacheflush", "arm_fadvise64_64",
+                      "arm_sync_file_range", "sync_file_range2",
+                      "riscv_flush_icache", "s390_pci_mmio_read",
+                      "s390_pci_mmio_write", "s390_runtime_instr",
+                      "get_mempolicy", "set_mempolicy",
+                      "set_mempolicy_home_node", "vhangup"}
         assert privileged.isdisjoint(self._unconditional_allow())
+
+    @staticmethod
+    def _fixture():
+        fixture = (Path(__file__).resolve().parents[1]
+                   / "tests" / "fixtures" / "seccomp"
+                   / "docker-default-v28.0.0.json")
+        return json.loads(fixture.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _allow_names(doc):
+        names = set()
+        for entry in doc["syscalls"]:
+            if entry.get("action") == "SCMP_ACT_ALLOW":
+                names.update(entry.get("names", []))
+        return names
+
+    def test_bundled_profile_is_name_set_superset_of_default(self):
+        """070: every syscall moby's default profile allows is allowed here,
+        so blanket application of this profile cannot regress a syscall the
+        default permits. The vendored fixture is the independent contract."""
+        fixture = self._allow_names(self._fixture())
+        bundled = self._allow_names(self._doc())
+        missing = sorted(fixture - bundled)
+        assert not missing, f"missing from bundled profile: {missing}"
+
+    def test_no_caps_pidfd_permission_rule_preserved(self):
+        """070: fixture rule 1 (minKernel 4.8 over process_vm_readv,
+        process_vm_writev and ptrace) must be copied verbatim; under the
+        always-on --cap-drop ALL the CAP_SYS_PTRACE rule never fires."""
+        fixture_rule = next(
+            rule for rule in self._fixture()["syscalls"]
+            if rule.get("includes", {}).get("minKernel") == "4.8")
+        assert fixture_rule in self._doc()["syscalls"]
+
+    def test_no_caps_arch_prctl_rule_preserved(self):
+        """070: the fixture's arch_prctl rule (arches amd64/x32, no cap
+        gate) must be copied verbatim; gating it on CAP_SYS_ADMIN would
+        drop the call under the always-on --cap-drop ALL and reintroduce
+        the x86_64 loader failure."""
+        fixture_rule = next(
+            rule for rule in self._fixture()["syscalls"]
+            if "arch_prctl" in rule.get("names", []))
+        assert fixture_rule in self._doc()["syscalls"]
 
     def test_profile_path_helper_resolves_to_bundled_json(self):
         """023: the public helper returns a real, readable host path to the
@@ -1042,7 +1118,7 @@ class TestUnit5RuntimeEnforcement:
         monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
-        runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""))
+        runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""), ok("true"))
         sandbox = startup_sandbox(cfg, workspace=ws, runner=runner,
                                   state_dir=state_dir)
         try:
@@ -1065,7 +1141,7 @@ class TestUnit5RuntimeEnforcement:
         (export / "src" / "a.py").write_text("x")
         runner = FakeRunner(
             ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok(""), ok("true"), ok(""))
+            ok("cid"), ok("true"), ok("true"), ok(""), ok("true"), ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1110,10 +1186,13 @@ class TestUnit5RuntimeEnforcement:
             assert proxy_envs and all(
                 "http://172.18.0.2:3128" in a for a in proxy_envs)
             assert run_argv[run_argv.index("--workdir") + 1] == str(export)
-            inspect = runner.calls[6]
+            liveness = runner.calls[6]
+            assert liveness[1:] == ["inspect", "-f",
+                                    "{{.State.Running}}", prof.name]
+            inspect = runner.calls[7]
             assert inspect == ["docker", "inspect", "-f",
                                "{{.State.Running}}", proxy_name]
-            exec_argv = runner.calls[7]
+            exec_argv = runner.calls[8]
             assert exec_argv[:2] == ["docker", "exec"]
             assert exec_argv[exec_argv.index("-w") + 1] == str(export)
             # the profile container is pooled: a second run reuses it
@@ -1131,7 +1210,7 @@ class TestUnit5RuntimeEnforcement:
         (export / "src").mkdir(parents=True)
         runner = FakeRunner(
             ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok(""), ok("false"))
+            ok("cid"), ok("true"), ok("true"), ok(""), ok("false"))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1181,7 +1260,7 @@ class TestUnit5RuntimeEnforcement:
         rewrites = {"host.docker.internal": "127.0.0.1"}
         runner = FakeRunner(
             ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok(""))
+            ok("cid"), ok("true"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner, dial_rewrites=rewrites)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1208,7 +1287,7 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         (export / "src" / "a.py").write_text("orig")
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         backend._baseline = {"src/a.py": hashlib.sha256(b"orig").hexdigest()}
@@ -1240,7 +1319,7 @@ class TestUnit5RuntimeEnforcement:
         (export / "src" / "a.py").write_text("orig")
         (ws / "src" / "host-added.py").write_text("host-side addition")
 
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         backend._baseline = {"src/a.py": hashlib.sha256(b"orig").hexdigest()}
@@ -1275,7 +1354,7 @@ class TestUnit5RuntimeEnforcement:
         (export / "src" / "a.py").write_text("orig")
         (export / "node_modules").mkdir()  # empty cache mount target
 
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = DockerBackend(
             image="img@sha256:abc", workspace=str(ws),
             iso_state_dir=str(tmp_path / "state"),
@@ -1312,7 +1391,7 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         (export / "src" / "a.py").write_text("agent")
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         backend._baseline = {"src/a.py": hashlib.sha256(b"orig").hexdigest()}
@@ -1339,7 +1418,7 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         (export / "src" / "audit.md").write_text("base\nexport-line\n")
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = DockerBackend(
             image="img@sha256:abc", workspace=str(ws),
             iso_state_dir=str(tmp_path / "state"),
@@ -1381,7 +1460,7 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         (export / "src" / "a.py").write_text("agent")
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = DockerBackend(
             image="img@sha256:abc", workspace=str(ws),
             iso_state_dir=str(tmp_path / "state"),
@@ -1418,7 +1497,7 @@ class TestUnit5RuntimeEnforcement:
         (export / "src").mkdir(parents=True)
         (export / "src" / "audit.md").write_text("base\nexport-line\n")
         (export / "src" / "b.py").write_text("agent-b")
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = DockerBackend(
             image="img@sha256:abc", workspace=str(ws),
             iso_state_dir=str(tmp_path / "state"),
@@ -1462,7 +1541,7 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         (export / "src" / "audit.md").write_text("export\n")
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = DockerBackend(
             image="img@sha256:abc", workspace=str(ws),
             iso_state_dir=str(tmp_path / "state"),
@@ -1498,7 +1577,7 @@ class TestUnit5RuntimeEnforcement:
         (ws / "src" / "audit.md").write_text("host\n")
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
-        runner = FakeRunner(ok("cid"), ok(""))
+        runner = FakeRunner(ok("cid"), ok("true"), ok(""))
         backend = DockerBackend(
             image="img@sha256:abc", workspace=str(ws),
             iso_state_dir=str(tmp_path / "state"),
@@ -1545,7 +1624,7 @@ class TestDeclaredCachesAndSyncExcludes:
         monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
-        runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""))
+        runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""), ok("true"))
         sandbox = startup_sandbox(cfg, workspace=ws,
                                   state_dir=tmp_path / "run-state",
                                   runner=runner)
@@ -1898,7 +1977,7 @@ class TestNetworkEgressEnforcement:
         (export / "src").mkdir(parents=True)
         runner = FakeRunner(
             ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok(""))
+            ok("cid"), ok("true"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -2025,7 +2104,7 @@ class TestRegisterBeforeCreate:
                    for e in self._entries(tmp_path / "state"))
 
     def test_legacy_network_entry_exists_when_create_fails(self, tmp_path):
-        runner = FakeRunner(ok(""), ok("cid"), fail(125, "boom"))
+        runner = FakeRunner(ok(""), ok("cid"), ok("true"), fail(125, "boom"))
         backend = _backend(tmp_path, runner, network=True)
         with pytest.raises(SandboxError, match="AE-SBX-013"):
             backend.create_execution_container()
