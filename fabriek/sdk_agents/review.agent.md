@@ -13,6 +13,12 @@ repo's README, and the pipeline reference.
 2. Read the diff - understand what changed.
 3. Check:
    - Does the implementation match the plan?
+   - Do the plan checkboxes match the dev coverage account? Certify every
+     tick: a ticked box needs a coverage-account row showing the step's
+     behavior implemented and exercised. A ticked box without that evidence,
+     or an unticked box the account claims done, is a finding. State tick
+     corrections in your findings; your mount is read-only, so you certify,
+     you do not edit.
    - Are the README's and the pipeline reference's fixed policies respected (file-artifact verdicts,
      artifact hygiene, single gated commit point, fail-fast config)?
    - Do the tests pin the new behavior without touching the network

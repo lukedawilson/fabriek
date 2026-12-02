@@ -32,17 +32,24 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
    - After each significant change, run `.venv-sandbox/bin/python -m pytest tests/ -q`
      and fix what it reports.
 
-   Your job is to write the change and report what you verified. A local green
-   suite is a bonus exit, not the definition of done. Done is your final
-   response containing (a) what changed, (b) what you verified locally and how,
-   (c) what you could not verify and why, with the per-failure evidence, and
-   (d) which gate verifies each unverified item. That success condition is
-   satisfiable in any sandbox state: there is no environment in which you
-   cannot finish.
+   Your job is to write the change and account for every plan step. A local
+   green suite is a bonus exit, not the definition of done. Done is your
+   final response containing (a) what changed, and (b) a coverage account:
+   one row per plan step, classifying each as implemented and verified
+   locally (state how), implemented but not verifiable here (state the
+   blocker and which gate verifies it), or not implemented (state why). A
+   plan step is complete when its behavior exists and is exercised, not when
+   its files exist. Tests that skip at collection, for any reason, never
+   count as verification: a plan step whose surface is only covered by
+   skipped tests is unverified and is not done. Do not tick plan checkboxes
+   yourself; the review stage certifies ticks from your coverage account.
+   That success condition is satisfiable in any sandbox state: there is no
+   environment in which you cannot finish.
 5. State your findings in your **final response** - the pipeline captures it
    as your implementation summary. Describe the files changed and the tests
-   you ran locally, and end with a verification matrix: one row per
-   gate-relevant check (unit tests, dependency audit), columns
+   you ran locally, and end with a verification matrix: one row per plan
+   step (your coverage account), plus per-check rows for gate-relevant
+   checks (unit tests, dependency audit), columns
    `Local result | Why not runnable here | Verified by gate`. Do not rely on
    writing a summary file; your final response is the channel.
 
