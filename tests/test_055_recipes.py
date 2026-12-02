@@ -63,13 +63,19 @@ def test_dotnet_node_recipe_gate_set_and_commands():
     assert doc["placeholders"]["__FRONTEND_DIR__"] == "DETECTED"
     assert doc["placeholders"]["__QA_FRONTEND_DIR__"] == "__FRONTEND_DIR__"
     assert steps["dev"]["setup"] == (
-        'cd __FRONTEND_DIR__ && npm ci && cd .. && dotnet restore __SOLUTION__')
+        'if [ -d __FRONTEND_DIR__ ]; then cd __FRONTEND_DIR__ && npm ci '
+        '&& cd ..; fi && dotnet restore __SOLUTION__')
     assert steps["test"]["command"] == (
         'dotnet test __SOLUTION__ --filter "__FILTER__"')
     assert steps["editor-tests"]["command"] == (
         'cd __FRONTEND_DIR__ && npm ci && npm test')
+    assert steps["editor-tests"]["optional"] == {
+        "detect": "__FRONTEND_DIR__/package.json"}
     assert steps["conformance"]["optional"] == {
         "detect": "tools/run-conformance.sh"}
+    assert steps["qa"]["setup"] == (
+        'if [ -d __QA_FRONTEND_DIR__ ]; then cd __QA_FRONTEND_DIR__ '
+        '&& npm ci; fi')
     assert steps["qa"]["egress"] == {"class": "browser"}
     assert steps["qa"]["env"] == {"PLAYWRIGHT_BROWSERS_PATH": "qa/.browsers"}
     for name in ("dev", "restore", "test"):

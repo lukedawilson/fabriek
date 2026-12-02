@@ -97,7 +97,8 @@ def test_dotnet_init_renders_nine_steps_and_facts(tmp_path: Path):
                      "conformance", "review", "qa", "commit"]
     steps = {s["name"]: s for s in raw["steps"]}
     assert steps["dev"]["setup"] == (
-        'cd frontend && npm ci && cd .. && dotnet restore src/App.sln')
+        'if [ -d frontend ]; then cd frontend && npm ci && cd ..; '
+        'fi && dotnet restore src/App.sln')
     assert steps["test"]["command"] == (
         'dotnet test src/App.sln --filter "Category!=Database"')
     assert steps["editor-tests"]["command"] == (
@@ -164,6 +165,33 @@ def test_optional_gate_absent_reconnects_chain(tmp_path: Path):
     steps = {s["name"]: s for s in raw["steps"]}
     assert "conformance" not in steps
     assert steps["editor-tests"]["on_pass"] == "review"
+
+
+def test_frontend_dir_without_package_json_drops_editor_tests(tmp_path):
+    _dotnet_repo(tmp_path)
+    (tmp_path / "frontend" / "package.json").unlink()
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--dir", str(tmp_path),
+                     "--frontend-dir", "frontend"]) == 0
+    raw = yaml.safe_load(
+        (tmp_path / "fabriek" / "pipeline.yaml").read_text())
+    steps = {s["name"]: s for s in raw["steps"]}
+    assert "editor-tests" not in steps
+    assert steps["test"]["on_pass"] == "conformance"
+
+
+def test_dev_and_qa_setup_guard_absent_frontend(tmp_path):
+    _dotnet_repo(tmp_path)
+    assert run_init(["--profile", "dotnet-node", "--yes",
+                     "--dir", str(tmp_path)]) == 0
+    raw = yaml.safe_load(
+        (tmp_path / "fabriek" / "pipeline.yaml").read_text())
+    steps = {s["name"]: s for s in raw["steps"]}
+    assert steps["dev"]["setup"] == (
+        'if [ -d frontend ]; then cd frontend && npm ci && cd ..; '
+        'fi && dotnet restore src/App.sln')
+    assert steps["qa"]["setup"] == (
+        'if [ -d frontend ]; then cd frontend && npm ci; fi')
 
 
 def test_unknown_profile_exits_one(tmp_path: Path):
@@ -267,7 +295,8 @@ def test_init_flags_supply_detected_tokens_without_prompt(tmp_path: Path):
         (tmp_path / "fabriek" / "pipeline.yaml").read_text())
     steps = {s["name"]: s for s in raw["steps"]}
     assert steps["dev"]["setup"] == (
-        "cd web && npm ci && cd .. && dotnet restore src/Custom.sln")
+        "if [ -d web ]; then cd web && npm ci && cd ..; fi && "
+        "dotnet restore src/Custom.sln")
     assert steps["test"]["command"] == (
         'dotnet test src/Custom.sln --filter "Category!=Database"')
 
@@ -282,7 +311,8 @@ def test_init_explicit_flag_wins_over_detection(tmp_path: Path):
         (tmp_path / "fabriek" / "pipeline.yaml").read_text())
     steps = {s["name"]: s for s in raw["steps"]}
     assert steps["dev"]["setup"] == (
-        "cd web && npm ci && cd .. && dotnet restore other/Other.sln")
+        "if [ -d web ]; then cd web && npm ci && cd ..; fi && "
+        "dotnet restore other/Other.sln")
 
 
 def test_yes_with_no_detected_solution_names_the_flag(tmp_path: Path, capsys):
