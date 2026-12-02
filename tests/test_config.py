@@ -903,7 +903,6 @@ class TestSecretSpecJsonKey:
                 {"from": "file", "key": "/tmp/t.json", "json_key": "  "})
 
 
-
 def _companion_cfg(companions, step):
     return PipelineConfig.model_validate({
         "name": "t",
@@ -976,3 +975,18 @@ class TestCompanionConfig:
                              {"name": "test", "command": "true",
                               "companions": ["platform"]})
         assert cfg.steps[0].companions == ["platform"]
+
+
+def test_rerun_on_resume_accepted_on_command_step(tmp_path):
+    data = _base()
+    data["steps"] = [{"name": "deps", "command": "true",
+                      "rerun_on_resume": True, "on_pass": "success"}]
+    assert _load(tmp_path, data).steps[0].rerun_on_resume is True
+
+
+def test_rerun_on_resume_rejected_on_agent_step(tmp_path):
+    data = _base()
+    data["steps"][0]["rerun_on_resume"] = True
+    with pytest.raises(ValidationError,
+                       match="'rerun_on_resume' is only allowed on 'command'"):
+        _load(tmp_path, data)

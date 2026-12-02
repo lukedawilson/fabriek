@@ -1258,6 +1258,20 @@ def make_router(runtime: Runtime, step: StepConfig):
             return END
         return target  # a step name, or the success node
 
+    def pass_target(state: dict) -> str:
+        # A rerun-on-resume prelude step (075) jumps to the next prelude
+        # entry, or to the resume target when it is last, bypassing its
+        # configured on_pass.
+        prefix = state.get("resume_prefix") or []
+        if step.name in prefix:
+            idx = prefix.index(step.name)
+            if idx + 1 < len(prefix):
+                return prefix[idx + 1]
+            target = state.get("resume_target")
+            if target:
+                return target
+        return resolve(step.on_pass)
+
     def router(state: dict) -> str:
         if state["failed"]:
             return END
@@ -1270,10 +1284,10 @@ def make_router(runtime: Runtime, step: StepConfig):
             # verdict is validated upstream and is never None here.
             return "bump" if state["attempt"] < state["max_attempts"] else END
         if step.verdicts is None and step.command is None and not is_sandbox_action:
-            return resolve(step.on_pass)
+            return pass_target(state)
         verdict = state["step_verdicts"].get(step.name)
         if verdict == "pass":
-            return resolve(step.on_pass)
+            return pass_target(state)
         if verdict == "unverifiable":
             if step.on_unverifiable is not None:
                 return resolve(step.on_unverifiable)

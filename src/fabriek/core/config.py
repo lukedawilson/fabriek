@@ -466,6 +466,9 @@ class StepConfig(BaseModel):
     setup: str | None = None  # command or agent steps; runs fresh at each step entry (052)
     forbidden_commands: list[str] = []  # banned-command regex deny-list (036 D1)
     network: bool = False  # per-stage egress (command/agent + sandbox actions; host-side actions reject at registry time)
+    # Re-execute this command step on a resumed run, before re-entering the
+    # interrupted/hard-failed step, so gitignored build output is rebuilt.
+    rerun_on_resume: bool = False
     # unit-5: per-step mount granularity + egress policy. Empty mounts =
     # strict-by-default (BR-1.1); egress None = strict empty allowlist
     # (BR-8.3). Host-side built-in actions are refused these at registry
@@ -651,6 +654,11 @@ class StepConfig(BaseModel):
             raise ValueError(
                 f"step {self.name!r}: 'setup' is only allowed on 'command' or "
                 "'agent' steps (052)"
+            )
+        if self.rerun_on_resume and self.command is None:
+            raise ValueError(
+                f"step {self.name!r}: 'rerun_on_resume' is only allowed on "
+                "'command' steps"
             )
         if self.secrets and self.action is not None:
             raise ValueError(

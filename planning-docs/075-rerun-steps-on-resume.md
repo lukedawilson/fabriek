@@ -1,5 +1,7 @@
 # Rerun environment steps on resume - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** A resumed run re-executes command steps marked `rerun_on_resume` that rebuild gitignored workspace state before re-entering the step that was interrupted or hard-failed, so a resume never assumes build output that the fresh export does not contain. The fabriek pipeline's `deps` step is the motivating case; enabling it there is a separate operator change.
 
 **Size:** Medium. Touches the step schema, the state graph entry and routing, the resume planner, operator docs and tests. No data migration.

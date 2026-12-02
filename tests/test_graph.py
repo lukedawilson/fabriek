@@ -620,7 +620,6 @@ class TestLlmProfileEagerBuild:
         assert _build_profile_llms(cfg) == {}
 
 
-
 COMPANION_YAML = """\
 name: companion-run
 llm:
@@ -677,3 +676,260 @@ class TestRunCompanions:
         with pytest.raises(ValueError, match="platform.*COMPANION_ROOT"):
             run_pipeline("pipeline.yaml", args())
         assert fake_sandbox.requests == []
+
+RESUME_PRELUDE_YAML = """\
+name: resume-prelude
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+state_dir: .pr
+max_attempts: 3
+agents_dir: sdk_agents
+deps_policy: open
+steps:
+  - name: deps
+    command: deps-cmd
+    rerun_on_resume: true
+    on_pass: dev
+  - name: dev
+    agent: dev
+    produces: implementation-summary.md
+    on_pass: test
+  - name: test
+    command: test-cmd
+    on_pass: commit
+  - name: commit
+    action: commit
+    params: { message: "feat: construct {subject} (agent dev loop)" }
+    on_pass: success
+"""
+
+MULTI_PRELUDE_YAML = RESUME_PRELUDE_YAML.replace(
+    "  - name: deps\n"
+    "    command: deps-cmd\n"
+    "    rerun_on_resume: true\n"
+    "    on_pass: dev\n",
+    "  - name: deps-one\n"
+    "    command: deps-one-cmd\n"
+    "    rerun_on_resume: true\n"
+    "    on_pass: deps-two\n"
+    "  - name: deps-two\n"
+    "    command: deps-two-cmd\n"
+    "    rerun_on_resume: true\n"
+    "    on_pass: dev\n",
+)
+
+BUMP_PRELUDE_YAML = """\
+name: bump-prelude
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+state_dir: .pr
+max_attempts: 3
+agents_dir: sdk_agents
+deps_policy: open
+steps:
+  - name: deps
+    command: deps-cmd
+    rerun_on_resume: true
+    on_pass: dev
+  - name: dev
+    agent: dev
+    produces: implementation-summary.md
+    on_pass: test
+  - name: test
+    command: test-cmd
+    on_pass: success
+    on_fail: { goto: dev, retry: true }
+"""
+
+
+class _PreludeHarness:
+    """A scriptable FakeSandbox handler for the resume-prelude pipelines.
+
+    deps commands write a marker; the test command passes only while the
+    marker exists (or, in ``bump`` phase, only once deps has re-run). Records
+    every command in call order so tests can assert prelude ordering."""
+
+    def __init__(self, first_test: str | None = None):
+        self.calls: dict[str, int] = {}
+        self.order: list[str] = []
+        self.first_test = first_test
+        self.phase = "fresh"
+
+    def handler(self, request):
+        from fabriek.engine.isolation import SandboxError
+        joined = " ".join(request.argv)
+        for name in ("deps-one", "deps-two", "deps"):
+            if f"{name}-cmd" in joined:
+                self.calls[name] = self.calls.get(name, 0) + 1
+                self.order.append(name)
+                marker = Path(".pr/deps.marker")
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text("built")
+                return (0, f"{name} ok", False)
+        if "test-cmd" in joined:
+            self.calls["test"] = self.calls.get("test", 0) + 1
+            self.order.append("test")
+            if self.first_test == "crash" and self.calls["test"] == 1:
+                raise KeyboardInterrupt()
+            if self.first_test == "error" and self.calls["test"] == 1:
+                raise SandboxError("AE-SBX-999: boom")
+            if self.phase == "bump":
+                return (0 if self.calls.get("deps", 0) >= 2 else 1, "test out",
+                        False)
+            ok = Path(".pr/deps.marker").exists()
+            return (0 if ok else 1, "test out", False)
+        return (0, "", False)
+
+
+def _site(repo: Path, name: str, text: str) -> None:
+    (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", f"add {name}")
+
+
+def _runtime(repo: Path, name: str):
+    cfg = load_config(Path(name))
+    registry = default_registry()
+    load_extensions(cfg.extensions, registry)
+    return Runtime(cfg=cfg, registry=registry, llm=build_llm(cfg.llm),
+                   agents_dir=repo / "sdk_agents", state_dir=repo / ".pr",
+                   workspace=repo)
+
+
+def _thread_id(repo: Path) -> str:
+    db = repo / ".pr" / "loop-checkpoints.sqlite"
+    with sqlite3.connect(db) as conn:
+        (tid,) = conn.execute(
+            "SELECT DISTINCT thread_id FROM checkpoints").fetchone()
+    return tid
+
+
+class TestResumePrelude:
+    def test_fresh_run_runs_prelude_step_once(self, repo, fake_agents,
+                                              fake_sandbox):
+        _site(repo, "resume.yaml", RESUME_PRELUDE_YAML)
+        harness = _PreludeHarness()
+        fake_sandbox.script(harness.handler)
+        fake_agents.set("dev", [("write", "implementation-summary.md", "built")])
+        ok, attempts = run_pipeline("resume.yaml", args())
+        assert (ok, attempts) == (True, 1)
+        assert harness.calls["deps"] == 1
+
+    def test_crash_resume_reruns_prelude_step(self, repo, fake_agents,
+                                              fake_sandbox):
+        _site(repo, "resume.yaml", RESUME_PRELUDE_YAML)
+        harness = _PreludeHarness(first_test="crash")
+        fake_sandbox.script(harness.handler)
+        fake_agents.set("dev", [("write", "implementation-summary.md", "built")])
+        with pytest.raises(KeyboardInterrupt):
+            run_pipeline("resume.yaml", args())
+
+        (repo / ".pr" / "deps.marker").unlink()
+        ok, attempts = run_pipeline(
+            "resume.yaml", args(plan=None, resume=_thread_id(repo)))
+        assert ok is True
+        assert harness.calls["deps"] == 2
+        assert harness.calls["test"] == 2
+        assert fake_agents.agents_called() == ["dev"]
+        assert harness.order[-2:] == ["deps", "test"]
+        assert git(repo, "log", "-1", "--pretty=%s") == \
+            "feat: construct plan plan.md (agent dev loop)"
+
+    def test_hard_failure_resume_reruns_prelude_step(self, repo, fake_agents,
+                                                     fake_sandbox):
+        _site(repo, "resume.yaml", RESUME_PRELUDE_YAML)
+        harness = _PreludeHarness(first_test="error")
+        fake_sandbox.script(harness.handler)
+        fake_agents.set("dev", [("write", "implementation-summary.md", "built")])
+        ok, attempts = run_pipeline("resume.yaml", args())
+        assert ok is False
+
+        (repo / ".pr" / "deps.marker").unlink()
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        tid = _thread_id(repo)
+        runtime = _runtime(repo, "resume.yaml")
+        with SqliteSaver.from_conn_string(
+                str(repo / ".pr" / "loop-checkpoints.sqlite")) as saver:
+            graph = build_graph(runtime, saver)
+            graph.update_state(
+                {"configurable": {"thread_id": tid}},
+                {"notes": ["pre-resume-note"],
+                 "mechanical_notes": ["pre-resume-mech"]})
+
+        ok, attempts = run_pipeline(
+            "resume.yaml", args(plan=None, resume=tid))
+        assert ok is True
+        assert harness.calls["deps"] == 2
+        assert fake_agents.agents_called() == ["dev"]
+
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        with SqliteSaver.from_conn_string(str(db)) as reader:
+            values = reader.get_tuple(
+                {"configurable": {"thread_id": tid}}
+            ).checkpoint["channel_values"]
+        assert values["notes"].count("pre-resume-note") == 1
+        assert values["mechanical_notes"].count("pre-resume-mech") == 1
+
+    def test_resume_runs_multiple_prelude_steps_in_order(self, repo, fake_agents,
+                                                        fake_sandbox):
+        _site(repo, "multi.yaml", MULTI_PRELUDE_YAML)
+        harness = _PreludeHarness(first_test="crash")
+        fake_sandbox.script(harness.handler)
+        fake_agents.set("dev", [("write", "implementation-summary.md", "built")])
+        with pytest.raises(KeyboardInterrupt):
+            run_pipeline("multi.yaml", args())
+
+        (repo / ".pr" / "deps.marker").unlink()
+        before = len(harness.order)
+        ok, attempts = run_pipeline(
+            "multi.yaml", args(plan=None, resume=_thread_id(repo)))
+        assert ok is True
+        assert harness.calls["deps-one"] == 2
+        assert harness.calls["deps-two"] == 2
+        assert harness.order[before:] == ["deps-one", "deps-two", "test"]
+
+    def test_crash_during_bump_resume_reruns_prelude_step(self, repo,
+                                                          fake_agents,
+                                                          fake_sandbox):
+        _site(repo, "bump.yaml", BUMP_PRELUDE_YAML)
+        harness = _PreludeHarness()
+        fake_sandbox.script(harness.handler)
+        fake_agents.set("dev", [("write", "implementation-summary.md", "built")])
+        ok, _attempts = run_pipeline("bump.yaml", args())
+        assert ok is True
+        assert harness.calls["deps"] == 1
+
+        (repo / ".pr" / "deps.marker").unlink()
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        tid = _thread_id(repo)
+        runtime = _runtime(repo, "bump.yaml")
+        with SqliteSaver.from_conn_string(
+                str(repo / ".pr" / "loop-checkpoints.sqlite")) as saver:
+            graph = build_graph(runtime, saver)
+            graph.update_state(
+                {"configurable": {"thread_id": tid}},
+                {"failed": False, "step_verdicts": {"test": "fail"},
+                 "retry_target": "dev", "attempt": 1},
+                as_node="test")
+            assert graph.get_state(
+                {"configurable": {"thread_id": tid}}).next == ("bump",)
+
+        harness.phase = "bump"
+        ok, _attempts = run_pipeline(
+            "bump.yaml", args(plan=None, resume=tid))
+        assert ok is True
+        assert harness.calls["deps"] == 2
+        assert harness.order[-2:] == ["deps", "test"]
+
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        with SqliteSaver.from_conn_string(str(db)) as reader:
+            values = reader.get_tuple(
+                {"configurable": {"thread_id": tid}}
+            ).checkpoint["channel_values"]
+        assert values["attempt"] == 2

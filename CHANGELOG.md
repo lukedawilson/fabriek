@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Companion repositories: a pipeline can declare named sibling checkouts under `companions:` and let agent, command, and sandbox-action steps opt in. Each is mounted read-only at `/companions/<name>` and is never synced back; `--dry-run` resolves and prints them as a preflight.
+- A command step marked `rerun_on_resume: true` re-runs first on `--resume` when it sits before the resumed step, so a resumed run rebuilds gitignored build output (for example a virtualenv) before re-entering the interrupted or hard-failed step.
 
 ### Changed
 

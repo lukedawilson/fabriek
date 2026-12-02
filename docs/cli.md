@@ -16,7 +16,7 @@ Exit code is `0` on pipeline success, `1` otherwise.
 | Flag | Effect |
 | --- | --- |
 | `--dry-run` | Full load-and-validate pass, then print the computed worktree orchestration plan. No LLM, no Docker, no state writes, no API key. Exit `0` on a clean load. |
-| `--resume <thread-id>` | Continue the latest checkpoint of a previous run (crash, Ctrl-C, exhaustion) with all accumulated notes intact. |
+| `--resume <thread-id>` | Continue the latest checkpoint of a previous run (crash, Ctrl-C) with all accumulated notes intact. Command steps marked `rerun_on_resume: true` run first, before the resumed step. |
 | `--max-attempts <n>` | Override the pipeline's `max_attempts`. |
 | `--env <file>` | Load secrets from a host env file outside the workspace. Optional: the process environment is the default, a named-but-missing file is a loud error, and values already set in the environment win. |
 | `--no-viz` / `--viz-port <port>` | Suppress the live graph view / set a preferred port (default 8321; falls back to a free port when busy). |

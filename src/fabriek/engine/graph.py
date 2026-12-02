@@ -53,6 +53,17 @@ def _merge_counts(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
     return {**a, **b}
 
 
+def _rerun_prefix(cfg, target: str | None) -> list[str]:
+    """The rerun-on-resume steps before `target`, in pipeline order (075)."""
+    if target is None:
+        return []
+    order = [s.name for s in cfg.steps]
+    if target not in order:
+        return []
+    return [s.name for s in cfg.steps[:order.index(target)]
+            if s.rerun_on_resume]
+
+
 class LoopState(TypedDict):
     """State threaded through the graph. `notes` accumulates across attempts
     (append reducer), `artifacts` accumulates across stages (merge reducer);
@@ -67,6 +78,7 @@ class LoopState(TypedDict):
     failed: bool                       # hard stage failure - ends the run
     failed_step: str | None            # the step that hard-failed (resume target)
     resume_target: str | None          # where a resumed run re-enters (START edge)
+    resume_prefix: list[str]           # rerun-on-resume steps before resume_target
     outcome: str | None                # "success" once routed to the success terminal
     commit_allowed: bool               # worktree was clean at run start
     state_dir: str                     # resolved pipeline state dir (for the commit action)
@@ -101,6 +113,30 @@ def build_graph(runtime: Runtime, checkpointer=None):
                                       step.egress, runtime.registry)
         validate_action_companions(step.name, step.action, step.companions,
                                    runtime.registry)
+
+    def _prefix(state: dict) -> list[str]:
+        return state.get("resume_prefix") or []
+
+    def _start_target(state: dict) -> str:
+        prefix = _prefix(state)
+        if prefix:
+            return prefix[0]
+        return state.get("resume_target") or runtime.cfg.steps[0].name
+
+    def _bump_target(state: dict) -> str:
+        prefix = _prefix(state)
+        if prefix:
+            return prefix[0]
+        return state["retry_target"]
+
+    def _entering_target(step_name: str, node):
+        def wrapped(state: dict) -> dict:
+            update = node(state) or {}
+            if _prefix(state) and state.get("resume_target") == step_name:
+                return {**update, "resume_target": None, "resume_prefix": []}
+            return update
+        return wrapped
+
     graph = StateGraph(LoopState)
     for step in runtime.cfg.steps:
         if step.kind == "agent":
@@ -111,14 +147,12 @@ def build_graph(runtime: Runtime, checkpointer=None):
             node = make_command_node(runtime, step)
         else:
             node = make_action_node(runtime, step)
-        graph.add_node(step.name, node)
+        graph.add_node(step.name, _entering_target(step.name, node))
         graph.add_conditional_edges(step.name, make_router(runtime, step))
     graph.add_node("bump", make_bump_node(runtime))
-    graph.add_conditional_edges("bump", lambda state: state["retry_target"])
+    graph.add_conditional_edges("bump", _bump_target)
     graph.add_node("success", success_node)
-    graph.add_conditional_edges(
-        START,
-        lambda state: state.get("resume_target") or runtime.cfg.steps[0].name)
+    graph.add_conditional_edges(START, _start_target)
     graph.add_edge("success", END)
     return graph.compile(checkpointer=checkpointer)
 
@@ -248,6 +282,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             "failed": False,
             "failed_step": None,
             "resume_target": None,
+            "resume_prefix": [],
             "outcome": None,
             # Only a clean-at-start worktree gets an auto-commit - otherwise
             # the commit could swallow pre-existing changes. Computed BEFORE
@@ -280,26 +315,76 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             graph.update_state(config, {"max_attempts": max_attempts})
 
         if resume and initial is None:
-            values = graph.get_state(config).values
+            snapshot = graph.get_state(config)
+            values = snapshot.values
+            pending = snapshot.next
+            step_names = [s.name for s in cfg.steps]
+
+            def _announce(prefix: list[str], target: str) -> None:
+                print(
+                    f"[{values.get('subject', '?')}] Resuming: re-running "
+                    f"{', '.join(prefix)} before {target}", flush=True)
+
             if values.get("failed"):
                 # A hard-failed run's checkpoint has no pending work - a
                 # plain resume would return it untouched and exit silently.
                 # Re-enter at the step that failed so the run can complete.
-                failed_step = values.get("failed_step")
-                target = (failed_step or values.get("retry_target")
+                target = (values.get("failed_step")
+                          or values.get("retry_target")
                           or cfg.steps[0].name)
+                prefix = _rerun_prefix(cfg, target)
+                if prefix:
+                    _announce(prefix, target)
                 print(
                     f"[{values.get('subject', '?')}] Resuming hard-failed run "
                     f"(thread {thread_id}) - re-entering at step {target!r}. "
                     f"Failure details: {state_dir}/last-error.md",
                     flush=True)
-                initial = {**values, "failed": False,
-                           "resume_target": target, "failed_step": None,
-                           "artifacts": values.get("artifacts", {})}
+                # Pass only the resume fields, never the full checkpoint
+                # state: `notes` and `mechanical_notes` use operator.add, so
+                # re-passing them would duplicate their contents.
+                initial = {"failed": False, "resume_target": target,
+                           "failed_step": None, "resume_prefix": prefix}
+            elif pending:
+                node = pending[0]
+                if node == "bump":
+                    # Killed between a failure and its retry: replay bump, but
+                    # steer its edge into the rerun prelude when one exists.
+                    # update_state needs the origin node's edge to keep the
+                    # pending bump, so re-derive which step routed to it.
+                    target = values.get("retry_target")
+                    prefix = _rerun_prefix(cfg, target)
+                    if prefix:
+                        _announce(prefix, target)
+                        origin = None
+                        for step in cfg.steps:
+                            try:
+                                if make_router(runtime, step)(values) == "bump":
+                                    origin = step.name
+                                    break
+                            except Exception:
+                                continue
+                        delta = {"resume_target": target,
+                                 "resume_prefix": prefix}
+                        if origin is not None:
+                            graph.update_state(config, delta, as_node=origin)
+                        else:
+                            initial = delta
+                elif node in step_names:
+                    # Killed mid-step: the pending task would replay in place,
+                    # so clear it and start from START when a prelude exists.
+                    target = node
+                    prefix = _rerun_prefix(cfg, target)
+                    if prefix:
+                        _announce(prefix, target)
+                        delta = {"resume_target": target,
+                                 "resume_prefix": prefix}
+                        graph.update_state(config, delta, as_node="success")
+                        initial = delta
 
         if bus is None and not getattr(args, "no_viz", True):
-            start_state = initial if initial is not None \
-                else graph.get_state(config).values
+            start_state = (initial if initial is not None and not resume
+                           else graph.get_state(config).values)
             topology = viz.topology_graph(cfg)
             bus = viz.VizBus()
             if args.viz_port:
@@ -318,8 +403,8 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             webbrowser.open(url)
 
         if bus is not None:
-            start_state = initial if initial is not None \
-                else graph.get_state(config).values
+            start_state = (initial if initial is not None and not resume
+                           else graph.get_state(config).values)
             run_start = time.monotonic()
             bus.publish({
                 "type": "run_started",
