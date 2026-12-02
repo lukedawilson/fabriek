@@ -80,3 +80,20 @@ def test_index_digest_pin_is_reported():
     problems = check_pins([Pin("dev", ALIVE_INDEX)], resolve)
     assert len(problems) == 1
     assert "index" in problems[0]
+
+
+def test_token_endpoint_forbidden_is_reported_as_a_dead_pin(monkeypatch):
+    # A non-existent package answers 403 on the anonymous token endpoint;
+    # that is a dead pin, not an infrastructure crash.
+    import urllib.error
+
+    import check_image_pins
+
+    def forbidden(*args, **kwargs):
+        raise urllib.error.HTTPError(
+            "https://ghcr.io/token", 403, "Forbidden", None, None)
+
+    monkeypatch.setattr(check_image_pins.urllib.request, "urlopen", forbidden)
+    assert check_image_pins.resolve(
+        "ghcr.io/lukedawilson/fabriek/engine@sha256:" + "0" * 64
+    ) == (False, "")
