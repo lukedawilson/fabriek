@@ -12,8 +12,10 @@ answer, and how to prove the sandbox actually engaged.
   and the engine swaps in its packaged profile at load, resolving the sentinel
   to the real host path. The profile is Docker's default seccomp profile plus
   an allowlist for the user-namespace syscalls Chromium's namespace sandbox
-  needs (`clone`, `clone3`, `unshare`). It gates `chroot(2)` on exactly
-  `CAP_SYS_CHROOT`, and the exec payload re-adds that capability whenever any
+  needs (`clone`, `clone3`, `unshare`). The bundled profile is tested as a
+  name-set superset of the pinned Docker default allow-list plus that
+  user-namespace delta. It gates `chroot(2)` on exactly `CAP_SYS_CHROOT`,
+  and the exec payload re-adds that capability whenever any
   profile is set (the bundled profile requires it; a custom profile is
   expected to follow the same cap-gated pattern).
 
