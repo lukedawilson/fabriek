@@ -10,8 +10,11 @@ GitHub Release), so pushing the tag is the publish action itself.
 Invariants (enforced here, not by convention):
 - tag == pyproject version == changelog heading (the release workflow
   extracts the changelog section by tag name)
-- a version can only be cut once: same version is allowed only while the
-  tag v<version> does not exist yet
+- a version can only be cut once: the v<version> tag is checked locally
+  AND on origin for every selector before anything is written, and a
+  CHANGELOG.md heading for a different target version is refused up front
+  (a clash must never surface after the release commit, where the failed
+  tag step leaves a half-release behind)
 - a release entry that references a consumer-adoption plan must carry a
   `### Consumer adoption` subsection (registry CONSUMER_ADOPTION_PLANS
   below); without it the release is refused. The dry run runs the same
@@ -59,6 +62,7 @@ CONSUMER_ADOPTION_PLANS = {
     "-tool-rules-to-profiles": "plan 056",
     "-restore-audit-dev-feedback": "plan 065",
     "-consumer-setup-story": "plan 071",
+    "-worktree-isolated-runs": "plan 073",
 }
 
 
@@ -117,37 +121,52 @@ def current_version(pyproject: Path) -> Version:
         ) from exc
 
 
+def refuse_tag_clash(root: Path, version: Version) -> None:
+    """A version can only be cut once: refuse immediately when v<version>
+    already exists locally or on origin. The late failure (git tag -a after
+    the release commit) leaves a half-release behind and burns a full cut
+    cycle."""
+    tag = f"v{version}"
+    if git(root, "tag", "--list", tag).strip():
+        raise PublishError(f"{tag} is already tagged; cut a different version")
+    if git(root, "ls-remote", "origin", f"refs/tags/{tag}").strip():
+        raise PublishError(
+            f"{tag} already exists on origin; cut a different version or "
+            "delete that tag first"
+        )
+
+
 def resolve_target(current: Version, args: argparse.Namespace, root: Path) -> Version:
     """The new version per the selector; raises PublishError on any reject."""
     if args.major:
         release = current.release
         if current.pre is not None and release[1:] == (0, 0):
-            target = release  # an rc of x.0.0 finalises the major
+            target = Version(".".join(map(str, release)))  # rc of x.0.0 finalises
         else:
-            target = (release[0] + 1, 0, 0)
-        return Version(".".join(map(str, target)))
-    if args.minor:
-        return Version(f"{current.release[0]}.{current.release[1] + 1}.0")
-    if args.patch:
+            target = Version(".".join(map(str, (release[0] + 1, 0, 0))))
+    elif args.minor:
+        target = Version(f"{current.release[0]}.{current.release[1] + 1}.0")
+    elif args.patch:
         r = current.release
-        return Version(f"{r[0]}.{r[1]}.{r[2] + 1}")
-    # Explicit version.
-    raw = args.version.lstrip("vV")
-    try:
-        parsed = Version(raw)
-    except InvalidVersion:
-        raise PublishError(f"{args.version!r} is not a valid PEP 440 version")
-    if str(parsed) != raw:
-        raise PublishError(
-            f"{args.version!r} is not canonical PEP 440; use {str(parsed)!r}"
-        )
-    if parsed < current:
-        raise PublishError(
-            f"target {parsed} is lower than the current version {current}"
-        )
-    if parsed == current and git(root, "tag", "--list", f"v{raw}").strip():
-        raise PublishError(f"v{raw} is already tagged; cut a different version")
-    return parsed
+        target = Version(f"{r[0]}.{r[1]}.{r[2] + 1}")
+    else:
+        # Explicit version.
+        raw = args.version.lstrip("vV")
+        try:
+            parsed = Version(raw)
+        except InvalidVersion:
+            raise PublishError(f"{args.version!r} is not a valid PEP 440 version")
+        if str(parsed) != raw:
+            raise PublishError(
+                f"{args.version!r} is not canonical PEP 440; use {str(parsed)!r}"
+            )
+        if parsed < current:
+            raise PublishError(
+                f"target {parsed} is lower than the current version {current}"
+            )
+        target = parsed
+    refuse_tag_clash(root, target)
+    return target
 
 
 def bump_pyproject_text(text: str, new: str) -> str:
@@ -326,6 +345,13 @@ def main(argv: list[str] | None = None) -> int:
         if not changelog_path.is_file():
             raise PublishError(f"{changelog_path} not found")
         old_changelog = changelog_path.read_text()
+        if str(target) != str(current) and re.search(
+            rf"(?m)^## \[{re.escape(str(target))}\]", old_changelog
+        ):
+            raise PublishError(
+                f"CHANGELOG.md already has a `## [{target}]` section; remove "
+                "the stale section or cut a different version"
+            )
         heading = UNRELEASED_HEADING.search(old_changelog)
         if heading is None:
             raise PublishError("CHANGELOG.md has no `## [Unreleased]` heading")

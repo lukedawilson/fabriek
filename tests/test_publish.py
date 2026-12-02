@@ -181,6 +181,51 @@ class TestVersionResolution:
         assert tags(repo) == ["v0.3.0"]
 
 
+class TestVersionClash:
+    """A version can only be cut once. A target whose tag already exists is
+    refused before anything is written: the late failure (git tag -a after
+    the release commit) leaves a half-release in the tree and burns a full
+    cut cycle."""
+
+    def test_existing_tag_refused_for_explicit_version(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "v0.3.0")
+        proc = run_publish(repo, "0.3.0")
+        assert proc.returncode != 0
+        assert "already tagged" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert last_subject(repo) == "chore: initial"
+        assert "## [0.3.0]" not in read_changelog(repo)
+
+    def test_existing_tag_refused_for_bump_selector(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "v0.3.0")
+        proc = run_publish(repo, "--minor")
+        assert proc.returncode != 0
+        assert "already tagged" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert last_subject(repo) == "chore: initial"
+
+    def test_remote_only_tag_refused(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "v0.3.0")
+        _git(repo, "push", "origin", "v0.3.0")
+        _git(repo, "tag", "-d", "v0.3.0")
+        proc = run_publish(repo, "0.3.0")
+        assert proc.returncode != 0
+        assert "origin" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert last_subject(repo) == "chore: initial"
+
+    def test_dry_run_refuses_tag_clash(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "v0.3.0")
+        proc = run_publish(repo, "0.3.0", "--dry-run")
+        assert proc.returncode != 0
+        assert "already tagged" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+
+
 class TestChangelog:
     def test_description_wins_over_unreleased(self, tmp_path):
         repo, _ = make_repo(tmp_path, unreleased="- Kernel sandbox\n")
@@ -238,6 +283,23 @@ class TestChangelog:
         assert proc.returncode != 0
         assert "Unreleased" in proc.stderr
         assert read_version(repo) == "0.2.0"
+
+    def test_existing_changelog_section_refused(self, tmp_path):
+        """A stale section for the target version (an old era's heading)
+        would be duplicated by the new release section; the release workflow
+        extracts notes by heading, so the clash is refused up front."""
+        repo, _ = make_repo(tmp_path)
+        (repo / "CHANGELOG.md").write_text(
+            read_changelog(repo) + "\n## [0.3.0] - 2026-01-01\n\n- old note\n"
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "stale section")
+        proc = run_publish(repo, "0.3.0")
+        assert proc.returncode != 0
+        assert "CHANGELOG.md" in proc.stderr
+        assert "0.3.0" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert last_subject(repo) == "stale section"
 
     def test_dry_run_shows_rendered_section(self, tmp_path):
         """The dry run is the notes preview: it prints the rendered release

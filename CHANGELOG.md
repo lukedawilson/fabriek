@@ -57,42 +57,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - State does not migrate: runs, checkpoints, and extension state live under a new `~/.fabriek` directory. Environment variables renamed: `AGENTIC_DEV_LOOP_RUNS_ROOT` -> `FABRIEK_RUNS_ROOT`, `AGENTIC_DEV_LOOP_STATE_DIR` -> `FABRIEK_STATE_DIR`, `AGENTIC_DEV_LOOP_DEV_IMAGE` -> `FABRIEK_DEV_IMAGE`, `AGENTIC_DEV_LOOP_CLAUDE_CLIENT_ID` -> `FABRIEK_CLAUDE_CLIENT_ID`.
 - `upgrade` cannot cross the rename: run the install command above once, then `fabriek upgrade` works as before.
 
-## [1.0.0rc8] - 2026-11-27
-
-### Changed
-
-- fanout worktrees now land as sibling directories named fanout-<slug> in the repo's parent directory (was ../fanout/<slug>), so pipeline-relative tooling paths (agents_dir, additional_files) resolve identically in single runs and fanout children; --worktree-root overrides the parent directory
-
-## [1.0.0rc7] - 2026-11-23
-
-### Changed
-
-- Security and stability fixes.
-
-## [1.0.0rc6] - 2026-11-23
-
-### Changed
-
-- New `fanout` subcommand: launch one pipeline run per document source (repeatable, mixable --plan / --aidlc-unit / custom loader flags), each in its own git worktree on a loop/fanout/<slug> branch, with per-child viz URLs streamed to the parent and a final summary table; --dry-run prints the computed plan without touching git. Also fixes a container-registry race that could drop entries when two runs started concurrently.
-
-## [1.0.0rc5] - 2026-11-16
-
-### Changed
-
-- Rust toolchain support: a bundled rust profile and onboarding recipe (Cargo.toml detection, cargo fetch restore, cargo test gate) on the new dev-rust:1.100 sandbox image. Custom toolchains: init --profile and --recipe now accept your own profile and recipe file paths, so any toolchain image works, with path refs stored relative to the pipeline directory.
-
-## [1.0.0rc4] - 2026-11-14
-
-### Changed
-
-- Claude subscription login fix: agentic-dev-loop claude-login now completes the OAuth token exchange and stores the token file.
-
-## [1.0.0rc3] - 2026-11-13
-
-### Changed
-
-- Claude subscription support: sign in with `agentic-dev-loop claude-login` and point an `llm:` block at https://api.anthropic.com to run claude-opus-5-5 or claude-sonnet-5-5 on Claude Pro/Max subscription metering.
-
 ## [1.0.0rc2] - 2026-11-13
 
 ### Changed
