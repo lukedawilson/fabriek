@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.0.0rc4] - 2026-12-03
+
+### Changed
+
+- Command steps can opt into `rerun_on_resume`: on a resumed run, marked steps before the resume point run first, so output built outside git (for example the virtualenv) is rebuilt before the step that needs it.
+- Companion repositories: declare read-only sibling repos at the top level and opt steps in by name; each mounts at `/companions/<name>` and is never exported or synced back.
+- `fabriek init` now scaffolds a deepseek-flash default, and the config examples show it.
+- The dev agent reports per-plan-step coverage and review certifies the ticks, so a skipped plan step is visible.
+
 ## [1.0.0rc3] - 2026-12-02
 
 ### Changed
