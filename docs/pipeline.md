@@ -88,6 +88,7 @@ steps:
 | `on_pass:` / `on_fail:` | A step name, terminal `success`/`failure`, or `{goto: X, retry: true}`. No loops happen unless you write them. |
 | `env:` / `setup:` / `network:` | `env:` declares step vars (fixed safe base + declared vars only); `setup:` runs fresh at every step boundary in a one-shot provision container targeting the export (command or agent steps; network ON); `network: true` grants egress scoped by `egress:` (default off) - see [per-stage networking](#per-stage-networking). |
 | `mounts:` / `egress:` | Per-step workspace isolation. `mounts:` lists `{path, mode}` entries (`rw`/`ro`, default `ro`), strict-by-default: empty/missing mounts nothing, and only declared-rw paths sync back to the repo. `egress:` names the hosts a networked step may reach (`{class, presets, targets}`). See [mounts and egress](#mounts-and-egress). |
+| `companions:` (top-level) / step `companions:` | Named read-only sibling repositories. The top level maps `name -> {path, description}`; a step opts in with a name list. Agent, command, and sandbox-action steps only. Each is mounted at `/companions/<name>` and never synced back. Resolved at run start and `--dry-run`, not by `doctor`/`run-status`. See [companion repositories](#companion-repositories). |
 | `secrets:` (top-level) / step `secrets:` | Declares secret **refs only - never values**; each step opts in to the refs it needs. Resolved host-side and injected into that step's exec env only. See [secrets](#secrets). |
 | `profile:` (top-level) | Names a bundled toolchain profile (`python`, `dotnet-node`, `rust`) or a consumer profile file path, merged at load time: isolation key-wise with the pipeline winning, caches unioned profile-first. A path-shaped ref resolves relative to the pipeline file's directory, so path profiles work from any working directory. |
 | `isolation:` (optional) | Configures the sandbox - image override, resource caps, `allow_git_mutations`, `seccomp_profile`. It can never disable it. See [isolation](#isolation). |
@@ -184,6 +185,56 @@ steps:
   `host.docker.internal` host-gateway mapping); it does not mean
   unrestricted egress. The host-side built-in `commit` action rejects
   `mounts:`/`egress:`/`network:` (refused once the registry is known).
+
+## Companion repositories
+
+A pipeline can declare sibling repository checkouts as named, read-only
+companions and let a step opt in, so agents and scripts can read shared
+service code instead of re-inventing its types:
+
+```yaml
+companions:
+  platform:
+    path: ${FABRIEK_COMPANIONS}/platform
+    description: Canonical request and event types shared by the services
+
+steps:
+  - name: dev
+    agent: dev
+    companions: [platform]
+```
+
+- **Declaration.** Top-level `companions:` maps a name to `{path,
+  description}`. Names match `^[a-z0-9][a-z0-9_-]{0,63}$`; `description` is
+  optional, single-line prompt text. There is no `mode:` field: companions
+  are always read-only.
+- **Path forms.** `${VAR}` expands from the process environment (the
+  recommended form, because every run executes in an engine-owned worktree,
+  so an environment-rooted path is stable); `~` expands to the home
+  directory; a relative path resolves against the pipeline file's directory;
+  an absolute path passes through.
+- **Validation.** Every declared companion resolves at run start and under
+  `--dry-run`, even when no step references it. A path that does not exist or
+  is not a directory, the filesystem root or home directory, a path that
+  overlaps the workspace or either state directory, and a path containing
+  `:`, a newline, or another control character all fail loudly, naming the
+  companion.
+- **Opt-in.** Agent, command, and sandbox-action steps may list
+  `companions:` by name. Brief steps and a step's `setup:` hook cannot; the
+  host-side `commit` action rejects companions once the registry is known.
+- **Mount.** Each opted-in companion is mounted at `/companions/<name>`,
+  independent of its host checkout location. Agent messages list every
+  opted-in companion with that path and its description; command and
+  sandbox-action steps read the path directly.
+- **Read-only.** Companions are never written, are never part of the export,
+  and are never synced back. Nothing under `/companions` belongs to the task
+  repository, its diff, or its commits.
+- **Secrets.** The whole directory is visible inside the sandbox, including
+  `.git`. Do not point a companion at a tree that holds secrets.
+
+`doctor` and `run-status` load the config but do not resolve companions, so
+they keep working when a checkout is absent. `--dry-run` is the preflight: it
+resolves every companion and fails on the same path errors as a run.
 
 ## Per-stage networking
 

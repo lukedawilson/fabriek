@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Companion repositories: a pipeline can declare named sibling checkouts under `companions:` and let agent, command, and sandbox-action steps opt in. Each is mounted read-only at `/companions/<name>` and is never synced back; `--dry-run` resolves and prints them as a preflight.
+
 ### Changed
 
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.

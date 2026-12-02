@@ -1,5 +1,7 @@
 # Companion repositories (read-only sibling mounts) - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Let a pipeline declare named sibling repository checkouts as
 `companions:` and let agent, command, and sandbox-action steps opt in, so dev,
 review, and qa steps can read shared service code at `/companions/<name>`
