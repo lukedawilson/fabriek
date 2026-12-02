@@ -96,9 +96,10 @@ profile's `isolation.image` at your image (see the
 name: my-construction-loop
 
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
+  reasoning_effort: medium
 
 max_attempts: 10
 agents_dir: sdk_agents

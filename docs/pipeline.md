@@ -14,10 +14,10 @@ additional_files:
   - ../README.md                                       # shared context for every agent step
 
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
-  # reasoning_effort: medium                        # optional: low | medium | high | xhigh | none
+  reasoning_effort: medium                         # required for flash: low | medium | high | xhigh | none
 
 # Named LLM profiles: a step names one with `llm: <name>` to move the whole
 # profile (model, endpoint, key, effort default) together. The `llm:` block
