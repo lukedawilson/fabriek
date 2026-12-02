@@ -42,3 +42,22 @@ subjects:
   - kind: ServiceAccount
     name: fabriek-control-plane
     namespace: fabriek-system
+---
+# The worker Deployment runs as fabriek-worker and is the process that
+# provisions each per-run sandbox namespace (infra design ID-3). It therefore
+# needs the control-plane cluster-scoped grants for namespaces, ServiceAccounts
+# and the per-run Role/RoleBinding it writes. Pod/PVC/secret access stays
+# namespaced: the worker writes a Role into each sandbox namespace binding this
+# same SA, so it never reads secrets cluster-wide (probe V9).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fabriek-worker
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fabriek-control-plane
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system

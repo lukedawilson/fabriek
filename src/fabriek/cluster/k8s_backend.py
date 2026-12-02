@@ -77,15 +77,37 @@ def decode_kubeconfig(value: str) -> dict[str, Any]:
         raise ClusterConfigError(
             f"{KUBECONFIG_ENV} is not valid base64: {exc}") from exc
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
         raise ClusterConfigError(
             f"{KUBECONFIG_ENV} does not decode to a kubeconfig object: "
             f"{exc}") from exc
+    data = _parse_kubeconfig_document(text)
     if not isinstance(data, dict) or "clusters" not in data:
         raise ClusterConfigError(
             f"{KUBECONFIG_ENV} does not contain a kubeconfig clusters list")
     return data
+
+
+def _parse_kubeconfig_document(text: str) -> Any:
+    """Parse a kubeconfig payload as JSON or YAML.
+
+    ``kubectl config view --raw`` emits YAML, which is what the dev cluster
+    runbook base64-encodes; JSON is accepted too so a programmatic writer can
+    emit either.
+    """
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    try:
+        import yaml
+
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ClusterConfigError(
+            f"{KUBECONFIG_ENV} does not decode to a kubeconfig object: "
+            f"{exc}") from exc
 
 
 def kubeconfig_from_env(value: str | None = None) -> dict[str, Any]:

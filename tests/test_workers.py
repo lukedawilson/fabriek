@@ -332,3 +332,54 @@ def test_default_report_uses_the_completion_outcome():
         outcome="COMPLETED", viz_url="http://viz/run/r1")
     assert "Outcome: `COMPLETED`" in body
     assert "http://viz/run/r1" in body
+
+
+def test_worker_passes_mounts_and_egress_to_the_backend(api, fake_sandbox):
+    store, client = api
+    seen: dict = {}
+
+    def handler(request):
+        seen["mounts"] = request.mount_set.to_dict()
+        seen["egress"] = [(target.host, target.port)
+                          for target in request.egress_policy.targets]
+        return (0, "", False)
+
+    fake_sandbox.script(handler)
+    run = _run(store, steps=[{
+        "name": "dev", "argv": ["true"],
+        "mounts": [{"path": ".", "mode": "rw"}],
+        "egress": {"class": "allowlist", "targets": ["example.test:443"]}}],
+        slug="s")
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert seen["mounts"] == [{"path": ".", "mode": "rw"}]
+    assert seen["egress"] == [("example.test", 443)]
+
+
+def test_worker_runs_sync_back_then_commit_through_the_wired_hooks(
+        api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}], slug="s")
+    calls: list[tuple[str, str]] = []
+    worker = Worker(
+        client, worker_id="w1",
+        backend_factory=lambda _run: fake_sandbox,
+        syncer=lambda _run, branch: calls.append(("sync", branch)),
+        committer=lambda _run, branch: calls.append(("commit", branch)))
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert calls == [("sync", "loop/fanout/s"), ("commit", "loop/fanout/s")]
+
+
+def test_commit_is_not_called_when_a_gate_fails(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (1, "", False))
+    run = _run(store, steps=[{"name": "test", "argv": ["false"]}], slug="s")
+    committed: list[str] = []
+    worker = Worker(
+        client, worker_id="w1",
+        backend_factory=lambda _run: fake_sandbox,
+        committer=lambda _run, branch: committed.append(branch))
+    assert worker.run_once()["state"] == "FAILED"
+    assert committed == []

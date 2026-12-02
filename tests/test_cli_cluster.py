@@ -135,3 +135,28 @@ def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
     text = "\n".join(path.read_text() for path in manifest_files())
     assert "ghcr.io/lukedawilson/fabriek/dev@" not in text
     assert "ghcr.io/lukedawilson/fabriek/engine@" in text
+
+
+def test_worker_service_account_is_bound_to_provisioning_grants():
+    documents = load_manifests()
+    bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"]
+    subjects = {(s["kind"], s["name"], s["namespace"])
+                for binding in bindings for s in binding["subjects"]}
+    # The worker Deployment runs as fabriek-worker and provisions each
+    # sandbox namespace (creates the namespace, SA, Role, RoleBinding). Without
+    # this binding pod creation in that namespace is rejected (ID-3, probe V8).
+    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") in subjects
+    assert ("ServiceAccount", "fabriek-control-plane",
+            "fabriek-system") in subjects
+    cluster_roles = {d["metadata"]["name"]: d for d in documents
+                     if d.get("kind") == "ClusterRole"}
+    assert cluster_roles
+    for binding in bindings:
+        assert binding["roleRef"]["name"] in cluster_roles
+    # The cluster-scoped role never grants secrets: pod/secret access stays
+    # namespaced through the per-run Role (probe V9).
+    granted = {resource
+               for role in cluster_roles.values()
+               for rule in role.get("rules", [])
+               for resource in rule.get("resources", [])}
+    assert "secrets" not in granted

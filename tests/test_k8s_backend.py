@@ -142,6 +142,26 @@ def test_kubeconfig_decoding_rejects_garbage():
         kubeconfig_from_env("")
 
 
+def test_kubeconfig_decoding_accepts_the_runbook_yaml_payload():
+    """The dev cluster runbook base64-encodes `kubectl config view --raw`,
+    which is YAML, not JSON."""
+    server = "https://host.docker.internal:6443"
+    yaml_document = (
+        "apiVersion: v1\n"
+        "kind: Config\n"
+        "clusters:\n"
+        "  - name: kind-fabriek-dev\n"
+        "    cluster:\n"
+        "      server: " + server + "\n"
+        "contexts: []\n"
+        "users: []\n"
+        "current-context: kind-fabriek-dev\n")
+    payload = base64.b64encode(yaml_document.encode()).decode()
+    decoded = decode_kubeconfig(payload)
+    assert decoded["clusters"][0]["cluster"]["server"] == server
+    assert decoded["current-context"] == "kind-fabriek-dev"
+
+
 def test_backend_rejects_tag_only_image_at_construction():
     config = K8sBackendConfig(namespace="ns", image="img:latest",
                               workspace_pvc="workspace", run_id="r1",

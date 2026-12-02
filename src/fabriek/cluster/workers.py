@@ -311,10 +311,14 @@ class Worker:
                 if current != RunState.PR_COMMENT.value:
                     self.client.transition(run_id, RunState.PR_COMMENT,
                                            "pr-comment")
-            self._notify(run, "run_completed",
+            completed = self.client.transition(run_id, RunState.COMPLETED,
+                                               "completed")
+            # Notify from the completed record so the card carries the final
+            # outcome, repo, and branch rather than the claimed snapshot
+            # (FR-6.13). Delivery failure never changes the outcome.
+            self._notify(completed, "run_completed",
                          outcome=RunState.COMPLETED.value)
-            return self.client.transition(run_id, RunState.COMPLETED,
-                                          "completed")
+            return completed
         except Exception as exc:  # noqa: BLE001 - the run fails loud
             self._notify(run, "run_failed", outcome=RunState.FAILED.value)
             return self.client.transition(
