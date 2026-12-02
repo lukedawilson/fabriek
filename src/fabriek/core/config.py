@@ -18,6 +18,8 @@ from fabriek.core.paths import _has_wildcards, path_excluded, relative_parts
 TERMINALS = frozenset({"success", "failure"})
 KNOWN_SECRET_PROVIDERS = frozenset({"env", "file"})
 MOUNT_MODES = frozenset({"rw", "ro"})
+# Companion names are the stable step-reference and container path key.
+COMPANION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # The egress preset names the engine ships (BR-9). Config validates the
 # name here; the target data lives in engine/presets.py (preset data,
 # never mechanism - D-2).
@@ -314,6 +316,35 @@ class MountSpec(BaseModel):
         return v
 
 
+
+class CompanionSpec(BaseModel):
+    """One declared sibling repository (076): a host path plus an optional
+    one-line description. Read-only by construction - there is no ``mode``
+    field, and the strict schema rejects one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    description: str = ""
+
+    @field_validator("path")
+    @classmethod
+    def _nonempty_path(cls, v: str) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError("companion path must be a non-empty string")
+        return v.strip()
+
+    @field_validator("description")
+    @classmethod
+    def _one_line_description(cls, v: str) -> str:
+        if not isinstance(v, str):
+            raise ValueError("companion description must be a string")
+        if "\n" in v or "\r" in v:
+            raise ValueError(
+                "companion description must be a single line (no newlines)")
+        return v.strip()
+
+
 class EgressSpec(BaseModel):
     """One declared egress policy (unit-5): an explicit class plus preset
     references and/or explicit targets. ``class: browser`` is the explicit
@@ -440,6 +471,9 @@ class StepConfig(BaseModel):
     # (BR-8.3). Host-side built-in actions are refused these at registry
     # time (the schema cannot tell host-side from sandbox actions).
     mounts: list[MountSpec] = []
+    # 076: named read-only sibling repositories this step may read at
+    # /companions/<name>. Agent, command, and sandbox-action steps only.
+    companions: list[str] = []
     egress: EgressSpec | None = None
     secrets: list[str] = []  # declared ref names; action steps reject
     on_pass: RouteTarget | None = None
@@ -479,6 +513,11 @@ class StepConfig(BaseModel):
     @field_validator("forbidden_commands", mode="before")
     @classmethod
     def _coerce_forbidden_commands(cls, v: Any) -> Any:
+        return [v] if isinstance(v, str) else v
+
+    @field_validator("companions", mode="before")
+    @classmethod
+    def _coerce_companions(cls, v: Any) -> Any:
         return [v] if isinstance(v, str) else v
 
     @field_validator("forbidden_commands")
@@ -618,6 +657,19 @@ class StepConfig(BaseModel):
                 f"step {self.name!r}: 'secrets' is only allowed on 'agent' or "
                 "'command' steps"
             )
+        if self.companions:
+            if self.kind not in ("agent", "command", "action"):
+                raise ValueError(
+                    f"step {self.name!r}: 'companions' is only allowed on "
+                    "'agent', 'command', or 'action' steps, not "
+                    f"'{self.kind}' steps")
+            dupes = sorted(
+                {n for n in self.companions
+                 if self.companions.count(n) > 1})
+            if dupes:
+                raise ValueError(
+                    f"step {self.name!r}: duplicate companion references "
+                    f"{dupes}")
         return self
 
 
@@ -667,6 +719,9 @@ class PipelineConfig(BaseModel):
     # purely additive - the `llm:` block above remains the default.
     llms: dict[str, LlmConfig] = {}
     isolation: IsolationConfig | None = None  # None = always-on defaults
+    # 076: named read-only sibling checkouts, referenced by step. Resolved
+    # at run start / dry run only, never at load.
+    companions: dict[str, CompanionSpec] = {}
     state_dir: str = ".pr"  # default relocated to ~/.fabriek/runs/<hash>/ at load
     secrets: dict[str, SecretSpec] = {}  # ref name -> locator; values never appear here
     max_attempts: int = 3
@@ -702,6 +757,17 @@ class PipelineConfig(BaseModel):
     @classmethod
     def _coerce_lockfiles(cls, v: Any) -> Any:
         return [v] if isinstance(v, str) else v
+
+    @field_validator("companions")
+    @classmethod
+    def _valid_companion_names(
+            cls, v: dict[str, CompanionSpec]) -> dict[str, CompanionSpec]:
+        for name in v:
+            if COMPANION_NAME_RE.fullmatch(name) is None:
+                raise ValueError(
+                    f"companion name {name!r} must match "
+                    "^[a-z0-9][a-z0-9_-]{0,63}$")
+        return v
 
     @field_validator("caches", "sync_excludes", mode="before")
     @classmethod
@@ -861,6 +927,12 @@ class PipelineConfig(BaseModel):
                     raise ValueError(
                         f"step {step.name!r}: secret ref {ref!r} is not "
                         "declared in the top-level 'secrets:' section")
+        for step in self.steps:
+            for ref in step.companions:
+                if ref not in self.companions:
+                    raise ValueError(
+                        f"step {step.name!r}: companion {ref!r} is not "
+                        "declared in the top-level 'companions:' section")
         return self
 
 

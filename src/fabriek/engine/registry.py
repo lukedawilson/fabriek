@@ -321,3 +321,18 @@ def validate_action_mounts_egress(step_name: str, action: str,
             "declare 'mounts' or 'egress' - host-side actions run in the host "
             "process; only sandbox (consumer) actions may declare mounts or "
             "egress, like command steps")
+
+
+def validate_action_companions(step_name: str, action: str,
+                               companions: list, registry: "Registry") -> None:
+    """Reject ``companions:`` on a host-side built-in action (076).
+
+    Host-side actions run in the host process and never see the sandbox
+    mounts; sandbox (consumer) actions may declare companions, exactly like
+    command steps. Mirrors ``validate_action_mounts_egress`` (unit-5)."""
+    if action in registry.actions and companions:
+        raise ValueError(
+            f"step {step_name!r}: action {action!r} is host-side and cannot "
+            "declare 'companions' - host-side actions run in the host "
+            "process; only sandbox (consumer) actions may declare companions, "
+            "like command steps")

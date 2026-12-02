@@ -11,6 +11,8 @@ files) plus host-side cache bind-mounts (052); the real repo is never mounted.
 The isolation state dir (host-side caches + audit JSONL) and the pipeline
 run-state dir (checkpoint DB + last-error.md) are never mounted - sandboxed
 code cannot reach them. Setup hooks run fresh, per step entry, into the export.
+A step may additionally bind host-side companion repositories read-only at
+``/companions/<name>``; they are never part of the export or sync-back.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Protocol
@@ -39,6 +41,7 @@ from typing import Protocol
 from fabriek.core.config import IsolationConfig, PipelineConfig
 from . import egress_policy as egress_policy_module
 from . import egress_proxy as egress_proxy_module
+from .companions import CompanionSet, companion_mount_flags
 from .egress_policy import EgressPolicy
 from .mounts import Mount, MountSet
 from .proc import needs_shell, split_command
@@ -123,6 +126,9 @@ class SandboxExecutionRequest:
     # None keeps the legacy two-container model (workspace mount, no proxy).
     mount_set: MountSet | None = None
     egress_policy: EgressPolicy | None = None
+    # 076: resolved read-only sibling mounts; never part of the export or
+    # sync-back.
+    companions: CompanionSet = field(default_factory=CompanionSet)
     # Host-side audit metadata (BR-11) - never sent into the container.
     pipeline: str | None = None
     step: str | None = None
@@ -215,9 +221,12 @@ def resolve_effective_profile(isolation: IsolationConfig | None) -> EffectivePro
     )
 
 
-def container_profile_key(mount_set: MountSet, policy: EgressPolicy) -> str:
-    """Stable pool key (D-1/BR-10): equal (mount set, egress policy) pairs
-    hash to the same key, every time. Pure (PBT-03)."""
+def container_profile_key(mount_set: MountSet, policy: EgressPolicy,
+                          companions: CompanionSet | None = None) -> str:
+    """Stable pool key (D-1/BR-10): equal (mount set, egress policy,
+    companions) tuples hash to the same key, every time. The companions
+    entry appears only when the set is non-empty, so existing profiles
+    keep their key. Pure (PBT-03)."""
     canonical = {
         "mounts": mount_set.to_dict(),
         "egress": {
@@ -226,6 +235,8 @@ def container_profile_key(mount_set: MountSet, policy: EgressPolicy) -> str:
                          for t in policy.targets],
         },
     }
+    if companions:
+        canonical["companions"] = companions.to_dict()
     return hashlib.sha256(
         json.dumps(canonical, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -258,9 +269,11 @@ class ContainerProfile:
     mount_set: MountSet
     egress_policy: EgressPolicy
     seccomp_caps: str | None = None
+    companions: CompanionSet = field(default_factory=CompanionSet)
 
     def key(self) -> str:
-        return container_profile_key(self.mount_set, self.egress_policy)
+        return container_profile_key(self.mount_set, self.egress_policy,
+                                     self.companions)
 
 
 @dataclass
@@ -516,6 +529,7 @@ def docker_create_payload(*, run_id: str, image: str, profile: EffectiveProfile,
                           export_root: str | None = None,
                           cache_mounts: list[tuple[str, str, str]] | None = None,
                           egress_proxy: str | None = None,
+                          companions: CompanionSet | None = None,
                           name: str | None = None) -> list[str]:
     """Exact ``docker run -d --rm`` argv for the execution container (§3.3, KD-8).
     Mount set {export root} + declared caches (or {workspace} in the legacy
@@ -575,6 +589,9 @@ def docker_create_payload(*, run_id: str, image: str, profile: EffectiveProfile,
         root = workspace
         payload += ["-v", f"{workspace}:{workspace}"]
         workdir = workspace
+    # 076: read-only sibling checkouts, after export/cache mounts and before
+    # --workdir. Empty for an empty set, so existing call sites are unchanged.
+    payload += companion_mount_flags(companions)
     payload.extend([
         "--workdir", workdir,
         image, "sleep", "infinity",
@@ -1009,15 +1026,18 @@ class DockerBackend(Sandbox):
         then sync declared-rw changes back to the real repo (BR-4)."""
         mount_set = request.mount_set or MountSet()
         policy = request.egress_policy or EgressPolicy()
+        companions = request.companions or CompanionSet()
         if self._export_root is None:
             raise SandboxError(
                 "AE-SBX-017: a resolved mount set / egress policy needs the "
                 ".git-free export, which was not materialised - the runtime "
                 "must materialise an export before enforcement (BR-2)")
-        key = (container_profile_key(mount_set, policy), bool(request.network))
+        key = (container_profile_key(mount_set, policy, companions),
+               bool(request.network))
         prof = self._pool.get(key)
         if prof is None:
-            prof = self._start_profile(key, mount_set, policy, request.network)
+            prof = self._start_profile(key, mount_set, policy, request.network,
+                                       companions)
             self._pool[key] = prof
         if request.network:
             if prof.proxy_name is None:
@@ -1088,7 +1108,9 @@ class DockerBackend(Sandbox):
         return result
 
     def _start_profile(self, key: tuple[str, bool], mount_set: MountSet,
-                       policy: EgressPolicy, network: bool) -> _ProfileContainer:
+                       policy: EgressPolicy, network: bool,
+                       companions: CompanionSet | None = None
+                       ) -> _ProfileContainer:
         """Create one profile container (D-1). A network-enabled profile gets
         its containerized per-policy egress proxy on both networks (038, D2)."""
         name = f"{self._run_id}-exec-{key[0][:16]}"
@@ -1108,7 +1130,7 @@ class DockerBackend(Sandbox):
                         seccomp_profile=self._seccomp_profile,
             mount_set=mount_set, export_root=self._export_root,
             cache_mounts=self._cache_mounts, egress_proxy=proxy_url_value,
-            name=name)
+            companions=companions, name=name)
         self._register_container(name)
         res = self._runner.run(payload, timeout=60)
         if res.exit_code != 0:

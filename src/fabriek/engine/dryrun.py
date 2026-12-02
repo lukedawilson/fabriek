@@ -15,13 +15,15 @@ from pathlib import Path
 from fabriek.core.config import PipelineConfig, StepConfig, load_config
 from fabriek.core.verdict import RECORD_VERDICT_TOOL
 from .agents import check_required_tools
+from .companions import CompanionSet, resolve_companions
 from .hostboundary import check_orchestrator_install, check_tooling_integrity
 from .loaders import resolve_docs
 from .isolation import (isolation_state_dir, resolve_effective_profile,
                         resolve_image_ref, resolved_seccomp_profile)
 from .stages import validate_brief_inputs
 from .registry import (Registry, default_registry, load_extensions,
-                       validate_action_mounts_egress, validate_action_network)
+                       validate_action_companions, validate_action_mounts_egress,
+                       validate_action_network)
 from .secrets import scan_env_files
 
 
@@ -62,6 +64,8 @@ def _validate_actions(cfg: PipelineConfig, registry: Registry) -> None:
         validate_action_network(step.name, step.action, step.network, registry)
         validate_action_mounts_egress(step.name, step.action, step.mounts,
                                       step.egress, registry)
+        validate_action_companions(step.name, step.action, step.companions,
+                                   registry)
 
 
 def _resolved_image(cfg: PipelineConfig) -> tuple[str, str, float]:
@@ -104,6 +108,8 @@ def _step_summary(step: StepConfig) -> str:
         parts = [f"action={step.action}"]
         if step.params:
             parts.append(f"params={step.params}")
+    if step.companions:
+        parts.append(f"companions={','.join(step.companions)}")
     if step.network:
         parts.append("network=True")
     return ", ".join(parts)
@@ -111,7 +117,8 @@ def _step_summary(step: StepConfig) -> str:
 
 def _print_summary(cfg_path: Path, cfg: PipelineConfig, subject: str,
                    loader, docs: dict[str, str], image: str, memory: str,
-                   cpus: float, state_dir: Path) -> None:
+                   cpus: float, state_dir: Path,
+                   companions: CompanionSet | None = None) -> None:
     print(f"Pipeline: {cfg_path.resolve()}")
     print(f"Subject: {subject}")
     if loader is not None:
@@ -123,6 +130,11 @@ def _print_summary(cfg_path: Path, cfg: PipelineConfig, subject: str,
     print("Steps:")
     for step in cfg.steps:
         print(f"  - {step.name} [{step.kind}]: {_step_summary(step)}")
+    if companions:
+        print("Companions:")
+        for companion in companions.companions:
+            print(f"  - {companion.name}: {companion.host_path} -> "
+                  f"{companion.container_path} (ro)")
     print("Isolation:")
     print("  backend: docker")
     print(f"  image: {image}")
@@ -164,6 +176,16 @@ def dry_run(cfg_path, args, registry: Registry | None = None) -> int:
     image, memory, cpus = _resolved_image(cfg)
     state_dir = isolation_state_dir(cfg)
 
+    # 076: the true preflight. Resolve companions against both the run state
+    # dir (mirroring graph.run_pipeline) and the isolation state dir, so a
+    # companion overlapping either fails here, not at run start.
+    run_state_dir = Path(cfg.state_dir).expanduser()
+    if not run_state_dir.is_absolute():
+        run_state_dir = base / run_state_dir
+    companions = resolve_companions(
+        cfg, base, workspace=Path.cwd(),
+        state_dirs=[run_state_dir, isolation_state_dir(cfg)])
+
     _print_summary(cfg_path, cfg, subject, loader, docs, image, memory, cpus,
-                   state_dir)
+                   state_dir, companions)
     return 0

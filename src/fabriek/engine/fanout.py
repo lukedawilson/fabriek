@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
+from .companions import CompanionError, resolve_companions
 from .registry import DocumentLoader, Registry
 
 
@@ -527,6 +528,30 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
     return aggregate_exit_code(rows)
 
 
+def _print_companion_preflight(cfg, pipeline: Path, workspace: Path) -> None:
+    """Resolve declared companions for the top-level ``--dry-run``.
+
+    The fanout dry run is the documented preflight, so it fails on the
+    same companion path errors as a run instead of only rendering the
+    worktree plan.
+    """
+    from .isolation import isolation_state_dir
+
+    base = pipeline.resolve().parent
+    run_state_dir = Path(cfg.state_dir).expanduser()
+    if not run_state_dir.is_absolute():
+        run_state_dir = base / run_state_dir
+    companions = resolve_companions(
+        cfg, base, workspace=workspace,
+        state_dirs=[run_state_dir, isolation_state_dir(cfg)])
+    if not companions:
+        return
+    print("Companions:")
+    for companion in companions.companions:
+        print(f"  - {companion.name}: {companion.host_path} -> "
+              f"{companion.container_path} (ro)")
+
+
 def run_fanout(argv: list[str]) -> int:
     """The unified run entry point. Usage errors exit 2."""
     try:
@@ -534,6 +559,9 @@ def run_fanout(argv: list[str]) -> int:
     except FanoutUsageError as exc:
         print(f"fabriek: {exc}", file=sys.stderr)
         return 2
+    except CompanionError as exc:
+        print(f"fabriek: {exc}", file=sys.stderr)
+        return 1
 
 
 def _run_fanout(argv: list[str]) -> int:
@@ -549,7 +577,7 @@ def _run_fanout(argv: list[str]) -> int:
             raise FanoutUsageError(f"no pipeline at {pipeline} and none given")
         raise FanoutUsageError(f"pipeline file not found: {pipeline}")
 
-    registry, _cfg = _registry_for(pipeline)
+    registry, cfg = _registry_for(pipeline)
     parser = build_fanout_parser(registry, argv)
     args = parser.parse_args(argv)
     if explicit is None and args.pipeline is not None:
@@ -575,6 +603,7 @@ def _run_fanout(argv: list[str]) -> int:
                        shared_flags=_shared_flags(args))
     if args.dry_run:
         print(render_plan(plan))
+        _print_companion_preflight(cfg, pipeline, repo_root)
         return 0
     return _execute(plan, no_viz=args.no_viz)
 

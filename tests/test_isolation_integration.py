@@ -14,6 +14,7 @@ import threading
 import pytest
 
 from fabriek.core.config import IsolationConfig, MountSpec
+from fabriek.engine.companions import Companion, CompanionSet
 from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
 from fabriek.engine.isolation import (
     CONTAINER_REGISTRY, DockerBackend, SandboxExecutionRequest, SandboxError,
@@ -343,3 +344,65 @@ class TestTwoProxyDistinctIpsE2E:
             b.close()
             server_a.shutdown()
             server_b.shutdown()
+
+
+class TestCompanionMount:
+    """076: a companion is readable at /companions/<name> and not writable."""
+
+    def _backend(self, tmp_path):
+        reason = _docker_available()
+        if reason is not None:
+            pytest.skip(reason)
+        inspect = SubprocessRunner().run(
+            ["docker", "image", "inspect", TEST_IMAGE, "--format", "{{.Id}}"],
+            timeout=30)
+        if inspect.exit_code != 0:
+            pytest.skip(f"integration image {TEST_IMAGE!r} not present locally")
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        init = SubprocessRunner().run(["git", "init", "-q", str(ws)], timeout=30)
+        if init.exit_code != 0:
+            pytest.fail(f"git init failed: {init.stderr}")
+        export = tmp_path / "state" / "exports" / "r1"
+        StepWorkspace.materialise(ws, [], "linux", export)
+        profile = resolve_effective_profile(IsolationConfig(image=TEST_IMAGE))
+        b = DockerBackend(image=TEST_IMAGE, workspace=str(ws),
+                          iso_state_dir=str(tmp_path / "state"), profile=profile,
+                          export_root=str(export))
+        b.ensure_image()
+        b.create_execution_container()
+        return b, export
+
+    def test_companion_is_readable_and_not_writable(self, tmp_path):
+        b, export = self._backend(tmp_path)
+        try:
+            companion_dir = tmp_path / "shared" / "platform"
+            companion_dir.mkdir(parents=True)
+            target = companion_dir / "types.py"
+            target.write_text("class Request: pass\n")
+            companions = CompanionSet((Companion(
+                name="platform", host_path=companion_dir,
+                container_path="/companions/platform"),))
+            req = SandboxExecutionRequest(
+                argv=["cat", "/companions/platform/types.py"],
+                cwd=str(export),
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"},
+                mount_set=resolve_mount_set([]),
+                egress_policy=EgressPolicy(),
+                companions=companions)
+            read = b.run(req)
+            assert read.exit_code == 0, read.stderr
+            assert read.stdout == "class Request: pass\n"
+            write_req = SandboxExecutionRequest(
+                argv=["sh", "-c",
+                      "printf x > /companions/platform/types.py"],
+                cwd=str(export),
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"},
+                mount_set=resolve_mount_set([]),
+                egress_policy=EgressPolicy(),
+                companions=companions)
+            write = b.run(write_req)
+            assert write.exit_code != 0
+            assert target.read_text() == "class Request: pass\n"
+        finally:
+            b.close()

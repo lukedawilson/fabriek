@@ -17,6 +17,7 @@ import pytest
 
 from fabriek.core.config import IsolationConfig
 from fabriek.core.config import MountSpec
+from fabriek.engine.companions import Companion, CompanionSet
 from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
 from fabriek.engine.mounts import MountSet, resolve_mount_set
 from fabriek.engine.isolation import (
@@ -2184,3 +2185,51 @@ class TestRegistryConcurrency:
         assert len(names) == 200
         assert names[0] == "run0-0"
         assert names[-1] == "run1-99"
+
+
+
+class TestCompanionProfile:
+    def _profile(self):
+        return EffectiveProfile(True, True, True, True, True, "img", "4g", 2.0)
+
+    def _set(self, name, host):
+        return CompanionSet((Companion(
+            name=name, host_path=Path(host),
+            container_path=f"/companions/{name}"),))
+
+    def test_profile_key_differs_with_companions(self):
+        mounts = MountSet()
+        policy = EgressPolicy()
+        a = container_profile_key(mounts, policy, self._set("p", "/host/a"))
+        b = container_profile_key(mounts, policy, self._set("p", "/host/b"))
+        assert a != b
+        same = container_profile_key(mounts, policy, self._set("p", "/host/a"))
+        assert a == same
+        assert container_profile_key(mounts, policy) != a
+
+    def test_docker_create_payload_mounts_companions_read_only(self, tmp_path):
+        companions = CompanionSet((
+            Companion(name="platform", host_path=tmp_path / "platform",
+                      container_path="/companions/platform"),
+            Companion(name="shared", host_path=tmp_path / "shared",
+                      container_path="/companions/shared"),
+        ))
+        payload = docker_create_payload(
+            run_id="r1", image="img", profile=self._profile(),
+            workspace=str(tmp_path), export_root=str(tmp_path),
+            companions=companions)
+        mounts = [payload[i + 1] for i, a in enumerate(payload)
+                  if a == "-v"]
+        assert mounts == [
+            f"{tmp_path / 'platform'}:/companions/platform:ro",
+            f"{tmp_path / 'shared'}:/companions/shared:ro",
+        ]
+        assert payload.index("--workdir") > max(
+            i for i, a in enumerate(payload) if a == "-v")
+
+    def test_docker_create_payload_without_companions_has_no_mount(
+            self, tmp_path):
+        payload = docker_create_payload(
+            run_id="r1", image="img", profile=self._profile(),
+            workspace=str(tmp_path), export_root=str(tmp_path))
+        assert not any("/companions" in token for token in payload)

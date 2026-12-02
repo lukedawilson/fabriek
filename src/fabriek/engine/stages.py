@@ -36,6 +36,7 @@ from .agents import (BRIEF_AGENT_NAME, load_agent, load_brief_agent,
                       register_sandbox_terminal)
 from .brief_coverage import extract_anchors, missing_anchors
 from .brief_prompt import BRIEF_PROMPT_VERSION
+from .companions import CompanionSet, companion_prompt_section
 from .completion import classify_completion, completion_evidence
 from fabriek.core.config import TERMINALS, PipelineConfig, Route, StepConfig, route_target
 from fabriek.core.failure import FailureClass
@@ -135,6 +136,9 @@ class Runtime:
     # 036 lane boundary (v1): the active unit's engine-allowlist.yaml paths;
     # None = unrestricted (no allowlist file).
     engine_allowlist: list[str] | None = None
+    # 076: the run's resolved read-only sibling checkouts; steps opt in by
+    # name via `StepConfig.companions`.
+    companions: CompanionSet = field(default_factory=CompanionSet)
 
     def run_agent(self, agent_name: str, message: str,
                   max_iterations: int = DEFAULT_MAX_ITERATIONS,
@@ -158,9 +162,11 @@ class Runtime:
 
             if self.sandbox is not None:
                 if step is not None:
-                    cwd, mount_set, egress_policy = _step_sandbox(self, step)
+                    (cwd, mount_set, egress_policy,
+                     companions) = _step_sandbox(self, step)
                 else:
-                    cwd, mount_set, egress_policy = (self.workspace, None, None)
+                    (cwd, mount_set, egress_policy,
+                     companions) = (self.workspace, None, None, CompanionSet())
                 forbidden_commands = (
                     resolve_forbidden_rules(step.forbidden_commands)
                     if step is not None else None)
@@ -176,6 +182,7 @@ class Runtime:
                     network=step.network if step is not None else False,
                     mount_set=mount_set,
                     egress_policy=egress_policy,
+                    companions=companions,
                     terminal_timeout=(step.terminal_timeout
                                       if step is not None else None),
                     secrets=(step_secret_env(self.cfg, step, self.secrets)
@@ -328,13 +335,15 @@ def prompt_dir(runtime: Runtime) -> str:
 
 
 def _step_sandbox(runtime: Runtime, step: StepConfig):
-    """Resolve a step's sandbox execution context (unit-5): the cwd inside the
-    export (or the workspace when no export exists), plus the resolved mount
-    set (BR-1) and egress policy (BR-5/BR-8). Pure resolution - no I/O."""
+    """Resolve a step's sandbox execution context (unit-5, 076): the cwd
+    inside the export (or the workspace when no export exists), the resolved
+    mount set (BR-1), egress policy (BR-5/BR-8), and the step's opted-in
+    companions. Pure resolution - no I/O."""
     cwd = runtime.sandbox_cwd or runtime.workspace
     mount_set = resolve_mount_set(step.mounts)
     egress_policy = assemble_egress_policy(step.egress)
-    return cwd, mount_set, egress_policy
+    companions = runtime.companions.for_step(step.companions)
+    return cwd, mount_set, egress_policy, companions
 
 
 def _provision_step(runtime: Runtime, step: StepConfig) -> None:
@@ -381,6 +390,7 @@ def _run_command(command: str, workspace: Path, timeout: float,
                  network: bool = False,
                  mount_set=None,
                  egress_policy=None,
+                 companions=None,
                  cwd: Path | None = None,
                  allowlist: tuple[str, ...] | None = None) -> tuple[int | None, str, bool]:
     """Run a command step in the workspace, capturing combined stdout/stderr.
@@ -400,7 +410,7 @@ def _run_command(command: str, workspace: Path, timeout: float,
             argv=command_argv(command), cwd=str(cwd or workspace), env=env or {},
             timeout=timeout, pipeline=pipeline, step=step, network=network,
             mount_set=mount_set, egress_policy=egress_policy,
-            allowlist=allowlist)
+            companions=companions, allowlist=allowlist)
         result = sandbox.run(request)
         return result.exit_code, result.stdout + result.stderr, result.timed_out
     if needs_shell(command):
@@ -438,7 +448,8 @@ def build_context(runtime: Runtime, docs: dict[str, str], subject: str,
                   artifacts: dict[str, str] | None = None,
                   custom_prompt: str | None = None,
                   verified: dict[str, str] | None = None,
-                  mechanical_notes: list[str] | None = None) -> str:
+                  mechanical_notes: list[str] | None = None,
+                  companions: CompanionSet | None = None) -> str:
     """Assemble the attempt's shared message: the always-on agent-facing error
     guide (034), subject, doc bundle, the run-specific instructions appended
     from the step's ``custom_prompt`` (040), the canonical dependency-policy
@@ -458,6 +469,9 @@ def build_context(runtime: Runtime, docs: dict[str, str], subject: str,
     parts = [f"You are working on {subject}.\n", guide_section()]
     for name, content in docs.items():
         parts.append(f"## {name}\n\n{content}")
+    companion_section = companion_prompt_section(companions)
+    if companion_section:
+        parts.append(companion_section)
     if custom_prompt:
         parts.append(custom_prompt_section(custom_prompt))
     claims: list[str] = []
@@ -798,7 +812,9 @@ def make_agent_node(runtime: Runtime, step: StepConfig):
                                            if k != step.name},
                                 custom_prompt=step.custom_prompt,
                                 verified=state.get("verified_state", {}),
-                                mechanical_notes=state.get("mechanical_notes", []))
+                                mechanical_notes=state.get("mechanical_notes", []),
+                                companions=runtime.companions.for_step(
+                                    step.companions))
         print(f"[{subject}] Running {step.agent} agent...", flush=True)
         result = runtime.run_agent(step.agent, message,
                                     max_iterations=max_iterations, step=step)
@@ -1061,7 +1077,7 @@ def make_command_node(runtime: Runtime, step: StepConfig):
     agent sees exactly what the gate emitted."""
     timeout = step.timeout if step.timeout is not None else DEFAULT_COMMAND_TIMEOUT
     sandbox = runtime.sandbox
-    cwd, mount_set, egress_policy = _step_sandbox(runtime, step)
+    cwd, mount_set, egress_policy, companions = _step_sandbox(runtime, step)
     allowlist = (tuple(runtime.engine_allowlist)
                  if runtime.engine_allowlist is not None else None)
     if sandbox is not None:
@@ -1081,7 +1097,8 @@ def make_command_node(runtime: Runtime, step: StepConfig):
                 step.command, runtime.workspace, timeout, env,
                 sandbox=sandbox, pipeline=runtime.cfg.name, step=step.name,
                 network=step.network, mount_set=mount_set,
-                egress_policy=egress_policy, cwd=cwd, allowlist=allowlist)
+                egress_policy=egress_policy, companions=companions,
+                cwd=cwd, allowlist=allowlist)
         except SandboxError:
             err = redact_values(traceback.format_exc(),
                                 runtime.secrets.values())[-4000:]
@@ -1160,7 +1177,7 @@ def make_action_node(runtime: Runtime, step: StepConfig):
     timeout = DEFAULT_COMMAND_TIMEOUT
     env = resolve_sandbox_env(
         step.env, export_root=str(runtime.sandbox_cwd or runtime.workspace))
-    cwd, mount_set, egress_policy = _step_sandbox(runtime, step)
+    cwd, mount_set, egress_policy, companions = _step_sandbox(runtime, step)
     allowlist = (tuple(runtime.engine_allowlist)
                  if runtime.engine_allowlist is not None else None)
 
@@ -1179,8 +1196,8 @@ def make_action_node(runtime: Runtime, step: StepConfig):
             exit_code, output, timed_out = _run_command(
                 command, runtime.workspace, timeout, env, sandbox=runtime.sandbox,
                 pipeline=runtime.cfg.name, step=step.name, network=step.network,
-                mount_set=mount_set, egress_policy=egress_policy, cwd=cwd,
-                allowlist=allowlist)
+                mount_set=mount_set, egress_policy=egress_policy,
+                companions=companions, cwd=cwd, allowlist=allowlist)
         except SandboxError:
             err = redact_values(traceback.format_exc(),
                                 runtime.secrets.values())[-4000:]

@@ -189,3 +189,79 @@ class TestDryRunFailures:
         result = run_cli(repo, "image.yaml", "--dry-run")
         assert result.returncode == 1
         assert "AE-SBX-005" in result.stderr
+
+
+
+COMPANION_DRY_YAML = """\
+name: dry-companions
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: OPENAI_API_KEY
+state_dir: __STATE_DIR__
+agents_dir: sdk_agents
+deps_policy: open
+__ISOLATION__companions:
+  platform:
+    path: __COMPANION__
+    description: Shared service types
+steps:
+  - name: probe
+    command: echo hi
+    companions: [platform]
+    on_pass: success
+"""
+
+
+class TestDryRunCompanions:
+    def _repo(self, tmp_path, monkeypatch, *, companion,
+              state_dir=".pr", isolation=""):
+        repo = tmp_path / "repo"
+        repo.mkdir(exist_ok=True)
+        yaml = (COMPANION_DRY_YAML
+                .replace("__STATE_DIR__", state_dir)
+                .replace("__ISOLATION__", isolation)
+                .replace("__COMPANION__", str(companion)))
+        (repo / "pipeline.yaml").write_text(yaml)
+        (repo / "plan.md").write_text("THE PLAN")
+        monkeypatch.chdir(repo)
+        return repo
+
+    def test_companion_prints_resolved_paths_and_step_ref(
+            self, tmp_path, monkeypatch, capsys):
+        companion = tmp_path / "platform"
+        companion.mkdir()
+        self._repo(tmp_path, monkeypatch, companion=companion)
+        assert main(["pipeline.yaml", "--dry-run", "--plan", "plan.md"]) == 0
+        out = capsys.readouterr().out
+        assert "Companions:" in out
+        assert f"platform: {companion.resolve()} -> /companions/platform (ro)" in out
+        assert "companions=platform" in out
+
+    def test_missing_companion_fails_dry_run(self, tmp_path, monkeypatch):
+        missing = tmp_path / "missing"
+        repo = self._repo(tmp_path, monkeypatch, companion=missing)
+        result = run_cli(repo, "pipeline.yaml", "--dry-run", "--plan", "plan.md")
+        assert result.returncode == 1
+        assert "platform" in result.stderr
+        assert "does not exist" in result.stderr
+
+    def test_companion_overlapping_run_state_dir_fails_dry_run(
+            self, tmp_path, monkeypatch):
+        state = tmp_path / "run-state"
+        state.mkdir()
+        repo = self._repo(tmp_path, monkeypatch, companion=state,
+                          state_dir=str(state))
+        result = run_cli(repo, "pipeline.yaml", "--dry-run", "--plan", "plan.md")
+        assert result.returncode == 1
+        assert "state directory" in result.stderr
+
+    def test_companion_overlapping_isolation_state_dir_fails_dry_run(
+            self, tmp_path, monkeypatch):
+        iso = tmp_path / "iso-state"
+        iso.mkdir()
+        repo = self._repo(tmp_path, monkeypatch, companion=iso,
+                          isolation=f"isolation:\n  state_dir: {iso}\n")
+        result = run_cli(repo, "pipeline.yaml", "--dry-run", "--plan", "plan.md")
+        assert result.returncode == 1
+        assert "state directory" in result.stderr

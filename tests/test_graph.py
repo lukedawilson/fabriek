@@ -618,3 +618,62 @@ class TestLlmProfileEagerBuild:
         cfg = _load_yaml(tmp_path, yaml_text)
 
         assert _build_profile_llms(cfg) == {}
+
+
+
+COMPANION_YAML = """\
+name: companion-run
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+state_dir: .pr
+agents_dir: sdk_agents
+deps_policy: open
+companions:
+  platform:
+    path: ${COMPANION_ROOT}/platform
+steps:
+  - name: probe
+    command: echo hi
+    companions: [platform]
+    on_pass: success
+"""
+
+
+class TestRunCompanions:
+    def _repo(self, tmp_path, monkeypatch):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "pipeline.yaml").write_text(COMPANION_YAML)
+        (repo / "plan.md").write_text("THE PLAN")
+        git(repo, "init")
+        git(repo, "config", "user.email", "test@example.com")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", "init")
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+        return repo
+
+    def test_run_resolves_and_announces_companions(
+            self, tmp_path, monkeypatch, fake_sandbox, capsys):
+        repo = self._repo(tmp_path, monkeypatch)
+        platform = tmp_path / "companions" / "platform"
+        platform.mkdir(parents=True)
+        monkeypatch.setenv("COMPANION_ROOT", str(tmp_path / "companions"))
+        ok, _ = run_pipeline("pipeline.yaml", args())
+        assert ok
+        out = capsys.readouterr().out
+        assert f"[companions] platform -> /companions/platform" in out
+        request = fake_sandbox.requests[-1]
+        (companion,) = request.companions.companions
+        assert companion.host_path == platform.resolve()
+
+    def test_run_fails_before_start_on_unset_companion_env(
+            self, tmp_path, monkeypatch, fake_sandbox):
+        self._repo(tmp_path, monkeypatch)
+        monkeypatch.delenv("COMPANION_ROOT", raising=False)
+        with pytest.raises(ValueError, match="platform.*COMPANION_ROOT"):
+            run_pipeline("pipeline.yaml", args())
+        assert fake_sandbox.requests == []

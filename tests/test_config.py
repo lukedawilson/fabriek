@@ -5,8 +5,9 @@ import yaml
 from pydantic import ValidationError
 
 from fabriek.core.config import (BRIEF_MAX_ITERATIONS,
-                                        BRIEF_PRODUCES, Route, SecretSpec,
-                                        default_state_dir, load_config)
+                                        BRIEF_PRODUCES, PipelineConfig, Route,
+                                        SecretSpec, default_state_dir,
+                                        load_config)
 
 # The plan's reference pipeline (consumer-equivalent) (009, YAML schema section),
 # verbatim except for two substitutions: 012 replaced the agent step named
@@ -900,3 +901,78 @@ class TestSecretSpecJsonKey:
         with pytest.raises(ValidationError, match="json_key"):
             SecretSpec.model_validate(
                 {"from": "file", "key": "/tmp/t.json", "json_key": "  "})
+
+
+
+def _companion_cfg(companions, step):
+    return PipelineConfig.model_validate({
+        "name": "t",
+        "llm": {"model": "m", "api_key_env": "K"},
+        "agents_dir": "agents",
+        "lockfiles": ["uv.lock"],
+        "companions": companions,
+        "steps": [step],
+    })
+
+
+class TestCompanionConfig:
+    def test_companions_parse_with_defaults(self):
+        cfg = _companion_cfg({"platform": {"path": "~/platform"}},
+                             {"name": "dev", "agent": "dev"})
+        assert cfg.companions["platform"].path == "~/platform"
+        assert cfg.companions["platform"].description == ""
+
+    def test_companion_spec_rejects_unknown_key(self):
+        with pytest.raises(ValidationError, match="mode"):
+            _companion_cfg({"platform": {"path": "x", "mode": "rw"}},
+                           {"name": "dev", "agent": "dev"})
+
+    def test_companion_path_must_be_nonempty(self):
+        with pytest.raises(ValidationError, match="non-empty"):
+            _companion_cfg({"platform": {"path": "   "}},
+                           {"name": "dev", "agent": "dev"})
+
+    def test_companion_description_rejects_newline(self):
+        with pytest.raises(ValidationError, match="single line"):
+            _companion_cfg({"platform": {"path": "x", "description": "a\nb"}},
+                           {"name": "dev", "agent": "dev"})
+
+    @pytest.mark.parametrize("name", ["Platform", "plat.form", "-platform"])
+    def test_companion_name_rejects_bad_shapes(self, name):
+        with pytest.raises(ValidationError, match="must match"):
+            _companion_cfg({name: {"path": "x"}},
+                           {"name": "dev", "agent": "dev"})
+
+    def test_step_companions_reject_duplicates(self):
+        with pytest.raises(ValidationError, match="duplicate companion"):
+            _companion_cfg({"platform": {"path": "x"}},
+                           {"name": "dev", "agent": "dev",
+                            "companions": ["platform", "platform"]})
+
+    def test_brief_step_rejects_companions(self):
+        with pytest.raises(ValidationError, match="companions.*brief"):
+            _companion_cfg({"platform": {"path": "x"}},
+                           {"name": "brief", "brief_inputs": {},
+                            "companions": ["platform"]})
+
+    def test_action_step_accepts_companions_at_schema(self):
+        cfg = _companion_cfg({"platform": {"path": "x"}},
+                             {"name": "gen", "action": "gen",
+                              "companions": ["platform"]})
+        assert cfg.steps[0].companions == ["platform"]
+
+    def test_step_companions_reject_undeclared_name(self):
+        with pytest.raises(ValidationError, match="nope"):
+            _companion_cfg({}, {"name": "dev", "agent": "dev",
+                                "companions": ["nope"]})
+
+    def test_declared_companion_with_no_step_is_allowed(self):
+        cfg = _companion_cfg({"platform": {"path": "x"}},
+                             {"name": "dev", "agent": "dev"})
+        assert "platform" in cfg.companions
+
+    def test_command_step_accepts_companions(self):
+        cfg = _companion_cfg({"platform": {"path": "x"}},
+                             {"name": "test", "command": "true",
+                              "companions": ["platform"]})
+        assert cfg.steps[0].companions == ["platform"]

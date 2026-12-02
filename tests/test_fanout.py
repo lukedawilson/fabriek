@@ -733,3 +733,63 @@ class TestMainEntryPoint:
             cwd=root, env=env, capture_output=True, text=True)
         assert result.returncode == 0
         assert "usage: fabriek" in result.stdout
+
+
+COMPANION_YAML = """\
+name: fanout-companion-test
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+state_dir: .pr
+agents_dir: sdk_agents
+deps_policy: open
+companions:
+  platform:
+    path: __COMPANION__
+    description: Shared service types
+steps:
+  - name: dev
+    command: echo "reads /companions/platform"
+    companions: [platform]
+    on_pass: success
+"""
+
+
+class TestRunFanoutCompanions:
+    """The top-level --dry-run preflight must resolve companions too, not just
+    render the worktree plan."""
+
+    def _write_pipeline(self, repo, companion):
+        (repo / "fabriek" / "pipeline.yaml").write_text(
+            COMPANION_YAML.replace("__COMPANION__", str(companion)))
+
+    def test_dry_run_resolves_and_prints_companions(
+            self, repo, tmp_path, monkeypatch, capsys):
+        companion = tmp_path / "platform"
+        companion.mkdir()
+        self._write_pipeline(repo, companion)
+        monkeypatch.chdir(repo)
+
+        code = run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                           "--dry-run"])
+
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "Companions:" in out
+        assert (f"platform: {companion.resolve()} -> "
+                "/companions/platform (ro)") in out
+
+    def test_dry_run_missing_companion_fails(
+            self, repo, tmp_path, monkeypatch, capsys):
+        missing = tmp_path / "missing-platform"
+        self._write_pipeline(repo, missing)
+        monkeypatch.chdir(repo)
+
+        code = run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                           "--dry-run"])
+
+        assert code == 1
+        err = capsys.readouterr().err
+        assert "platform" in err
+        assert "does not exist" in err

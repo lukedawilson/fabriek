@@ -20,17 +20,19 @@ from langgraph.graph import END, START, StateGraph
 from fabriek import viz
 from .actions import git_worktree_clean, kill_listeners_on_port
 from .agents import validate_agent_contracts
+from .companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
-from .isolation import startup_sandbox
+from .isolation import isolation_state_dir, startup_sandbox
 from .llm import build_llm
 from .loaders import resolve_docs
 from .provider_wire import provider_name
 from .secrets import resolve_secrets, scan_env_files
 from .registry import (Registry, default_registry, load_extensions,
-                       validate_action_mounts_egress, validate_action_network)
+                       validate_action_companions, validate_action_mounts_egress,
+                       validate_action_network)
 from .stages import (Runtime, clear_attempt_artifacts,
                      make_action_node, make_agent_node, make_brief_node,
                      make_bump_node, make_command_node, make_router,
@@ -97,6 +99,8 @@ def build_graph(runtime: Runtime, checkpointer=None):
                                 runtime.registry)
         validate_action_mounts_egress(step.name, step.action, step.mounts,
                                       step.egress, runtime.registry)
+        validate_action_companions(step.name, step.action, step.companions,
+                                   runtime.registry)
     graph = StateGraph(LoopState)
     for step in runtime.cfg.steps:
         if step.kind == "agent":
@@ -166,6 +170,16 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     if not state_dir.is_absolute():
         state_dir = base / state_dir
 
+    # 076: resolve companions after state_dir and before any container starts,
+    # so a bad companion fails before startup_sandbox. Never at load time -
+    # run-status and doctor must keep working without a checkout.
+    companions = resolve_companions(
+        cfg, base, workspace=Path.cwd(),
+        state_dirs=[state_dir, isolation_state_dir(cfg)])
+    for companion in companions.companions:
+        print(f"[companions] {companion.name} -> {companion.container_path} "
+              f"(read-only from {companion.host_path})", flush=True)
+
     # Startup (052): probe -> image -> create+start exec container. No setup
     # runs here: each step entry provisions its own setup hook, fresh, into
     # the export.
@@ -177,7 +191,7 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
                                   state_dir=state_dir)
         return _run_pipeline(cfg, base, registry, state_dir, max_attempts,
                              args, viz_bus, sandbox, resolved_secrets,
-                             tooling_paths)
+                             tooling_paths, companions)
     finally:
         if sandbox is not None:
             sandbox.close()
@@ -193,7 +207,8 @@ def _build_profile_llms(cfg) -> dict:
 
 
 def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
-                  sandbox, resolved_secrets, tooling_paths) -> tuple[bool, int]:
+                  sandbox, resolved_secrets, tooling_paths,
+                  companions=None) -> tuple[bool, int]:
     export_root = getattr(sandbox, "export_root", None)
     engine_allowlist = resolve_engine_allowlist(registry, args)
     # 054 (D7): build the default LLM plus one per profile referenced by any
@@ -206,7 +221,8 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                       workspace=Path.cwd(), sandbox=sandbox,
                       sandbox_cwd=Path(export_root) if export_root else None,
                       secrets=resolved_secrets,
-                      engine_allowlist=engine_allowlist)
+                      engine_allowlist=engine_allowlist,
+                      companions=companions or CompanionSet())
     state_dir.mkdir(parents=True, exist_ok=True)
 
     resume = getattr(args, "resume", None)

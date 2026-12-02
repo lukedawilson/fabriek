@@ -8,6 +8,7 @@ import dataclasses
 import json
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from openhands.sdk.llm.message import MessageToolCall, TextContent
 from openhands.sdk.tool.builtins.finish import FinishAction
 
 from fabriek.core.config import PipelineConfig
+from fabriek.engine.companions import Companion, CompanionSet
 from fabriek.engine.isolation import SandboxError
 from fabriek.engine.registry import Registry, default_registry
 from fabriek.engine.stages import (
@@ -1064,3 +1066,70 @@ class TestRunAgentProfileSelection:
         assert result.ok
         assert build_calls == [("review-model", "REVIEW_KEY", "high")]
         assert captured["llm"] is profile_llm
+
+
+
+def _companion_set():
+    return CompanionSet((Companion(
+        name="platform", host_path=Path("/host/platform"),
+        container_path="/companions/platform",
+        description="Canonical request types"),))
+
+
+def make_companion_runtime(tmp_path, fake_sandbox, steps, **over):
+    return Runtime(cfg=make_cfg(steps, companions={
+                       "platform": {"path": "/host/platform"}}, **over),
+                   registry=default_registry(),
+                   llm=LLM(model="openai/test-model", api_key="sk-test"),
+                   agents_dir=tmp_path / "agents", state_dir=tmp_path / ".pr",
+                   workspace=tmp_path, sandbox=fake_sandbox,
+                   companions=_companion_set())
+
+
+class TestCompanionThreading:
+    def test_command_step_passes_companions_to_sandbox(
+            self, tmp_path, fake_sandbox):
+        steps = [{"name": "test", "command": "echo hi",
+                  "companions": ["platform"], "on_pass": "success"}]
+        runtime = make_companion_runtime(tmp_path, fake_sandbox, steps)
+        make_command_node(runtime, runtime.cfg.steps[0])(make_state())
+        request = fake_sandbox.requests[-1]
+        assert [c.name for c in request.companions.companions] == ["platform"]
+
+    def test_sandbox_action_step_passes_companions_to_sandbox(
+            self, tmp_path, fake_sandbox):
+        steps = [{"name": "gen", "action": "gen",
+                  "companions": ["platform"], "on_pass": "success"}]
+        registry = default_registry()
+        registry.add_sandbox_action("gen", "echo hi")
+        runtime = Runtime(
+            cfg=make_cfg(steps, companions={
+                "platform": {"path": "/host/platform"}}),
+            registry=registry,
+            llm=LLM(model="openai/test-model", api_key="sk-test"),
+            agents_dir=tmp_path / "agents", state_dir=tmp_path / ".pr",
+            workspace=tmp_path, sandbox=fake_sandbox,
+            companions=_companion_set())
+        make_action_node(runtime, runtime.cfg.steps[0])(make_state())
+        request = fake_sandbox.requests[-1]
+        assert [c.name for c in request.companions.companions] == ["platform"]
+
+    def test_agent_context_lists_companion_repositories(self, tmp_path):
+        runtime = make_companion_runtime(
+            tmp_path, None,
+            [{"name": "dev", "agent": "dev", "companions": ["platform"],
+              "on_pass": "success"}])
+        ctx = build_context(runtime, {}, "s",
+                            companions=runtime.companions.for_step(
+                                ["platform"]))
+        assert "## Companion repositories (read-only)" in ctx
+        assert "`/companions/platform`" in ctx
+        assert "Canonical request types." in ctx
+
+    def test_agent_context_without_companions_has_no_section(
+            self, tmp_path, fake_sandbox):
+        runtime = make_companion_runtime(
+            tmp_path, fake_sandbox,
+            [{"name": "dev", "agent": "dev", "on_pass": "success"}])
+        ctx = build_context(runtime, {}, "s")
+        assert "Companion repositories" not in ctx

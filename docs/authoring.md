@@ -115,6 +115,9 @@ Adaptation checklist for a new repo:
 9. The dev prompt's impossible set - write it for your toolchain.
 10. `additional_files:` - the repo's `AGENTS.md`, coding standards, design
     docs: shared context for every agent step.
+11. `companions:` - named read-only sibling checkouts a step opts into
+    with `companions: [<name>]`; each is mounted at `/companions/<name>`
+    for shared service code and never synced back.
 
 Validate before the first run - dry-run loads and prints the resolved plan
 with no LLM, no Docker, no state writes:

@@ -5,7 +5,8 @@ import pytest
 from fabriek.engine import actions
 from fabriek.engine.registry import (
     Registry, default_registry, load_extensions,
-    validate_action_mounts_egress, validate_action_network,
+    validate_action_companions, validate_action_mounts_egress,
+    validate_action_network,
 )
 from sample_ext import SampleTool
 
@@ -257,3 +258,16 @@ class TestValidateActionMountsEgress:
         reg.add_sandbox_action("lint", "make lint")
         validate_action_mounts_egress("lint", "lint", [{"path": "src"}],
                                       {"class": "browser"}, reg)
+
+
+
+class TestActionCompanions:
+    def test_host_side_action_rejects_companions(self):
+        reg = default_registry()
+        with pytest.raises(ValueError, match="host-side.*companions"):
+            validate_action_companions("deploy", "commit", ["platform"], reg)
+
+    def test_sandbox_action_accepts_companions(self):
+        reg = default_registry()
+        reg.add_sandbox_action("gen", "echo hi")
+        validate_action_companions("gen", "gen", ["platform"], reg)
