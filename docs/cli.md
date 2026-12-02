@@ -15,7 +15,7 @@ Exit code is `0` on pipeline success, `1` otherwise.
 
 | Flag | Effect |
 | --- | --- |
-| `--dry-run` | Full load-and-validate pass, then print the resolved plan. No LLM, no Docker, no state writes, no API key. Exit `0` on a clean load. |
+| `--dry-run` | Full load-and-validate pass, then print the computed worktree orchestration plan. No LLM, no Docker, no state writes, no API key. Exit `0` on a clean load. |
 | `--resume <thread-id>` | Continue the latest checkpoint of a previous run (crash, Ctrl-C, exhaustion) with all accumulated notes intact. |
 | `--max-attempts <n>` | Override the pipeline's `max_attempts`. |
 | `--env <file>` | Load secrets from a host env file outside the workspace. Optional: the process environment is the default, a named-but-missing file is a loud error, and values already set in the environment win. |
@@ -44,25 +44,33 @@ Exit code is `0` on pipeline success, `1` otherwise.
   whose owner process is dead. A SIGTERM to a running pipeline still closes
   the sandbox; SIGKILLed runs are reclaimed by the startup reaper on the next
   run or by `containers --reap`.
-- `fabriek fanout [PIPELINE] [flags]` runs one pipeline per
-  document source, all in parallel, each in its own git worktree. Repeat
-  the document flags to add entries (`--plan <doc>`, `--aidlc-unit <slug>`,
-  or a fanout-capable custom loader flag) and mix them freely; at least two
-  entries are required, and a single-entry invocation points you at the
-  plain single-run form instead. `PIPELINE` must come before the document
+- `fabriek [PIPELINE] [flags]` is the only run mode: every run executes in a
+  dedicated git worktree, one per document source, in parallel. Repeat the
+  document flags to add sources (`--plan <doc>`, `--aidlc-unit <slug>`, or a
+  worktree-capable custom loader flag) and mix them freely; zero, one, and
+  many sources are all valid. With no document flag the sole defaultable
+  loader resolves the source (the AI-DLC current unit), and `run` is the
+  fallback when nothing resolves. `PIPELINE` must come before the document
   flags, must live inside the repository, and must be tracked in the base
-  commit. Each entry gets a worktree named `fanout-<slug>` in the repo's
-  parent directory (`--worktree-root` overrides the parent directory) on
-  branch `loop/fanout/<slug>`, forked from `--base-ref` (default `HEAD`),
-  and runs the complete unchanged
-  pipeline. Child output streams with a per-entry prefix, live viz URLs are
-  collected into a final summary table (PASSED / FAILED / ABORTED /
-  SKIPPED), and children keep serving their viz after finishing until one
-  ctrl+c stops the whole group; the exit code is `0` only when every entry
-  passed, `1` otherwise, and `2` for usage errors. `--dry-run` prints the
-  computed plan without touching git; `--max-attempts`, `--env`, and
-  `--no-viz` are forwarded to every child. Fanout never merges or pushes:
-  each branch is merged by hand.
+  commit. Each source gets a worktree named `fanout-<slug>` in the repo's
+  parent directory (`--worktree-root` overrides it) on branch
+  `loop/fanout/<slug>`, forked from `--base-ref` (default `HEAD`), and runs
+  the complete unchanged pipeline. A worktree and branch that already exist
+  are reused, never silently recreated; a directory without its branch is a
+  loud usage error naming `git worktree remove`. Child output streams with a
+  per-entry prefix, live viz URLs are collected into a final summary table
+  (PASSED / FAILED / ABORTED / SKIPPED), and children keep serving their viz
+  after finishing until one ctrl+c stops the whole group; the exit code is `0`
+  only when every entry passed, `1` otherwise, and `2` for usage errors.
+  `--dry-run` prints the computed worktree plan without touching git;
+  `--max-attempts`, `--env`, `--no-viz`, and `--viz-port` are forwarded to
+  every child. Document paths are re-rooted into the worktree, so a plan is
+  read from and stamped in the worktree's own copy; the main checkout is
+  never read or written. The engine never merges or pushes: each branch is
+  merged by hand after the operator commits the worktree's tooling-path
+  drift. Running from inside a loop worktree (`loop/` branch) runs in place
+  instead of creating a nested worktree; resume a run there with
+  `fabriek <pipeline> --resume <thread> <doc flags>`.
 - `fabriek claude-login` authenticates a Claude Pro or Max
   subscription (OAuth PKCE flow) and writes the token file the engine
   reads.

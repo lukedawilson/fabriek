@@ -18,7 +18,7 @@ from pathlib import Path
 
 from fabriek.core.paths import dir_excluded, path_excluded
 
-from .sync_back import SyncBackReport, _is_ignored, _snapshot, sync_back
+from .sync_back import SyncBackReport, _is_ignored, sync_back
 
 # ``.git`` is excluded by construction (BR-2) and is guarded separately so a
 # nested ``.git`` can never leak through either. Toolchain dirs (``.venv``,
@@ -149,10 +149,6 @@ class StepWorkspace:
                                    cache_host_root=cache_host_root)
         ws = cls(plan, real_repo=repo)
         ws._copy(repo)
-        ws._baseline = _snapshot(
-            ws._export_root,
-            cache_paths=[c.relative for c in plan.cache_mounts],
-            excludes=list(excludes or ()), ignored=ignored)
         return ws
 
     def _copy(self, repo: Path) -> None:
@@ -180,9 +176,9 @@ class StepWorkspace:
                   ignored: frozenset[str] | set[str] = frozenset(),
                   ) -> SyncBackReport:
         """Git-aware diff-copy of declared-rw changes back to the real repo
-        (BR-4/052). Delegates to ``sync_back``; conflicts are loud."""
+        (BR-4/052). Delegates to ``sync_back``; the engine-owned worktree
+        makes it conflict-free."""
         return sync_back(
             self._export_root, self._real_repo, declared_rw,
-            baseline=getattr(self, "_baseline", None),
             cache_paths=[c.relative for c in self._plan.cache_mounts],
             excludes=list(excludes or ()), ignored=ignored)

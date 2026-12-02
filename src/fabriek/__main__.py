@@ -1,4 +1,4 @@
-"""`python -m fabriek` - the fanout child-process entry point."""
+"""`python -m fabriek` - the worktree child-process entry point."""
 
 from fabriek.engine.cli import main
 

@@ -44,7 +44,7 @@ from .mounts import Mount, MountSet
 from .proc import needs_shell, split_command
 from .seccomp import resolve_seccomp_profile
 from .step_workspace import StepWorkspace
-from .sync_back import SyncBackReport, _snapshot, merge_append_only, sync_back
+from .sync_back import SyncBackReport, sync_back
 
 # ---------------------------------------------------------------------------
 # Constants (KD-2 / ID-4)
@@ -769,7 +769,6 @@ class DockerBackend(Sandbox):
                  export_root: str | None = None,
                  cache_mounts: list[tuple[str, str, str]] | None = None,
                  sync_excludes: list[str] | None = None,
-                 merge_on_conflict: list[str] | None = None,
                  ignored: frozenset[str] | set[str] = frozenset(),
                  dial_rewrites: dict[str, str] | None = None):
         self._image = image
@@ -804,11 +803,7 @@ class DockerBackend(Sandbox):
         # 028: run-wide sync-back excludes (scratch paths - skipped from both
         # the export copy and every snapshot).
         self._sync_excludes = list(sync_excludes or ())
-        # 029: append-style logs union-merged on a concurrent-edit conflict
-        # instead of raising (host wins, export-only lines appended).
-        self._merge_on_conflict = list(merge_on_conflict or ())
         self._dial_rewrites = dict(dial_rewrites or {})
-        self._baseline: dict[str, str] = {}
         # The profile-keyed pool (D-1/BR-10): profile key -> running container.
         self._pool: dict[tuple[str, bool], _ProfileContainer] = {}
         self._ignored = frozenset(ignored)  # gitignored paths (052)
@@ -944,8 +939,7 @@ class DockerBackend(Sandbox):
         })
 
     def _create_base_export_container(self) -> None:
-        """Create the base export container (network-none, whole-tree rw) and
-        snapshot the export baseline for sync-back conflict detection (BR-4)."""
+        """Create the base export container (network-none, whole-tree rw)."""
         base = MountSet(mounts=(Mount(path=".", mode="rw"),))
         payload = docker_create_payload(
             run_id=self._run_id, image=self._image, profile=self._profile,
@@ -965,10 +959,6 @@ class DockerBackend(Sandbox):
             self._runner.run(["docker", "rm", "-f", self._container], timeout=60)
             raise
         self._started = True
-        if not self._baseline:
-            self._baseline = _snapshot(Path(self._export_root),
-                                       self._cache_paths,
-                                       self._sync_excludes)
 
     def provision(self, setup_cmd: str, *,
                   env: dict[str, str] | None = None) -> None:
@@ -1044,7 +1034,7 @@ class DockerBackend(Sandbox):
         report: SyncBackReport | None = None
         if mount_set.rw_paths() and self._export_root is not None:
             report = self._sync_back(mount_set, request.allowlist)
-        if report is not None and (report.synced_paths or report.merged_paths):
+        if report is not None and report.synced_paths:
             result = SandboxExecutionResult(
                 exit_code=result.exit_code, stdout=result.stdout,
                 stderr=result.stderr, duration_seconds=result.duration_seconds,
@@ -1278,99 +1268,33 @@ class DockerBackend(Sandbox):
         self._runner.run(["docker", "stop", "-t", "5", name], timeout=60)
         self._runner.run(["docker", "rm", "-f", name], timeout=60)
 
-    def _reset_export_to_host(self, rel: str) -> None:
-        """Absorb one hard-conflict path: the host wins, so the export is
-        reset to match it. A host-side deletion removes the export file; any
-        other host state is copied back (preserving symlinks)."""
-        host_path = Path(self._workspace) / rel
-        export_path = Path(self._export_root) / rel
-        if not host_path.exists() and not host_path.is_symlink():
-            export_path.unlink(missing_ok=True)
-            return
-        export_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(host_path, export_path, follow_symlinks=False)
-
     def _sync_back(self, mount_set: MountSet,
                    allowlist: tuple[str, ...] | None = None) -> SyncBackReport | None:
         """Sync declared-rw export changes back to the real repo (BR-4/F1),
-        git-aware, host-side, with the sandbox step already complete.
-
-        029: a conflict on a declared ``merge_on_conflict:`` path is
-        union-merged (host wins, export-only lines appended) and does not
-        raise. A conflict on any other path - including a declared merge path
-        one side deleted - is announced, absorbed (the host wins and the
-        export is reset to it), and then still raises AE-SBX-016 scoped to
-        those hard paths, so the next sync-back runs clean. Merge paths are
-        union-merged first, before any hard-conflict raise."""
+        git-aware, host-side, with the sandbox step already complete. The run
+        worktree is engine-owned (plan 073), so the copy is conflict-free."""
         ignored = resolve_ignored_paths(self._workspace, runner=self._runner,
                                         walk_root=self._export_root)
         report: SyncBackReport = sync_back(
             self._export_root, self._workspace, list(mount_set.rw_paths()),
-            baseline=self._baseline, step_id=None,
-            cache_paths=self._cache_paths, excludes=self._sync_excludes,
-            merge_on_conflict=self._merge_on_conflict, allowlist=allowlist,
-            ignored=ignored)
+            step_id=None, cache_paths=self._cache_paths,
+            excludes=self._sync_excludes, allowlist=allowlist, ignored=ignored)
 
-        # 036 lane boundary (v1): fail the step before any copy/delete/merge
-        # so an out-of-lane write is never promoted into the real repo.
+        # 036 lane boundary (v1): fail the step before any copy/delete so an
+        # out-of-lane write is never promoted into the real repo.
         if report.lane_violations:
             _announce(
                 "lane violation: "
                 + ", ".join(report.lane_violations)
                 + " outside engine-allowlist.yaml")
             raise SandboxError(
-                "engine lane violation: synced/merged paths outside the unit "
+                "engine lane violation: synced paths outside the unit "
                 "engine-allowlist.yaml: " + ", ".join(report.lane_violations))
 
-        # 029 step 2: union-merge declared merge paths first, so a mixed
-        # merge+hard conflict still converges the append-style logs before
-        # the hard paths raise.
-        for rel in report.merged_paths:
-            host_path = Path(self._workspace) / rel
-            export_path = Path(self._export_root) / rel
-            host_text = host_path.read_text(encoding="utf-8")
-            export_text = export_path.read_text(encoding="utf-8")
-            merged = merge_append_only(host_text, export_text)
-            appended = len(merged.splitlines()) - len(host_text.splitlines())
-            host_path.write_text(merged, encoding="utf-8")
-            export_path.write_text(merged, encoding="utf-8")
-            _announce(
-                f"merged concurrent edits: {rel} "
-                f"({appended} sandbox lines appended)")
-            append_audit_record(self._iso_state_dir, {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "event": "sync_back_merge",
-                "path": rel,
-                "appended_lines": appended,
-            })
-
-        if report.conflicts:
-            # fix 1 + fix 2: absorb the divergence once (host wins on every
-            # hard path, reset the export to match) and announce before the
-            # raise, so the next exec - even `echo hello` - runs clean.
-            for rel in report.conflicts:
-                self._reset_export_to_host(rel)
-            _announce(
-                f"sync-back conflict: {', '.join(report.conflicts)} - the "
-                "workspace changed underneath; edits to these paths will "
-                "not sync")
-            self._baseline = _snapshot(Path(self._export_root),
-                                       self._cache_paths,
-                                       self._sync_excludes)
-            raise SandboxError(
-                f"AE-SBX-016: sync-back conflict in "
-                f"{', '.join(report.conflicts)} - the real repo changed "
-                f"underneath; edits to these paths will not sync (BR-4.4)")
-
-        self._baseline = _snapshot(Path(self._export_root),
-                                   self._cache_paths,
-                                   self._sync_excludes)
         append_audit_record(self._iso_state_dir, {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "event": "sync_back",
             "synced_paths": list(report.synced_paths),
-            "merged_paths": list(report.merged_paths),
-            "host_added_paths": list(report.host_added_paths),
         })
         return report
 
@@ -1917,7 +1841,6 @@ def startup_sandbox(cfg: PipelineConfig, *, workspace: Path,
         seccomp_profile=seccomp_profile,
         export_root=export_root, cache_mounts=cache_mounts,
         sync_excludes=list(cfg.sync_excludes),
-        merge_on_conflict=list(cfg.merge_on_conflict),
         ignored=ignored,
         dial_rewrites=dial_rewrites)
     try:

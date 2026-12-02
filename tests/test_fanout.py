@@ -14,10 +14,12 @@ import pytest
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
     OUTCOME_PREFIX, TOKEN_ENV, FanoutEntry, FanoutStatus, FanoutUsageError,
-    _ChildState, _child_env, _pump, aggregate_exit_code, build_fanout_parser,
-    classify_outcome, collect_fanout_entries, consume_stream, create_worktree,
-    default_slug, extract_viz_url, match_outcome_line, plan_fanout,
-    render_plan, render_table, resolve_repo_root, run_fanout, validate_entries,
+    _ChildState, _child_env, _pump, _shared_flags, aggregate_exit_code,
+    build_fanout_parser, classify_outcome, collect_fanout_entries,
+    consume_stream, create_worktree, default_slug, extract_viz_url,
+    in_loop_worktree, match_outcome_line, plan_fanout, render_plan,
+    render_table, resolve_default_entries, resolve_repo_root, run_fanout,
+    validate_entries,
 )
 from fabriek.engine.loaders import PlanDocumentLoader
 from fabriek.engine.registry import Registry
@@ -171,14 +173,11 @@ class TestCollectEntries:
 
 
 class TestValidateEntries:
-    def test_zero_entries_is_usage_error(self):
-        with pytest.raises(FanoutUsageError, match="at least two"):
-            validate_entries([])
+    def test_zero_entries_is_valid(self):
+        validate_entries([])
 
-    def test_one_entry_points_at_single_run(self, repo):
-        with pytest.raises(FanoutUsageError, match="single run") as excinfo:
-            validate_entries(_two_entries(repo)[:1])
-        assert "--plan" in str(excinfo.value)
+    def test_one_entry_is_valid(self, repo):
+        validate_entries(_two_entries(repo)[:1])
 
     def test_duplicate_slug_names_both_entries(self):
         entries = [
@@ -189,6 +188,83 @@ class TestValidateEntries:
             validate_entries(entries)
         assert "plan one/foo.md" in str(excinfo.value)
         assert "unit same" in str(excinfo.value)
+
+
+class _DefaultableLoader:
+    name = "fake-default"
+    defaultable = True
+
+    def __init__(self, slug="unit-1"):
+        self._slug = slug
+
+    def add_cli_args(self, parser, *, multi=False):
+        pass
+
+    def default_source_slug(self):
+        return self._slug
+
+
+class _NoHookLoader:
+    name = "no-hook"
+    defaultable = True
+
+    def add_cli_args(self, parser, *, multi=False):
+        pass
+
+
+class TestDefaultSourceResolution:
+    def test_hook_resolves_one_entry(self, tmp_path):
+        state = tmp_path / "aidlc-docs"
+        state.mkdir()
+        (state / "aidlc-state.md").write_text(
+            "- **Current Stage**: CONSTRUCTION - Unit unit-7 (SCAN).\n")
+        entries = resolve_default_entries(_registry_with(
+            AidlcDocumentLoader(state)))
+        assert [e.slug for e in entries] == ["unit-7"]
+        assert entries[0].invocation == ()
+
+    def test_ai_dlc_hook_is_none_without_state(self, tmp_path):
+        loader = AidlcDocumentLoader(tmp_path / "missing")
+        assert loader.default_source_slug() is None
+        assert [e.slug for e in resolve_default_entries(
+            _registry_with(loader))] == ["run"]
+
+    def test_no_defaultable_loader_falls_back_to_run(self):
+        entries = resolve_default_entries(_registry_with(PlanDocumentLoader()))
+        assert [e.slug for e in entries] == ["run"]
+
+    def test_loader_without_hook_falls_back_to_run(self):
+        entries = resolve_default_entries(_registry_with(_NoHookLoader()))
+        assert [e.slug for e in entries] == ["run"]
+
+    def test_hook_returning_none_falls_back_to_run(self):
+        entries = resolve_default_entries(
+            _registry_with(_DefaultableLoader(slug=None)))
+        assert [e.slug for e in entries] == ["run"]
+
+
+class TestInLoopWorktree:
+    def test_loop_branch_runs_in_place(self, repo):
+        _git(repo, "checkout", "-q", "-b", "loop/fanout/x")
+        assert in_loop_worktree(repo) is True
+
+    def test_non_loop_branch_orchestrates(self, repo):
+        assert in_loop_worktree(repo) is False
+
+    def test_non_repo_is_not_in_place(self, tmp_path):
+        assert in_loop_worktree(tmp_path) is False
+
+
+class TestVizPortForwarding:
+    def test_parser_accepts_and_shared_flags_forwards(self):
+        parser = build_fanout_parser(_registry_with(PlanDocumentLoader()), [])
+        args = parser.parse_args(["--viz-port", "9001"])
+        assert args.viz_port == 9001
+        assert _shared_flags(args) == ("--viz-port", "9001")
+
+    def test_absent_viz_port_is_not_forwarded(self):
+        parser = build_fanout_parser(_registry_with(PlanDocumentLoader()), [])
+        assert _shared_flags(parser.parse_args([])) == ()
 
 
 class TestNonCapableLoaders:
@@ -254,7 +330,7 @@ class TestPlanner:
         assert first.argv[:3] == (sys.executable, "-m", "fabriek")
         assert first.argv[3] == str(first.pipeline)
         assert first.argv[4:6] == ("--plan",
-                                   str((repo / "plan-a.md").resolve()))
+                                   str(first.worktree / "plan-a.md"))
         assert first.argv[-1] == "--no-viz"
 
     def test_pipeline_outside_repo_is_usage_error(self, repo, tmp_path):
@@ -304,16 +380,24 @@ class TestWorktrees:
         branches = _git(repo, "branch", "--list", "loop/fanout/a").stdout
         assert "loop/fanout/a" in branches
 
-    def test_existing_branch_fails_loudly(self, repo, tmp_path):
+    def test_existing_worktree_and_branch_is_reused(self, repo, tmp_path):
         base = _git(repo, "rev-parse", "HEAD").stdout.strip()
-        assert create_worktree(repo, tmp_path / "wt" / "a",
-                               "loop/fanout/a", base) is None
+        worktree = tmp_path / "wt" / "a"
+        assert create_worktree(repo, worktree, "loop/fanout/a", base) is None
 
-        error = create_worktree(repo, tmp_path / "wt" / "a2",
-                                "loop/fanout/a", base)
+        (worktree / "scratch.txt").write_text("keep me")
+        error = create_worktree(repo, worktree, "loop/fanout/a", base)
 
-        assert error is not None
-        assert "loop/fanout/a" in error
+        assert error is None
+        assert (worktree / "scratch.txt").read_text() == "keep me"
+
+    def test_directory_without_branch_is_usage_error(self, repo, tmp_path):
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        worktree = tmp_path / "wt" / "a"
+        worktree.mkdir(parents=True)
+
+        with pytest.raises(FanoutUsageError, match="git worktree remove"):
+            create_worktree(repo, worktree, "loop/fanout/a", base)
 
 
 class TestTable:
@@ -536,12 +620,12 @@ class TestRunFanoutUsage:
         assert run_fanout(["--plan", "a.md", "--plan", "b.md"]) == 2
         assert "no pipeline" in capsys.readouterr().err
 
-    def test_single_entry_is_exit_2(self, repo, monkeypatch, capsys):
+    def test_single_entry_is_valid(self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
         code = run_fanout(["fabriek/pipeline.yaml",
-                           "--plan", "plan-a.md"])
-        assert code == 2
-        assert "single run" in capsys.readouterr().err
+                           "--plan", "plan-a.md", "--dry-run"])
+        assert code == 0
+        assert "fanout plan: 1 entries" in capsys.readouterr().out
 
     def test_missing_plan_exits_2_before_any_worktree(
             self, repo, monkeypatch, capsys):
@@ -565,11 +649,14 @@ class TestRunFanoutUsage:
         assert "Plan doc not found" in err
         assert "at least two" not in err
 
-    def test_no_entries_is_exit_2(self, repo, monkeypatch, capsys):
+    def test_zero_entries_resolves_a_run_entry(self, repo, monkeypatch,
+                                              capsys):
         monkeypatch.chdir(repo)
-        code = run_fanout(["fabriek/pipeline.yaml"])
-        assert code == 2
-        assert "at least two" in capsys.readouterr().err
+        code = run_fanout(["fabriek/pipeline.yaml", "--dry-run"])
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "fanout plan: 1 entries" in out
+        assert "slug:     run" in out
 
     def test_duplicate_slug_is_exit_2(self, repo, monkeypatch, capsys):
         (repo / "nested").mkdir()
@@ -616,7 +703,7 @@ class TestRunFanoutUsage:
         code = run_fanout(["--plan", "plan-a.md", "--plan", "plan-b.md",
                            "fabriek/pipeline.yaml", "--dry-run"])
         assert code == 2
-        assert "before fanout options" in capsys.readouterr().err
+        assert "before document-source options" in capsys.readouterr().err
 
     def test_dry_run_default_worktree_root_is_sibling_fanout_slug(
             self, repo, monkeypatch, capsys):

@@ -2,13 +2,12 @@
 
 D1: the sandbox terminal refuses a denied argv before any shell spawn and
 returns a structured ``[forbidden: <label>]`` observation. D2: sync-back
-asserts every merged/synced path matches the active unit's
+asserts every synced path matches the active unit's
 ``engine-allowlist.yaml`` and fails without copying an out-of-lane write.
 """
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import pytest
@@ -19,10 +18,6 @@ from fabriek.engine.allowlist import load_engine_allowlist
 from fabriek.engine.forbidden import (match_forbidden_command,
                                                 resolve_forbidden_rules)
 from fabriek.engine.sync_back import sync_back
-
-
-def _digest(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -141,9 +136,7 @@ class TestSyncBackLaneBoundary:
         ws = _workspace(tmp_path)
         exp = _export(tmp_path, ws)
         (exp / "src" / "a.py").write_text("changed")
-        baseline = {"src/a.py": _digest(ws / "src" / "a.py")}
-        report = sync_back(exp, ws, ["."], baseline=baseline,
-                           allowlist=["src/**"])
+        report = sync_back(exp, ws, ["."], allowlist=["src/**"])
         assert report.lane_violations == ()
         assert report.synced_paths == ("src/a.py",)
         assert (ws / "src" / "a.py").read_text() == "changed"
@@ -154,25 +147,19 @@ class TestSyncBackLaneBoundary:
         (exp / "src" / "a.py").write_text("changed")
         (exp / "docs").mkdir()
         (exp / "docs" / "new.md").write_text("new")
-        baseline = {"src/a.py": _digest(ws / "src" / "a.py")}
-        report = sync_back(exp, ws, ["."], baseline=baseline,
-                           allowlist=["src/**"])
+        report = sync_back(exp, ws, ["."], allowlist=["src/**"])
         assert report.lane_violations == ("docs/new.md",)
         assert report.synced_paths == ()
         assert (ws / "src" / "a.py").read_text() == "orig-a"
         assert not (ws / "docs" / "new.md").exists()
 
-    def test_merged_path_is_checked_too(self, tmp_path):
+    def test_modified_path_is_checked_too(self, tmp_path):
         ws = _workspace(tmp_path)
         exp = _export(tmp_path, ws)
         (ws / "src" / "audit.md").write_text("base\nhost\n")
         (exp / "src" / "audit.md").write_text("base\nexport\n")
-        baseline = {"src/audit.md": hashlib.sha256(b"base\n").hexdigest()}
-        report = sync_back(exp, ws, ["src"], baseline=baseline,
-                           merge_on_conflict=["src/audit.md"],
-                           allowlist=["src/a.py"])
+        report = sync_back(exp, ws, ["src"], allowlist=["src/a.py"])
         assert report.lane_violations == ("src/audit.md",)
-        assert report.merged_paths == ("src/audit.md",)
         assert report.synced_paths == ()
         assert (ws / "src" / "audit.md").read_text() == "base\nhost\n"
 
@@ -180,8 +167,7 @@ class TestSyncBackLaneBoundary:
         ws = _workspace(tmp_path)
         exp = _export(tmp_path, ws)
         (exp / "src" / "a.py").write_text("changed")
-        baseline = {"src/a.py": _digest(ws / "src" / "a.py")}
-        report = sync_back(exp, ws, ["."], baseline=baseline, allowlist=[])
+        report = sync_back(exp, ws, ["."], allowlist=[])
         assert report.lane_violations == ("src/a.py",)
         assert report.synced_paths == ()
         assert (ws / "src" / "a.py").read_text() == "orig-a"

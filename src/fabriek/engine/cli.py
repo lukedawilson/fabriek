@@ -43,7 +43,6 @@ commands:
   containers       Inspect engine sandbox containers and networks.
   copilot-login    Run the GitHub device flow and store the Copilot OAuth token.
   copilot-models   List the Copilot models available to this token's tier.
-  fanout           Launch one run per document source in its own worktree.
   report           Serve the run-history browser view (--markdown for text).
   run-status       Report the latest fabriek run.
   init             Write fabriek pipeline and agent files.
@@ -451,6 +450,16 @@ def build_parser(cfg_path) -> argparse.ArgumentParser:
     return parser
 
 
+def _runs_in_place() -> bool:
+    """A child invocation (token env set) or a cwd inside a loop worktree runs
+    the single-run path in place; every other invocation orchestrates
+    worktrees."""
+    if TOKEN_ENV in os.environ:
+        return True
+    from .fanout import in_loop_worktree
+    return in_loop_worktree(Path.cwd())
+
+
 def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
     if argv is None:
         argv = sys.argv[1:]
@@ -470,9 +479,6 @@ def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
         return _run_copilot_login(argv[1:])
     if argv and argv[0] == "copilot-models":
         return _run_copilot_models(argv[1:])
-    if argv and argv[0] == "fanout":
-        from .fanout import run_fanout
-        return run_fanout(argv[1:])
     if argv and argv[0] == "report":
         return _run_report(argv[1:])
     if argv and argv[0] == "run-status":
@@ -491,10 +497,18 @@ def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
         print(_TOP_HELP)
         return 0
     known, _ = _probe_parser().parse_known_args(argv)
+    if known.pipeline is None and ("-h" in argv or "--help" in argv):
+        print(_TOP_HELP)
+        return 0
+    if not _runs_in_place():
+        from .fanout import run_fanout
+        return run_fanout(argv)
+    return _run_single(argv, keep_alive=keep_alive)
+
+
+def _run_single(argv: list[str], *, keep_alive: bool = True) -> int:
+    known, _ = _probe_parser().parse_known_args(argv)
     if known.pipeline is None:
-        if "-h" in argv or "--help" in argv:
-            print(_TOP_HELP)
-            return 0
         if not _DEFAULT_PIPELINE.is_file():
             print(f"fabriek: no pipeline at {_DEFAULT_PIPELINE} "
                   "and none given", file=sys.stderr)

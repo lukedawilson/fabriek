@@ -25,13 +25,19 @@ class DocumentLoader(Protocol):
     """Supplies the pipeline's doc bundle + subject. Selected by its CLI
     flag at invocation; `defaultable` loaders may also run with no flag.
 
-    Fanout capability is opt-in, via a keyword-only ``multi`` registration
+    Worktree capability is opt-in, via a keyword-only ``multi`` registration
     mode and a ``fanout_entries`` factory. A loader that accepts neither is
-    non-capable: the fanout CLI registers nothing for it and refuses a
-    fanout invocation that names one of its flags."""
+    non-capable: the unified CLI registers nothing for it and refuses an
+    invocation that names one of its flags. A defaultable loader may also
+    answer ``default_source_slug`` for a zero-source run; returning None
+    leaves the orchestrator to fall back to the unit-less ``run`` entry."""
 
     name: str
     defaultable: bool
+
+    def default_source_slug(self) -> str | None:
+        """The source slug for a zero-source run, or None when unresolvable."""
+        return None
 
     def add_cli_args(self, parser: argparse.ArgumentParser, *,
                      multi: bool = False) -> None: ...

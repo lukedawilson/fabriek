@@ -189,7 +189,6 @@ Every fail-fast error points here (`AE-SBX-<NNN>`):
 | AE-SBX-010 | container create/start/exec failure | inspect the docker error |
 | AE-SBX-012 | daemon lost mid-run | restart the engine; cleanup is best-effort |
 | AE-SBX-013 | networked container create/route failure | inspect the docker error; a step declared `network: true` but no bridge container started (see [per-stage networking](pipeline.md#per-stage-networking)) |
-| AE-SBX-016 | sync-back conflict | a host edit raced a step's declared-rw path; see [sync-back conflicts](pipeline.md#sync-back-conflicts-merge_on_conflict) |
 | AE-SBX-019 | sandbox infrastructure failure (daemon-side) | check the named container with `docker inspect <container>`, plus `docker info` and `docker system df`; restart the engine if the daemon reports I/O errors |
 | AE-SBX-020 | egress proxy start/attach failed | inspect the daemon stderr tail in the message (it names the real cause, e.g. "Address already in use") |
 

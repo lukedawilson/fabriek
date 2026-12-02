@@ -162,17 +162,15 @@ class TestPlanSyncBack:
         plan = plan_sync_back(changes, ["src"])
         assert plan.to_copy == ("src/a.py",)
         assert plan.to_delete == ()
-        assert plan.conflicts == ()
 
-    def test_delete_and_conflict(self):
-        changes = {"src/a.py": "deleted", "src/b.py": "conflict"}
+    def test_delete_bucket(self):
+        changes = {"src/a.py": "deleted"}
         plan = plan_sync_back(changes, ["src"])
         assert plan.to_delete == ("src/a.py",)
-        assert plan.conflicts == ("src/b.py",)
 
     def test_git_never_syncs(self):
         plan = plan_sync_back({".git/config": "modified"}, ["."])
-        assert plan.to_copy == () and plan.conflicts == ()
+        assert plan.to_copy == ()
 
     def test_gitignored_never_syncs(self):
         plan = plan_sync_back(
@@ -181,7 +179,6 @@ class TestPlanSyncBack:
             ["."], ignored=frozenset({"node_modules", ".venv"}))
         assert plan.to_copy == ("src/a.py",)
         assert plan.to_delete == ()
-        assert plan.conflicts == ()
 
 
 class TestPlanSyncBackWholeTreeAndCache:
@@ -190,7 +187,6 @@ class TestPlanSyncBackWholeTreeAndCache:
             {"src/a.py": "modified", "docs/new.md": "added"}, ["."])
         assert plan.to_copy == ("docs/new.md", "src/a.py")
         assert plan.to_delete == ()
-        assert plan.conflicts == ()
 
     def test_cache_never_syncs_even_under_dot(self):
         plan = plan_sync_back(
@@ -198,7 +194,6 @@ class TestPlanSyncBackWholeTreeAndCache:
             ["."], cache_paths=["node_modules"])
         assert plan.to_copy == ("src/a.py",)
         assert plan.to_delete == ()
-        assert plan.conflicts == ()
 
     def test_nested_cache_never_syncs(self):
         plan = plan_sync_back(

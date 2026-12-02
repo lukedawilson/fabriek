@@ -125,6 +125,14 @@ class AidlcDocumentLoader:
     def __init__(self, docs_dir: Path | str = "aidlc-docs"):
         self.docs_dir = Path(docs_dir)
 
+    def default_source_slug(self) -> str | None:
+        """The current unit's slug for a zero-source run, or None when the
+        state file or Current Stage line cannot be resolved."""
+        try:
+            return get_current_unit(self.docs_dir)
+        except (FileNotFoundError, RuntimeError):
+            return None
+
     def add_cli_args(self, parser: argparse.ArgumentParser, *,
                      multi: bool = False) -> None:
         help_text = ("AI-DLC unit: the unit directory name under "
@@ -135,14 +143,14 @@ class AidlcDocumentLoader:
         if multi:
             parser.add_argument("--aidlc-unit", metavar="SLUG",
                                 action="append", default=None,
-                                help=help_text + "; repeatable for fanout")
+                                help=help_text + "; repeatable: one run per unit")
         else:
             parser.add_argument("--aidlc-unit", metavar="SLUG", default=None,
                                 help=help_text)
 
     def fanout_entries(self, args: argparse.Namespace):
-        """One fanout entry per repeated --aidlc-unit value (None when
-        absent). The child resolves unit docs inside its own worktree."""
+        """One entry per repeated --aidlc-unit value (None when absent). The
+        child resolves unit docs inside its own worktree."""
         from fabriek.engine.fanout import FanoutEntry, default_slug
         values = getattr(args, "aidlc_unit", None)
         if not values:

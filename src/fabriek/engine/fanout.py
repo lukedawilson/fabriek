@@ -1,10 +1,13 @@
-"""`fabriek fanout` - launch one independent pipeline run per
-document source, each in its own git worktree and branch.
+"""The unified worktree orchestrator - launch one independent pipeline run
+per document source, each in its own git worktree and branch.
 
-The planner is a pure function of the collected entries plus the git facts
-(base commit, repo root, re-rooted pipeline path); the executor is two phases
-so a worktree-creation failure never strands a running child: create every
-worktree first, then spawn children for the entries that were created.
+Every `fabriek` run takes this path unless it is already a child (the token
+env is set) or is running inside a loop worktree (it then runs in place). The
+planner is a pure function of the collected entries plus the git facts (base
+commit, repo root, re-rooted pipeline and document paths); the executor is two
+phases so a worktree-creation failure never strands a running child: create or
+reuse every worktree first, then spawn children for the entries that are
+ready. An existing worktree and branch are reused, never recreated.
 
 Children are stock single-run CLI invocations (`python -m fabriek`)
 started in their worktree. Completion is detected from a per-run token the
@@ -40,6 +43,8 @@ PASSED = "PASSED"
 FAILED = "FAILED"
 ABORTED = "ABORTED"
 SKIPPED = "SKIPPED"
+
+DEFAULT_SOURCE_SLUG = "run"
 
 TOKEN_ENV = "FABRIEK_FANOUT_TOKEN"
 OUTCOME_PREFIX = "FABRIEK_FANOUT_OUTCOME:"
@@ -140,15 +145,6 @@ def collect_fanout_entries(registry: Registry,
 
 
 def validate_entries(entries: Sequence[FanoutEntry]) -> None:
-    if len(entries) < 2:
-        if entries:
-            argv = " ".join(shlex.quote(part) for part in entries[0].invocation)
-            raise FanoutUsageError(
-                "fanout needs at least two entries; for a single run use: "
-                f"fabriek PIPELINE {argv}")
-        raise FanoutUsageError(
-            "fanout needs at least two entries; pass repeated document-source "
-            "flags (--plan, --aidlc-unit, or a custom loader flag)")
     seen: dict[str, str] = {}
     for entry in entries:
         other = seen.get(entry.slug)
@@ -157,6 +153,31 @@ def validate_entries(entries: Sequence[FanoutEntry]) -> None:
                 f"duplicate fanout slug {entry.slug!r} from {other!r} and "
                 f"{entry.label!r}")
         seen[entry.slug] = entry.label
+
+
+def resolve_default_entries(registry: Registry) -> list[FanoutEntry]:
+    """A zero-source run resolves the sole defaultable loader's source slug;
+    ``run`` is the fallback when no loader (or hook) resolves one."""
+    defaultable = [loader for loader in registry.document_loaders
+                   if getattr(loader, "defaultable", False)]
+    if len(defaultable) == 1:
+        hook = getattr(defaultable[0], "default_source_slug", None)
+        resolved = hook() if callable(hook) else None
+        if resolved:
+            return [FanoutEntry(slug=default_slug(resolved),
+                                label=f"{defaultable[0].name} {resolved}",
+                                invocation=())]
+    return [FanoutEntry(slug=DEFAULT_SOURCE_SLUG, label=DEFAULT_SOURCE_SLUG,
+                        invocation=())]
+
+
+def in_loop_worktree(cwd: Path) -> bool:
+    """True when ``cwd`` is a checkout whose branch is under ``loop/`` - a
+    loop worktree, where the engine runs in place instead of nesting one."""
+    result = _git("rev-parse", "--abbrev-ref", "HEAD", cwd=Path(cwd))
+    if result.returncode != 0:
+        return False
+    return result.stdout.strip().startswith("loop/")
 
 
 def resolve_repo_root(cwd: Path) -> Path:
@@ -198,8 +219,10 @@ def plan_fanout(entries: Sequence[FanoutEntry], *, pipeline: Path,
     for entry in entries:
         worktree = root / f"fanout-{entry.slug}"
         child_pipeline = worktree / pipeline_rel
+        child_invocation = _re_root_document_paths(
+            entry.invocation, repo_root, worktree)
         argv = (sys.executable, "-m", "fabriek",
-                str(child_pipeline), *entry.invocation, *shared_flags)
+                str(child_pipeline), *child_invocation, *shared_flags)
         planned.append(FanoutPlanEntry(
             entry=entry, branch=f"loop/fanout/{entry.slug}",
             worktree=worktree, pipeline=child_pipeline, argv=argv))
@@ -208,17 +231,51 @@ def plan_fanout(entries: Sequence[FanoutEntry], *, pipeline: Path,
                       entries=tuple(planned))
 
 
+def _re_root_document_paths(invocation: Sequence[str], repo_root: Path,
+                            worktree: Path) -> tuple[str, ...]:
+    """Re-root document-source paths inside the repo into the worktree, so the
+    child reads and stamps the worktree's own tracked copy."""
+    out: list[str] = []
+    for token in invocation:
+        path = Path(token)
+        if path.is_absolute():
+            try:
+                rel = path.relative_to(repo_root)
+            except ValueError:
+                pass
+            else:
+                out.append(str(worktree / rel))
+                continue
+        out.append(token)
+    return tuple(out)
+
+
+def _branch_exists(repo_root: Path, branch: str) -> bool:
+    result = _git("show-ref", "--verify", "--quiet", f"refs/heads/{branch}",
+                  cwd=Path(repo_root))
+    return result.returncode == 0
+
+
 def create_worktree(repo_root: Path, worktree: Path, branch: str,
                     base_commit: str) -> str | None:
-    """`git worktree add` one entry. Returns an error message or None; never
-    raises for an expected git refusal (existing branch, bad path)."""
+    """Create or reuse one entry's worktree. Returns an error message or None;
+    an existing directory without its branch is a loud usage error."""
     worktree = Path(worktree)
+    if worktree.exists():
+        if not _branch_exists(repo_root, branch):
+            raise FanoutUsageError(
+                f"worktree {worktree} exists but branch {branch} is missing; "
+                f"remove it with `git worktree remove {worktree}` and retry")
+        return None
     try:
         worktree.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         return str(exc)
-    result = _git("worktree", "add", str(worktree), "-b", branch, base_commit,
-                  cwd=Path(repo_root))
+    if _branch_exists(repo_root, branch):
+        args = ("worktree", "add", str(worktree), branch)
+    else:
+        args = ("worktree", "add", str(worktree), "-b", branch, base_commit)
+    result = _git(*args, cwd=Path(repo_root))
     if result.returncode == 0:
         return None
     return (result.stderr.strip() or result.stdout.strip()
@@ -471,11 +528,11 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
 
 
 def run_fanout(argv: list[str]) -> int:
-    """`fabriek fanout ...` entry point. Usage errors exit 2."""
+    """The unified run entry point. Usage errors exit 2."""
     try:
         return _run_fanout(list(argv))
     except FanoutUsageError as exc:
-        print(f"fabriek fanout: {exc}", file=sys.stderr)
+        print(f"fabriek: {exc}", file=sys.stderr)
         return 2
 
 
@@ -496,16 +553,19 @@ def _run_fanout(argv: list[str]) -> int:
     parser = build_fanout_parser(registry, argv)
     args = parser.parse_args(argv)
     if explicit is None and args.pipeline is not None:
-        raise FanoutUsageError("PIPELINE must come before fanout options")
+        raise FanoutUsageError(
+            "PIPELINE must come before document-source options")
     args.pipeline = pipeline
 
     if args.env is not None:
         error = _load_env_file(Path(args.env))
         if error is not None:
-            print(f"fabriek fanout: {error}", file=sys.stderr)
+            print(f"fabriek: {error}", file=sys.stderr)
             return 1
 
     entries = collect_fanout_entries(registry, args)
+    if not entries:
+        entries = resolve_default_entries(registry)
     validate_entries(entries)
 
     repo_root = resolve_repo_root(Path.cwd())
@@ -521,7 +581,7 @@ def _run_fanout(argv: list[str]) -> int:
 
 def _fanout_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="fabriek fanout",
+        prog="fabriek",
         description="Launch one run per document source in its own worktree.")
     parser.add_argument("pipeline", type=Path, nargs="?", default=None,
                         help="path to the pipeline YAML (defaults to "
@@ -542,6 +602,9 @@ def _fanout_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-viz", action="store_true",
                         help="forwarded to every child run; children then "
                              "exit on their own")
+    parser.add_argument("--viz-port", type=int, default=None,
+                        help="preferred live graph view port, forwarded to "
+                             "every child run")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every child run")
     return parser
@@ -555,6 +618,8 @@ def _shared_flags(args: argparse.Namespace) -> tuple[str, ...]:
         flags.extend(["--env", str(Path(args.env).expanduser().resolve())])
     if getattr(args, "no_viz", False):
         flags.append("--no-viz")
+    if getattr(args, "viz_port", None) is not None:
+        flags.extend(["--viz-port", str(args.viz_port)])
     return tuple(flags)
 
 
