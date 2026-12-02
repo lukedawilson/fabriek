@@ -8,6 +8,8 @@ results, and applies cancellations. JSON in, JSON out; no web framework.
 from __future__ import annotations
 
 import json
+import os
+import sys
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -274,6 +276,76 @@ class _ReuseSafeServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+DEFAULT_WORKER_NAMESPACE = "fabriek-system"
+DEFAULT_WORKER_DEPLOYMENT = "fabriek-workers"
+DEFAULT_MIN_WORKERS = 1
+DEFAULT_MAX_WORKERS = 30
+
+
+def replica_count(pending_depth: int, *, min_replicas: int = DEFAULT_MIN_WORKERS,
+                  max_replicas: int = DEFAULT_MAX_WORKERS) -> int:
+    """Workers wanted for a queue depth: an idle floor plus one per pending run,
+    clamped to the cap (infra ID-7, min 1, cap 30)."""
+    desired = min_replicas + max(0, pending_depth)
+    return max(min_replicas, min(max_replicas, desired))
+
+
+def _patch_deployment_replicas(namespace: str, deployment: str,
+                               replicas: int) -> None:
+    from kubernetes import client as k8s_client
+    from kubernetes import config as k8s_config
+
+    try:
+        k8s_config.load_incluster_config()
+    except Exception:  # noqa: BLE001 - outside a cluster, fall back to kubeconfig
+        k8s_config.load_kube_config()
+    k8s_client.AppsV1Api().patch_namespaced_deployment_scale(
+        deployment, namespace, {"spec": {"replicas": replicas}})
+
+
+def deployment_autoscaler(*, namespace: str, deployment: str,
+                          min_replicas: int = DEFAULT_MIN_WORKERS,
+                          max_replicas: int = DEFAULT_MAX_WORKERS,
+                          patcher: Callable[[str, str, int], None] | None = None
+                          ) -> Callable[[int], None]:
+    """An autoscale hook that patches the worker Deployment replica count.
+
+    A failed patch is loud-logged but never fails the submission: the run is
+    already recorded and a worker can still claim it once replicas recover.
+    """
+    patch = patcher or _patch_deployment_replicas
+
+    def apply(pending_depth: int) -> None:
+        replicas = replica_count(pending_depth, min_replicas=min_replicas,
+                                 max_replicas=max_replicas)
+        try:
+            patch(namespace, deployment, replicas)
+        except Exception as exc:  # noqa: BLE001 - autoscale is best effort
+            print(f"fabriek: worker autoscale patch failed for "
+                  f"{namespace}/{deployment}: {exc}", file=sys.stderr)
+
+    return apply
+
+
+def autoscaler_from_env() -> Callable[[int], None] | None:
+    """Build the worker autoscaler when the deployment name is configured.
+
+    Local runs set no deployment, so the hook stays None; the shipped
+    manifest sets FABRIEK_WORKER_DEPLOYMENT so the deployed API autoscales.
+    """
+    deployment = os.environ.get("FABRIEK_WORKER_DEPLOYMENT")
+    if not deployment:
+        return None
+    return deployment_autoscaler(
+        namespace=os.environ.get("FABRIEK_WORKER_NAMESPACE",
+                                 DEFAULT_WORKER_NAMESPACE),
+        deployment=deployment,
+        min_replicas=int(os.environ.get("FABRIEK_WORKER_MIN_REPLICAS",
+                                        str(DEFAULT_MIN_WORKERS))),
+        max_replicas=int(os.environ.get("FABRIEK_WORKER_MAX_REPLICAS",
+                                        str(DEFAULT_MAX_WORKERS))))
+
+
 def serve_api(store: RunStore, port: int = 0,
               autoscale: Callable[[int], None] | None = None,
               host: str = "127.0.0.1"
@@ -291,14 +363,14 @@ def serve_api(store: RunStore, port: int = 0,
 
 
 def _main() -> int:
-    import os
     store_path = os.environ.get("FABRIEK_RUN_STORE")
     if not store_path:
         raise SystemExit("FABRIEK_RUN_STORE is not set")
     port = int(os.environ.get("FABRIEK_API_PORT", "8080"))
     host = os.environ.get("FABRIEK_BIND_HOST", "0.0.0.0")
     store = RunStore(store_path)
-    httpd, _thread = serve_api(store, port, host=host)
+    httpd, _thread = serve_api(store, port, autoscale=autoscaler_from_env(),
+                               host=host)
     print(f"submission API on {host}:{httpd.server_address[1]}")
     try:
         import time

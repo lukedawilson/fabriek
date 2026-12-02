@@ -82,3 +82,20 @@ def test_post_report_uses_the_repo_from_the_url():
 def test_missing_token_is_refused():
     with pytest.raises(GitHubError):
         GitHubClient("")
+
+
+def test_missing_pull_request_scope_is_a_loud_error():
+    import io
+    import urllib.error
+
+    from fabriek.cluster.github_client import GitHubClient, GitHubError
+
+    def scope_denied(_request):
+        raise urllib.error.HTTPError(
+            "https://api.github.com/repos/acme/widgets/pulls", 403,
+            "Forbidden", {}, io.BytesIO(
+                b'{"message": "Resource not accessible: pull requests"}'))
+
+    client = GitHubClient("token", opener=scope_denied)
+    with pytest.raises(GitHubError, match="pull-request scope"):
+        client.find_pull_request("acme/widgets", "loop/x")

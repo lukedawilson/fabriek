@@ -383,3 +383,230 @@ def test_commit_is_not_called_when_a_gate_fails(api, fake_sandbox):
         committer=lambda _run, branch: committed.append(branch))
     assert worker.run_once()["state"] == "FAILED"
     assert committed == []
+
+
+def test_heartbeat_fires_while_a_long_step_runs(api, fake_sandbox):
+    import time
+
+    store, client = api
+    beats: list[float] = []
+
+    class CountingClient(ApiClient):
+        def heartbeat(self, run_id, worker_id):
+            beats.append(time.monotonic())
+            return super().heartbeat(run_id, worker_id)
+
+    def slow_step(_request):
+        time.sleep(0.35)
+        return (0, "", False)
+
+    fake_sandbox.script(slow_step)
+    run = _run(store, steps=[{"name": "slow", "argv": ["true"]}])
+    worker = Worker(CountingClient(client.base_url), worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    heartbeat_interval=0.05)
+    assert worker.run_once()["state"] == "COMPLETED"
+    # One beat at the step boundary plus the background keeper: a step that
+    # outlives the 30s lease never leaves the lease stale (NFR-6.4).
+    assert len(beats) >= 3
+
+
+def test_worker_exports_then_imports_the_workspace(api, fake_sandbox):
+    store, client = api
+    calls: list[tuple[str, str]] = []
+    fake_sandbox.export_workspace = lambda root: calls.append(
+        ("export", str(root)))
+    fake_sandbox.import_workspace = lambda root: calls.append(
+        ("import", str(root)))
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    workspace_factory=lambda _run: "/tmp/run-workspace")
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert calls == [("export", "/tmp/run-workspace"),
+                     ("import", "/tmp/run-workspace")]
+
+
+def test_worker_invokes_every_provisioning_hook_and_destroys(api, fake_sandbox):
+    store, client = api
+    calls: list[str] = []
+    for name in ("ensure_namespace", "ensure_workspace_pvc",
+                 "ensure_network_policy"):
+        setattr(fake_sandbox, name, lambda _n=name: calls.append(_n))
+    fake_sandbox.export_workspace = lambda _root: calls.append("export")
+    fake_sandbox.import_workspace = lambda _root: calls.append("import")
+    fake_sandbox.destroy = lambda: calls.append("destroy")
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    workspace_factory=lambda _run: "/tmp/run-workspace")
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert calls == ["ensure_namespace", "ensure_workspace_pvc",
+                     "ensure_network_policy", "export", "import", "destroy"]
+
+
+def test_a_gate_records_gate_review_and_notifies_waiting(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "VERDICT: APPROVED", False))
+    run = _run(store, steps=[{
+        "name": "review", "argv": ["true"],
+        "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"}}])
+    events: list[str] = []
+
+    class Notifier:
+        def notify(self, *, event_type, run, viz_url=None):
+            events.append(event_type)
+
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    notifier_factory=lambda _run: Notifier())
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert events.index("gate_waiting_review") < events.index("run_completed")
+    states = [row.state.value for row in
+              store.step_history(run.run_id, "review")]
+    assert "GATE_REVIEW" in states
+
+
+KUBECONFIG = __import__("os").environ.get("FABRIEK_KUBECONFIG_B64")
+
+
+def _cluster_ready() -> bool:
+    import importlib.util
+    return bool(KUBECONFIG) and importlib.util.find_spec("kubernetes") is not None
+
+
+@pytest.mark.k8s
+@pytest.mark.skipif(not _cluster_ready(),
+                    reason="needs a prepared cluster and FABRIEK_KUBECONFIG_B64")
+def test_worker_provisions_and_runs_a_step_on_a_real_cluster(tmp_path):
+    import uuid
+
+    from fabriek.cluster.k8s_backend import (K8sBackend, K8sBackendConfig,
+                                             decode_kubeconfig)
+
+    kubeconfig = decode_kubeconfig(KUBECONFIG)
+    namespace = f"fabriek-worker-{uuid.uuid4().hex[:8]}"
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, _thread = serve_api(store, 0)
+    client = ApiClient(f"http://127.0.0.1:{httpd.server_address[1]}")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "hello.txt").write_text("hello from the clone\n",
+                                         encoding="utf-8")
+    run = _run(store, steps=[{"name": "read", "argv": [
+        "cat", "/workspace/hello.txt"]}],
+        isolation={"image": DIGEST}, sandbox_namespace=namespace)
+
+    def backend_factory(_run):
+        config = K8sBackendConfig(
+            namespace=namespace, image=DIGEST, workspace_pvc="workspace",
+            run_id=run.run_id, tenant_id="t", owner_id="o",
+            audit_path=tmp_path / "audit.jsonl", kubeconfig=kubeconfig,
+            timeout=300.0)
+        return K8sBackend(config)
+
+    worker = Worker(client, worker_id="w1", backend_factory=backend_factory,
+                    workspace_factory=lambda _run: workspace,
+                    syncer=lambda _run, _branch: None,
+                    committer=lambda _run, _branch: None)
+    try:
+        assert worker.run_once()["state"] == "COMPLETED"
+        step = store.step(run.run_id, "read")
+        assert step.state is StepState.PASSED
+        assert step.exit_code == 0
+    finally:
+        httpd.shutdown()
+        store.close()
+        from kubernetes import client as k8s_client
+        from kubernetes import config as k8s_config
+        k8s_config.load_kube_config_from_dict(kubeconfig)
+        try:
+            k8s_client.CoreV1Api().delete_namespace(namespace)
+        except Exception:
+            pass
+
+
+_DIGEST = ("ghcr.io/lukedawilson/fabriek/dev@sha256:"
+           "029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe")
+
+
+def test_backend_from_run_defaults_the_audit_path_to_the_run_workspace(
+        tmp_path, monkeypatch):
+    from fabriek.cluster.workers import _backend_from_run
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
+           "overrides": {"isolation": {"image": _DIGEST}}}
+    backend = _backend_from_run(run)
+    assert backend.config.audit_path == tmp_path / "run-1" / "audit.jsonl"
+
+
+def test_worker_records_pod_identity_and_log_ref(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "ok", False))
+    fake_sandbox.pod_name_for = lambda _step: "pod-dev"
+    fake_sandbox.log_ref_for = lambda _step: "/tmp/dev.log"
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+
+    assert worker.run_once()["state"] == "COMPLETED"
+
+    step = store.step(run.run_id, "dev")
+    assert step.state is StepState.PASSED
+    assert step.pod_name == "pod-dev"
+    assert step.log_ref == "/tmp/dev.log"
+
+
+def test_default_report_carries_outstanding_issues_from_failed_steps():
+    from fabriek.cluster.workers import _default_report
+
+    detail = {
+        "run": {"run_id": "run-1", "state": "FAILED"},
+        "steps": [
+            {"step_name": "review", "attempt": 0, "state": "FAILED",
+             "gate_verdict": "NEEDS CHANGES"},
+        ],
+        "events": [],
+    }
+    body = _default_report(detail)
+    assert "### Outstanding questions / issues" in body
+    assert "None reported." not in body
+    assert "review: FAILED" in body
+
+
+def test_default_report_ignores_a_failed_attempt_that_later_passed():
+    from fabriek.cluster.workers import _default_report
+
+    detail = {
+        "run": {"run_id": "run-1", "state": "COMPLETED"},
+        "steps": [
+            {"step_name": "dev", "attempt": 0, "state": "FAILED"},
+            {"step_name": "dev", "attempt": 1, "state": "PASSED"},
+        ],
+        "events": [],
+    }
+    body = _default_report(detail)
+    assert "None reported." in body
+
+
+def test_default_report_includes_pod_audit_from_the_run_path(tmp_path,
+                                                             monkeypatch):
+    import json
+
+    from fabriek.cluster.workers import _default_report
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    audit = tmp_path / "run-1" / "audit.jsonl"
+    audit.parent.mkdir(parents=True)
+    audit.write_text(json.dumps({
+        "event": "step_pod", "pod": "fabriek-dev-x", "step": "dev",
+        "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
+
+    body = _default_report({"run": {"run_id": "run-1", "state": "COMPLETED"},
+                            "steps": [], "events": []})
+
+    assert "### Pod audit" in body
+    assert "fabriek-dev-x" in body

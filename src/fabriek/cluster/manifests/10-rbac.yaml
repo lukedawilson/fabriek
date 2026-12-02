@@ -42,22 +42,34 @@ subjects:
   - kind: ServiceAccount
     name: fabriek-control-plane
     namespace: fabriek-system
+# The worker ServiceAccount holds NO cluster-scoped grants: the control plane
+# is the only cluster-scoped actor (infra design ID-3, probe V9). Sandbox
+# provisioning runs under fabriek-control-plane; the worker identity only ever
+# receives the namespaced Role written into each sandbox namespace.
 ---
-# The worker Deployment runs as fabriek-worker and is the process that
-# provisions each per-run sandbox namespace (infra design ID-3). It therefore
-# needs the control-plane cluster-scoped grants for namespaces, ServiceAccounts
-# and the per-run Role/RoleBinding it writes. Pod/PVC/secret access stays
-# namespaced: the worker writes a Role into each sandbox namespace binding this
-# same SA, so it never reads secrets cluster-wide (probe V9).
+# Scoped to fabriek-system: the submission API patches the worker Deployment
+# replica count on pending-run depth (infra ID-7). No cluster-wide grant is
+# needed, so this stays a namespaced Role.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: Role
 metadata:
-  name: fabriek-worker
+  name: fabriek-worker-autoscale
+  namespace: fabriek-system
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-worker-autoscale
+  namespace: fabriek-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: fabriek-control-plane
+  kind: Role
+  name: fabriek-worker-autoscale
 subjects:
   - kind: ServiceAccount
-    name: fabriek-worker
+    name: fabriek-control-plane
     namespace: fabriek-system

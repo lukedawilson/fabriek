@@ -27,7 +27,12 @@ spec:
               value: "8000"
             - name: FABRIEK_BIND_HOST
               value: "0.0.0.0"
+            - name: FABRIEK_CLUSTER_WORKSPACES
+              value: /var/lib/fabriek/cluster
           volumeMounts:
+            # Mounted read-write only because SQLite WAL readers need the
+            # shared-memory file; the viz opens the store read-only and never
+            # writes (the submission API is the only writer).
             - name: run-store
               mountPath: /var/lib/fabriek
       volumes:

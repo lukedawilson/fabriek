@@ -211,7 +211,8 @@ def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
             argv=["python3", "-c", "print('hello from a pod')"],
             cwd="/workspace", env={}, step="smoke"))
         assert result.exit_code == 0
-        assert "hello from a pod" in result.stdout
+        assert result.stdout.splitlines() == ["hello from a pod"]
+        assert "b'" not in result.stdout
         events = (tmp_path / "audit.jsonl").read_text().splitlines()
         assert any(json.loads(line)["step"] == "smoke" for line in events)
     finally:
@@ -313,3 +314,140 @@ def test_engine_image_installs_the_cloud_extra():
 
     root = Path(__file__).resolve().parents[1]
     assert "[cloud]" in (root / "Dockerfile.engine").read_text(encoding="utf-8")
+
+
+def test_workspace_archive_round_trip_skips_git(tmp_path):
+    from fabriek.cluster.k8s_backend import (extract_workspace_archive,
+                                             workspace_archive)
+
+    source = tmp_path / "source"
+    (source / "src").mkdir(parents=True)
+    (source / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    (source / "README.md").write_text("docs\n", encoding="utf-8")
+    (source / ".git").mkdir()
+    (source / ".git" / "config").write_text("secret\n", encoding="utf-8")
+
+    archive = workspace_archive(source)
+    destination = tmp_path / "destination"
+    written = extract_workspace_archive(archive, destination)
+
+    assert (destination / "src" / "app.py").read_text() == "print('hi')\n"
+    assert (destination / "README.md").read_text() == "docs\n"
+    assert not (destination / ".git").exists()
+    assert all(".git" not in name for name in written)
+
+
+def test_workspace_archive_rejects_traversal(tmp_path):
+    import io
+    import tarfile
+
+    from fabriek.cluster.k8s_backend import extract_workspace_archive
+    from fabriek.engine.isolation import SandboxError
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        info = tarfile.TarInfo("../escape.txt")
+        info.size = 1
+        archive.addfile(info, io.BytesIO(b"x"))
+    with pytest.raises(SandboxError, match="escapes"):
+        extract_workspace_archive(buffer.getvalue(), tmp_path / "root")
+
+
+def test_transfer_pod_mounts_the_workspace_pvc():
+    from fabriek.cluster.k8s_backend import build_transfer_pod
+
+    pod = build_transfer_pod(run_id="r1", tenant_id="t", owner_id="o",
+                             image=DIGEST_IMAGE, workspace_pvc="workspace")
+    assert pod["spec"]["containers"][0]["command"] == [
+        "/bin/sh", "-c", "sleep 3600"]
+    assert pod["spec"]["volumes"][0]["persistentVolumeClaim"] == {
+        "claimName": "workspace"}
+    assert pod["spec"]["serviceAccountName"] == "fabriek-worker"
+    assert pod["metadata"]["labels"]["fabriek.io/step"] == "sync"
+
+
+def test_role_binding_can_grant_the_pod_creator_alongside_the_step_sa():
+    from fabriek.cluster.k8s_backend import build_worker_role_binding
+
+    binding = build_worker_role_binding(
+        name="fabriek-worker", namespace="ns", run_id="r1",
+        service_account="fabriek-worker",
+        service_account_namespace="fabriek-system",
+        extra_subjects=[{"kind": "ServiceAccount",
+                         "name": "fabriek-control-plane",
+                         "namespace": "fabriek-system"}])
+    names = {subject["name"] for subject in binding["subjects"]}
+    assert names == {"fabriek-worker", "fabriek-control-plane"}
+    assert binding["roleRef"]["kind"] == "Role"
+
+
+def test_workspace_mirror_removes_paths_deleted_in_the_pod(tmp_path):
+    from fabriek.cluster.k8s_backend import (extract_workspace_mirror,
+                                             workspace_archive)
+
+    pod_workspace = tmp_path / "pod"
+    pod_workspace.mkdir()
+    (pod_workspace / "keep.txt").write_text("keep\n", encoding="utf-8")
+    archive = workspace_archive(pod_workspace)
+
+    clone = tmp_path / "clone"
+    (clone / "sub").mkdir(parents=True)
+    (clone / "keep.txt").write_text("old\n", encoding="utf-8")
+    (clone / "sub" / "deleted.txt").write_text("gone\n", encoding="utf-8")
+    (clone / ".git").mkdir()
+    (clone / ".git" / "HEAD").write_text("ref\n", encoding="utf-8")
+
+    extract_workspace_mirror(archive, clone)
+
+    assert (clone / "keep.txt").read_text() == "keep\n"
+    assert not (clone / "sub" / "deleted.txt").exists()
+    assert not (clone / "sub").exists()
+    assert (clone / ".git" / "HEAD").read_text() == "ref\n"
+
+
+def test_step_logs_and_audit_are_written_to_the_run_path(tmp_path):
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o",
+        audit_path=tmp_path / "audit.jsonl")
+    backend = K8sBackend(config, client=object())
+
+    log_ref = backend._write_step_log("dev", "hello from the pod\n")
+    assert log_ref is not None
+    assert log_ref.read_text() == "hello from the pod\n"
+
+    backend._audit(step_name="dev", pod_name="pod-dev", state="created")
+    text = (tmp_path / "audit.jsonl").read_text()
+    assert "pod-dev" in text
+    assert '"step": "dev"' in text
+
+
+def test_ensure_rbac_binds_the_sandbox_and_control_plane_identities():
+    from fabriek.cluster.k8s_backend import worker_role_binding_manifest
+
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o")
+    binding = worker_role_binding_manifest(config)
+    by_name = {subject["name"]: subject for subject in binding["subjects"]}
+
+    assert by_name["fabriek-worker"]["namespace"] == "run-ns"
+    assert by_name["fabriek-control-plane"]["namespace"] == "fabriek-system"
+    assert binding["roleRef"]["kind"] == "Role"
+
+
+def test_decode_pod_log_returns_raw_text_from_bytes():
+    from fabriek.cluster.k8s_backend import decode_pod_log
+    text = decode_pod_log(b"line one\nline two\nVERDICT: PASS\n")
+    assert text == "line one\nline two\nVERDICT: PASS\n"
+    assert text.splitlines() == ["line one", "line two", "VERDICT: PASS"]
+
+
+def test_decode_pod_log_unwraps_a_bytes_repr_string():
+    from fabriek.cluster.k8s_backend import decode_pod_log
+    assert decode_pod_log("b'line one\\nline two\\n'") == "line one\nline two\n"
+
+
+def test_decode_pod_log_passes_plain_text_through():
+    from fabriek.cluster.k8s_backend import decode_pod_log
+    assert decode_pod_log("already text\n") == "already text\n"

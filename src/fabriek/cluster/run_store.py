@@ -150,13 +150,23 @@ def _step_from_row(row: sqlite3.Row) -> StepRecord:
 class RunStore:
     """The run store: runs, append-only step results, and state events."""
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, read_only: bool = False):
         self._path = str(path)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        self.read_only = read_only
+        if read_only:
+            # Viz is a reader: open the file read-only so the submission API
+            # stays the only writer (TS-6.4, NFR-Q4). No WAL pragma and no
+            # schema creation, both of which write.
+            uri = f"file:{Path(self._path).resolve()}?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True,
+                                         check_same_thread=False)
+        else:
+            self._conn = sqlite3.connect(self._path, check_same_thread=False)
+            self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._init_schema()
+        if not read_only:
+            self._init_schema()
 
     def _init_schema(self) -> None:
         with self._lock, self._conn:

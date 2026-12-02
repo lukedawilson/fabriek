@@ -101,6 +101,46 @@ class ClusterViewData:
             return None
         return run, self.store.steps_for_run(run_id)
 
+    def run_events(self, run: Run) -> list[dict[str, Any]]:
+        return self.store.events_for_run(run.run_id)
+
+    def audit_events(self, run: Run) -> list[dict[str, Any]]:
+        from fabriek.cluster.git_ops import run_audit_path
+        from fabriek.cluster.report import read_audit
+
+        explicit = (run.overrides or {}).get("audit_path")
+        return read_audit(explicit or run_audit_path(run.run_id))
+
+    def gate_verdicts(self, steps: Iterable[StepRecord]) -> dict[str, str]:
+        return {step.step_name: step.gate_verdict for step in steps
+                if step.gate_verdict}
+
+    def feedback(self, run: Run) -> list[str]:
+        return [str(event.get("detail"))
+                for event in self.run_events(run)
+                if event.get("detail")
+                and "re-adopt" in str(event.get("detail")).lower()]
+
+    def run_logs(self, run: Run, steps: Iterable[StepRecord]) -> list[str]:
+        """Step logs from their recorded refs, else the pod audit trail."""
+        lines: list[str] = []
+        for step in steps:
+            if not step.log_ref:
+                continue
+            path = Path(step.log_ref)
+            if path.is_file():
+                lines.extend(path.read_text(encoding="utf-8",
+                                            errors="replace").splitlines())
+        if lines:
+            return lines
+        for event in self.audit_events(run):
+            if event.get("event") != "step_pod":
+                continue
+            lines.append(
+                f"{event.get('pod', '?')} {event.get('step', '?')}: "
+                f"{event.get('state', '?')}")
+        return lines
+
     def reporting_rows(self, viewer_id: str, *, days: int = 30,
                        now: datetime | None = None) -> list[RepoAggregate]:
         if not viewer_id:
@@ -370,9 +410,14 @@ def _handler_class(store: RunStore) -> type[BaseHTTPRequestHandler]:
                                b'{"error": "unknown run"}', "application/json")
                     return
                 run, steps = found
+                feedback = data.feedback(run)
                 self._send(HTTPStatus.OK, render_per_run(
                     viewer_id=viewer, run=run, steps=steps,
+                    logs=data.run_logs(run, steps),
+                    feedback=feedback,
+                    gate_verdicts=data.gate_verdicts(steps),
                     lease_held=run.worker_id is not None,
+                    re_adopted=bool(feedback),
                 ).encode("utf-8"), "text/html; charset=utf-8")
                 return
             self._send(HTTPStatus.NOT_FOUND, b'{"error": "not found"}',
@@ -406,5 +451,5 @@ def serve_cluster_viz(store: RunStore, port: int = 0,
 def serve_cluster_viz_at(path: str | Path, port: int = 8000,
                          host: str = "127.0.0.1"
                          ) -> tuple[_ReuseSafeServer, threading.Thread]:
-    store = RunStore(path)
+    store = RunStore(path, read_only=True)
     return serve_cluster_viz(store, port, host=host)

@@ -14,11 +14,15 @@ emits a privileged context or a hostPath volume.
 
 from __future__ import annotations
 
+import ast
 import base64
+import io
 import ipaddress
 import json
 import os
 import re
+import shutil
+import tarfile
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -40,6 +44,7 @@ STEP_LABEL = "fabriek.io/step"
 TENANT_LABEL = "fabriek.io/tenant-id"
 OWNER_LABEL = "fabriek.io/owner-id"
 WORKER_SA = "fabriek-worker"
+CONTROL_PLANE_SA = "fabriek-control-plane"
 
 RUN_AS_USER = 1000
 
@@ -422,9 +427,21 @@ def build_worker_role(*, name: str, namespace: str, run_id: str,
 def build_worker_role_binding(*, name: str, namespace: str, run_id: str,
                               service_account: str,
                               service_account_namespace: str,
+                              extra_subjects: Iterable[dict[str, str]] = (),
                               ) -> dict[str, Any]:
-    """Bind the control-plane worker ServiceAccount into the sandbox
-    namespace's Role (infra design ID-3)."""
+    """Bind identities into the sandbox namespace's Role (infra ID-3).
+
+    The step identity gets the namespaced grants the design specifies. When
+    the worker process itself creates the pods it runs under the control-plane
+    identity, which is added as an extra subject. Both grants are namespaced;
+    the worker identity carries no cluster-scoped grant.
+    """
+    subjects = [{
+        "kind": "ServiceAccount",
+        "name": service_account,
+        "namespace": service_account_namespace,
+    }]
+    subjects.extend(dict(subject) for subject in extra_subjects)
     return {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "RoleBinding",
@@ -432,11 +449,7 @@ def build_worker_role_binding(*, name: str, namespace: str, run_id: str,
                      "labels": {RUN_LABEL: run_id}},
         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
                     "name": name},
-        "subjects": [{
-            "kind": "ServiceAccount",
-            "name": service_account,
-            "namespace": service_account_namespace,
-        }],
+        "subjects": subjects,
     }
 
 
@@ -523,6 +536,88 @@ def build_provision_pod(*, run_id: str, tenant_id: str, owner_id: str,
         memory=memory, cpus=cpus)
 
 
+def build_transfer_pod(*, run_id: str, tenant_id: str, owner_id: str,
+                       image: str, workspace_pvc: str,
+                       service_account: str = WORKER_SA
+                       ) -> dict[str, Any]:
+    """A long-lived pod used to stream the workspace in and out of the PVC.
+
+    The worker cannot mount the run PVC (it lives in the sandbox namespace),
+    so it execs ``tar`` inside a pod that can. The pod is deleted after the
+    transfer.
+    """
+    return build_pod_manifest(
+        run_id=run_id, step_name="sync", tenant_id=tenant_id,
+        owner_id=owner_id, image=image,
+        command=["/bin/sh", "-c", "sleep 3600"],
+        workspace_pvc=workspace_pvc, service_account=service_account)
+
+
+def workspace_archive(root: str | Path) -> bytes:
+    """Tar the working tree, never the engine-owned ``.git`` directory."""
+    root = Path(root)
+    if not root.is_dir():
+        raise SandboxError(f"workspace export source is not a directory: {root}")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for path in sorted(root.rglob("*")):
+            if ".git" in path.relative_to(root).parts:
+                continue
+            arcname = path.relative_to(root).as_posix()
+            if path.is_dir():
+                info = archive.gettarinfo(str(path), arcname=arcname)
+                archive.addfile(info)
+            elif path.is_file():
+                archive.add(str(path), arcname=arcname, recursive=False)
+    return buffer.getvalue()
+
+
+def extract_workspace_archive(data: bytes, root: str | Path) -> list[str]:
+    """Overlay a tar archive onto ``root``; refuse path traversal."""
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r") as archive:
+        for member in archive.getmembers():
+            target = (root / member.name).resolve()
+            if target != root and root not in target.parents:
+                raise SandboxError(
+                    f"workspace archive entry escapes the root: {member.name}")
+            archive.extract(member, path=root, filter="data")
+            written.append(member.name)
+    return written
+
+
+def extract_workspace_mirror(data: bytes, root: str | Path) -> list[str]:
+    """Extract an archive onto ``root`` and remove paths the pod deleted.
+
+    The archive is the pod's whole workspace (minus ``.git``), so a path that
+    exists in ``root`` but not in the archive was deleted inside the sandbox;
+    the clone must drop it too or the deletion never reaches the branch. The
+    engine-owned ``.git`` directory is preserved untouched.
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    staging = root.parent / f".{root.name}.incoming"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    try:
+        written = extract_workspace_archive(data, staging)
+        for child in list(root.iterdir()):
+            if child.name == ".git":
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        for child in list(staging.iterdir()):
+            shutil.move(str(child), str(root / child.name))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return written
+
+
 def pod_audit_event(*, run_id: str, step_name: str, namespace: str,
                     pod_name: str, state: str,
                     timestamp: str | None = None) -> dict[str, Any]:
@@ -538,6 +633,37 @@ def pod_audit_event(*, run_id: str, step_name: str, namespace: str,
     }
 
 
+def decode_pod_log(payload: Any) -> str:
+    """Return raw pod log text.
+
+    The pinned client's ``read_namespaced_pod_log`` with ``_preload_content``
+    left on returns ``str(bytes)``: an escaped bytes literal that corrupts the
+    log pane and defeats command-step verdict parsing. Callers read with
+    ``_preload_content=False`` and hand the raw body here; the bytes-repr
+    branch keeps such a wrapper from ever leaking through.
+    """
+    if isinstance(payload, (bytes, bytearray)):
+        return bytes(payload).decode("utf-8", errors="replace")
+    if isinstance(payload, str):
+        return _unwrap_bytes_repr(payload)
+    data = getattr(payload, "data", None)
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data).decode("utf-8", errors="replace")
+    return "" if payload is None else str(payload)
+
+
+def _unwrap_bytes_repr(text: str) -> str:
+    stripped = text.strip()
+    if len(stripped) >= 2 and stripped[0] == "b" and stripped[1] in "'\"":
+        try:
+            literal = ast.literal_eval(stripped)
+        except (ValueError, SyntaxError):
+            return text
+        if isinstance(literal, bytes):
+            return literal.decode("utf-8", errors="replace")
+    return text
+
+
 @dataclass
 class K8sBackendConfig:
     """Everything the backend needs that is resolved before a run starts."""
@@ -549,6 +675,7 @@ class K8sBackendConfig:
     tenant_id: str
     owner_id: str
     service_account: str = WORKER_SA
+    control_plane_service_account: str = CONTROL_PLANE_SA
     control_plane_namespace: str = "fabriek-system"
     memory: str | None = None
     cpus: float | str | None = None
@@ -558,6 +685,24 @@ class K8sBackendConfig:
     kubeconfig: dict[str, Any] | None = None
     poll_interval: float = 2.0
     timeout: float = 3600.0
+
+
+def worker_role_binding_manifest(config: K8sBackendConfig) -> dict[str, Any]:
+    """Bind the sandbox ServiceAccount plus the control-plane identity.
+
+    The step identity lives in the sandbox namespace; the control-plane SA
+    that creates the pods lives in the control-plane namespace. Both grants
+    stay namespaced (probe V9).
+    """
+    return build_worker_role_binding(
+        name="fabriek-worker", namespace=config.namespace,
+        run_id=config.run_id, service_account=config.service_account,
+        service_account_namespace=config.namespace,
+        extra_subjects=[{
+            "kind": "ServiceAccount",
+            "name": config.control_plane_service_account,
+            "namespace": config.control_plane_namespace,
+        }])
 
 
 class K8sBackend(Sandbox):
@@ -577,6 +722,8 @@ class K8sBackend(Sandbox):
         self._closed = False
         self._pod_names: list[str] = []
         self._logs: dict[str, str] = {}
+        self._step_pods: dict[str, str] = {}
+        self._step_log_refs: dict[str, str] = {}
 
     @property
     def config(self) -> K8sBackendConfig:
@@ -643,11 +790,7 @@ class K8sBackend(Sandbox):
             rbac.read_namespaced_role("fabriek-worker", self._config.namespace)
         except Exception:  # noqa: BLE001 - 404 class from the client
             rbac.create_namespaced_role(self._config.namespace, role)
-        binding = build_worker_role_binding(
-            name="fabriek-worker", namespace=self._config.namespace,
-            run_id=self._config.run_id,
-            service_account=self._config.service_account,
-            service_account_namespace=self._config.control_plane_namespace)
+        binding = worker_role_binding_manifest(self._config)
         try:
             rbac.read_namespaced_role_binding(
                 "fabriek-worker", self._config.namespace)
@@ -712,9 +855,11 @@ class K8sBackend(Sandbox):
     def _pod_logs(self, name: str) -> str:
         pods, _ = self._load()
         try:
-            return pods.read_namespaced_pod_log(name, self._config.namespace)
+            response = pods.read_namespaced_pod_log(
+                name, self._config.namespace, _preload_content=False)
         except Exception as exc:  # noqa: BLE001 - logs are best effort
             return f"[fabriek] pod log read failed: {exc}"
+        return decode_pod_log(response)
 
     def _exit_code(self, name: str) -> int:
         pods, _ = self._load()
@@ -786,6 +931,110 @@ class K8sBackend(Sandbox):
             except Exception:  # noqa: BLE001 - already exists is fine
                 pass
 
+    def _wait_running(self, name: str) -> None:
+        deadline = time.monotonic() + self._config.timeout
+        pods, _ = self._load()
+        while time.monotonic() < deadline:
+            pod = pods.read_namespaced_pod(name, self._config.namespace)
+            if pod.status.phase == "Running":
+                return
+            if pod.status.phase in ("Succeeded", "Failed"):
+                raise SandboxError(
+                    f"transfer pod {name} ended {pod.status.phase} before "
+                    "the workspace transfer")
+            time.sleep(self._config.poll_interval)
+        raise SandboxError(
+            f"transfer pod {name} did not start within "
+            f"{self._config.timeout}s")
+
+    def _exec(self, name: str, command: list[str], *,
+              stdin: bytes | None = None,
+              sentinel: str | None = None) -> bytes:
+        from kubernetes.stream import stream
+
+        self._load()
+        response = stream(
+            self._pods.connect_get_namespaced_pod_exec,
+            name, self._config.namespace, command=command,
+            stdin=stdin is not None, stdout=True, stderr=True, tty=False,
+            _preload_content=False)
+        stdout = bytearray()
+        deadline = time.monotonic() + self._config.timeout
+        try:
+            if stdin is not None:
+                for start in range(0, len(stdin), 65536):
+                    response.write_stdin(stdin[start:start + 65536])
+                if sentinel is not None:
+                    response.write_stdin(b"\n" + sentinel.encode() + b"\n")
+                    while time.monotonic() < deadline:
+                        response.update(timeout=self._config.poll_interval)
+                        if response.peek_stdout():
+                            stdout.extend(
+                                response.read_stdout().encode("utf-8"))
+                        if response.peek_stderr():
+                            response.read_stderr()
+                        if sentinel.encode() in stdout:
+                            break
+                else:
+                    response.close()
+            else:
+                while response.is_open() and time.monotonic() < deadline:
+                    response.update(timeout=self._config.poll_interval)
+                    if response.peek_stdout():
+                        stdout.extend(response.read_stdout().encode("utf-8"))
+                    if response.peek_stderr():
+                        response.read_stderr()
+        finally:
+            try:
+                response.close()
+            except Exception:  # noqa: BLE001 - already closed is fine
+                pass
+        if sentinel is not None and sentinel.encode() not in stdout:
+            raise SandboxError(
+                f"workspace transfer in pod {name} did not complete: "
+                f"{bytes(stdout)[-500:]!r}")
+        return bytes(stdout)
+
+    def _transfer_pod(self) -> str:
+        name = self._create_pod(build_transfer_pod(
+            run_id=self._config.run_id, tenant_id=self._config.tenant_id,
+            owner_id=self._config.owner_id, image=self._config.image,
+            workspace_pvc=self._config.workspace_pvc,
+            service_account=self._config.service_account))
+        self._wait_running(name)
+        return name
+
+    _SYNC_SENTINEL = "__FABRIEK_SYNC_DONE__"
+
+    def export_workspace(self, root: str | Path) -> int:
+        """Copy the control-plane working tree into the run workspace PVC."""
+        archive = base64.b64encode(workspace_archive(root))
+        name = self._transfer_pod()
+        try:
+            self._exec(
+                name, ["/bin/sh", "-c",
+                       "sed '/^__FABRIEK_SYNC_DONE__$/q' | base64 -d | "
+                       "tar -x -C /workspace && echo "
+                       + self._SYNC_SENTINEL],
+                stdin=archive, sentinel=self._SYNC_SENTINEL)
+        finally:
+            self._delete_pod(name)
+        self._audit(step_name="sync", pod_name=name, state="exported")
+        return len(archive)
+
+    def import_workspace(self, root: str | Path) -> int:
+        """Copy step results from the run workspace PVC back to the worker."""
+        name = self._transfer_pod()
+        try:
+            payload = self._exec(
+                name, ["/bin/sh", "-c", "tar -c -C /workspace . | base64"])
+        finally:
+            self._delete_pod(name)
+        data = base64.b64decode(b"".join(payload.split()))
+        extract_workspace_mirror(data, root)
+        self._audit(step_name="sync", pod_name=name, state="imported")
+        return len(data)
+
     def run_step(self,
                  request: SandboxExecutionRequest) -> SandboxExecutionResult:
         step_name = request.step or "step"
@@ -801,9 +1050,13 @@ class K8sBackend(Sandbox):
             mount_path=str(request.cwd))
         started = time.monotonic()
         name = self._create_pod(manifest)
+        self._step_pods[step_name] = name
         phase = self._wait(name)
         logs = self._pod_logs(name)
         self._logs[step_name] = logs
+        log_ref = self._write_step_log(step_name, logs)
+        if log_ref is not None:
+            self._step_log_refs[step_name] = str(log_ref)
         exit_code = self._exit_code(name)
         self._audit(step_name=step_name, pod_name=name,
                     state=f"finished:{phase}")
@@ -818,6 +1071,23 @@ class K8sBackend(Sandbox):
     def stream_logs(self, step_name: str) -> Iterable[str]:
         text = self._logs.get(step_name, "")
         return text.splitlines()
+
+    def pod_name_for(self, step_name: str) -> str | None:
+        """The pod that ran ``step_name`` (None for non-pod steps)."""
+        return self._step_pods.get(step_name)
+
+    def log_ref_for(self, step_name: str) -> str | None:
+        """The persisted log file for ``step_name`` (None without an audit dir)."""
+        return self._step_log_refs.get(step_name)
+
+    def _write_step_log(self, step_name: str, logs: str) -> Path | None:
+        if self._config.audit_path is None:
+            return None
+        log_dir = Path(self._config.audit_path).parent / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / f"{step_name}.log"
+        path.write_text(logs, encoding="utf-8")
+        return path
 
     def delete_namespace(self) -> None:
         """Retention hook: remove the run's sandbox namespace."""

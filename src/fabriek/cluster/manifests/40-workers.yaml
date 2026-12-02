@@ -13,7 +13,11 @@ spec:
       labels:
         app: fabriek-worker
     spec:
-      serviceAccountName: fabriek-worker
+      # The worker process provisions per-run namespaces and creates step
+      # pods, so it runs under the control-plane identity (the only
+      # cluster-scoped actor). Pod grants inside a sandbox namespace come from
+      # the namespaced Role written there; the worker SA itself carries none.
+      serviceAccountName: fabriek-control-plane
       containers:
         - name: worker
           image: ghcr.io/lukedawilson/fabriek/engine@sha256:89d8306de4fc3d0bc4d6c3c0e44526b9a9dc6fd481780ffd3e754922568527d2
@@ -25,7 +29,18 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # Per-run clone/workspace/audit/log every pod can read lives on the
+            # shared run-data volume, so the viz and retention see the same files.
+            - name: FABRIEK_CLUSTER_WORKSPACES
+              value: /var/lib/fabriek/cluster
           envFrom:
             - secretRef:
                 name: fabriek-tenant-secrets
                 optional: true
+          volumeMounts:
+            - name: run-data
+              mountPath: /var/lib/fabriek
+      volumes:
+        - name: run-data
+          persistentVolumeClaim:
+            claimName: fabriek-run-store

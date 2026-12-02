@@ -12,7 +12,8 @@ import pytest
 from fabriek.cluster.run_store import RunState, RunStore
 from fabriek.viz.cluster_views import (ClusterViewData, age, render_landing,
                                        render_per_run, render_reporting,
-                                       serve_cluster_viz, viewer_from)
+                                       serve_cluster_viz,
+                                       serve_cluster_viz_at, viewer_from)
 
 
 @pytest.fixture()
@@ -170,3 +171,70 @@ def test_vendor_assets_are_served(store):
         assert excinfo.value.code == 404
     finally:
         httpd.shutdown()
+
+
+def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path):
+    import urllib.request
+
+    from fabriek.cluster.run_store import StepState
+
+    log_file = tmp_path / "test.log"
+    log_file.write_text("pytest says: 3 passed\n", encoding="utf-8")
+    audit_file = tmp_path / "audit.jsonl"
+    audit_file.write_text(json.dumps({
+        "event": "step_pod", "pod": "fabriek-test-x", "step": "test",
+        "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
+    run = _run(store, owner="o1", overrides={"audit_path": str(audit_file)})
+    store.record_step(run_id=run.run_id, step_name="test",
+                      state=StepState.PASSED, gate_verdict="PASS",
+                      log_ref=str(log_file))
+    store.transition(run.run_id, RunState.RUNNING)
+    store.claim_run("dead-worker")
+    store.transition(run.run_id, RunState.RUNNING, "re-adopted; resuming")
+
+    httpd, _thread = serve_cluster_viz(store, 0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            base + f"/runs/{run.run_id}", headers={"X-Fabriek-Viewer": "o1"})
+        with urllib.request.urlopen(request) as response:
+            html = response.read().decode()
+    finally:
+        httpd.shutdown()
+    assert "pytest says: 3 passed" in html
+    assert "PASS" in html
+    assert 'data-testid="re-adopt-notice"' in html
+
+
+def test_serve_cluster_viz_at_opens_the_store_read_only(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    run = _run(store, owner="o1")
+    store.close()
+
+    httpd, _thread = serve_cluster_viz_at(tmp_path / "runs.sqlite", 0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        request = urllib.request.Request(
+            base + "/", headers={"X-Fabriek-Viewer": "o1"})
+        with urllib.request.urlopen(request) as response:
+            assert run.run_id in response.read().decode()
+    finally:
+        httpd.shutdown()
+
+
+def test_run_logs_reads_the_run_audit_path_without_an_override(
+        store, tmp_path, monkeypatch):
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run = _run(store, owner="o1")
+    audit = tmp_path / run.run_id / "audit.jsonl"
+    audit.parent.mkdir(parents=True)
+    audit.write_text(json.dumps({
+        "event": "step_pod", "pod": "fabriek-dev-x", "step": "dev",
+        "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
+
+    data = ClusterViewData(store)
+    details = data.run_for("o1", run.run_id)
+    run_record, steps = details
+    lines = data.run_logs(run_record, steps)
+
+    assert any("fabriek-dev-x" in line for line in lines)

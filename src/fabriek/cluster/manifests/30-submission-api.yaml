@@ -27,6 +27,11 @@ spec:
               value: "8080"
             - name: FABRIEK_BIND_HOST
               value: "0.0.0.0"
+            # The API patches this Deployment's replicas on pending depth.
+            - name: FABRIEK_WORKER_DEPLOYMENT
+              value: fabriek-workers
+            - name: FABRIEK_WORKER_NAMESPACE
+              value: fabriek-system
           envFrom:
             - secretRef:
                 name: fabriek-tenant-secrets

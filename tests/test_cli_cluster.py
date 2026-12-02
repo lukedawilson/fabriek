@@ -137,17 +137,22 @@ def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
     assert "ghcr.io/lukedawilson/fabriek/engine@" in text
 
 
-def test_worker_service_account_is_bound_to_provisioning_grants():
+def test_worker_service_account_holds_no_cluster_scoped_grants():
     documents = load_manifests()
     bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"]
     subjects = {(s["kind"], s["name"], s["namespace"])
                 for binding in bindings for s in binding["subjects"]}
-    # The worker Deployment runs as fabriek-worker and provisions each
-    # sandbox namespace (creates the namespace, SA, Role, RoleBinding). Without
-    # this binding pod creation in that namespace is rejected (ID-3, probe V8).
-    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") in subjects
+    # The worker Deployment runs under the control-plane identity, the only
+    # cluster-scoped actor (ID-3, probe V9). The worker identity carries no
+    # cluster-scoped grant at all; its pod/PVC access is namespaced.
+    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") not in subjects
     assert ("ServiceAccount", "fabriek-control-plane",
             "fabriek-system") in subjects
+    by_name = {(d.get("kind"), d.get("metadata", {}).get("name")): d
+               for d in documents}
+    worker_spec = by_name[("Deployment", "fabriek-workers")]["spec"][
+        "template"]["spec"]
+    assert worker_spec["serviceAccountName"] == "fabriek-control-plane"
     cluster_roles = {d["metadata"]["name"]: d for d in documents
                      if d.get("kind") == "ClusterRole"}
     assert cluster_roles
@@ -160,3 +165,81 @@ def test_worker_service_account_is_bound_to_provisioning_grants():
                for rule in role.get("rules", [])
                for resource in rule.get("resources", [])}
     assert "secrets" not in granted
+
+
+def test_retention_cronjob_deletes_through_the_api():
+    documents = load_manifests()
+    cron = next(d for d in documents
+                if d.get("kind") == "CronJob"
+                and d["metadata"]["name"] == "fabriek-retention")
+    pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    env = {entry["name"]: entry.get("value")
+           for entry in container.get("env", [])}
+    # The API is the only writer in the deployed shape (TS-6.4, NFR-Q4): the
+    # cron job never opens the SQLite file. The shared run-data volume is
+    # mounted only so retention can delete each run's workspace/audit/logs.
+    assert env["FABRIEK_API_URL"].startswith("http://fabriek-submission-api")
+    assert "FABRIEK_RUN_STORE" not in env
+    assert env["FABRIEK_CLUSTER_WORKSPACES"] == "/var/lib/fabriek/cluster"
+    mount = next(item for item in container["volumeMounts"]
+                 if item["name"] == "run-data")
+    assert mount["mountPath"] == "/var/lib/fabriek"
+    assert pod["volumes"][0]["persistentVolumeClaim"]["claimName"] == \
+        "fabriek-run-store"
+
+
+def test_worker_deployment_shares_the_run_data_volume():
+    documents = load_manifests()
+    worker = next(d for d in documents
+                  if d.get("kind") == "Deployment"
+                  and d["metadata"]["name"] == "fabriek-workers")
+    pod = worker["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    env = {entry["name"]: entry.get("value")
+           for entry in container.get("env", [])}
+    assert env["FABRIEK_CLUSTER_WORKSPACES"] == "/var/lib/fabriek/cluster"
+    mount = next(item for item in container["volumeMounts"]
+                 if item["name"] == "run-data")
+    assert mount["mountPath"] == "/var/lib/fabriek"
+
+
+def test_viz_deployment_mounts_the_run_store():
+    documents = load_manifests()
+    viz = next(d for d in documents
+               if d.get("kind") == "Deployment"
+               and d["metadata"]["name"] == "fabriek-viz")
+    container = viz["spec"]["template"]["spec"]["containers"][0]
+    mount = next(item for item in container["volumeMounts"]
+                 if item["name"] == "run-store")
+    assert mount["mountPath"] == "/var/lib/fabriek"
+    env = {entry["name"]: entry.get("value")
+           for entry in container.get("env", [])}
+    assert env["FABRIEK_CLUSTER_WORKSPACES"] == "/var/lib/fabriek/cluster"
+
+
+def test_token_request_omits_audiences_for_the_cluster_default():
+    from fabriek.cluster.test_auth import token_request_body
+    body = token_request_body(3600)
+    assert body["spec"]["expirationSeconds"] == 3600
+    assert "audiences" not in body["spec"]
+
+
+def test_submission_api_deployment_wires_the_worker_autoscaler():
+    docs = load_manifests()
+    api = next(doc for doc in docs if doc.get("kind") == "Deployment"
+               and doc["metadata"]["name"] == "fabriek-submission-api")
+    containers = api["spec"]["template"]["spec"]["containers"]
+    env = {entry["name"]: entry.get("value")
+           for container in containers for entry in container.get("env", [])}
+    assert env.get("FABRIEK_WORKER_DEPLOYMENT") == "fabriek-workers"
+    assert env.get("FABRIEK_WORKER_NAMESPACE") == "fabriek-system"
+
+
+def test_worker_autoscale_rbac_is_a_namespaced_role():
+    docs = load_manifests()
+    role = next(doc for doc in docs if doc.get("kind") == "Role"
+                and doc["metadata"]["name"] == "fabriek-worker-autoscale")
+    assert role["metadata"]["namespace"] == "fabriek-system"
+    assert any("deployments/scale" in rule["resources"]
+               for rule in role["rules"])

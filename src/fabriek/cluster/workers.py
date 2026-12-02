@@ -18,10 +18,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -200,6 +202,10 @@ class ApiClient:
     def cancel(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/runs/{run_id}/cancel", {})
 
+    def delete_run(self, run_id: str) -> bool:
+        payload = self._request("DELETE", f"/runs/{run_id}")
+        return bool(payload and payload.get("deleted"))
+
     def list_runs(self, *, owner_id: str | None = None,
                   states: Iterable[RunState] = ()) -> list[dict[str, Any]]:
         query = []
@@ -226,7 +232,8 @@ class Worker:
                  | None = None,
                  workspace_factory: Callable[[dict[str, Any]], Any] | None = None,
                  syncer: Callable[[dict[str, Any], str], Any] | None = None,
-                 poll_interval: float = 1.0):
+                 poll_interval: float = 1.0,
+                 heartbeat_interval: float = HEARTBEAT_INTERVAL):
         self.client = client
         self.worker_id = worker_id
         self.backend_factory = backend_factory
@@ -240,6 +247,7 @@ class Worker:
         self.viz_url_for = viz_url_for
         self.step_runner = step_runner
         self.poll_interval = poll_interval
+        self.heartbeat_interval = heartbeat_interval
 
     def run_once(self) -> dict[str, Any] | None:
         run = self.client.claim(self.worker_id)
@@ -271,58 +279,86 @@ class Worker:
                 and previous_worker != self.worker_id))
         branch = record.get("branch")
         try:
-            if not specs:
-                raise StepExecutionError(
-                    f"run {run_id} has no steps: the submission did not carry "
-                    "a pipeline step graph")
-            # Resume from the state the run reached, never backwards. A run
-            # re-adopted in SYNC_BACK/COMMIT/PR_* must not replay CLONING.
-            if current in self._PRE_RUN_STATES:
-                self._advance_to_running(run_id, current, re_adopted)
-                self._run_steps(run, specs)
-                self.client.transition(run_id, RunState.SYNC_BACK, "sync-back")
-                branch = self._sync_back(run, branch)
-                self.client.set_branch(run_id, branch)
-                self.client.transition(run_id, RunState.COMMIT, "commit")
-                self._commit(run, branch)
-            elif current == RunState.SYNC_BACK.value:
-                branch = self._sync_back(run, branch)
-                self.client.set_branch(run_id, branch)
-                self.client.transition(run_id, RunState.COMMIT,
-                                       "re-adopted; committing")
-                self._commit(run, branch)
-            elif current == RunState.COMMIT.value:
-                if not branch:
+            with self._lease_keeper(run_id):
+                if not specs:
+                    raise StepExecutionError(
+                        f"run {run_id} has no steps: the submission did not "
+                        "carry a pipeline step graph")
+                # Resume from the state the run reached, never backwards. A run
+                # re-adopted in SYNC_BACK/COMMIT/PR_* must not replay CLONING.
+                if current in self._PRE_RUN_STATES:
+                    self._advance_to_running(run_id, current, re_adopted)
+                    self._run_steps(run, specs)
+                    self.client.transition(run_id, RunState.SYNC_BACK, "sync-back")
                     branch = self._sync_back(run, branch)
                     self.client.set_branch(run_id, branch)
-                self._commit(run, branch)
-            elif current in self._POST_COMMIT_STATES:
-                if not branch:
+                    self.client.transition(run_id, RunState.COMMIT, "commit")
+                    self._commit(run, branch)
+                elif current == RunState.SYNC_BACK.value:
+                    branch = self._sync_back(run, branch)
+                    self.client.set_branch(run_id, branch)
+                    self.client.transition(run_id, RunState.COMMIT,
+                                           "re-adopted; committing")
+                    self._commit(run, branch)
+                elif current == RunState.COMMIT.value:
+                    if not branch:
+                        branch = self._sync_back(run, branch)
+                        self.client.set_branch(run_id, branch)
+                    self._commit(run, branch)
+                elif current in self._POST_COMMIT_STATES:
+                    if not branch:
+                        raise StepExecutionError(
+                            f"re-adopted run {run_id} has no sync-back branch")
+                else:
                     raise StepExecutionError(
-                        f"re-adopted run {run_id} has no sync-back branch")
-            else:
-                raise StepExecutionError(
-                    f"cannot resume run {run_id} from state {current}")
-            if self.github_factory is not None:
-                if current not in self._POST_COMMIT_STATES:
-                    self.client.transition(run_id, RunState.PR_OPEN,
-                                           "pr-open")
-                self._publish(run, branch)
-                if current != RunState.PR_COMMENT.value:
-                    self.client.transition(run_id, RunState.PR_COMMENT,
-                                           "pr-comment")
-            completed = self.client.transition(run_id, RunState.COMPLETED,
-                                               "completed")
-            # Notify from the completed record so the card carries the final
-            # outcome, repo, and branch rather than the claimed snapshot
-            # (FR-6.13). Delivery failure never changes the outcome.
-            self._notify(completed, "run_completed",
-                         outcome=RunState.COMPLETED.value)
-            return completed
+                        f"cannot resume run {run_id} from state {current}")
+                if self.github_factory is not None:
+                    if current not in self._POST_COMMIT_STATES:
+                        self.client.transition(run_id, RunState.PR_OPEN,
+                                               "pr-open")
+                    self._publish(run, branch)
+                    if current != RunState.PR_COMMENT.value:
+                        self.client.transition(run_id, RunState.PR_COMMENT,
+                                               "pr-comment")
+                completed = self.client.transition(run_id, RunState.COMPLETED,
+                                                   "completed")
+                # Notify from the completed record so the card carries the final
+                # outcome, repo, and branch rather than the claimed snapshot
+                # (FR-6.13). Delivery failure never changes the outcome.
+                self._notify(completed, "run_completed",
+                             outcome=RunState.COMPLETED.value)
+                return completed
         except Exception as exc:  # noqa: BLE001 - the run fails loud
             self._notify(run, "run_failed", outcome=RunState.FAILED.value)
             return self.client.transition(
                 run_id, RunState.FAILED, f"{type(exc).__name__}: {exc}")
+
+    @contextmanager
+    def _lease_keeper(self, run_id: str):
+        """Heartbeat on an interval while the worker holds the run.
+
+        A step pod can run far longer than the 30s lease, so a heartbeat only
+        at step boundaries would let another worker re-adopt a live run
+        (NFR-6.4).
+        """
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(self.heartbeat_interval):
+                try:
+                    self.client.heartbeat(run_id, self.worker_id)
+                except Exception as exc:  # noqa: BLE001 - lease logic decides
+                    logger.warning("heartbeat failed for run %s: %s",
+                                   run_id, exc)
+
+        thread = threading.Thread(target=beat, name=f"lease-{run_id[:8]}",
+                                  daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=max(1.0, self.heartbeat_interval * 2))
 
     def _advance_to_running(self, run_id: str, current: str | None,
                             re_adopted: bool) -> None:
@@ -376,8 +412,10 @@ class Worker:
                         if self.secret_provider_factory is not None else None)
             workspace = (self.workspace_factory(run)
                          if self.workspace_factory is not None else None)
+            self._export_workspace(backend, workspace)
             self._execute_graph(run, specs, backend, provider, passed,
                                 workspace)
+            self._import_workspace(backend, workspace)
         finally:
             backend.destroy()
 
@@ -412,12 +450,20 @@ class Worker:
                                     attempt=attempt)
             env = self._step_env(spec, provider)
             result = self._execute(backend, spec, run, workspace, env)
+            pod_name, log_ref = self._step_identity(backend, spec.name)
+            if spec.verdicts:
+                self.client.record_step(
+                    run_id, step_name=spec.name,
+                    state=StepState.GATE_REVIEW.value, attempt=attempt)
+                self._notify(run, "gate_waiting_review",
+                             outcome=RunState.RUNNING.value)
             ok, gate = self._evaluate(spec, result)
             self.client.record_step(
                 run_id, step_name=spec.name,
                 state=(StepState.PASSED.value if ok
                        else StepState.FAILED.value),
-                attempt=attempt, exit_code=result.exit_code, gate_verdict=gate)
+                attempt=attempt, exit_code=result.exit_code, gate_verdict=gate,
+                pod_name=pod_name, log_ref=log_ref)
             if ok:
                 passed.add(spec.name)
                 attempts.pop(spec.name, None)
@@ -436,6 +482,15 @@ class Worker:
                 f"step {spec.name!r} failed (exit {result.exit_code})")
 
     @staticmethod
+    def _step_identity(backend: Sandbox, step_name: str
+                       ) -> tuple[str | None, str | None]:
+        pod_getter = getattr(backend, "pod_name_for", None)
+        log_getter = getattr(backend, "log_ref_for", None)
+        pod = pod_getter(step_name) if callable(pod_getter) else None
+        log = log_getter(step_name) if callable(log_getter) else None
+        return pod, log
+
+    @staticmethod
     def _next_index(specs: list[StepSpec], index_of: dict[str, int],
                     index: int, target: str | None) -> int:
         if target is None:
@@ -447,6 +502,18 @@ class Worker:
         if target not in index_of:
             raise StepExecutionError(f"on_pass targets unknown step {target!r}")
         return index_of[target]
+
+    @staticmethod
+    def _export_workspace(backend: Sandbox, workspace: Any) -> None:
+        hook = getattr(backend, "export_workspace", None)
+        if callable(hook) and workspace is not None:
+            hook(workspace)
+
+    @staticmethod
+    def _import_workspace(backend: Sandbox, workspace: Any) -> None:
+        hook = getattr(backend, "import_workspace", None)
+        if callable(hook) and workspace is not None:
+            hook(workspace)
 
     def _step_env(self, spec: StepSpec, provider: Any) -> dict[str, str]:
         env = dict(spec.env or {})
@@ -566,22 +633,49 @@ class Worker:
 _TERMINAL = {RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED}
 
 
+def _outstanding_from_detail(detail: dict[str, Any]) -> list[str]:
+    """Outstanding issues the report can prove from the run's step results.
+
+    Only the latest record per step counts: an append-only history keeps the
+    failed attempt of a step that later passed, which is not outstanding.
+    """
+    latest: dict[str, dict[str, Any]] = {}
+    for step in detail.get("steps") or []:
+        name = step.get("step_name")
+        if name:
+            latest[str(name)] = step
+    items: list[str] = []
+    for name, step in latest.items():
+        state = step.get("state")
+        if state in (StepState.FAILED.value, StepState.RETRYING.value):
+            verdict = step.get("gate_verdict")
+            suffix = f" (gate: {verdict})" if verdict else ""
+            items.append(f"{name}: {state}{suffix}")
+    return items
+
+
 def _default_report(detail: dict[str, Any], *,
                     outcome: str | None = None,
                     viz_url: str | None = None) -> str:
-    from .report import render_report
+    from .git_ops import run_audit_path
+    from .report import read_audit, render_report
 
     run = dict(detail.get("run") or {})
     if outcome is not None:
         run["state"] = outcome
+    audit_path = (run.get("overrides") or {}).get("audit_path")
+    if not audit_path and run.get("run_id"):
+        audit_path = run_audit_path(run["run_id"])
     return render_report(run=run,
                          steps=detail.get("steps") or [],
-                         audit_events=detail.get("events") or [],
-                         viz_url=viz_url)
+                         audit_events=read_audit(audit_path),
+                         viz_url=viz_url,
+                         outstanding=_outstanding_from_detail(detail))
 
 
 def _backend_from_run(run: dict[str, Any]) -> Sandbox:
     """Build the K8sBackend from the run's submitted isolation config."""
+    from .git_ops import run_audit_path
     from .k8s_backend import K8sBackend, K8sBackendConfig
 
     overrides = run.get("overrides") or {}
@@ -592,12 +686,13 @@ def _backend_from_run(run: dict[str, Any]) -> Sandbox:
             "cluster run overrides carry no isolation.image; the submission "
             "must serialise the pipeline's digest-pinned image")
     namespace = run.get("sandbox_namespace") or f"fabriek-run-{run['run_id']}"
+    audit_path = overrides.get("audit_path") or run_audit_path(run["run_id"])
     config = K8sBackendConfig(
         namespace=namespace, image=image,
         workspace_pvc="workspace", run_id=run["run_id"],
         tenant_id=run["tenant_id"], owner_id=run["owner_id"],
         memory=isolation.get("memory"), cpus=isolation.get("cpus"),
-        audit_path=overrides.get("audit_path"))
+        audit_path=audit_path)
     return K8sBackend(config)
 
 
@@ -648,18 +743,24 @@ def _workspace_from_run(run: dict[str, Any]) -> Path:
     """Clone the consumer repo once per run, control-plane side."""
     from .git_ops import clone_workspace
 
+    from .git_ops import cluster_workspaces_root
+
     run_id = run["run_id"]
     if run_id not in _WORKSPACES:
-        root = Path(os.environ.get("FABRIEK_CLUSTER_WORKSPACES",
-                                   "~/.fabriek/cluster")).expanduser()
-        _WORKSPACES[run_id] = clone_workspace(run, root)
+        _WORKSPACES[run_id] = clone_workspace(run, cluster_workspaces_root())
     return _WORKSPACES[run_id]
 
 
 def _sync_back_from_run(run: dict[str, Any], branch: str) -> None:
     from .git_ops import ensure_branch
 
-    ensure_branch(_workspace_from_run(run), branch)
+    workspace = _workspace_from_run(run)
+    backend = _backend_from_run(run)
+    try:
+        backend.import_workspace(workspace)
+    finally:
+        backend.close()
+    ensure_branch(workspace, branch)
 
 
 def _commit_from_run(run: dict[str, Any], branch: str) -> None:
@@ -682,6 +783,30 @@ def _commit_message(run: dict[str, Any]) -> str:
     overrides = run.get("overrides") or {}
     subject = overrides.get("entry") or overrides.get("slug") or run["run_id"]
     return f"feat: construct {subject} (fabriek cluster run)"
+
+
+def cleanup_run_resources(run: dict[str, Any], *,
+                          backend_factory: Callable[[dict[str, Any]], Any]
+                          | None = None) -> None:
+    """Retention: delete the sandbox namespace (cascading the PVC) and the
+    run's control-plane workspace, audit, and logs in one idempotent step.
+
+    The namespace is deleted before the store rows, so a failed cleanup leaves
+    the run discoverable for the next pass instead of leaking the namespace.
+    """
+    import shutil
+
+    from .git_ops import run_workspace_dir
+
+    factory = backend_factory or _backend_from_run
+    backend = factory(run)
+    try:
+        delete = getattr(backend, "delete_namespace", None)
+        if callable(delete):
+            delete()
+    finally:
+        backend.destroy()
+        shutil.rmtree(run_workspace_dir(run["run_id"]), ignore_errors=True)
 
 
 def _main() -> int:

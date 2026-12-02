@@ -94,17 +94,26 @@ def namespace_manifest(*, namespace: str) -> dict[str, Any]:
     }
 
 
+def token_request_body(expiration_seconds: int = 3600) -> dict[str, Any]:
+    """The TokenRequest body.
+
+    ``audiences`` is deliberately omitted: hardcoding one value yields a token
+    the API server rejects on any cluster whose audience differs. Without the
+    field the API server defaults to its own configured audiences, which is
+    the audience a kubeconfig client presents.
+    """
+    return {
+        "apiVersion": "authentication.k8s.io/v1",
+        "kind": "TokenRequest",
+        "spec": {"expirationSeconds": expiration_seconds},
+    }
+
+
 def mint_token(api: Any, *, namespace: str, service_account: str,
                expiration_seconds: int = 3600) -> str:
     """Request a bound service-account token (TokenRequest API)."""
-    body = {
-        "apiVersion": "authentication.k8s.io/v1",
-        "kind": "TokenRequest",
-        "spec": {"audiences": ["https://kubernetes.default.svc"],
-                 "expirationSeconds": expiration_seconds},
-    }
     response = api.create_namespaced_service_account_token(
-        service_account, namespace, body)
+        service_account, namespace, token_request_body(expiration_seconds))
     return response.status.token
 
 

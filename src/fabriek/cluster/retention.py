@@ -1,16 +1,22 @@
 """Retention CronJob: delete expired runs in one idempotent pass (ID-9).
 
-Deletes the run store rows for a run whose retention window has passed. The
-namespace and PVC deletion is driven by the same run records (the control
-plane owns those objects); retention never touches consumer git history.
+The deployed CronJob talks to the submission API, not the SQLite file: the
+API is the only writer in the deployed shape (TS-6.4, NFR-Q4). A direct-store
+mode remains for local use and tests. Retention never touches consumer git
+history.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
 
-from .run_store import RunStore, RunState, TERMINAL_STATES
+from .run_store import RunStore, TERMINAL_STATES
+
+logger = logging.getLogger("fabriek.cluster.retention")
 
 
 def expired_run_ids(store: RunStore, *, days: int,
@@ -39,17 +45,71 @@ def apply_retention(store: RunStore, *, days: int,
     return removed
 
 
+def _expired_among(runs: list[dict[str, Any]], *, days: int,
+                   now: datetime | None = None) -> list[str]:
+    current = now or datetime.now(timezone.utc)
+    cutoff = current - timedelta(days=days)
+    expired: list[str] = []
+    for run in runs:
+        completed_at = run.get("completed_at")
+        if not completed_at:
+            continue
+        try:
+            completed = datetime.fromisoformat(completed_at)
+        except ValueError:
+            continue
+        if completed < cutoff:
+            expired.append(str(run["run_id"]))
+    return expired
+
+
+def apply_retention_via_api(
+        base_url: str, *, days: int, now: datetime | None = None,
+        cleanup: Callable[[dict[str, Any]], None] | None = None) -> list[str]:
+    """Delete expired runs through the submission API (the only writer).
+
+    ``cleanup`` removes each run's cluster resources (namespace, PVC, workspace,
+    audit, logs) before its store rows are deleted (ID-9). Cleanup runs first so
+    a failure leaves the run discoverable for the next idempotent pass rather
+    than leaking a namespace forever.
+    """
+    from .workers import ApiClient
+
+    client = ApiClient(base_url)
+    runs = client.list_runs(states=TERMINAL_STATES)
+    by_id = {str(run["run_id"]): run for run in runs}
+    removed: list[str] = []
+    for run_id in _expired_among(runs, days=days, now=now):
+        if cleanup is not None:
+            try:
+                cleanup(by_id[run_id])
+            except Exception as exc:  # noqa: BLE001 - retried next pass
+                logger.error("retention cleanup failed for run %s: %s",
+                             run_id, exc)
+                continue
+        if client.delete_run(run_id):
+            removed.append(run_id)
+    return removed
+
+
 def _main() -> int:
-    import os
     parser = argparse.ArgumentParser(prog="fabriek cluster retention")
     parser.add_argument("--store", default=os.environ.get("FABRIEK_RUN_STORE"))
+    parser.add_argument("--api-url", default=os.environ.get("FABRIEK_API_URL"))
     parser.add_argument(
         "--days", type=int,
         default=int(os.environ.get("FABRIEK_RETENTION_DAYS", "30")))
     args = parser.parse_args()
-    if not args.store:
-        raise SystemExit("FABRIEK_RUN_STORE is not set")
-    removed = apply_retention(RunStore(args.store), days=args.days)
+    if args.api_url:
+        from .workers import cleanup_run_resources
+
+        removed = apply_retention_via_api(
+            args.api_url, days=args.days, cleanup=cleanup_run_resources)
+    elif args.store:
+        removed = apply_retention(RunStore(args.store), days=args.days)
+    else:
+        raise SystemExit(
+            "set FABRIEK_API_URL (deployed) or FABRIEK_RUN_STORE (local)")
     print(f"retention removed {len(removed)} run(s)")
     return 0
 

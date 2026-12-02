@@ -8,6 +8,7 @@ commit are left intact (business rules, PR/report section).
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,20 @@ def _run(argv: list[str], *, cwd: Path | None = None,
             f"{' '.join(argv)} failed ({result.returncode}): "
             f"{result.stderr.strip() or result.stdout.strip()}")
     return result.stdout
+
+
+def cluster_workspaces_root() -> Path:
+    """The control-plane root holding every run's clone, audit, and logs."""
+    return Path(os.environ.get("FABRIEK_CLUSTER_WORKSPACES",
+                               "~/.fabriek/cluster")).expanduser()
+
+
+def run_workspace_dir(run_id: str) -> Path:
+    return cluster_workspaces_root() / str(run_id)
+
+
+def run_audit_path(run_id: str) -> Path:
+    return run_workspace_dir(run_id) / "audit.jsonl"
 
 
 def clone_workspace(run: dict[str, Any], root: Path) -> Path:

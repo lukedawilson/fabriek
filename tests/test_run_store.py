@@ -132,3 +132,27 @@ def test_intra_attempt_transitions_are_appended_not_overwritten(store):
     assert store.step(run.run_id, "dev").state is StepState.PASSED
     assert [record.state for record in store.steps_for_run(run.run_id)] == [
         StepState.PASSED]
+
+
+def test_read_only_handle_never_writes(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "runs.sqlite"
+    writer = RunStore(path)
+    run = _submit(writer)
+    writer.close()
+
+    reader = RunStore(path, read_only=True)
+    try:
+        assert reader.get_run(run.run_id).run_id == run.run_id
+        with pytest.raises(sqlite3.OperationalError):
+            reader.transition(run.run_id, RunState.COMPLETED)
+    finally:
+        reader.close()
+
+
+def test_read_only_handle_does_not_create_a_missing_store(tmp_path):
+    import sqlite3
+
+    with pytest.raises(sqlite3.OperationalError):
+        RunStore(tmp_path / "absent.sqlite", read_only=True)

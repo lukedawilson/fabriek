@@ -137,3 +137,41 @@ def test_run_state_enum_covers_the_lifecycle(server):
     assert [state.value for state in RunState][:6] == [
         "SUBMITTED", "CLONING", "PROVISIONING", "READY", "RUNNING",
         "SYNC_BACK"]
+
+
+def test_replica_count_stepped_by_pending_depth_and_clamped():
+    from fabriek.cluster.api import replica_count
+    assert replica_count(0) == 1
+    assert replica_count(3) == 4
+    assert replica_count(100) == 30
+    assert replica_count(0, min_replicas=2, max_replicas=10) == 2
+    assert replica_count(50, min_replicas=2, max_replicas=10) == 10
+
+
+def test_deployment_autoscaler_maps_depth_to_patched_replicas():
+    from fabriek.cluster.api import deployment_autoscaler
+    patched = []
+    autoscale = deployment_autoscaler(
+        namespace="fabriek-system", deployment="fabriek-workers",
+        min_replicas=1, max_replicas=30,
+        patcher=lambda ns, name, replicas: patched.append(
+            (ns, name, replicas)))
+    autoscale(0)
+    autoscale(4)
+    autoscale(999)
+    assert patched == [("fabriek-system", "fabriek-workers", 1),
+                       ("fabriek-system", "fabriek-workers", 5),
+                       ("fabriek-system", "fabriek-workers", 30)]
+
+
+def test_autoscaler_from_env_is_absent_without_a_deployment(monkeypatch):
+    from fabriek.cluster.api import autoscaler_from_env
+    monkeypatch.delenv("FABRIEK_WORKER_DEPLOYMENT", raising=False)
+    assert autoscaler_from_env() is None
+
+
+def test_autoscaler_from_env_reads_the_deployment_name(monkeypatch):
+    from fabriek.cluster.api import autoscaler_from_env
+    monkeypatch.setenv("FABRIEK_WORKER_DEPLOYMENT", "fabriek-workers")
+    monkeypatch.setenv("FABRIEK_WORKER_NAMESPACE", "fabriek-system")
+    assert callable(autoscaler_from_env())
