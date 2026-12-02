@@ -80,7 +80,7 @@ steps:
     on_pass: deps
 
   - name: deps
-    command: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"
+    command: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev,cloud]"
     timeout: 600
     rerun_on_resume: true            # a resume rebuilds the gitignored venv before re-entering
     mounts: [{ path: ".", mode: rw }]   # .venv-sandbox is a gitignored dir in the export
@@ -131,7 +131,7 @@ steps:
     # bundles a stale wheel, and pip is not a pyproject pin dev can bump, so
     # the audit would otherwise deadlock on pip's own CVEs. Cheap no-op once
     # current; keeps the audit scoped to project pins only.
-    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev]" && .venv-sandbox/bin/python -m pip_audit --skip-editable
+    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev,cloud]" && .venv-sandbox/bin/python -m pip_audit --skip-editable
     timeout: 600
     network: true
     mounts: [{path: ".", mode: rw}]
