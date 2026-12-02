@@ -20,6 +20,7 @@ from .claude_auth import login as claude_login
 from .copilot_auth import (TOKEN_PATH, CopilotAuthError, list_copilot_models,
                            login, read_token)
 from .containers import containers_report
+from .fanout import OUTCOME_PREFIX, TOKEN_ENV
 from .isolation import isolation_state_dir, reap_orphaned_containers
 from .loaders import mark_plan_completed
 from .registry import Registry, default_registry, load_extensions
@@ -87,6 +88,14 @@ def _wait_for_interrupt() -> None:
     idle = threading.Event()
     while not idle.wait(1.0):
         pass
+
+
+def _emit_outcome(status: str) -> None:
+    """Echo the token-protocol machine line the fanout parent matches; a
+    standalone run has no token and prints nothing new."""
+    token = os.environ.get(TOKEN_ENV)
+    if token:
+        print(f"{OUTCOME_PREFIX}{token}:{status}", flush=True)
 
 
 def _version() -> str:
@@ -523,8 +532,10 @@ def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
         if not success:
             print("fabriek: pipeline failed - exiting with code 1",
                   file=sys.stderr)
+            _emit_outcome("FAILURE")
         if keep_alive and not args.no_viz:
             print("Pipeline finished: press ctrl+c to exit")
+            _emit_outcome("SUCCESS")
             try:
                 _wait_for_interrupt()
             except KeyboardInterrupt:

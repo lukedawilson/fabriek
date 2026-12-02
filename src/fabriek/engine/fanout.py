@@ -7,10 +7,13 @@ so a worktree-creation failure never strands a running child: create every
 worktree first, then spawn children for the entries that were created.
 
 Children are stock single-run CLI invocations (`python -m fabriek`)
-started in their worktree. Completion is detected from the two stable
-terminal CLI lines, not from exit codes, because a child with viz keeps
-serving after its run finishes. Nothing here pushes, merges, rebases, or
-lands: the operator merges each branch by hand.
+started in their worktree. Completion is detected from a per-run token the
+child echoes as a machine line (`FABRIEK_FANOUT_OUTCOME:<token>:...`), not
+from exit codes, because a child with viz keeps serving after its run
+finishes; matching an exact token rather than a human sentence keeps
+arbitrary child output from being mistaken for a terminal signal. Nothing
+here pushes, merges, rebases, or lands: the operator merges each branch by
+hand.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,8 +41,8 @@ FAILED = "FAILED"
 ABORTED = "ABORTED"
 SKIPPED = "SKIPPED"
 
-FINISHED_MARKER = "Pipeline finished: press ctrl+c to exit"
-FAILED_MARKER = "fabriek: pipeline failed - exiting with code 1"
+TOKEN_ENV = "FABRIEK_FANOUT_TOKEN"
+OUTCOME_PREFIX = "FABRIEK_FANOUT_OUTCOME:"
 _VIZ_URL = re.compile(r"Live graph viz: (http://\S+)")
 _SLUG_INVALID = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -273,18 +277,23 @@ def extract_viz_url(line: str) -> str | None:
     return match.group(1) if match else None
 
 
-def is_finished_line(line: str) -> bool:
-    return FINISHED_MARKER in line
+def match_outcome_line(line: str, token: str) -> str | None:
+    prefix = f"{OUTCOME_PREFIX}{token}:"
+    if line.startswith(prefix):
+        status = line[len(prefix):]
+        if status in ("SUCCESS", "FAILURE"):
+            return status
+    return None
 
 
-def is_failed_line(line: str) -> bool:
-    return FAILED_MARKER in line
+def _child_env(token: str) -> dict[str, str]:
+    return {**os.environ, TOKEN_ENV: token}
 
 
 def classify_outcome(*, finished: bool, failed: bool,
                      returncode: int | None) -> str:
-    """Terminal-marker classification with the dead-process fallback for
-    `--no-viz` children (which exit on their own without the marker)."""
+    """Token-protocol classification with the dead-process fallback for
+    `--no-viz` children (which exit on their own without a SUCCESS line)."""
     if failed:
         return FAILED
     if finished:
@@ -302,10 +311,12 @@ class StreamResult:
     eof: bool = False
 
 
-def consume_stream(stream: Iterable[str], slug: str, out: TextIO) -> StreamResult:
-    """Prefix each child line into the parent's stdout and capture the URL
-    and terminal markers. A finished child stops the read: it is idle at its
-    keep-alive, so waiting for EOF would block forever."""
+def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
+                   token: str) -> StreamResult:
+    """Prefix each child line into the parent's stdout and capture the URL and
+    token-protocol outcome. A SUCCESS line for this run's token stops the read:
+    the child is idle at its keep-alive, so waiting for EOF would block
+    forever. A FAILURE line is recorded and reading continues."""
     result = StreamResult()
     for raw in stream:
         line = raw.rstrip("\n")
@@ -313,9 +324,10 @@ def consume_stream(stream: Iterable[str], slug: str, out: TextIO) -> StreamResul
         url = extract_viz_url(line)
         if url is not None:
             result.viz_url = url
-        if is_failed_line(line):
+        status = match_outcome_line(line, token)
+        if status == "FAILURE":
             result.failed = True
-        if is_finished_line(line):
+        elif status == "SUCCESS":
             result.finished = True
             return result
     result.eof = True
@@ -333,9 +345,9 @@ class _ChildState:
 
 
 def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
-          state: _ChildState) -> None:
+          state: _ChildState, token: str) -> None:
     try:
-        result = consume_stream(proc.stdout, slug, out)
+        result = consume_stream(proc.stdout, slug, out, token)
         state.viz_url = result.viz_url
         state.finished = result.finished
         state.failed = result.failed
@@ -403,12 +415,13 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
               f"(branch {item.branch})", file=out, flush=True)
         created.append(item)
 
+    token = uuid.uuid4().hex
     states: dict[str, _ChildState] = {}
     for item in created:
         slug = item.entry.slug
         try:
             proc = subprocess.Popen(
-                list(item.argv), cwd=str(item.worktree),
+                list(item.argv), cwd=str(item.worktree), env=_child_env(token),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 encoding="utf-8", errors="replace", bufsize=1)
         except OSError as exc:
@@ -419,7 +432,7 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
             continue
         state = _ChildState(proc=proc)
         states[slug] = state
-        threading.Thread(target=_pump, args=(proc, slug, out, state),
+        threading.Thread(target=_pump, args=(proc, slug, out, state, token),
                          daemon=True).start()
 
     previous = None

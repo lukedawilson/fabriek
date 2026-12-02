@@ -13,11 +13,11 @@ import pytest
 
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
-    FanoutEntry, FanoutStatus, FanoutUsageError, aggregate_exit_code,
-    build_fanout_parser, classify_outcome, collect_fanout_entries,
-    consume_stream, create_worktree, default_slug, extract_viz_url,
-    is_failed_line, is_finished_line, plan_fanout, render_plan, render_table,
-    resolve_repo_root, run_fanout, validate_entries,
+    OUTCOME_PREFIX, TOKEN_ENV, FanoutEntry, FanoutStatus, FanoutUsageError,
+    _ChildState, _child_env, _pump, aggregate_exit_code, build_fanout_parser,
+    classify_outcome, collect_fanout_entries, consume_stream, create_worktree,
+    default_slug, extract_viz_url, match_outcome_line, plan_fanout,
+    render_plan, render_table, resolve_repo_root, run_fanout, validate_entries,
 )
 from fabriek.engine.loaders import PlanDocumentLoader
 from fabriek.engine.registry import Registry
@@ -358,14 +358,32 @@ class TestStreamMatchers:
             "Live graph viz: http://127.0.0.1:8321") == "http://127.0.0.1:8321"
         assert extract_viz_url("nothing here") is None
 
-    def test_finished_marker_is_exact(self):
-        assert is_finished_line("Pipeline finished: press ctrl+c to exit")
-        assert not is_finished_line("Pipeline finished early")
+    def test_match_outcome_line_exact_success(self):
+        assert match_outcome_line(
+            f"{OUTCOME_PREFIX}tok:SUCCESS", "tok") == "SUCCESS"
 
-    def test_failed_marker_is_exact(self):
-        assert is_failed_line(
-            "fabriek: pipeline failed - exiting with code 1")
-        assert not is_failed_line("pipeline failed")
+    def test_match_outcome_line_exact_failure(self):
+        assert match_outcome_line(
+            f"{OUTCOME_PREFIX}tok:FAILURE", "tok") == "FAILURE"
+
+    def test_match_outcome_line_requires_a_status(self):
+        assert match_outcome_line(f"{OUTCOME_PREFIX}tok:", "tok") is None
+
+    def test_match_outcome_line_rejects_mid_line_token(self):
+        assert match_outcome_line(
+            f"prefix {OUTCOME_PREFIX}tok:SUCCESS", "tok") is None
+
+    def test_match_outcome_line_rejects_trailing_junk(self):
+        assert match_outcome_line(
+            f"{OUTCOME_PREFIX}tok:SUCCESSX", "tok") is None
+
+    def test_match_outcome_line_rejects_wrong_token(self):
+        assert match_outcome_line(
+            f"{OUTCOME_PREFIX}other:SUCCESS", "tok") is None
+
+    def test_match_outcome_line_rejects_old_human_phrase(self):
+        assert match_outcome_line(
+            "Pipeline finished: press ctrl+c to exit", "tok") is None
 
     def test_classify_outcome_matrix(self):
         assert classify_outcome(finished=True, failed=False,
@@ -386,13 +404,14 @@ class TestStreamMatchers:
             errors="replace")
 
     def test_consume_stream_prefixes_and_captures_url(self):
+        token = "tok1"
         child = self._child(
             "print('Live graph viz: http://127.0.0.1:9001')\n"
-            "print('Pipeline finished: press ctrl+c to exit')\n"
+            f"print('{OUTCOME_PREFIX}{token}:SUCCESS')\n"
             "import time; time.sleep(5)\n")
         out = io.StringIO()
         try:
-            result = consume_stream(child.stdout, "slug1", out)
+            result = consume_stream(child.stdout, "slug1", out, token)
         finally:
             child.kill()
             child.wait()
@@ -401,16 +420,16 @@ class TestStreamMatchers:
         assert result.failed is False
         assert out.getvalue().splitlines()[0].startswith("[slug1] ")
 
-    def test_consume_stream_merges_failure_marker(self):
+    def test_consume_stream_merges_failure_line(self):
+        token = "tok2"
         child = self._child(
             "import sys\n"
-            "print('fabriek: pipeline failed - exiting with code 1',"
-            " file=sys.stderr)\n"
-            "print('Pipeline finished: press ctrl+c to exit')\n"
+            f"print('{OUTCOME_PREFIX}{token}:FAILURE', file=sys.stderr)\n"
+            f"print('{OUTCOME_PREFIX}{token}:SUCCESS')\n"
             "import time; time.sleep(5)\n")
         out = io.StringIO()
         try:
-            result = consume_stream(child.stdout, "slug2", out)
+            result = consume_stream(child.stdout, "slug2", out, token)
         finally:
             child.kill()
             child.wait()
@@ -420,14 +439,76 @@ class TestStreamMatchers:
                                 failed=result.failed,
                                 returncode=None) == "FAILED"
 
+    def test_consume_stream_phrase_line_does_not_terminate(self):
+        token = "tokreg"
+        lines = [
+            "Pipeline finished: press ctrl+c to exit\n",
+            f"{OUTCOME_PREFIX}{token}:SUCCESS\n",
+            "sentinel\n",
+        ]
+        seen = []
+
+        def stream():
+            for line in lines:
+                seen.append(line)
+                yield line
+
+        out = io.StringIO()
+        result = consume_stream(stream(), "slugr", out, token)
+        assert result.finished is True
+        assert seen == lines[:2]
+
+    def test_consume_stream_failure_then_eof(self):
+        token = "tokf"
+        child = self._child(f"print('{OUTCOME_PREFIX}{token}:FAILURE')\n")
+        out = io.StringIO()
+        result = consume_stream(child.stdout, "slugf", out, token)
+        code = child.wait()
+        assert result.failed is True
+        assert result.finished is False
+        assert result.eof is True
+        assert classify_outcome(finished=False, failed=True,
+                                returncode=code) == "FAILED"
+
     def test_dead_process_fallback_without_markers(self):
         child = self._child("pass")
         out = io.StringIO()
-        result = consume_stream(child.stdout, "slug3", out)
+        result = consume_stream(child.stdout, "slug3", out, "tok3")
         code = child.wait()
         assert result.finished is False
         assert classify_outcome(finished=False, failed=False,
                                 returncode=code) == "PASSED"
+
+    def test_child_env_sets_token_and_inherits(self, monkeypatch):
+        monkeypatch.setenv("FABRIEK_TEST_SIBLING", "kept")
+        env = _child_env("fresh")
+        assert env["FABRIEK_TEST_SIBLING"] == "kept"
+        assert env[TOKEN_ENV] == "fresh"
+
+    def test_child_env_overrides_preexisting_token(self, monkeypatch):
+        monkeypatch.setenv(TOKEN_ENV, "stale")
+        assert _child_env("fresh")[TOKEN_ENV] == "fresh"
+
+    def test_pump_threads_token_end_to_end(self):
+        token = "feedfacefeedface"
+        code = (
+            "import os, time\n"
+            f"print('{OUTCOME_PREFIX}' + os.environ['{TOKEN_ENV}']"
+            " + ':SUCCESS')\n"
+            "time.sleep(5)\n")
+        child = subprocess.Popen(
+            [sys.executable, "-c", code], stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+            errors="replace", env={**os.environ, TOKEN_ENV: token})
+        state = _ChildState(proc=child)
+        out = io.StringIO()
+        try:
+            _pump(child, "slugp", out, state, token)
+        finally:
+            child.kill()
+            child.wait()
+        assert state.outcome == "PASSED"
+        assert state.done.is_set()
 
 
 class TestRunFanoutUsage:
