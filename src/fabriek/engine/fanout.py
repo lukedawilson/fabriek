@@ -1065,6 +1065,9 @@ def _run_fanout(argv: list[str]) -> int:
     repo_root = resolve_repo_root(Path.cwd())
     if PARENT_TOKEN_ENV in os.environ:
         validate_entry_containment(entries, repo_root)
+    if getattr(args, "cluster", False):
+        return _submit_cluster(entries, pipeline=pipeline, repo_root=repo_root,
+                               args=args)
     page_active = (not args.no_viz and not args.dry_run
                    and PARENT_TOKEN_ENV not in os.environ)
     worktree_root = args.worktree_root or repo_root.parent
@@ -1111,6 +1114,37 @@ def _run_fanout(argv: list[str]) -> int:
         history[0].shutdown()
 
 
+def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
+                    args) -> int:
+    """Cluster dispatch: submit N runs, create no local worktrees (FR-6.9)."""
+    import os
+    from fabriek.cluster.submit import (build_submissions, pipeline_overrides,
+                                        repo_url_from, submit_all)
+    from fabriek.cluster.workers import ApiClient
+
+    tenant = args.tenant or os.environ.get("FABRIEK_TENANT_ID")
+    owner = args.owner or os.environ.get("FABRIEK_OWNER_ID")
+    api_url = args.api_url or os.environ.get("FABRIEK_API_URL")
+    if not tenant:
+        raise FanoutUsageError("cluster mode requires --tenant (or "
+                               "FABRIEK_TENANT_ID)")
+    if not owner:
+        raise FanoutUsageError("cluster mode requires --owner (or "
+                               "FABRIEK_OWNER_ID)")
+    if not api_url:
+        raise FanoutUsageError("cluster mode requires --api-url (or "
+                               "FABRIEK_API_URL)")
+    repo_url = args.repo_url or repo_url_from(repo_root)
+    submissions = build_submissions(
+        entries, pipeline=pipeline, repo_url=repo_url,
+        git_ref=args.base_ref, tenant_id=tenant, owner_id=owner,
+        pipeline_overrides=pipeline_overrides(pipeline, repo_root=repo_root))
+    runs = submit_all(ApiClient(api_url), submissions)
+    for submission, run in zip(submissions, runs):
+        print(f"{submission.slug}: submitted {run['run_id']}")
+    return 0
+
+
 def _fanout_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fabriek",
@@ -1143,6 +1177,18 @@ def _fanout_parser() -> argparse.ArgumentParser:
                              "port of their own")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every child run")
+    parser.add_argument("--cluster", action="store_true",
+                        help="submit one run per entry to the cluster "
+                             "submission API instead of creating worktrees")
+    parser.add_argument("--api-url", default=None,
+                        help="submission API base URL (cluster mode)")
+    parser.add_argument("--repo-url", default=None,
+                        help="consumer repo URL for submitted runs (default: "
+                             "git remote.origin.url)")
+    parser.add_argument("--tenant", default=None,
+                        help="tenant id for submitted runs (cluster mode)")
+    parser.add_argument("--owner", default=None,
+                        help="owner id for submitted runs (cluster mode)")
     return parser
 
 

@@ -1,0 +1,21 @@
+# Unit 6 code: reporting and central viz
+
+Files: `src/fabriek/cluster/report.py`, `github_client.py`, `notify.py`,
+`src/fabriek/viz/cluster_views.py`, tests `test_report.py`,
+`test_github_client.py`, `test_notify.py`, `test_cluster_views.py`.
+
+- `render_report` is pure markdown from the run record, step verdicts, QA
+  outcomes, outstanding items, and audit events; `render_from_store` wires
+  it to the run store.
+- `GitHubClient.open_or_comment` looks up an existing PR for the branch and
+  appends a comment; only an absent PR creates one. Missing pull-request
+  scope is a loud error.
+- `TeamsNotifier` renders a message card for run completed, run failed, and
+  gate waiting for review; delivery failure is error-logged and returns
+  `delivered=False` without changing the run outcome.
+- `ClusterViewData` is the single read path: every method takes `viewer_id`
+  and filters on owner id. The HTTP surface resolves the self-declared
+  viewer from `X-Fabriek-Viewer` (or `?viewer=`).
+- Landing, per-run (timeline, log pane, gate panel, sync-back panel,
+  re-adopt notice), and reporting (window filter, repo cards, drill-down)
+  views carry `data-testid` hooks and reuse the Carbon conventions.

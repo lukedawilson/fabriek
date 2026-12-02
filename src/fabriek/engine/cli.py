@@ -51,6 +51,7 @@ commands:
   init             Write fabriek pipeline and agent files.
   doctor           Probe this host and repo for onboarding prerequisites.
   upgrade          Install the latest engine release and rewrite the project pin.
+  cluster          Operate the cluster-mode control plane (apply, test-auth, viz).
   help             Show this list.
 
 Run `fabriek <command> --help` for per-command options.
@@ -522,6 +523,9 @@ def _dispatch(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
     if argv and argv[0] == "upgrade":
         from .onboarding.upgrade import run_upgrade
         return run_upgrade(argv[1:])
+    if argv and argv[0] == "cluster":
+        from fabriek.cluster.cli import run_cluster
+        return run_cluster(argv[1:])
     if not argv:
         print(_TOP_HELP)
         return 0

@@ -1,0 +1,295 @@
+"""K8s backend shapes (offline) plus real-cluster boundary tests (T2)."""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import os
+import uuid
+
+import pytest
+
+from fabriek.cluster.k8s_backend import (K8sBackend, K8sBackendConfig,
+                                         ImageReferenceError,
+                                         build_namespace_manifest,
+                                         build_network_policy,
+                                         build_pod_manifest,
+                                         build_provision_pod,
+                                         build_workspace_pvc,
+                                         decode_kubeconfig, dns_egress_rule,
+                                         is_cidr, is_digest_reference,
+                                         kubeconfig_from_env,
+                                         pod_audit_event, require_digest,
+                                         ClusterConfigError)
+from fabriek.engine.isolation import SandboxExecutionRequest
+
+DIGEST_IMAGE = ("ghcr.io/lukedawilson/fabriek/dev@sha256:"
+                "029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe")
+
+
+def _pod(**overrides):
+    fields = dict(run_id="r1", step_name="dev", tenant_id="t", owner_id="o",
+                  image=DIGEST_IMAGE, command=["true"],
+                  workspace_pvc="workspace")
+    fields.update(overrides)
+    return build_pod_manifest(**fields)
+
+
+def test_tag_only_image_is_rejected():
+    assert is_digest_reference(DIGEST_IMAGE) is True
+    assert is_digest_reference("ghcr.io/x/y:latest") is False
+    with pytest.raises(ImageReferenceError, match="digest-pinned"):
+        require_digest("ghcr.io/x/y:latest")
+
+
+def test_pod_security_context_is_restricted():
+    pod = _pod()
+    spec = pod["spec"]
+    assert spec["securityContext"]["runAsNonRoot"] is True
+    assert spec["securityContext"]["runAsUser"] == 1000
+    assert spec["securityContext"]["seccompProfile"] == {
+        "type": "RuntimeDefault"}
+    container = spec["containers"][0]
+    assert container["securityContext"]["allowPrivilegeEscalation"] is False
+    assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+    assert "hostPath" not in json.dumps(pod)
+    assert "privileged" not in json.dumps(pod)
+
+
+def test_pod_carries_run_labels_and_pvc():
+    pod = _pod()
+    labels = pod["metadata"]["labels"]
+    assert labels["fabriek.io/run-id"] == "r1"
+    assert labels["fabriek.io/step"] == "dev"
+    volume = pod["spec"]["volumes"][0]
+    assert volume["persistentVolumeClaim"]["claimName"] == "workspace"
+
+
+def test_pod_requires_a_command():
+    with pytest.raises(ValueError):
+        _pod(command=[])
+
+
+def test_provision_pod_uses_shell_setup():
+    pod = build_provision_pod(run_id="r1", tenant_id="t", owner_id="o",
+                              image=DIGEST_IMAGE, setup_cmd='python -m pip install -e .',
+                              workspace_pvc="workspace")
+    assert pod["spec"]["containers"][0]["command"] == [
+        "/bin/sh", "-c", 'python -m pip install -e .']
+
+
+def test_namespace_enforces_psa_restricted():
+    manifest = build_namespace_manifest(namespace="ns", run_id="r1",
+                                        tenant_id="t", owner_id="o")
+    labels = manifest["metadata"]["labels"]
+    assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    assert labels["fabriek.io/owner-id"] == "o"
+
+
+def test_network_policy_denies_all_then_allows_dns_and_cidrs():
+    policy = build_network_policy(name="np", namespace="ns", run_id="r1",
+                                  cidrs=["203.0.113.0/24"],
+                                  internal_ports=[8080])
+    spec = policy["spec"]
+    assert spec["podSelector"]["matchLabels"]["fabriek.io/run-id"] == "r1"
+    assert spec["policyTypes"] == ["Ingress", "Egress"]
+    assert spec["ingress"] == []
+    dns = spec["egress"][0]
+    ports = {(port["protocol"], port["port"]) for port in dns["ports"]}
+    assert ports == {("UDP", 53), ("TCP", 53)}
+    cidr_rule = spec["egress"][-1]
+    assert cidr_rule["to"][0]["ipBlock"]["cidr"] == "203.0.113.0/24"
+
+
+def test_network_policy_rejects_a_non_cidr_entry():
+    with pytest.raises(ValueError):
+        build_network_policy(name="np", namespace="ns", run_id="r1",
+                             cidrs=["example.com"])
+    assert is_cidr("10.0.0.0/8") is True
+    assert is_cidr("example.com") is False
+
+
+def test_dns_rule_names_kube_dns():
+    rule = dns_egress_rule()
+    target = rule["to"][0]
+    assert target["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
+    assert target["namespaceSelector"]["matchLabels"][
+        "kubernetes.io/metadata.name"] == "kube-system"
+
+
+def test_workspace_pvc_size_is_the_cap():
+    manifest = build_workspace_pvc(name="workspace", namespace="ns",
+                                   run_id="r1", size="80Gi")
+    assert manifest["spec"]["resources"]["requests"]["storage"] == "80Gi"
+
+
+def test_audit_event_tags_pod_identity():
+    event = pod_audit_event(run_id="r1", step_name="dev", namespace="ns",
+                            pod_name="pod-1", state="created")
+    assert event["pod"] == "pod-1"
+    assert event["step"] == "dev"
+    assert event["namespace"] == "ns"
+
+
+def test_kubeconfig_decoding_rejects_garbage():
+    with pytest.raises(ClusterConfigError):
+        decode_kubeconfig("not-base64")
+    payload = base64.b64encode(json.dumps(
+        {"clusters": [], "users": [], "contexts": []}).encode()).decode()
+    assert decode_kubeconfig(payload)["clusters"] == []
+    with pytest.raises(ClusterConfigError, match="FABRIEK_KUBECONFIG_B64"):
+        kubeconfig_from_env("")
+
+
+def test_backend_rejects_tag_only_image_at_construction():
+    config = K8sBackendConfig(namespace="ns", image="img:latest",
+                              workspace_pvc="workspace", run_id="r1",
+                              tenant_id="t", owner_id="o")
+    with pytest.raises(ImageReferenceError):
+        K8sBackend(config)
+
+
+def test_declared_cloud_pin_and_version_guard():
+    from pathlib import Path
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    assert 'kubernetes==36.0.3' in pyproject.read_text(encoding="utf-8")
+    if importlib.util.find_spec("kubernetes") is None:
+        pytest.skip("kubernetes is an optional [cloud] dependency")
+    import kubernetes
+    assert kubernetes.__version__ == "36.0.3"
+
+
+KUBECONFIG = os.environ.get("FABRIEK_KUBECONFIG_B64")
+
+
+def _cluster_ready() -> bool:
+    return bool(KUBECONFIG) and importlib.util.find_spec("kubernetes") is not None
+
+
+@pytest.mark.k8s
+@pytest.mark.skipif(not _cluster_ready(),
+                    reason="needs a prepared cluster and FABRIEK_KUBECONFIG_B64")
+def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
+    from kubernetes import client as k8s_client
+    from kubernetes import config as k8s_config
+
+    kubeconfig = decode_kubeconfig(KUBECONFIG)
+    k8s_config.load_kube_config_from_dict(kubeconfig)
+    namespace = f"fabriek-test-{uuid.uuid4().hex[:8]}"
+    config = K8sBackendConfig(
+        namespace=namespace, image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="r1", tenant_id="t", owner_id="o",
+        audit_path=tmp_path / "audit.jsonl", kubeconfig=kubeconfig,
+        timeout=300.0)
+    backend = K8sBackend(config)
+    try:
+        backend.ensure_namespace()
+        backend.ensure_workspace_pvc("1Gi")
+        backend.ensure_network_policy()
+        result = backend.run_step(SandboxExecutionRequest(
+            argv=["python3", "-c", "print('hello from a pod')"],
+            cwd="/workspace", env={}, step="smoke"))
+        assert result.exit_code == 0
+        assert "hello from a pod" in result.stdout
+        events = (tmp_path / "audit.jsonl").read_text().splitlines()
+        assert any(json.loads(line)["step"] == "smoke" for line in events)
+    finally:
+        backend.delete_namespace()
+        backend.close()
+        api = k8s_client.CoreV1Api()
+        api.delete_namespace(namespace)
+
+
+def test_workspace_mounts_are_strict_by_default():
+    from fabriek.cluster.k8s_backend import workspace_mounts
+    from fabriek.engine.mounts import Mount, MountSet
+
+    legacy, read_only = workspace_mounts(None)
+    assert read_only is False
+    assert "readOnly" not in legacy[0]
+
+    empty, read_only = workspace_mounts(MountSet())
+    assert read_only is True
+    assert empty[0]["readOnly"] is True
+
+    declared = MountSet(mounts=(Mount(".", "rw"), Mount("src", "ro")))
+    mounts, read_only = workspace_mounts(declared)
+    assert read_only is False
+    assert mounts[0]["readOnly"] is False
+    sub = {m["mountPath"]: m for m in mounts if "subPath" in m}
+    assert sub["/workspace/src"]["readOnly"] is True
+
+
+def test_pod_manifest_uses_the_mount_set():
+    from fabriek.engine.mounts import Mount, MountSet
+
+    pod = build_pod_manifest(
+        run_id="r1", step_name="dev", tenant_id="t", owner_id="o",
+        image=DIGEST_IMAGE, command=["true"], workspace_pvc="workspace",
+        mount_set=MountSet(mounts=(Mount(".", "rw"), Mount("out", "ro"))))
+    mounts = pod["spec"]["containers"][0]["volumeMounts"]
+    assert mounts[0] == {"name": "workspace", "mountPath": "/workspace",
+                         "readOnly": False}
+    assert any(m.get("subPath") == "out" and m["readOnly"] for m in mounts)
+
+
+def test_egress_allowlist_maps_policy_to_cidrs_and_ports():
+    from fabriek.cluster.k8s_backend import egress_allowlist
+    from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
+
+    policy = EgressPolicy(targets=(
+        TargetEntry(host="203.0.113.0/24", port=443),
+        TargetEntry(host="api.example.test", port=6443)))
+    cidrs, ports = egress_allowlist(
+        policy, resolve=lambda host: ["198.51.100.7"])
+    assert "203.0.113.0/24" in cidrs
+    assert "198.51.100.7/32" in cidrs
+    assert ports == (443, 6443)
+
+
+def test_egress_allowlist_browser_policy_allows_all():
+    from fabriek.cluster.k8s_backend import egress_allowlist
+    from fabriek.engine.egress_policy import BROWSER, EgressPolicy
+
+    cidrs, ports = egress_allowlist(EgressPolicy(policy_class=BROWSER))
+    assert cidrs == ("0.0.0.0/0",)
+    assert ports == ()
+
+
+def test_rbac_manifests_are_namespaced_and_scoped():
+    from fabriek.cluster.k8s_backend import (build_service_account,
+                                             build_worker_role,
+                                             build_worker_role_binding)
+
+    account = build_service_account(name="fabriek-worker", namespace="ns",
+                                    run_id="r1")
+    assert account["metadata"]["namespace"] == "ns"
+    assert account["automountServiceAccountToken"] is False
+
+    role = build_worker_role(name="fabriek-worker", namespace="ns",
+                             run_id="r1")
+    resources = {res for rule in role["rules"] for res in rule["resources"]}
+    assert {"pods", "persistentvolumeclaims", "configmaps", "secrets",
+            "pods/log"} <= resources
+    assert "ClusterRole" not in json.dumps(role)
+    for rule in role["rules"]:
+        assert rule["verbs"]
+        assert all(verb in {"create", "get", "list", "watch", "delete"}
+                   for verb in rule["verbs"])
+
+    binding = build_worker_role_binding(
+        name="fabriek-worker", namespace="ns", run_id="r1",
+        service_account="fabriek-worker",
+        service_account_namespace="fabriek-system")
+    assert binding["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
+        "name": "fabriek-worker"}
+    assert binding["subjects"][0]["namespace"] == "fabriek-system"
+
+
+def test_engine_image_installs_the_cloud_extra():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    assert "[cloud]" in (root / "Dockerfile.engine").read_text(encoding="utf-8")

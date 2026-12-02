@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fabriek-workers
+  namespace: fabriek-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fabriek-worker
+  template:
+    metadata:
+      labels:
+        app: fabriek-worker
+    spec:
+      serviceAccountName: fabriek-worker
+      containers:
+        - name: worker
+          image: ghcr.io/lukedawilson/fabriek/engine@sha256:89d8306de4fc3d0bc4d6c3c0e44526b9a9dc6fd481780ffd3e754922568527d2
+          command: ["python", "-m", "fabriek.cluster.workers"]
+          env:
+            - name: FABRIEK_API_URL
+              value: http://fabriek-submission-api:8080
+            - name: FABRIEK_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          envFrom:
+            - secretRef:
+                name: fabriek-tenant-secrets
+                optional: true

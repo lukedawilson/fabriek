@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fabriek-viz
+  namespace: fabriek-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fabriek-viz
+  template:
+    metadata:
+      labels:
+        app: fabriek-viz
+    spec:
+      serviceAccountName: fabriek-control-plane
+      containers:
+        - name: viz
+          image: ghcr.io/lukedawilson/fabriek/engine@sha256:89d8306de4fc3d0bc4d6c3c0e44526b9a9dc6fd481780ffd3e754922568527d2
+          command: ["python", "-m", "fabriek.cluster.viz_server"]
+          ports:
+            - containerPort: 8000
+          env:
+            - name: FABRIEK_RUN_STORE
+              value: /var/lib/fabriek/runs.sqlite
+            - name: FABRIEK_VIZ_PORT
+              value: "8000"
+            - name: FABRIEK_BIND_HOST
+              value: "0.0.0.0"
+          volumeMounts:
+            - name: run-store
+              mountPath: /var/lib/fabriek
+      volumes:
+        - name: run-store
+          persistentVolumeClaim:
+            claimName: fabriek-run-store
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fabriek-viz
+  namespace: fabriek-system
+spec:
+  type: ClusterIP
+  selector:
+    app: fabriek-viz
+  ports:
+    - port: 8000
+      targetPort: 8000

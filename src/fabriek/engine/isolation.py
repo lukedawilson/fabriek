@@ -748,6 +748,24 @@ class Sandbox(ABC):
         so fakes and legacy backends without setup stay compatible."""
         return None
 
+    def run_step(self,
+                 request: SandboxExecutionRequest) -> SandboxExecutionResult:
+        """Execute one engine step inside the boundary. The local backend
+        runs a step as one exec, so the default delegates to ``run``; the
+        cluster backend overrides it to create a step pod."""
+        return self.run(request)
+
+    def stream_logs(self, step_name: str) -> Iterable[str]:
+        """Stream one step's log lines. The local backend has no per-step log
+        stream, so the default yields nothing; the cluster backend streams
+        the step pod's logs."""
+        return ()
+
+    def destroy(self) -> None:
+        """Release the run's sandbox resources. Idempotent alias for
+        ``close`` so both the local and cluster lifecycles read the same."""
+        self.close()
+
     @property
     def infra_error(self) -> SandboxError | None:
         """The sticky sandbox infra failure (030, D1/D2), or None. Backends

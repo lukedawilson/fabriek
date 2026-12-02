@@ -106,6 +106,15 @@ PROVIDERS: dict[str, SecretProvider] = {
 }
 
 
+def register_provider(provider: SecretProvider) -> None:
+    """Register a seam provider (the cluster mode worker registers the
+    Kubernetes secrets provider at startup). A duplicate name is refused so a
+    plugin can never silently replace a shipped provider."""
+    if provider.name in PROVIDERS:
+        raise ValueError(f"secret provider {provider.name!r} is already registered")
+    PROVIDERS[provider.name] = provider
+
+
 def resolve_secret_spec(spec, environ: Mapping[str, str] | None = None) -> str:
     """Resolve one ``SecretSpec`` (including a file provider's ``json_key``).
     Used by build_llm, which holds an LlmConfig rather than a pipeline config."""

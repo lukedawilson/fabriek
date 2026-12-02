@@ -1,0 +1,471 @@
+"""SQLite run store: the queue and the append-only run record (unit 6).
+
+The submission API is the only writer in the deployed control plane; workers
+reach the store through the API. The store itself owns its SQLite connection
+and all row mapping, so there is no separate data-access layer.
+
+Leasing follows NFR-6.4: a worker claims a run by writing its id and a
+heartbeat timestamp, and the lease expires after 30 seconds without a
+heartbeat (workers send one every 10 seconds). Re-adoption resumes from the
+last completed step.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any, Iterable
+
+HEARTBEAT_INTERVAL = 10.0
+LEASE_EXPIRY = 30.0
+
+
+class StoreError(RuntimeError):
+    """A run-store operation violated a business rule."""
+
+
+class RunState(str, Enum):
+    SUBMITTED = "SUBMITTED"
+    CLONING = "CLONING"
+    PROVISIONING = "PROVISIONING"
+    READY = "READY"
+    RUNNING = "RUNNING"
+    SYNC_BACK = "SYNC_BACK"
+    COMMIT = "COMMIT"
+    PR_OPEN = "PR_OPEN"
+    PR_COMMENT = "PR_COMMENT"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class StepState(str, Enum):
+    PENDING = "PENDING"
+    POD_PENDING = "POD_PENDING"
+    POD_RUNNING = "POD_RUNNING"
+    GATE_REVIEW = "GATE_REVIEW"
+    PASSED = "PASSED"
+    FAILED = "FAILED"
+    RETRYING = "RETRYING"
+
+
+TERMINAL_STATES = {RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED}
+# Re-adoption (NFR-6.4): a worker that died mid-run leaves the run in whatever
+# state it reached (CLONING/PROVISIONING/SYNC_BACK/COMMIT included), so every
+# non-terminal state must be claimable once its lease expires.
+CLAIMABLE_STATES = frozenset(
+    state for state in RunState if state not in TERMINAL_STATES)
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_json(value: str | None, default: Any) -> Any:
+    if not value:
+        return default
+    return json.loads(value)
+
+
+@dataclass(frozen=True)
+class Run:
+    run_id: str
+    tenant_id: str
+    owner_id: str
+    repo_url: str
+    git_ref: str
+    pipeline_path: str | None
+    state: RunState
+    branch: str | None
+    worker_id: str | None
+    lease_heartbeat: float | None
+    created_at: str
+    completed_at: str | None
+    secret_refs: tuple[str, ...] = ()
+    overrides: dict[str, Any] = field(default_factory=dict)
+
+    def lease_expired(self, now: float | None = None) -> bool:
+        if self.lease_heartbeat is None:
+            return True
+        current = time.time() if now is None else now
+        return (current - self.lease_heartbeat) > LEASE_EXPIRY
+
+    def claimable(self, now: float | None = None) -> bool:
+        return self.state in CLAIMABLE_STATES and self.lease_expired(now)
+
+
+@dataclass(frozen=True)
+class StepRecord:
+    run_id: str
+    step_name: str
+    state: StepState
+    pod_name: str | None
+    pod_namespace: str | None
+    image_digest: str | None
+    attempt: int
+    started_at: str | None
+    finished_at: str | None
+    exit_code: int | None
+    log_ref: str | None
+    gate_verdict: str | None
+
+
+_RUN_COLUMNS = (
+    "run_id, tenant_id, owner_id, repo_url, git_ref, pipeline_path, state, "
+    "branch, worker_id, lease_heartbeat, created_at, completed_at, "
+    "secret_refs, overrides"
+)
+
+
+def _run_from_row(row: sqlite3.Row) -> Run:
+    return Run(
+        run_id=row["run_id"], tenant_id=row["tenant_id"],
+        owner_id=row["owner_id"], repo_url=row["repo_url"],
+        git_ref=row["git_ref"], pipeline_path=row["pipeline_path"],
+        state=RunState(row["state"]), branch=row["branch"],
+        worker_id=row["worker_id"], lease_heartbeat=row["lease_heartbeat"],
+        created_at=row["created_at"], completed_at=row["completed_at"],
+        secret_refs=tuple(_parse_json(row["secret_refs"], [])),
+        overrides=_parse_json(row["overrides"], {}))
+
+
+def _step_from_row(row: sqlite3.Row) -> StepRecord:
+    return StepRecord(
+        run_id=row["run_id"], step_name=row["step_name"],
+        state=StepState(row["state"]), pod_name=row["pod_name"],
+        pod_namespace=row["pod_namespace"],
+        image_digest=row["image_digest"], attempt=row["attempt"],
+        started_at=row["started_at"], finished_at=row["finished_at"],
+        exit_code=row["exit_code"], log_ref=row["log_ref"],
+        gate_verdict=row["gate_verdict"])
+
+
+class RunStore:
+    """The run store: runs, append-only step results, and state events."""
+
+    def __init__(self, path: str | Path):
+        self._path = str(path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock, self._conn:
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS runs (
+                    run_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    repo_url TEXT NOT NULL,
+                    git_ref TEXT NOT NULL,
+                    pipeline_path TEXT,
+                    state TEXT NOT NULL,
+                    branch TEXT,
+                    worker_id TEXT,
+                    lease_heartbeat REAL,
+                    created_at TEXT NOT NULL,
+                    completed_at TEXT,
+                    secret_refs TEXT NOT NULL DEFAULT '[]',
+                    overrides TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE TABLE IF NOT EXISTS steps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    step_name TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    pod_name TEXT,
+                    pod_namespace TEXT,
+                    image_digest TEXT,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    exit_code INTEGER,
+                    log_ref TEXT,
+                    gate_verdict TEXT
+                );
+                CREATE INDEX IF NOT EXISTS steps_lookup
+                    ON steps (run_id, step_name, attempt);
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    at TEXT NOT NULL,
+                    detail TEXT
+                );
+                """
+            )
+            self._migrate_steps_append_only()
+
+    def _migrate_steps_append_only(self) -> None:
+        """Upgrade a pre-append-only steps table in place.
+
+        Older stores keyed steps on (run_id, step_name, attempt) and rewrote a
+        row on every transition. Rebuild as an append-only log, preserving the
+        latest row per key.
+        """
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(steps)").fetchall()}
+        if "id" in columns:
+            return
+        self._conn.executescript(
+            """
+            ALTER TABLE steps RENAME TO steps_legacy;
+            CREATE TABLE steps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                step_name TEXT NOT NULL,
+                attempt INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                pod_name TEXT,
+                pod_namespace TEXT,
+                image_digest TEXT,
+                started_at TEXT,
+                finished_at TEXT,
+                exit_code INTEGER,
+                log_ref TEXT,
+                gate_verdict TEXT
+            );
+            INSERT INTO steps (run_id, step_name, attempt, state, pod_name,
+                               pod_namespace, image_digest, started_at,
+                               finished_at, exit_code, log_ref, gate_verdict)
+                SELECT run_id, step_name, attempt, state, pod_name,
+                       pod_namespace, image_digest, started_at, finished_at,
+                       exit_code, log_ref, gate_verdict FROM steps_legacy;
+            DROP TABLE steps_legacy;
+            CREATE INDEX IF NOT EXISTS steps_lookup
+                ON steps (run_id, step_name, attempt);
+            """
+        )
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # -- submission -----------------------------------------------------
+
+    def submit_run(self, *, tenant_id: str, owner_id: str, repo_url: str,
+                   git_ref: str, pipeline_path: str | None = None,
+                   secret_refs: Iterable[str] = (),
+                   overrides: dict[str, Any] | None = None,
+                   run_id: str | None = None) -> Run:
+        if not tenant_id:
+            raise StoreError("a run request must carry a tenant id")
+        if not owner_id:
+            raise StoreError("a run request must carry an owner id")
+        if not repo_url:
+            raise StoreError("a run request must carry a repo url")
+        run_id = run_id or uuid.uuid4().hex
+        created = _utcnow()
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"INSERT INTO runs ({_RUN_COLUMNS}) VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL, ?, ?)",
+                (run_id, tenant_id, owner_id, repo_url, git_ref,
+                 pipeline_path, RunState.SUBMITTED.value, created,
+                 json.dumps(list(secret_refs)),
+                 json.dumps(overrides or {})))
+            self._append_event(run_id, RunState.SUBMITTED, "submitted")
+        return self.get_run(run_id)
+
+    # -- reads ----------------------------------------------------------
+
+    def get_run(self, run_id: str) -> Run | None:
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_RUN_COLUMNS} FROM runs WHERE run_id = ?",
+                (run_id,)).fetchone()
+        return _run_from_row(row) if row else None
+
+    def list_runs(self, *, owner_id: str | None = None,
+                  states: Iterable[RunState] | None = None) -> list[Run]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if owner_id is not None:
+            clauses.append("owner_id = ?")
+            params.append(owner_id)
+        if states:
+            values = [state.value for state in states]
+            clauses.append("state IN (" + ",".join("?" * len(values)) + ")")
+            params.extend(values)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_RUN_COLUMNS} FROM runs{where} "
+                "ORDER BY created_at DESC", params).fetchall()
+        return [_run_from_row(row) for row in rows]
+
+    def steps_for_run(self, run_id: str) -> list[StepRecord]:
+        """The current result per (step, attempt): the latest appended row.
+
+        The table is append-only, so intra-attempt transitions
+        (POD_PENDING -> POD_RUNNING -> PASSED) are separate rows; this
+        projection collapses them to the most recent state per attempt.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT s.* FROM steps s JOIN ("
+                "  SELECT run_id, step_name, attempt, MAX(id) AS latest_id"
+                "  FROM steps WHERE run_id = ?"
+                "  GROUP BY run_id, step_name, attempt) m"
+                " ON s.id = m.latest_id ORDER BY s.attempt, s.id",
+                (run_id,)).fetchall()
+        return [_step_from_row(row) for row in rows]
+
+    def step_history(self, run_id: str,
+                     step_name: str | None = None) -> list[StepRecord]:
+        """Every appended step row in order (append-only audit view)."""
+        with self._lock:
+            if step_name is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM steps WHERE run_id = ? ORDER BY id",
+                    (run_id,)).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM steps WHERE run_id = ? AND step_name = ? "
+                    "ORDER BY id", (run_id, step_name)).fetchall()
+        return [_step_from_row(row) for row in rows]
+
+    def events_for_run(self, run_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT state, at, detail FROM events WHERE run_id = ? "
+                "ORDER BY id", (run_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def pending_depth(self) -> int:
+        placeholders = ",".join("?" * len(CLAIMABLE_STATES))
+        values = [state.value for state in CLAIMABLE_STATES]
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT COUNT(*) AS n FROM runs WHERE state IN ({placeholders})",
+                values).fetchone()
+        return int(row["n"])
+
+    # -- leasing --------------------------------------------------------
+
+    def claim_run(self, worker_id: str, *, now: float | None = None) -> Run | None:
+        if not worker_id:
+            raise StoreError("a claim requires a worker id")
+        current = time.time() if now is None else now
+        with self._lock, self._conn:
+            placeholders = ",".join("?" * len(CLAIMABLE_STATES))
+            rows = self._conn.execute(
+                f"SELECT {_RUN_COLUMNS} FROM runs "
+                f"WHERE state IN ({placeholders}) ORDER BY created_at",
+                tuple(state.value for state in CLAIMABLE_STATES)).fetchall()
+            for row in rows:
+                run = _run_from_row(row)
+                if not run.claimable(current):
+                    continue
+                self._conn.execute(
+                    "UPDATE runs SET worker_id = ?, lease_heartbeat = ? "
+                    "WHERE run_id = ?", (worker_id, current, run.run_id))
+                self._append_event(run.run_id, run.state,
+                                   f"claimed by {worker_id}")
+                return self.get_run(run.run_id)
+        return None
+
+    def heartbeat(self, run_id: str, worker_id: str, *,
+                  now: float | None = None) -> bool:
+        current = time.time() if now is None else now
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE runs SET lease_heartbeat = ? "
+                "WHERE run_id = ? AND worker_id = ? AND state NOT IN (?, ?, ?)",
+                (current, run_id, worker_id,
+                 *(state.value for state in TERMINAL_STATES)))
+            return cursor.rowcount == 1
+
+    def release(self, run_id: str, worker_id: str) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE runs SET worker_id = NULL, lease_heartbeat = NULL "
+                "WHERE run_id = ? AND worker_id = ?", (run_id, worker_id))
+            return cursor.rowcount == 1
+
+    # -- transitions ----------------------------------------------------
+
+    def transition(self, run_id: str, state: RunState,
+                   detail: str | None = None) -> Run:
+        with self._lock, self._conn:
+            run = self.get_run(run_id)
+            if run is None:
+                raise StoreError(f"unknown run: {run_id}")
+            completed = _utcnow() if state in TERMINAL_STATES else None
+            self._conn.execute(
+                "UPDATE runs SET state = ?, completed_at = ? WHERE run_id = ?",
+                (state.value, completed, run_id))
+            self._append_event(run_id, state, detail)
+        return self.get_run(run_id)
+
+    def set_branch(self, run_id: str, branch: str) -> Run:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE runs SET branch = ? WHERE run_id = ?",
+                (branch, run_id))
+        return self.get_run(run_id)
+
+    def cancel_run(self, run_id: str, detail: str = "cancelled") -> Run:
+        return self.transition(run_id, RunState.CANCELLED, detail)
+
+    def delete_run(self, run_id: str) -> bool:
+        """Retention: remove the run, its steps, and its events in one pass."""
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM runs WHERE run_id = ?", (run_id,))
+            self._conn.execute("DELETE FROM steps WHERE run_id = ?", (run_id,))
+            self._conn.execute("DELETE FROM events WHERE run_id = ?", (run_id,))
+            return cursor.rowcount == 1
+
+    def _append_event(self, run_id: str, state: RunState,
+                      detail: str | None) -> None:
+        self._conn.execute(
+            "INSERT INTO events (run_id, state, at, detail) VALUES (?, ?, ?, ?)",
+            (run_id, state.value, _utcnow(), detail))
+
+    # -- step results ---------------------------------------------------
+
+    def record_step(self, *, run_id: str, step_name: str, state: StepState,
+                    attempt: int = 0, pod_name: str | None = None,
+                    pod_namespace: str | None = None,
+                    image_digest: str | None = None,
+                    started_at: str | None = None,
+                    finished_at: str | None = None,
+                    exit_code: int | None = None,
+                    log_ref: str | None = None,
+                    gate_verdict: str | None = None) -> StepRecord:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO steps (run_id, step_name, attempt, "
+                "state, pod_name, pod_namespace, image_digest, started_at, "
+                "finished_at, exit_code, log_ref, gate_verdict) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (run_id, step_name, attempt, state.value, pod_name,
+                 pod_namespace, image_digest, started_at, finished_at,
+                 exit_code, log_ref, gate_verdict))
+        return self.step(run_id, step_name, attempt)
+
+    def step(self, run_id: str, step_name: str, attempt: int = 0
+             ) -> StepRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM steps WHERE run_id = ? AND step_name = ? "
+                "AND attempt = ? ORDER BY id DESC LIMIT 1",
+                (run_id, step_name, attempt)).fetchone()
+        return _step_from_row(row) if row else None
+
+    def last_completed_step(self, run_id: str) -> str | None:
+        """Resume point: the last PASSED step in step order, or None."""
+        completed = [step for step in self.steps_for_run(run_id)
+                     if step.state is StepState.PASSED]
+        return completed[-1].step_name if completed else None

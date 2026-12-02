@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-control-plane
+  namespace: fabriek-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-worker
+  namespace: fabriek-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fabriek-control-plane
+rules:
+  # The control plane is the only cluster-scoped actor: it creates per-run
+  # namespaces and writes the namespaced Role/RoleBinding for the worker SA.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fabriek-control-plane
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fabriek-control-plane
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-control-plane
+    namespace: fabriek-system

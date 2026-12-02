@@ -1,0 +1,334 @@
+"""Worker lifecycle tests against the real API and store (unit 6, step 4)."""
+
+from __future__ import annotations
+
+import pytest
+
+from fabriek.cluster.api import serve_api
+from fabriek.cluster.run_store import (RunState, RunStore, StepState,
+                                       CLAIMABLE_STATES)
+from fabriek.cluster.workers import (ApiClient, StepSpec, Worker,
+                                     pending_steps, step_request,
+                                     step_specs_from_overrides)
+
+
+@pytest.fixture()
+def api(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, thread = serve_api(store, 0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    yield store, ApiClient(base)
+    httpd.shutdown()
+    store.close()
+
+
+def _run(store, *, steps=(), **extra):
+    overrides = {"steps": list(steps)}
+    overrides.update(extra)
+    return store.submit_run(
+        tenant_id="t", owner_id="o", repo_url="u", git_ref="main",
+        overrides=overrides)
+
+
+def test_zero_step_run_fails_loud_instead_of_false_success(api):
+    store, client = api
+    run = _run(store)
+    worker = Worker(client, worker_id="w1")
+    assert worker.run_once()["state"] == "FAILED"
+    assert store.get_run(run.run_id).state is RunState.FAILED
+    events = store.events_for_run(run.run_id)
+    assert events[-1]["detail"].startswith("StepExecutionError")
+    assert "no steps" in events[-1]["detail"]
+
+
+def test_resume_skips_passed_steps_without_a_backend(api):
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+    store.record_step(run_id=run.run_id, step_name="dev",
+                      state=StepState.PASSED)
+
+    def must_not_be_called(_run):
+        raise AssertionError("backend created for an already-complete run")
+
+    worker = Worker(client, worker_id="w1", backend_factory=must_not_be_called)
+    result = worker.process({"run_id": run.run_id, "overrides": {
+        "steps": [{"name": "dev", "argv": ["true"]}]}})
+    assert result["state"] == "COMPLETED"
+
+
+def test_failing_step_marks_run_failed(api, fake_sandbox):
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["false"]}])
+    fake_sandbox.script(lambda _request: (1, "", False))
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "FAILED"
+    assert store.get_run(run.run_id).state is RunState.FAILED
+    step = store.step(run.run_id, "dev")
+    assert step.state is StepState.FAILED
+
+
+def test_retry_reruns_a_failed_step_as_a_new_attempt(api, fake_sandbox):
+    store, client = api
+    calls = {"n": 0}
+
+    def handler(_request):
+        calls["n"] += 1
+        return (1 if calls["n"] == 1 else 0, "", False)
+
+    fake_sandbox.script(handler)
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"], "retry": True,
+                              "on_fail": "dev"}], max_attempts=2)
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    dev = [step for step in store.steps_for_run(run.run_id)
+           if step.step_name == "dev"]
+    assert [(step.attempt, step.state) for step in dev] == [
+        (0, StepState.FAILED), (1, StepState.PASSED)]
+
+
+def test_failed_gate_verdict_fails_the_run(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "VERDICT: NEEDS CHANGES", False))
+    run = _run(store, steps=[{
+        "name": "review", "argv": ["true"],
+        "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"}}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "FAILED"
+    assert store.get_run(run.run_id).state is RunState.FAILED
+
+
+def test_passing_gate_verdict_is_recorded(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "VERDICT: APPROVED", False))
+    run = _run(store, steps=[{
+        "name": "review", "argv": ["true"],
+        "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"}}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert store.step(run.run_id, "review").gate_verdict == "APPROVED"
+
+
+def test_secret_refs_are_resolved_into_step_env(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "deploy", "argv": ["true"],
+                              "secrets": ["tenant/token"]}])
+    resolved: dict[str, list[str]] = {}
+
+    class Provider:
+        def resolve(self, keys, selectors=None):
+            resolved["keys"] = list(keys)
+            return {"tenant/token": "s3cret"}
+
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    secret_provider_factory=lambda _run: Provider())
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert resolved["keys"] == ["tenant/token"]
+    assert fake_sandbox.requests[-1].env["tenant/token"] == "s3cret"
+
+
+def test_commit_runs_only_after_gates_and_pr_and_notify_fire(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "test", "argv": ["true"]}], slug="s")
+    order: list[str] = []
+    posts: list[dict] = []
+
+    class Notifier:
+        def notify(self, *, event_type, run, viz_url=None):
+            order.append(event_type)
+
+    class GitHub:
+        pass
+
+    worker = Worker(
+        client, worker_id="w1",
+        backend_factory=lambda _run: fake_sandbox,
+        committer=lambda _run, branch: order.append(f"commit:{branch}"),
+        github_factory=lambda _run: GitHub(),
+        notifier_factory=lambda _run: Notifier())
+    import fabriek.cluster.workers as workers_mod
+
+    original = workers_mod.post_report if hasattr(workers_mod, "post_report") else None
+    try:
+        import fabriek.cluster.github_client as gh
+        saved = gh.post_report
+        gh.post_report = lambda **kwargs: posts.append(kwargs)
+        try:
+            assert worker.run_once()["state"] == "COMPLETED"
+        finally:
+            gh.post_report = saved
+    finally:
+        if original is not None:
+            workers_mod.post_report = original
+    assert order[0] == "commit:loop/fanout/s"
+    assert "run_completed" in order
+    assert posts and posts[0]["branch"] == "loop/fanout/s"
+    assert "## fabriek run" in posts[0]["body"]
+    assert "Outcome: `COMPLETED`" in posts[0]["body"]
+
+
+def test_inflight_states_are_claimable_for_readoption(api):
+    store, _client = api
+    for state in (RunState.CLONING, RunState.PROVISIONING, RunState.SYNC_BACK,
+                  RunState.COMMIT, RunState.PR_OPEN, RunState.PR_COMMENT):
+        assert state in CLAIMABLE_STATES
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+    store.transition(run.run_id, RunState.RUNNING)
+    store.claim_run("dead-worker", now=0.0)
+    readopted = store.claim_run("worker-2", now=10_000.0)
+    assert readopted.run_id == run.run_id
+    assert readopted.worker_id == "worker-2"
+
+
+def test_readoption_notes_and_resumes_from_the_last_passed_step(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]},
+                             {"name": "test", "argv": ["true"]}])
+    store.transition(run.run_id, RunState.RUNNING)
+    store.claim_run("dead-worker", now=0.0)
+    store.record_step(run_id=run.run_id, step_name="dev",
+                      state=StepState.PASSED)
+    worker = Worker(client, worker_id="worker-2",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    details = [event.get("detail") for event in
+               store.events_for_run(run.run_id)]
+    assert "re-adopted; resuming" in details
+    assert [request.step for request in fake_sandbox.requests] == ["test"]
+
+
+def test_missing_tenant_is_refused(api):
+    _, client = api
+    with pytest.raises(Exception):
+        client.submit(owner_id="o", repo_url="u", git_ref="main")
+
+
+def test_step_specs_parse_command_shapes():
+    specs = step_specs_from_overrides({"steps": [
+        {"name": "a", "command": "pytest -q"},
+        {"name": "b", "argv": ["echo", "hi"], "cwd": "/workspace"},
+    ]})
+    assert specs[0].argv == ("pytest", "-q")
+    assert specs[1].argv == ("echo", "hi")
+    assert step_request(specs[1], "run-1").step == "b"
+
+
+def test_step_specs_carry_routing_verdicts_and_secrets():
+    specs = step_specs_from_overrides({"steps": [{
+        "name": "review", "kind": "command", "argv": ["x"],
+        "on_pass": "qa", "on_fail": "dev", "retry": True,
+        "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+        "secrets": ["tenant/pat"]}]})
+    spec = specs[0]
+    assert spec.on_pass == "qa"
+    assert spec.on_fail == "dev"
+    assert spec.retry is True
+    assert spec.verdicts == {"pass": "APPROVED", "fail": "NEEDS CHANGES"}
+    assert spec.secrets == ("tenant/pat",)
+
+
+def test_pending_steps_filters_completed():
+    specs = [StepSpec("a", ("true",)), StepSpec("b", ("true",))]
+    assert [spec.name for spec in pending_steps(specs, ["a"])] == ["b"]
+
+
+def test_invalid_step_entry_fails_loud():
+    with pytest.raises(ValueError):
+        step_specs_from_overrides({"steps": [{"argv": ["true"]}]})
+
+
+DIGEST = ("ghcr.io/lukedawilson/fabriek/dev@sha256:"
+          "029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe")
+
+
+def test_backend_from_run_builds_a_k8s_backend():
+    from fabriek.cluster.k8s_backend import K8sBackend
+    from fabriek.cluster.workers import _backend_from_run
+
+    backend = _backend_from_run({
+        "run_id": "r1", "tenant_id": "t", "owner_id": "o",
+        "overrides": {"isolation": {"image": DIGEST, "memory": "2g",
+                                    "cpus": 1.0}}})
+    assert isinstance(backend, K8sBackend)
+    assert backend.config.image == DIGEST
+    assert backend.config.namespace == "fabriek-run-r1"
+
+
+def test_backend_from_run_requires_a_digest_image():
+    from fabriek.cluster.workers import StepExecutionError, _backend_from_run
+
+    with pytest.raises(StepExecutionError, match="isolation.image"):
+        _backend_from_run({"run_id": "r1", "tenant_id": "t", "owner_id": "o",
+                           "overrides": {}})
+
+
+def test_on_pass_routes_forward_to_a_later_step(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[
+        {"name": "brief", "argv": ["true"], "on_pass": "commit"},
+        {"name": "dev", "argv": ["true"]},
+        {"name": "commit", "argv": ["true"]}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert [request.step for request in fake_sandbox.requests] == [
+        "brief", "commit"]
+
+
+def test_step_request_carries_the_resolved_mount_and_egress():
+    specs = step_specs_from_overrides({"steps": [{
+        "name": "x", "argv": ["true"],
+        "mounts": [{"path": ".", "mode": "rw"}, {"path": "src", "mode": "ro"}],
+        "egress": {"class": "allowlist",
+                   "targets": ["example.test:443"]}}]})
+    request = step_request(specs[0], "run-1")
+    assert request.mount_set.to_dict() == [
+        {"path": ".", "mode": "rw"}, {"path": "src", "mode": "ro"}]
+    targets = request.egress_policy.targets
+    assert [target.host for target in targets] == ["example.test"]
+    assert [target.port for target in targets] == [443]
+
+
+def test_readoption_from_sync_back_never_replays_cloning(api):
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}], slug="s")
+    store.record_step(run_id=run.run_id, step_name="dev",
+                      state=StepState.PASSED)
+    store.transition(run.run_id, RunState.SYNC_BACK)
+    store.set_branch(run.run_id, "loop/fanout/s")
+    store.claim_run("dead-worker", now=0.0)
+    worker = Worker(client, worker_id="worker-2")
+    assert worker.run_once()["state"] == "COMPLETED"
+    states = [event["state"] for event in store.events_for_run(run.run_id)]
+    after_sync = states[states.index("SYNC_BACK"):]
+    assert "CLONING" not in after_sync
+    assert "RUNNING" not in after_sync
+
+
+def test_no_executable_steps_but_valid_graph_does_not_need_a_backend(api):
+    """A run whose only step is the control-plane commit action completes
+    without a sandbox backend; the worker's commit phase owns it."""
+    store, client = api
+    run = _run(store, steps=[{"name": "commit", "kind": "action",
+                              "action": "commit"}], slug="s")
+    worker = Worker(client, worker_id="w1")
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert store.step(run.run_id, "commit").state is StepState.PASSED
+
+
+def test_default_report_uses_the_completion_outcome():
+    from fabriek.cluster.workers import _default_report
+
+    body = _default_report(
+        {"run": {"run_id": "r1", "state": "COMMIT"}, "steps": []},
+        outcome="COMPLETED", viz_url="http://viz/run/r1")
+    assert "Outcome: `COMPLETED`" in body
+    assert "http://viz/run/r1" in body
