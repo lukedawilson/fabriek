@@ -1,6 +1,6 @@
 # Plan 073: worktree-isolated runs
 
-> **Status: READY**
+> **Status: COMPLETED**
 
 **Goal:** Every `fabriek` pipeline run executes in a dedicated git worktree (one worktree per document source, N >= 1), the `fanout` subcommand disappears because worktree isolation becomes the only run mode, and the sync-back concurrency machinery (baselines, conflicts, host-added detection, `merge_on_conflict`) is removed because the worktree's only writer is the engine.
 

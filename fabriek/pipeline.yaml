@@ -43,10 +43,6 @@ agents_dir: sdk_agents               # resolved relative to the pipeline file's 
 # the consumer repos migrate to `locked` once a committed lockfile exists).
 # `open` keeps the original restore behavior verbatim.
 deps_policy: open
-# Concurrent-edit merge: the aidlc audit log is append-only and edited by
-# both the loop (AI-DLC mandates audit.md logging) and the operator - union-merge
-# those edits instead of raising a sync-back conflict.
-merge_on_conflict: [aidlc-docs/audit.md]
 steps:
   - name: brief
     llm: flash

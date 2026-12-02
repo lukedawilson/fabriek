@@ -95,7 +95,6 @@ steps:
 | `finalize_nudge_turns:` | Optional agent-step final-response nudge; requires `max_iterations:` and must be less than it. |
 | `deps_policy:` / `lockfiles:` | `locked` (default) or `open`. The human-owned lockfile is the source of truth under `locked`; see [dependency policy](#dependency-policy-locked-by-default). |
 | `caches:` / `sync_excludes:` | Top-level run-wide lists. `caches:` names toolchain cache dirs bind-mounted rw from host-side stores (a `setup:` hook can warm them); `sync_excludes:` names non-gitignored scratch paths skipped from export and sync-back. |
-| `merge_on_conflict:` | Top-level list of append-style logs. A concurrent host edit to a listed path is union-merged instead of raising; see [sync-back conflicts](#sync-back-conflicts-merge_on_conflict). |
 | `llms:` (top-level) / step `llm:` / `reasoning_effort:` | Named LLM profiles, each a full `LlmConfig`; a step selects one whole with `llm: <name>`. `reasoning_effort` (`low`/`medium`/`high`/`xhigh`/`none`) is opt-in on the `llm` block, a profile, or a step. See [reasoning effort](#reasoning-effort-opt-in). |
 
 ## Isolation
@@ -247,8 +246,8 @@ sync_excludes: ["**/bin/**", "**/obj/**"]
   `fnmatch` on the full posix relpath, and `*` spans path separators, so
   `**/bin/**` matches a literal `/bin/` segment at any depth and `*.dll`
   matches at any depth. Excluded paths are skipped in both snapshots and never
-  classify as added/modified/deleted/conflict - no copy-back, no deletion
-  mirroring, and no conflict from host-side build-artifact drift. They
+  classify as added/modified/deleted - no copy-back, no deletion mirroring,
+  and no churn from host-side build-artifact drift. They
   are also skipped at export materialisation (no bind-mount), so a step cannot
   read pre-existing excluded content: in-sandbox builds are clean builds.
   Put the reusable part (restore inputs) in `caches:` instead.
@@ -257,39 +256,28 @@ sync_excludes: ["**/bin/**", "**/obj/**"]
   (non-fatal) naming the step and path - wildcard overlap is fuzzy, so it is
   a warning, not a hard failure.
 
-## Sync-back conflicts (`merge_on_conflict`)
+## Sync-back
 
-Only declared-`rw` paths sync back to the real repo. If the host edits a
-declared-`rw` path while a step is running, sync-back is a loud failure
-(`AE-SBX-016`), never an overwrite. Two fixes land on top of that guard:
+Every run executes in its own git worktree (see the [CLI](cli.md)), and that
+worktree is engine-owned: sync-back itself is the only writer to its working
+tree. A conflict is therefore impossible, and sync-back applies one rule per
+path, only to declared-`rw` paths:
 
-- **Absorb, not wedge.** The conflict is printed to the console
-  (`[isolation] sync-back conflict: ...`), the host's version wins, and the
-  baseline is re-snapshotted before the raise. The conflicted step's edits to
-  those paths never land; the next step - even `echo hello` - syncs clean
-  instead of re-raising the same conflict forever.
-- **Append-style logs can opt into a union merge.** Declare them in the
-  top-level `merge_on_conflict:` list:
+- present in the export, absent in the worktree: **added**
+- absent in the export, present in the worktree: **deleted**
+- present in both but different: **modified**
+- identical: no-op
 
-```yaml
-merge_on_conflict: [aidlc-docs/audit.md]
-```
+`.git`, bind-mounted caches, and declared `sync_excludes:` are never touched.
+The 036 lane boundary still applies: a path outside the active unit's
+`engine-allowlist.yaml` fails the step before anything is copied.
 
-For a concurrent edit on a listed path the engine does a three-way union
-merge: the host file keeps its lines, the sandbox's export-only lines are
-appended in export order, and nothing is ever deleted. Both sides converge
-(host and export are written identically), the baseline is re-snapshotted,
-the run continues, and the console prints
-`[isolation] merged concurrent edits: <path> (<n> sandbox lines appended)`.
-
-Entries use the same vocabulary as `sync_excludes:` (literal = component
-prefix; wildcard = `fnmatch` on the full posix relpath; `*` spans separators).
-Single strings coerce to a one-item list. Validation rejects traversal,
-absolute paths, `.git`, host-only dirs, and a literal entry under a literal
-`sync_excludes:` or `caches:` entry (those paths never sync, so they can never
-conflict). Declaring a non-append file here is the pipeline author's
-responsibility - the merge only ever appends, it never reconciles in-place
-edits.
+**Landing a run.** Tooling paths (`aidlc-docs/`, `tools/`) are excluded from
+the loop commit, so the loop's per-run appends (for example the AI-DLC audit
+log) sync back into the run worktree as uncommitted tooling-path drift. Inside
+the worktree, commit that drift (and any other tooling-path change the run
+produced), then merge the `loop/fanout/<slug>` branch by hand. Commit the
+drift before any re-run: a reused worktree with dirty tooling paths is refused.
 
 ## Dependency policy (locked by default)
 
