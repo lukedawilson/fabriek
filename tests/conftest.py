@@ -24,6 +24,15 @@ if _SRC_DIR not in sys.path:
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _child_run_mode(monkeypatch):
+    """Run-path tests exercise the child (single-run) path by default: the
+    unified entry orchestrates worktrees only when the token env is absent, so
+    a synthetic token keeps the pre-existing ``main([...])`` run tests on the
+    child path. Orchestrator tests delete the token explicitly."""
+    monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "test-token")
+
 from fabriek.engine.isolation import (Sandbox, SandboxExecutionRequest,
                                         SandboxExecutionResult, SandboxError,
                                         is_git_mutation)

@@ -241,13 +241,13 @@ def test_no_viz_failure_prints_machine_failure_only(
     assert "FABRIEK_FANOUT_OUTCOME:abc123:SUCCESS" not in out
 
 
-def test_standalone_run_prints_no_machine_line(
+def test_child_run_without_token_prints_no_machine_line(
         repo, fake_agents, quiet_viz, monkeypatch, capsys):
     monkeypatch.delenv("FABRIEK_FANOUT_TOKEN", raising=False)
     fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
-    monkeypatch.setattr(cli, "_wait_for_interrupt", lambda: None)
 
-    code = main(["pipeline.yaml", "--plan", "plan.md"])
+    code = cli._run_single(["pipeline.yaml", "--plan", "plan.md"],
+                           keep_alive=False)
 
     assert code == 0
     assert "FABRIEK_FANOUT_OUTCOME" not in capsys.readouterr().out

@@ -46,8 +46,7 @@ def test_materialise_preserves_symlinks_without_resolving(tmp_path):
     (repo / "links" / "dangling").symlink_to("nowhere")
     (repo / "links" / "valid").symlink_to("../src/a.py")
     export = tmp_path / "state" / "exports" / "run1"
-    # Completing materialise also proves the baseline snapshot survives the
-    # dangling link (it runs _snapshot on the export after the copy).
+    # Completing materialise proves the copy survives the dangling link.
     StepWorkspace.materialise(repo, [], "linux", export)
     dangling = export / "links" / "dangling"
     valid = export / "links" / "valid"
@@ -81,7 +80,6 @@ def test_sync_back_round_trip(tmp_path):
     ws = StepWorkspace.materialise(repo, [], "linux", export)
     (export / "src" / "a.py").write_text("print('changed')")
     report = ws.sync_back(["src"])
-    assert report.conflicts == ()
     assert "src/a.py" in report.synced_paths
     assert (repo / "src" / "a.py").read_text() == "print('changed')"
 
@@ -106,7 +104,6 @@ def test_whole_tree_dot_sync_back_and_cache_untouched(tmp_path):
     ws = StepWorkspace.materialise(repo, ["node_modules"], "linux", export)
     (export / "src" / "a.py").write_text("print('changed')")
     report = ws.sync_back(["."])
-    assert report.conflicts == ()
     assert "src/a.py" in report.synced_paths
     assert (repo / "src" / "a.py").read_text() == "print('changed')"
     assert (repo / "node_modules" / "dep.js").read_text() == "cache"

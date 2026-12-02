@@ -68,18 +68,18 @@ class PlanDocumentLoader:
         if multi:
             parser.add_argument("--plan", type=Path, action="append",
                                 default=None,
-                                help="Path to a plan doc (repeatable for "
-                                     "fanout)")
+                                help="Path to a plan doc (repeatable: one "
+                                     "run per plan)")
         else:
             parser.add_argument("--plan", type=Path, default=None,
                                 help="Path to a single plan doc")
 
     def fanout_entries(self, args: argparse.Namespace):
-        """One fanout entry per repeated --plan value (None when absent).
-        The child reads the doc host-side, so the path may live anywhere,
-        but every path must exist as a file before any entry is built: a
-        typoed path fails the fanout at planning time, before any worktree
-        or branch exists, with the same message as the single-run path."""
+        """One entry per repeated --plan value (None when absent). The child
+        reads the doc from the worktree, so every path must exist as a file
+        before any entry is built: a typoed path fails at planning time,
+        before any worktree or branch exists, with the same message as the
+        single-run path."""
         from .fanout import FanoutEntry, FanoutUsageError, default_slug
         values = getattr(args, "plan", None)
         if not values:

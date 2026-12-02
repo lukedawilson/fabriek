@@ -87,10 +87,9 @@ turns building synthetic fixtures or debugging the harness.
   in your report as `covered by <test>` and do NOT probe it. Every probe must
   target something the tests cannot structurally reach: argparse/entrypoint
   wiring, installed-package behaviour, config validation through the real
-  loader, cross-field interactions (a path in both `merge_on_conflict` and
-  `sync_excludes`, a merge path outside the declared mounts), content edges
-  (CRLF, no trailing newline, binary content on a merge path), and end-to-end
-  flows.
+  loader, cross-field interactions (a path in both a step mount and
+  `sync_excludes`), content edges (CRLF, no trailing newline, binary content),
+  and end-to-end flows.
 - **Never run tests, except plan-mandated execution.** `pytest` of any
   scope is forbidden in this stage: the `test` gate owns it. For
   acceptance criteria like "tests pass", cite the recorded gate result
@@ -99,8 +98,8 @@ turns building synthetic fixtures or debugging the harness.
   first-hand". Run exactly those commands, once, and report the
   observed output labelled "plan-mandated execution".
 - **Public surface over internals.** Probe via the CLI or the documented
-  public API. Do not call private helpers (e.g. `merge_append_only`,
-  `_snapshot`) to re-verify behaviour their unit tests already assert.
+  public API. Do not call private helpers (e.g. `_snapshot`) to re-verify
+  behaviour their unit tests already assert.
 - **One regression re-probe, labelled.** A single targeted re-probe of a
   review fix is acceptable only when its tests mock the layer it exercises;
   label it "regression re-verification" and name the test that already covers

@@ -61,11 +61,11 @@ class TestSyncBackExcludeDeterminism:
     @given(changes=st.dictionaries(
         st.sampled_from(["src/a.py", "src/bin/x.dll", "src/bin/y.dll",
                          "src/obj/z.o", "docs/readme.md", "qa/.artifacts/big"]),
-        st.sampled_from(["added", "modified", "deleted", "conflict"]),
+        st.sampled_from(["added", "modified", "deleted"]),
         max_size=6))
     def test_plan_excludes_apply(self, changes):
         from fabriek.engine.sync_back import plan_sync_back
         plan = plan_sync_back(changes, ["."],
                               excludes=["**/bin/**", "**/obj/**"])
-        for rel in plan.to_copy + plan.to_delete + plan.conflicts:
+        for rel in plan.to_copy + plan.to_delete:
             assert "bin/" not in rel and "obj/" not in rel

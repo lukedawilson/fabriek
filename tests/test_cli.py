@@ -392,17 +392,47 @@ class TestCliLightweightImports:
         ) == ["False", "False", "False", "False"]
 
 
-class TestFanoutDispatch:
-    def test_fanout_subcommand_delegates_without_loading_a_pipeline(
-            self, monkeypatch):
+class TestUnifiedEntry:
+    def test_no_token_orchestrates(self, monkeypatch):
         import fabriek.engine.fanout as fanout_mod
 
+        monkeypatch.delenv("FABRIEK_FANOUT_TOKEN", raising=False)
+        monkeypatch.setattr(fanout_mod, "in_loop_worktree", lambda cwd: False)
         seen = []
         monkeypatch.setattr(fanout_mod, "run_fanout",
                             lambda argv: (seen.append(argv) or 0))
 
-        assert main(["fanout", "--dry-run"]) == 0
+        assert main(["--dry-run"]) == 0
         assert seen == [["--dry-run"]]
+
+    def test_token_runs_the_child_path(self, monkeypatch):
+        import fabriek.engine.fanout as fanout_mod
+
+        monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "tok")
+        monkeypatch.setattr(fanout_mod, "run_fanout",
+                            lambda argv: pytest.fail("orchestrated"))
+        seen = []
+        monkeypatch.setattr(
+            cli_mod, "_run_single",
+            lambda argv, *, keep_alive=True: (seen.append(argv) or 0))
+
+        assert main(["pipeline.yaml", "--plan", "plan.md"]) == 0
+        assert seen == [["pipeline.yaml", "--plan", "plan.md"]]
+
+    def test_loop_worktree_runs_in_place(self, monkeypatch):
+        import fabriek.engine.fanout as fanout_mod
+
+        monkeypatch.delenv("FABRIEK_FANOUT_TOKEN", raising=False)
+        monkeypatch.setattr(fanout_mod, "in_loop_worktree", lambda cwd: True)
+        monkeypatch.setattr(fanout_mod, "run_fanout",
+                            lambda argv: pytest.fail("orchestrated"))
+        seen = []
+        monkeypatch.setattr(
+            cli_mod, "_run_single",
+            lambda argv, *, keep_alive=True: (seen.append(argv) or 0))
+
+        assert main(["pipeline.yaml", "--resume", "abc", "--no-viz"]) == 0
+        assert seen == [["pipeline.yaml", "--resume", "abc", "--no-viz"]]
 
 
 class TestSigtermHandler:
@@ -449,7 +479,7 @@ class TestSigtermHandler:
         assert len(restored) == 1
 
 
-TOP_HELP_COMMANDS = ["containers", "copilot-login", "copilot-models", "fanout",
+TOP_HELP_COMMANDS = ["containers", "copilot-login", "copilot-models",
                      "report", "run-status", "init", "doctor", "upgrade",
                      "help"]
 
@@ -457,7 +487,6 @@ SUBCOMMAND_PARSERS = [
     ("containers", "fabriek.engine.cli", "_containers_parser"),
     ("copilot-login", "fabriek.engine.cli", "_copilot_login_parser"),
     ("copilot-models", "fabriek.engine.cli", "_copilot_models_parser"),
-    ("fanout", "fabriek.engine.fanout", "_fanout_parser"),
     ("report", "fabriek.engine.cli", "_report_parser"),
     ("run-status", "fabriek.engine.run_status", "_run_status_parser"),
     ("init", "fabriek.engine.onboarding.init", "_init_parser"),

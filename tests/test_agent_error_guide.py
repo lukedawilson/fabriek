@@ -41,7 +41,7 @@ ISOLATION = REPO_ROOT / "src" / "fabriek" / "engine" / "isolation.py"
 # before the agent can respond, and 017 never describes a command the agent
 # can correct. AE-SBX-019 is visible: the agent receives it as a tool error
 # and must be able to follow its remediation.
-AGENT_VISIBLE_CODES = {"AE-SBX-008", "AE-SBX-010", "AE-SBX-016",
+AGENT_VISIBLE_CODES = {"AE-SBX-008", "AE-SBX-010",
                         "AE-SBX-018", "AE-SBX-019", "AE-SBX-020"}
 INTERNAL_SANDBOX_CODES = {"AE-SBX-012", "AE-SBX-013", "AE-SBX-017",
                             "AE-SBX-021"}
@@ -127,12 +127,12 @@ class TestBundledGuide:
                     .joinpath(GUIDE_RESOURCE)
                     .read_text(encoding="utf-8"))
         assert load_guide() == expected
-        assert "AE-SBX-016" in load_guide()
+        assert "AE-SBX-018" in load_guide()
 
     def test_section_wraps_table(self):
         section = guide_section()
         assert section.startswith(f"## {GUIDE_HEADING}\n\n")
-        assert "AE-SBX-016" in section
+        assert "AE-SBX-018" in section
 
     def test_ascii_and_consumer_agnostic(self):
         text = load_guide()
@@ -161,7 +161,7 @@ class TestInjection:
     def test_agent_context_contains_guide_before_docs(self, runtime):
         ctx = build_context(runtime, {"plan.md": "THE PLAN"}, "plan plan.md")
         assert f"## {GUIDE_HEADING}" in ctx
-        assert "AE-SBX-016" in ctx
+        assert "AE-SBX-018" in ctx
         assert ctx.index(f"## {GUIDE_HEADING}") < ctx.index("## plan.md")
 
     def test_brief_context_contains_guide_before_docs(self, runtime):
@@ -174,7 +174,7 @@ class TestInjection:
         }]).steps[0]
         ctx = build_brief_context(runtime, step, {"plan.md": "THE PLAN"})
         assert f"## {GUIDE_HEADING}" in ctx
-        assert "AE-SBX-016" in ctx
+        assert "AE-SBX-018" in ctx
         assert ctx.index(f"## {GUIDE_HEADING}") < ctx.index("## plan.md")
 
     def test_agent_node_message_contains_guide(self, runtime, fake_agents):
@@ -182,7 +182,7 @@ class TestInjection:
         make_agent_node(runtime, runtime.cfg.steps[0])(make_state())
         (message,) = fake_agents.messages_for("dev")
         assert f"## {GUIDE_HEADING}" in message
-        assert "AE-SBX-016" in message
+        assert "AE-SBX-018" in message
 
     def test_command_step_mechanical_notes_do_not_gain_guide(self, runtime):
         cfg = make_cfg([
