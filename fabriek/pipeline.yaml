@@ -15,7 +15,7 @@ additional_files:
   - ../docs/known-issues.md                                   # known container-lifecycle issues touching isolation.py
 
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
   # timeout omitted → opinionated no-timeout default
@@ -25,10 +25,12 @@ llm:
 # `llm:` block above stays the default. Profile keys are host-side: sandbox
 # access still goes through `secrets:`, never a profile key.
 # flash (DeepSeek-V4.1-Flash) is thinking-capable and the API reasons at its
-# "high" default when no effort is sent, so every step naming this profile
-# must set reasoning_effort (brief/dev do); otherwise the engine's D12
-# passback error fires on the first multi-turn request. A step's own
-# reasoning_effort overrides the profile's.
+# "high" default when no effort is sent, so every step running on flash must
+# set reasoning_effort; otherwise the engine's D12 passback error fires on
+# the first multi-turn request. The whole pipeline runs flash: brief/dev via
+# this profile, review/qa via the `llm:` block above, and every LLM step
+# sets reasoning_effort. A step's own reasoning_effort overrides the
+# profile's.
 llms:
   flash:
     model: openai/deepseek-flash

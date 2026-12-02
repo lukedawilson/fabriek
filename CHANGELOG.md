@@ -12,6 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.0.0rc3] - 2026-12-02
+
+### Changed
+
+- Worktree-isolated runs: every run now executes in its own git worktree on a loop/fanout/<slug> branch and commits there, so the checked-out branch is never written and each run's results land as a branch to merge. The fanout command is gone: invoke the pipeline directly with repeated --plan flags, and each document source runs as one isolated child.
+- Sync-back simplification: runs no longer merge concurrent edits back into a live checkout, because the worktree is engine-owned for the whole run. The merge_on_conflict setting is removed.
+- Empty ambient environment values no longer override --env file values, so a variable exported empty on the host cannot blank out the file's value.
+- The package-registries egress preset now covers GitHub Packages feeds and the NuGet CDN (nuget.pkg.github.com, pkg-containers.githubusercontent.com, nugetregistryv2prod.blob.core.windows.net).
+- The dotnet-node recipe's dev and qa setup steps skip the frontend build when the repo has no frontend directory.
+
+### Consumer adoption
+
+- Remove merge_on_conflict: from pipeline.yaml: the key is no longer part of the pipeline schema and a pipeline still declaring it fails to load.
+- Replace fabriek fanout calls: run the pipeline directly (fabriek <pipeline> --plan <doc>); every entry now runs in its own worktree and lands on a loop/fanout/<slug> branch to merge.
+- If agent prompt files were copied from the shipped templates, re-copy them: the QA prompt no longer shows a merge example.
+
 ## [1.0.0rc2] - 2026-12-02
 
 ### Changed
