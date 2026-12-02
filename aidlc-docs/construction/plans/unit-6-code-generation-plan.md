@@ -12,7 +12,8 @@ Unit 6 builds the cluster-mode path: one codebase, three modes (local unchanged,
 - **Boundaries**: K8sBackend is the ONLY k8s-facing module; the run store is owned solely by the submission API; LLM calls originate in workers, never step pods; git creds tenant-scoped, control-plane side.
 - **Traceability**: User Stories stage was SKIPPED (execution plan); traceability is FR-6.1..6.11 / NFR-6.1..6.7 / probe facts V1-V17 per step.
 - **Test policy**: TDD red-green-refactor; NO hand-rolled fakes at the k8s boundary (user directive 2026-12-01): k8s-boundary tests run against a real local kind cluster; mocks ONLY at network boundaries that are not replaceable with a local cluster (LLM calls); real SQLite in tmp dirs; no mocks for file I/O or pure functions.
-- **Test tiering**: T1 in-loop unit/pure-logic (no cluster); T2 in-loop k8s-boundary tests against local kind reachable via host.docker.internal; T3 QA-phase integration against real AKS with a token-auth kubeconfig + egress allowlist (API server IP:443 + ACR + DNS); T4 manual host-side: az exec-auth path + anything touching Azure credentials (runbook-documented, regression-shaped after probes V13-V14).
+- **Test tiering**: T1 in-loop unit/pure-logic (no cluster); T2 in-loop k8s-boundary tests against local kind reachable via host.docker.internal; T3 QA-phase integration against real AKS with a token-auth kubeconfig + egress allowlist (API server FQDN:443 + ACR + DNS); T4 manual host-side: az exec-auth path + anything touching Azure credentials (runbook-documented, regression-shaped after probes V13-V14).
+- **The loop never provisions infrastructure.** kind (T2) and AKS (T3) are operator-prepared host-side before a run starts, per aidlc-docs/construction/unit-6/dev-cluster-prep-runbook.md. The loop consumes the prepared cluster through one secret: FABRIEK_KUBECONFIG_B64 (single-line base64 of the kubeconfig) resolved host-side at run start and injected into the steps that declare it. All k8s-boundary tests are marked `k8s` and skip at collection when the variable is absent, so a run without a prepared cluster stays green.
 
 ## Steps
 
@@ -30,6 +31,7 @@ Unit 6 builds the cluster-mode path: one codebase, three modes (local unchanged,
 ### Step 3 - K8sBackend (FR-6.4, NFR-6.5, probe rules V1-V17)
 - CREATE `src/fabriek/cluster/__init__.py`, `src/fabriek/cluster/k8s_backend.py`.
 - CREATE `tests/test_k8s_backend.py` (T2: runs against a real local kind cluster; no hand-rolled fake client).
+- Kubeconfig input: FABRIEK_KUBECONFIG_B64 env (base64 of the kubeconfig YAML, decoded and loaded via `load_kube_config_from_dict`) or an explicit path; no Azure binaries in the sandbox. T2 tests carry the `k8s` marker and skip when the variable is absent.
 - Mapping: step -> pod (digest-pinned image only; runAsNonRoot, runAsUser 1000, seccomp RuntimeDefault, allowPrivilegeEscalation false, drop ALL, never privileged/hostPath; namespace labeled pod-security.kubernetes.io/enforce=restricted); mounts -> PVC RW + ConfigMap/emptyDir RO; egress -> deny-all NetworkPolicy + DNS UDP+TCP 53 to kube-dns + allowlist (ipBlock CIDR, podSelector); isolation.memory/cpu -> pod requests/limits; provision -> init-style setup pod with venv on per-run PVC; audit JSONL events tagged with pod identity.
 - CREATE version-guard test (kubernetes==36.0.3, modeled on `tests/test_sdk_compat.py`).
 
@@ -59,7 +61,7 @@ Unit 6 builds the cluster-mode path: one codebase, three modes (local unchanged,
 
 ### Step 8 - CLI additive subcommands (NFR-6.1, FR-6.8)
 - MODIFY `src/fabriek/engine/cli.py`: `fabriek cluster apply` (deploy manifests) and a `--cluster` dispatch option in the ORCHESTRATOR path. Plan 073 removed the separate single-run path: `main()` routes every invocation to `run_fanout` (except child runs and in-loop worktrees), so cluster submission hooks the orchestrator, not a separate `fabriek run --cluster` route. Stepping-stone path: local CLI drives the remote cluster via kubeconfig + RBAC before the full control plane.
-- CREATE `fabriek cluster test-auth` subcommand: host-side, az-authenticated once - creates the test namespace + service account + namespaced Role/RoleBinding, requests a token via the TokenRequest API (kubernetes==36.0.3), and emits a token-auth kubeconfig for the loop. The loop then needs no Azure binaries (QA tier T3); the az exec-auth path stays host-side manual (T4).
+- CREATE `fabriek cluster test-auth` subcommand: host-side, az-authenticated once - creates the test namespace + service account + namespaced Role/RoleBinding, requests a token via the TokenRequest API (kubernetes==36.0.3), and emits a single-line base64 kubeconfig on stdout for the host env file (FABRIEK_KUBECONFIG_B64; tokens expire, default 1 hour). The loop then needs no Azure binaries (QA tier T3); the az exec-auth path stays host-side manual (T4).
 - CREATE `tests/test_cli_cluster.py` (arg parsing + stepping-stone wiring).
 
 ### Step 9 - Fanout integration (FR-6.9)

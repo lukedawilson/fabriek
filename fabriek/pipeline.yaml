@@ -38,6 +38,15 @@ llms:
     api_key_env: OPENAI_API_KEY
     reasoning_effort: medium
 
+# Unit 6 (T2/T3): the cluster kubeconfig arrives as one base64 line in
+# the --env file, resolved host-side once at run start, injected into the
+# steps below that declare the ref. Absent -> k8s-marked tests skip; the run
+# stays green. See aidlc-docs/construction/unit-6/dev-cluster-prep-runbook.md.
+secrets:                              # refs only - never values
+  kind-kubeconfig:
+    from: env
+    key: FABRIEK_KUBECONFIG_B64
+
 max_attempts: 10                     # CLI --max-attempts overrides
 agents_dir: sdk_agents               # resolved relative to the pipeline file's dir
 # Supply-chain dial: this repo's dogfood loop still runs the bootstrap
@@ -97,6 +106,9 @@ steps:
     finalize_nudge_turns: 10   # 035: one advisory "produce your final response now" turn at max_iterations - 10
     produces: implementation-summary.md   # hygiene-tracked, no verdict
     mounts: [{path: ".", mode: rw}]        # strict-by-default (Q4): declared, not implied
+    network: true                       # unit 6: kind API reachability for k8s-boundary tests (T2)
+    egress: { targets: ["host.docker.internal:6443"] }
+    secrets: [kind-kubeconfig]          # FABRIEK_KUBECONFIG_B64; k8s-marked tests skip when absent
     # The audit escalation dev must read (065): a restore/pip-audit failure is
     # a required manifest edit, not a pre-existing issue to report past.
     custom_prompt: >-
@@ -142,6 +154,9 @@ steps:
     command: .venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"   # sandboxed: exit code is the verdict
     timeout: 600
     mounts: [{path: ".", mode: rw}]
+    network: true                       # unit 6: kind API reachability for k8s-boundary tests (T2)
+    egress: { targets: ["host.docker.internal:6443"] }
+    secrets: [kind-kubeconfig]
     on_pass: review
     on_fail: { goto: dev, retry: true }
 
@@ -174,6 +189,9 @@ steps:
     max_iterations: 150
     finalize_nudge_turns: 10           # Provisional: one final-response nudge
     mounts: [{path: ".", mode: ro}]
+    network: true                       # unit 6: kind API reachability for k8s-boundary tests (T2)
+    egress: { targets: ["host.docker.internal:6443"] }
+    secrets: [kind-kubeconfig]
     # Banned-command deny-list: custom entries append after the engine
     # defaults (git mutations, docker).
     # Releases and GitHub mutations stay operator-only: the loop never
