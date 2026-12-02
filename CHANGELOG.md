@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A command step marked `rerun_on_resume: true` re-runs first on `--resume` when it sits before the resumed step, so a resumed run rebuilds gitignored build output (for example a virtualenv) before re-entering the interrupted or hard-failed step.
+
 ### Changed
 
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.

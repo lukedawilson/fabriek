@@ -87,6 +87,7 @@ steps:
 | `brief_inputs:` | A native brief step: `{ include: [<paths/globs>], env_facts: [<strings>], sections: [<headings>] }`. It digests the included docs into an engine-owned `attempt-brief.md` that later agents read, and re-runs only when its inputs change. |
 | `on_pass:` / `on_fail:` | A step name, terminal `success`/`failure`, or `{goto: X, retry: true}`. No loops happen unless you write them. |
 | `env:` / `setup:` / `network:` | `env:` declares step vars (fixed safe base + declared vars only); `setup:` runs fresh at every step boundary in a one-shot provision container targeting the export (command or agent steps; network ON); `network: true` grants egress scoped by `egress:` (default off) - see [per-stage networking](#per-stage-networking). |
+| `rerun_on_resume:` | Command steps only. On a resumed run, marked steps before the resumed step run first, then control jumps to the resumed step, so a resume rebuilds build output that lives outside git (for example a virtualenv). |
 | `mounts:` / `egress:` | Per-step workspace isolation. `mounts:` lists `{path, mode}` entries (`rw`/`ro`, default `ro`), strict-by-default: empty/missing mounts nothing, and only declared-rw paths sync back to the repo. `egress:` names the hosts a networked step may reach (`{class, presets, targets}`). See [mounts and egress](#mounts-and-egress). |
 | `secrets:` (top-level) / step `secrets:` | Declares secret **refs only - never values**; each step opts in to the refs it needs. Resolved host-side and injected into that step's exec env only. See [secrets](#secrets). |
 | `profile:` (top-level) | Names a bundled toolchain profile (`python`, `dotnet-node`, `rust`) or a consumer profile file path, merged at load time: isolation key-wise with the pipeline winning, caches unioned profile-first. A path-shaped ref resolves relative to the pipeline file's directory, so path profiles work from any working directory. |
@@ -126,6 +127,12 @@ isolation:
   export (never the real workspace). Setup outputs land in the export and are
   visible to the step's exec container immediately. Steps without `setup:`
   trigger nothing; brief and action steps reject `setup:` at load.
+- **`rerun_on_resume:` (command steps)** - a command step marked
+  `rerun_on_resume: true` runs first on a resumed run when it sits before the
+  resumed step, and control then jumps to the resumed step without running the
+  steps in between. Use it to rebuild build output that lives outside git
+  (such as a virtualenv created by an earlier restore step), which a fresh
+  export does not carry. It has no effect on a fresh run.
 - **`network:` (command, agent, and sandbox-action steps)** - `network: true`
   runs the step in a bridge-network container whose traffic is forced through
   the engine-run per-policy egress proxy and reaches only the step's `egress:`
