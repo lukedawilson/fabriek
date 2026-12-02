@@ -1,8 +1,8 @@
 # Rerun environment steps on resume - Plan
 
-**Goal:** A resumed run re-executes command steps that rebuild gitignored workspace state (the pipeline's `deps` step) before re-entering the step that was interrupted or hard-failed, so a resume never assumes build output that the fresh export does not contain.
+**Goal:** A resumed run re-executes command steps marked `rerun_on_resume` that rebuild gitignored workspace state before re-entering the step that was interrupted or hard-failed, so a resume never assumes build output that the fresh export does not contain. The fabriek pipeline's `deps` step is the motivating case; enabling it there is a separate operator change.
 
-**Size:** Medium. Touches the step schema, the state graph entry and routing, the resume planner, the pipeline opt-in, operator docs and tests. No data migration.
+**Size:** Medium. Touches the step schema, the state graph entry and routing, the resume planner, operator docs and tests. No data migration.
 
 **Tech stack:** Python engine (LangGraph state graph and SQLite checkpointer, Pydantic config), pytest, YAML pipeline config, operator docs.
 
@@ -27,7 +27,6 @@
 - `tests/test_graph.py` (crash and hard-failure resume tests with a rerun step; fresh-run test).
 - `tests/test_config.py` (accept the field on a command step; reject it on an agent step).
 - `docs/cli.md` (state that steps marked `rerun_on_resume` run first on resume).
-- `fabriek/pipeline.yaml` (`rerun_on_resume: true` on `deps`; tooling path, operator commit).
 - `docs/pipeline.md` (`rerun_on_resume` field row and prose; tooling path, operator commit).
 - `CHANGELOG.md` (`## [Unreleased]` entry; tooling path, operator commit).
 
@@ -39,6 +38,7 @@
 - `src/fabriek/engine/step_workspace.py` (gitignored files excluded from the export).
 - `src/fabriek/engine/hostboundary.py` (tooling paths and the commit boundary).
 - `tests/conftest.py` (`FakeSandbox` scriptable handler and `FakeAgents`).
+- `fabriek/pipeline.yaml` (the current `deps` step; read-only context, not modified by this plan).
 
 ## Design
 
@@ -85,11 +85,13 @@ A hard-failed checkpoint has no pending task (`next == ()`). A killed run does: 
 
 Every new branch keys off a non-empty `resume_prefix`, which only occurs when a step before the target has `rerun_on_resume: true`. Existing pipelines, including the reference pipelines in `tests/test_graph.py`, compute an empty prelude, so START, routing, bump and pending replay are identical. The hard-failure path now passes a delta instead of the full state, which changes only the duplicated-notes side effect.
 
-### 7. The pipeline opts in for deps
+### 7. The pipeline opt-in is a separate operator change
 
-Add `rerun_on_resume: true` to the `deps` step in `fabriek/pipeline.yaml`. `deps` is the only step in this pipeline that builds workspace-local, gitignored output. Do not add it to `restore` or `test`: they consume the environment and run as the target or downstream of it.
+This plan does not edit `fabriek/pipeline.yaml`. The field is inert until a pipeline opts in, and the opt-in must come after the new engine is installed. `StepConfig` uses `extra="forbid"`, so an engine that predates the field rejects the key at load, before any step runs. The operator's `fabriek` is an installed package, not the repo source, so reinstalling is what makes the key understood. After that, the operator adds `rerun_on_resume: true` to `deps` in a separate one-line change.
 
-`fabriek/pipeline.yaml` is a tooling path (`hostboundary.py` includes the pipeline path in `tooling_rel_paths`), so the loop does not commit it. The operator commits it after the engine change is installed. An older engine rejects the unknown key (`extra="forbid"`), so the pipeline edit must not land before the engine that understands it. The operator's `fabriek` is a pipx-installed release, not an editable checkout of the repo: merging the engine change to main does not update the binary, so reinstalling is the step that makes the field understood.
+`deps` is the only step in this pipeline that builds workspace-local, gitignored output. `restore` and `test` consume the environment and must not carry the flag.
+
+Rejected: editing the pipeline in this plan. The construction loop would carry a tooling-path edit whose key the installed engine may not understand, and the loop does not commit tooling paths anyway.
 
 ### 8. Documentation and changelog
 
@@ -134,8 +136,8 @@ Existing resume tests (`test_resume_from_crash`, `test_resume_after_hard_failure
 3. Full suite: `pytest tests/ -q -m "not docker"`, which includes `tests/test_repo_ascii.py`.
 4. Unverified item: the production `SqliteSaver` accepts `update_state(..., as_node="success")` and clears the pending task - proved by the crash test passing with the real checkpointer.
 5. Unverified item: `update_state` without `as_node` preserves a pending bump and the replayed bump edge routes into the prelude - proved by the bump-pending test passing with the real checkpointer.
-6. Unverified item: a real kill leaves the same checkpoint shape - operator check after the engine is installed: in a scratch worktree, start a pipeline run, kill it during `restore`, confirm the resume log names `deps` as re-run, and confirm the run proceeds past `restore`. Manual check, not a dev-agent step.
-7. Tooling-path commits: `fabriek/pipeline.yaml`, `docs/pipeline.md` and `CHANGELOG.md` are not committed by the loop. The operator commits them after installing the new engine.
+6. Unverified item: a real kill leaves the same checkpoint shape - operator check after the engine is installed: in a scratch worktree, run a scratch copy of the pipeline that marks `deps` with `rerun_on_resume: true`, kill it during `restore`, confirm the resume log names `deps` as re-run, and confirm the run proceeds past `restore`. Manual check, not a dev-agent step, and it does not edit the repository's pipeline.
+7. Tooling-path commits: `docs/pipeline.md` and `CHANGELOG.md` are not committed by the loop. The operator commits them after installing the new engine. `fabriek/pipeline.yaml` is not part of this plan.
 
 ## Out of scope
 
@@ -144,7 +146,8 @@ Existing resume tests (`test_resume_from_crash`, `test_resume_after_hard_failure
 - Automatic resume; resume stays an explicit `--resume`.
 - Runs that ended without `failed=True`, for example attempt exhaustion. `graph.py:266-282` re-enters only hard-failed runs, while `docs/cli.md:19` also claims exhaustion resumes. That mismatch predates this plan and is unchanged.
 - Changing `restore` or `test` semantics.
-- Any change to unit-6 or the consumer's application code. This plan changes the fabriek engine and its own pipeline only; unit-6 is the run that exposed the defect, not part of the fix.
+- Adding `rerun_on_resume: true` to `fabriek/pipeline.yaml`. The engine field and docs land here; the operator opts `deps` in as a separate change after the engine is installed.
+- Any change to unit-6 or the consumer's application code. This plan changes the fabriek engine only; unit-6 is the run that exposed the defect, not part of the fix.
 
 ## Sequencing
 
@@ -154,8 +157,8 @@ Existing resume tests (`test_resume_from_crash`, `test_resume_after_hard_failure
 4. Green: `pytest tests/test_graph.py -q` and `pytest tests/test_config.py -q`.
 5. Docs (`docs/cli.md`, `docs/pipeline.md`, `CHANGELOG.md`).
 6. Install the updated engine in the operator environment.
-7. Operator commit of the tooling paths, including `rerun_on_resume: true` on `deps` in `fabriek/pipeline.yaml`.
-8. Operator dogfood resume.
+7. Operator commit of the tooling paths (`docs/pipeline.md`, `CHANGELOG.md`).
+8. Operator dogfood resume using the scratch pipeline copy from Verification item 6. The repository's `fabriek/pipeline.yaml` is not edited by this plan.
 
 ## Decisions (recorded ready)
 
@@ -164,8 +167,8 @@ Existing resume tests (`test_resume_from_crash`, `test_resume_after_hard_failure
 3. The prelude clears when the target is entered, so the target's retries follow its configured `on_fail` path.
 4. Crash resumes with a non-empty prelude clear the pending task and start from START; crash resumes without a prelude keep the existing replay.
 5. Resume passes a delta to the graph, never the full checkpoint state.
-6. `deps` in `fabriek/pipeline.yaml` opts in.
-7. `docs/pipeline.md`, `docs/cli.md` and `CHANGELOG.md` describe the field; the pipeline, pipeline docs and changelog are tooling paths committed by the operator.
+6. This plan does not edit `fabriek/pipeline.yaml`; the operator opts `deps` in as a separate change after the new engine is installed.
+7. `docs/pipeline.md`, `docs/cli.md` and `CHANGELOG.md` describe the field; the pipeline docs and changelog are tooling paths committed by the operator.
 
 ## Review findings (recorded ready)
 
@@ -189,3 +192,5 @@ Round 3 (assumptions reviewer):
 
 - No Critical or Important findings. Confirmed the injected fail state is the necessary and sufficient set to reproduce a real crash-during-bump checkpoint, and the resume trace routes bump -> `deps` -> `dev` correctly.
 - Minor: the mirrored Sequencing step 1 still used `-k resume`, omitting the fresh-run test from the red-first pass. Applied: it now uses `-k "resume or prelude"`, matching Verification item 1.
+
+Post-review scope change (user request): the plan no longer edits `fabriek/pipeline.yaml`. The engine field, tests and docs remain; the pipeline opt-in is a separate operator change made after the new engine is installed. This removes the only functional ordering constraint from the plan's own deliverables, and the plan's own run cannot leave a tooling-path edit in the worktree.
