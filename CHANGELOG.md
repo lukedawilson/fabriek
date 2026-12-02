@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.0.0rc2] - 2026-12-02
+
+### Changed
+
+- Fanout runs now confirm each child's completion through a per-run token, so the summary table no longer reports a running child as PASSED because its output happened to contain a completion phrase.
+- Sandboxed steps now run under a seccomp profile that is a superset of Docker's default profile, allowing the syscalls Docker permits by default (such as arch_prctl, which x86_64 loaders need); execution containers that die right after creation are detected and cleaned up, and daemon-side failures now surface as AE-SBX-019 with host troubleshooting guidance.
+- The dotnet-node onboarding recipe now sets the NuGet cache and roll-forward environment on its dev, restore and test steps, and the package-registries egress preset covers the GitHub Packages hosts.
+- fabriek init gained --solution and --frontend-dir flags with clearer --yes errors, fabriek doctor gained git-identity, Copilot-token and extension checks plus a --fix flag, the bundled agent prompts now state the produces rule, and the install guide gained a get-set-up section.
+
+### Consumer adoption
+
+- Pipelines generated from the dotnet-node recipe before this release: add env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major} to the dev, restore and test steps, or regenerate with fabriek init --profile dotnet-node.
+- Repos whose dev and qa agent prompts were generated before this release: add the produces rule to each prompt (the engine files the produces artifact from the agent's final response, so the agent must not write it into the workspace), or regenerate with fabriek init.
+
 ## [1.0.0rc1] - 2026-12-01
 
 ### Changed
