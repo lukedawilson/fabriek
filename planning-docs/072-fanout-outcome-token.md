@@ -1,6 +1,6 @@
 # Plan 072: fanout outcome token
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 ## Goal
 

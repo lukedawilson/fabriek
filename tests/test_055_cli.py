@@ -176,6 +176,82 @@ def test_keepalive_skipped_on_dry_run(repo, monkeypatch, capsys):
     assert code == 0
     assert KEEPALIVE_LINE not in capsys.readouterr().out
 
+def test_machine_success_line_on_keepalive(
+        repo, fake_agents, quiet_viz, monkeypatch, capsys):
+    monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "abc123")
+    fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+    monkeypatch.setattr(cli, "_wait_for_interrupt", lambda: None)
+
+    code = main(["pipeline.yaml", "--plan", "plan.md"])
+
+    assert code == 0
+    assert "FABRIEK_FANOUT_OUTCOME:abc123:SUCCESS" in capsys.readouterr().out
+
+
+def test_machine_failure_then_success_on_failed_keepalive(
+        repo, fake_agents, quiet_viz, monkeypatch, capsys):
+    monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "abc123")
+    _write_pipeline(repo, "retry.yaml", RETRY_YAML)
+    fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+    fake_agents.set("check", [("write", "ci-fix.md", "VERDICT: FAIL")])
+    monkeypatch.setattr(cli, "_wait_for_interrupt", lambda: None)
+
+    code = main(["retry.yaml", "--plan", "plan.md"])
+
+    out = capsys.readouterr().out
+    assert code == 1
+    failure_at = out.index("FABRIEK_FANOUT_OUTCOME:abc123:FAILURE")
+    success_at = out.index("FABRIEK_FANOUT_OUTCOME:abc123:SUCCESS")
+    assert failure_at < success_at
+
+
+def test_no_viz_success_prints_no_machine_line(
+        repo, fake_agents, monkeypatch, capsys):
+    monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "abc123")
+    fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+
+    def blocked():
+        raise AssertionError("keep-alive wait called with --no-viz")
+
+    monkeypatch.setattr(cli, "_wait_for_interrupt", blocked)
+
+    code = main(["pipeline.yaml", "--plan", "plan.md", "--no-viz"])
+
+    assert code == 0
+    assert "FABRIEK_FANOUT_OUTCOME" not in capsys.readouterr().out
+
+
+def test_no_viz_failure_prints_machine_failure_only(
+        repo, fake_agents, monkeypatch, capsys):
+    monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "abc123")
+    _write_pipeline(repo, "retry.yaml", RETRY_YAML)
+    fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+    fake_agents.set("check", [("write", "ci-fix.md", "VERDICT: FAIL")])
+
+    def blocked():
+        raise AssertionError("keep-alive wait called with --no-viz")
+
+    monkeypatch.setattr(cli, "_wait_for_interrupt", blocked)
+
+    code = main(["retry.yaml", "--plan", "plan.md", "--no-viz"])
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FABRIEK_FANOUT_OUTCOME:abc123:FAILURE" in out
+    assert "FABRIEK_FANOUT_OUTCOME:abc123:SUCCESS" not in out
+
+
+def test_standalone_run_prints_no_machine_line(
+        repo, fake_agents, quiet_viz, monkeypatch, capsys):
+    monkeypatch.delenv("FABRIEK_FANOUT_TOKEN", raising=False)
+    fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+    monkeypatch.setattr(cli, "_wait_for_interrupt", lambda: None)
+
+    code = main(["pipeline.yaml", "--plan", "plan.md"])
+
+    assert code == 0
+    assert "FABRIEK_FANOUT_OUTCOME" not in capsys.readouterr().out
+
 
 def test_unknown_subcommand_falls_through_to_probe(monkeypatch):
     seen = {}
