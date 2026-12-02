@@ -576,3 +576,18 @@ Round 4 (user-requested, beyond the skill's three-round cap):
 
 The review loop closes here: round 4 returned no Critical or Important
 findings.
+
+Post-merge review (PR 2, copilot review 6147960207), applied on main after
+the merge:
+
+- Medium - accepted and fixed in tests/test_fanout.py: the synthetic
+  SUCCESS lines in test_consume_stream_prefixes_and_captures_url,
+  test_consume_stream_merges_failure_line, and
+  test_pump_threads_token_end_to_end were printed unflushed onto a
+  block-buffered pipe, so the marker only reached the pump at process
+  exit. The tests passed without exercising live keep-alive detection and
+  each waited out a five-second sleep. The child scripts now flush the
+  SUCCESS print, and each test asserts the pump returned while the child
+  was still alive (child.poll() is None, and an after-sleep line written
+  to line-buffered stderr was never consumed). Red demonstrated against
+  the unflushed children; green in 0.15s instead of the previous 15s.

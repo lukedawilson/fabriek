@@ -406,12 +406,19 @@ class TestStreamMatchers:
     def test_consume_stream_prefixes_and_captures_url(self):
         token = "tok1"
         child = self._child(
-            "print('Live graph viz: http://127.0.0.1:9001')\n"
-            f"print('{OUTCOME_PREFIX}{token}:SUCCESS')\n"
-            "import time; time.sleep(5)\n")
+            "import sys, time\n"
+            "print('Live graph viz: http://127.0.0.1:9001', flush=True)\n"
+            f"print('{OUTCOME_PREFIX}{token}:SUCCESS', flush=True)\n"
+            "time.sleep(5)\n"
+            "print('after-sleep', file=sys.stderr)\n")
         out = io.StringIO()
         try:
             result = consume_stream(child.stdout, "slug1", out, token)
+            assert child.poll() is None  # returned while the child is alive
+            # stderr is line-buffered, so after-sleep reaches the pipe at
+            # t=5s. A SUCCESS line only flushed at process exit arrives
+            # after it and forces the pump to consume it first.
+            assert "after-sleep" not in out.getvalue()
         finally:
             child.kill()
             child.wait()
@@ -423,13 +430,16 @@ class TestStreamMatchers:
     def test_consume_stream_merges_failure_line(self):
         token = "tok2"
         child = self._child(
-            "import sys\n"
+            "import sys, time\n"
             f"print('{OUTCOME_PREFIX}{token}:FAILURE', file=sys.stderr)\n"
-            f"print('{OUTCOME_PREFIX}{token}:SUCCESS')\n"
-            "import time; time.sleep(5)\n")
+            f"print('{OUTCOME_PREFIX}{token}:SUCCESS', flush=True)\n"
+            "time.sleep(5)\n"
+            "print('after-sleep', file=sys.stderr)\n")
         out = io.StringIO()
         try:
             result = consume_stream(child.stdout, "slug2", out, token)
+            assert child.poll() is None  # returned while the child is alive
+            assert "after-sleep" not in out.getvalue()
         finally:
             child.kill()
             child.wait()
@@ -492,10 +502,11 @@ class TestStreamMatchers:
     def test_pump_threads_token_end_to_end(self):
         token = "feedfacefeedface"
         code = (
-            "import os, time\n"
+            "import os, sys, time\n"
             f"print('{OUTCOME_PREFIX}' + os.environ['{TOKEN_ENV}']"
-            " + ':SUCCESS')\n"
-            "time.sleep(5)\n")
+            " + ':SUCCESS', flush=True)\n"
+            "time.sleep(5)\n"
+            "print('after-sleep', file=sys.stderr)\n")
         child = subprocess.Popen(
             [sys.executable, "-c", code], stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
@@ -504,6 +515,8 @@ class TestStreamMatchers:
         out = io.StringIO()
         try:
             _pump(child, "slugp", out, state, token)
+            assert child.poll() is None  # returned while the child is alive
+            assert "after-sleep" not in out.getvalue()
         finally:
             child.kill()
             child.wait()
