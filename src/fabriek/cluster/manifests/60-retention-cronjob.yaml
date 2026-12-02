@@ -13,7 +13,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: retention
-              image: ghcr.io/lukedawilson/fabriek/engine@sha256:89d8306de4fc3d0bc4d6c3c0e44526b9a9dc6fd481780ffd3e754922568527d2
+              image: __ENGINE_IMAGE__
               command: ["python", "-m", "fabriek.cluster.retention"]
               env:
                 # Retention deletes through the submission API, never the

@@ -17,6 +17,7 @@ MANIFESTS_DIR = Path(__file__).with_name("manifests")
 TEMPLATES_DIR = MANIFESTS_DIR / "templates"
 FORBIDDEN_KINDS = {"Ingress"}
 FORBIDDEN_SERVICE_TYPES = {"LoadBalancer", "NodePort"}
+ENGINE_IMAGE_PLACEHOLDER = "__ENGINE_IMAGE__"
 
 
 class ManifestError(RuntimeError):
@@ -28,15 +29,33 @@ def manifest_files(directory: str | Path | None = None) -> list[Path]:
     return sorted(path for path in base.glob("*.yaml") if path.is_file())
 
 
-def load_manifests(directory: str | Path | None = None) -> list[dict[str, Any]]:
+def load_manifests(directory: str | Path | None = None, *,
+                   engine_image: str | None = None) -> list[dict[str, Any]]:
     documents: list[dict[str, Any]] = []
     for path in manifest_files(directory):
         loaded = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
         documents.extend(doc for doc in loaded if doc)
+    _substitute_engine_image(documents, engine_image)
     return documents
 
 
-def validate_manifests(documents: Iterable[dict[str, Any]]) -> None:
+def _substitute_engine_image(documents: Iterable[dict[str, Any]],
+                             engine_image: str | None) -> None:
+    for doc in documents:
+        for container in _containers(doc):
+            if container.get("image") != ENGINE_IMAGE_PLACEHOLDER:
+                continue
+            if not engine_image:
+                raise ManifestError(
+                    "the control-plane manifests need an engine image: pass "
+                    "--engine-image (the ACR-imported digest, or a local tag "
+                    "such as fabriek-engine:test for a kind cluster)")
+            container["image"] = engine_image
+
+
+def validate_manifests(documents: Iterable[dict[str, Any]],
+                       allowed_unpinned: Iterable[str] = ()) -> None:
+    allowed = set(allowed_unpinned)
     for doc in documents:
         kind = doc.get("kind")
         name = str((doc.get("metadata") or {}).get("name", "<unnamed>"))
@@ -55,12 +74,15 @@ def validate_manifests(documents: Iterable[dict[str, Any]]) -> None:
                     raise ManifestError(
                         f"sandbox namespace {name} must enforce PSA restricted")
         if kind in {"Deployment", "Pod", "CronJob"}:
-            _validate_images(doc, name)
+            _validate_images(doc, name, allowed)
 
 
-def _validate_images(doc: dict[str, Any], name: str) -> None:
+def _validate_images(doc: dict[str, Any], name: str,
+                     allowed_unpinned: set[str]) -> None:
     for container in _containers(doc):
         image = str(container.get("image") or "")
+        if image in allowed_unpinned:
+            continue
         if "@sha256:" not in image:
             raise ManifestError(
                 f"{doc.get('kind')} {name} container image is not "
@@ -80,10 +102,11 @@ def _containers(doc: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def apply_manifests(documents: Iterable[dict[str, Any]],
-                    *, kubeconfig: dict[str, Any] | None = None) -> int:
+                    *, kubeconfig: dict[str, Any] | None = None,
+                    allowed_unpinned: Iterable[str] = ()) -> int:
     """Apply every document. Import of the client is lazy (cloud extra)."""
     docs = list(documents)
-    validate_manifests(docs)
+    validate_manifests(docs, allowed_unpinned=allowed_unpinned)
     try:
         from kubernetes import client as k8s_client
         from kubernetes import config as k8s_config
@@ -105,9 +128,11 @@ def apply_manifests(documents: Iterable[dict[str, Any]],
 def run_cluster_apply(argv: list[str]) -> int:
     parser = _apply_parser()
     args = parser.parse_args(argv)
-    documents = load_manifests(args.manifests)
+    allowed = {args.engine_image} if args.engine_image else set()
     try:
-        validate_manifests(documents)
+        documents = load_manifests(args.manifests,
+                                   engine_image=args.engine_image)
+        validate_manifests(documents, allowed_unpinned=allowed)
     except ManifestError as exc:
         print(f"fabriek: {exc}", file=__import__("sys").stderr)
         return 1
@@ -115,7 +140,7 @@ def run_cluster_apply(argv: list[str]) -> int:
         print(yaml.safe_dump_all(documents, sort_keys=False))
         return 0
     try:
-        count = apply_manifests(documents)
+        count = apply_manifests(documents, allowed_unpinned=allowed)
     except ManifestError as exc:
         print(f"fabriek: {exc}", file=__import__("sys").stderr)
         return 1
@@ -129,6 +154,11 @@ def _apply_parser() -> argparse.ArgumentParser:
         description="Deploy the control-plane manifests to the current cluster.")
     parser.add_argument("--manifests", type=Path, default=None,
                         help="manifest directory (default: the bundled set)")
+    parser.add_argument("--engine-image", default=None,
+                        help="control-plane image reference injected into the "
+                             "manifests (required: the bundled set ships a "
+                             "placeholder; use the ACR-imported digest, or a "
+                             "local tag for a kind cluster)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the manifests after validating them")
     return parser

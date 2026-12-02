@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+.venv-sandbox
+__pycache__
+*.pyc
+.pytest_cache
+aidlc-docs
+planning-docs
+docs
+tests
+build
+dist
+*.egg-info

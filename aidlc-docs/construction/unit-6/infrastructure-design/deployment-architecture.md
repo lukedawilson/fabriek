@@ -55,7 +55,10 @@ Per-run sandbox namespace (created at run time by the control plane):
 
 1. `az login` and `az aks get-credentials` for the target cluster.
 2. Import the new digests: `az acr import` per published image, then compare the imported manifest digest against the GHCR digest (must be byte-identical; provenance: V13).
-3. Bump the digest constants in the manifests and run `fabriek cluster apply`.
+3. Build and import the control-plane image (`Dockerfile.engine`), then run
+   `fabriek cluster apply --engine-image <acr>/fabriek-engine@sha256:<digest>`.
+   The manifests carry a placeholder; the flag is required, and for kind a
+   local tag (`fabriek-engine:test`) is the throwaway build.
 4. Verify: submission API health endpoint, one smoke run end-to-end, viz reachable via port-forward.
 5. Park the dev cluster with `az aks stop --no-wait` when probes are done.
 

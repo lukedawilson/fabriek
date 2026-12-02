@@ -15,6 +15,9 @@ from fabriek.cluster.test_auth import (build_kubeconfig, encode_kubeconfig,
                                        role_binding_manifest, role_manifest)
 
 
+ENGINE_IMAGE = "fabriek-engine:test"
+
+
 def test_cluster_help_exits_zero(capsys):
     assert run_cluster([]) == 0
     assert "apply" in capsys.readouterr().out
@@ -26,7 +29,8 @@ def test_unknown_cluster_command_is_loud(capsys):
 
 
 def test_apply_dry_run_prints_valid_manifests(capsys):
-    assert run_cluster(["apply", "--dry-run"]) == 0
+    assert run_cluster(
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE]) == 0
     output = capsys.readouterr().out
     assert "kind: Namespace" in output
     assert "fabriek-system" in output
@@ -56,9 +60,9 @@ def test_worker_role_is_namespaced_and_least_privilege():
 
 
 def test_bundled_manifests_validate():
-    documents = load_manifests()
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
     assert documents
-    validate_manifests(documents)
+    validate_manifests(documents, allowed_unpinned={ENGINE_IMAGE})
 
 
 def test_manifests_have_no_public_surface():
@@ -68,11 +72,11 @@ def test_manifests_have_no_public_surface():
     assert "type: NodePort" not in text
 
 
-def test_manifests_are_digest_pinned():
+def test_manifests_are_digest_pinned_except_the_engine_override():
     text = "\n".join(path.read_text() for path in manifest_files())
     for line in text.splitlines():
         if "image:" in line:
-            assert "@sha256:" in line
+            assert "@sha256:" in line or "__ENGINE_IMAGE__" in line
 
 
 def test_per_run_template_enforces_psa_and_dual_dns():
@@ -106,11 +110,12 @@ def test_apply_refuses_without_the_client(monkeypatch):
     if importlib.util.find_spec("kubernetes") is not None:
         pytest.skip("kubernetes is installed in this environment")
     with pytest.raises(ManifestError, match="cloud"):
-        apply_manifests(load_manifests())
+        apply_manifests(load_manifests(engine_image=ENGINE_IMAGE),
+                        allowed_unpinned={ENGINE_IMAGE})
 
 
 def test_control_plane_deployments_carry_runtime_env():
-    documents = load_manifests()
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
     by_name = {(d.get("kind"), d.get("metadata", {}).get("name")): d
                for d in documents}
 
@@ -134,11 +139,23 @@ def test_control_plane_deployments_carry_runtime_env():
 def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
     text = "\n".join(path.read_text() for path in manifest_files())
     assert "ghcr.io/lukedawilson/fabriek/dev@" not in text
-    assert "ghcr.io/lukedawilson/fabriek/engine@" in text
+    assert "__ENGINE_IMAGE__" in text
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    images = set()
+    for doc in documents:
+        if doc.get("kind") == "CronJob":
+            spec = doc["spec"]["jobTemplate"]["spec"]
+        elif doc.get("kind") == "Deployment":
+            spec = doc["spec"]
+        else:
+            continue
+        for container in spec["template"]["spec"]["containers"]:
+            images.add(container["image"])
+    assert images == {ENGINE_IMAGE}
 
 
 def test_worker_service_account_holds_no_cluster_scoped_grants():
-    documents = load_manifests()
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
     bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"]
     subjects = {(s["kind"], s["name"], s["namespace"])
                 for binding in bindings for s in binding["subjects"]}
@@ -168,7 +185,7 @@ def test_worker_service_account_holds_no_cluster_scoped_grants():
 
 
 def test_retention_cronjob_deletes_through_the_api():
-    documents = load_manifests()
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
     cron = next(d for d in documents
                 if d.get("kind") == "CronJob"
                 and d["metadata"]["name"] == "fabriek-retention")
@@ -190,7 +207,7 @@ def test_retention_cronjob_deletes_through_the_api():
 
 
 def test_worker_deployment_shares_the_run_data_volume():
-    documents = load_manifests()
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
     worker = next(d for d in documents
                   if d.get("kind") == "Deployment"
                   and d["metadata"]["name"] == "fabriek-workers")
@@ -205,7 +222,7 @@ def test_worker_deployment_shares_the_run_data_volume():
 
 
 def test_viz_deployment_mounts_the_run_store():
-    documents = load_manifests()
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
     viz = next(d for d in documents
                if d.get("kind") == "Deployment"
                and d["metadata"]["name"] == "fabriek-viz")
@@ -226,7 +243,7 @@ def test_token_request_omits_audiences_for_the_cluster_default():
 
 
 def test_submission_api_deployment_wires_the_worker_autoscaler():
-    docs = load_manifests()
+    docs = load_manifests(engine_image=ENGINE_IMAGE)
     api = next(doc for doc in docs if doc.get("kind") == "Deployment"
                and doc["metadata"]["name"] == "fabriek-submission-api")
     containers = api["spec"]["template"]["spec"]["containers"]
@@ -237,9 +254,40 @@ def test_submission_api_deployment_wires_the_worker_autoscaler():
 
 
 def test_worker_autoscale_rbac_is_a_namespaced_role():
-    docs = load_manifests()
+    docs = load_manifests(engine_image=ENGINE_IMAGE)
     role = next(doc for doc in docs if doc.get("kind") == "Role"
                 and doc["metadata"]["name"] == "fabriek-worker-autoscale")
     assert role["metadata"]["namespace"] == "fabriek-system"
     assert any("deployments/scale" in rule["resources"]
                for rule in role["rules"])
+
+
+def test_bundled_manifests_require_an_engine_image_override():
+    with pytest.raises(ManifestError, match="--engine-image"):
+        load_manifests()
+
+
+def test_engine_image_override_reaches_every_control_plane_workload():
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    images = []
+    for doc in documents:
+        if doc.get("kind") not in {"Deployment", "CronJob"}:
+            continue
+        spec = doc["spec"]
+        if doc["kind"] == "CronJob":
+            spec = spec["jobTemplate"]["spec"]
+        containers = spec["template"]["spec"]["containers"]
+        images.extend(container["image"] for container in containers)
+    assert images
+    assert set(images) == {ENGINE_IMAGE}
+    validate_manifests(documents, allowed_unpinned={ENGINE_IMAGE})
+
+
+def test_apply_dry_run_requires_and_substitutes_the_engine_image(capsys):
+    assert run_cluster(["apply", "--dry-run"]) == 1
+    assert "--engine-image" in capsys.readouterr().err
+    assert run_cluster(
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE]) == 0
+    output = capsys.readouterr().out
+    assert ENGINE_IMAGE in output
+    assert "__ENGINE_IMAGE__" not in output
