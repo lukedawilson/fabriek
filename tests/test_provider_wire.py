@@ -22,7 +22,7 @@ KEY = "AGENT_ENGINE_TEST_KEY"
 
 
 def _cfg(**over) -> LlmConfig:
-    base = {"model": "openai/deepseek-v4-pro", "api_key_env": KEY}
+    base = {"model": "openai/deepseek-flash", "api_key_env": KEY}
     base.update(over)
     return LlmConfig.model_validate(base)
 
@@ -161,7 +161,7 @@ class TestBuildLlmPolicy:
     def test_non_copilot_config_leaves_serializer_auto(self, monkeypatch):
         monkeypatch.setenv(KEY, "test-key")
         llm = engine_llm.build_llm(_cfg(
-            model="openai/deepseek-v4-pro",
+            model="openai/deepseek-flash",
             base_url="https://api.deepseek.com",
         ))
         assert llm.force_string_serializer is None
@@ -203,7 +203,7 @@ class TestStringWirePolicy:
 
     def test_deepseek_defaults_to_string_via_registry(self):
         llm = SDK_LLM(
-            model="openai/deepseek-v4-pro",
+            model="openai/deepseek-flash",
             api_key="test-key",
             base_url="https://api.deepseek.com",
             force_string_serializer=None,

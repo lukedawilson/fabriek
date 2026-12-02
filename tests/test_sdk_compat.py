@@ -24,7 +24,7 @@ TESTED_OPENHANDS_SDK = "1.17"
 
 
 def _cfg(**kw):
-    return LlmConfig(**({"model": "openai/deepseek-v4-pro", "api_key_env": KEY} | kw))
+    return LlmConfig(**({"model": "openai/deepseek-flash", "api_key_env": KEY} | kw))
 
 
 def test_openhands_sdk_within_tested_range():

@@ -27,7 +27,7 @@ from fabriek.engine.registry import Registry
 MINIMAL_YAML = """\
 name: fanout-test
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr

@@ -25,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TWO_STEP_YAML = """\
 name: tiny
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: __STATE_DIR__

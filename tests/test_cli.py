@@ -19,7 +19,7 @@ from fabriek.engine.cli import build_parser, main
 PLAIN_YAML = """\
 name: tiny
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr
@@ -35,7 +35,7 @@ steps:
 RESUME_YAML = """\
 name: tiny-resume
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr
@@ -57,7 +57,7 @@ steps:
 RETRY_YAML = """\
 name: tiny-retry
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 max_attempts: 1
@@ -336,7 +336,7 @@ class TestViz:
 CLEAN_YAML = """\
 name: clean-test
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr

@@ -24,7 +24,7 @@ additional_files:
   - coding-standards-ddd.yaml
 
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
 
@@ -95,7 +95,7 @@ def test_full_schema_example_round_trips(tmp_path):
     assert cfg.max_attempts == 3
     assert cfg.agents_dir == "sdk_agents"
 
-    assert cfg.llm.model == "openai/deepseek-v4-pro"
+    assert cfg.llm.model == "openai/deepseek-flash"
     assert cfg.llm.base_url == "https://api.deepseek.com"
     assert cfg.llm.api_key_env == "OPENAI_API_KEY"
     assert cfg.llm.timeout is None  # opinionated no-timeout default
@@ -767,7 +767,7 @@ class TestLlmProfiles:
         data = _base()
         data["llms"] = {
             "review": self._profile(
-                model="openai/deepseek-v4-pro",
+                model="openai/deepseek-flash",
                 base_url="https://api.deepseek.com",
                 api_key_env="REVIEW_KEY",
                 reasoning_effort="xhigh"),
@@ -775,7 +775,7 @@ class TestLlmProfiles:
         data["steps"][0]["llm"] = "review"
         cfg = _load(tmp_path, data)
         profile = cfg.llms["review"]
-        assert profile.model == "openai/deepseek-v4-pro"
+        assert profile.model == "openai/deepseek-flash"
         assert profile.base_url == "https://api.deepseek.com"
         assert profile.api_key_env == "REVIEW_KEY"
         assert profile.reasoning_effort == "xhigh"

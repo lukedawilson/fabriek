@@ -18,7 +18,7 @@ KEEPALIVE_LINE = "Pipeline finished: press ctrl+c to exit"
 PLAIN_YAML = """\
 name: tiny
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr
@@ -34,7 +34,7 @@ steps:
 RETRY_YAML = """\
 name: tiny-retry
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 max_attempts: 1

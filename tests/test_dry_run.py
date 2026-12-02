@@ -21,7 +21,7 @@ SRC = str(Path(__file__).resolve().parents[1] / "src")
 DRY_RUN_YAML = """\
 name: dry-run-construction
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
 state_dir: .pr

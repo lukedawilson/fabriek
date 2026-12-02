@@ -27,7 +27,7 @@ extensions:
 additional_files:
   - coding-standards-ddd.yaml
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr
@@ -70,7 +70,7 @@ steps:
 COMMAND_STAGE_YAML = """\
 name: command-stage
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 state_dir: .pr
@@ -558,7 +558,7 @@ def test_run_pipeline_registry_param_typed():
 PROFILE_YAML = """\
 name: profile-pipeline
 llm:
-  model: openai/deepseek-v4-pro
+  model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: TEST_LLM_KEY
 llms:

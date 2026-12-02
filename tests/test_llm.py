@@ -13,7 +13,7 @@ KEY = "AGENT_ENGINE_TEST_KEY"
 
 
 def _cfg(**kw):
-    return LlmConfig(**({"model": "openai/deepseek-v4-pro", "api_key_env": KEY} | kw))
+    return LlmConfig(**({"model": "openai/deepseek-flash", "api_key_env": KEY} | kw))
 
 
 class TestBuildLlm:
@@ -30,7 +30,7 @@ class TestBuildLlm:
 
         assert result is mock_cls.return_value
         kw = mock_cls.call_args.kwargs
-        assert kw["model"] == "openai/deepseek-v4-pro"
+        assert kw["model"] == "openai/deepseek-flash"
         assert kw["api_key"] == "sk-test"
         assert kw["base_url"] == "https://api.deepseek.com"
         assert kw["timeout"] is None  # opinionated no-timeout default
@@ -48,13 +48,13 @@ class TestBuildLlm:
         monkeypatch.setenv("REVIEW_KEY", "sk-review")
         with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(LlmConfig(
-                model="openai/deepseek-v4-pro",
+                model="openai/deepseek-flash",
                 base_url="https://api.deepseek.com",
                 api_key_env="REVIEW_KEY",
                 reasoning_effort="xhigh"))
 
         kw = mock_cls.call_args.kwargs
-        assert kw["model"] == "openai/deepseek-v4-pro"
+        assert kw["model"] == "openai/deepseek-flash"
         assert kw["api_key"] == "sk-review"
         assert kw["base_url"] == "https://api.deepseek.com"
         assert kw["reasoning_effort"] == "xhigh"
@@ -203,7 +203,7 @@ class TestReasoningPassback:
             llm.format_messages_for_llm([msg])
 
         text = str(excinfo.value)
-        assert "openai/deepseek-v4-pro" in text
+        assert "openai/deepseek-flash" in text
         assert "reasoning_effort" in text
         assert "non-thinking model" in text
 
