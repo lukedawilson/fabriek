@@ -1,5 +1,7 @@
 # Plan 071: consumer setup story - dotnet recipe, doctor actions, and the setup doc
 
+> **Status: COMPLETED**
+
 **Goal:** Close the fabriek-side setup gaps the consumer's dotnet pipeline hit: the dotnet-node recipe gains the NuGet cache env and roll-forward, the egress preset gains the GitHub Packages hosts, init accepts explicit token values, the agent templates state the produces rule, and the doctor gains actionable checks plus a limited --fix.
 
 **Size:** Medium: one recipe, one preset tuple, two templates, init, doctor checks and flag, one docs section, and four test files; each change is small but the surface spans onboarding, presets, and docs.
