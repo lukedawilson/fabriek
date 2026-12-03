@@ -937,5 +937,5 @@ cannot do for the workflow findings that justified its inclusion.
 
 ## Phase 4 gate status
 
-Revised shortlist presented on 2026-12-03 after adding HC-6. Awaiting user
-approval of the zizmor substitution and the revised cut.
+Approved 2026-12-03. The user directed the selected stack to be wired in
+and the selection record included in the resulting pull request.
