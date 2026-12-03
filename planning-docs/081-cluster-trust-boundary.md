@@ -146,7 +146,7 @@ resource:
 ## Files
 
 **Create:**
-- `planning-docs/080-cluster-trust-boundary.md` (this plan; copy it into the
+- `planning-docs/081-cluster-trust-boundary.md` (this plan; copy it into the
   implementation worktree only when implementation is authorised).
 
 **Modify:**
@@ -1107,7 +1107,7 @@ at load or run start.
    Run the complete verification matrix across the combined slices.
 
 The plan file lives untracked in the implementation worktree at
-`planning-docs/080-cluster-trust-boundary.md`, as the user directed. When the
+`planning-docs/081-cluster-trust-boundary.md`, as the user directed. When the
 user explicitly authorizes implementation, work on `loop/fanout/unit-6` at the
 then-current PR head with this plan present. Planning approval is not
 implementation permission.
