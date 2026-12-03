@@ -55,9 +55,9 @@ def _vendor_files() -> dict:
 RUNS_BACK_MARKER = "<!--runs-back-->"
 RUNS_BACK_LINK = '<a class="hdr-link" href="/">Current run</a>'
 
-# The history, stats, and entry graph pages carry the same placeholder: a
-# live cross-repo fanout replaces it with a link back to the landing page; a
-# plain report or single-repo fanout leaves the inert comment in place.
+# The entry graph page carries this placeholder: a live cross-repo fanout
+# replaces it with a link back to the landing page; a plain report or
+# single-repo fanout leaves the inert comment in place.
 FANOUT_BACK_MARKER = "<!--fanout-back-->"
 FANOUT_BACK_LINK = '<a class="hdr-link" href="{url}">Fanout</a>'
 
@@ -531,16 +531,12 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        def _fanout_back(self, page: str) -> str:
-            if self.viz_fanout is None:
-                return page
-            url = f"/fanout/{self.viz_fanout.fanout_id}"
-            return page.replace(
-                FANOUT_BACK_MARKER, FANOUT_BACK_LINK.format(url=url))
-
         def _run_page(self) -> None:
             page = PAGE
             if self.viz_fanout_url:
+                page = page.replace(
+                    '<cds-header-name href="/">',
+                    f'<cds-header-name href="{self.viz_fanout_url}">')
                 page = page.replace(
                     FANOUT_BACK_MARKER,
                     FANOUT_BACK_LINK.format(url=self.viz_fanout_url))
@@ -553,15 +549,13 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             page = self.viz_runs_page
             if not self.viz_history:
                 page = page.replace(RUNS_BACK_MARKER, RUNS_BACK_LINK)
-            self._send(200, "text/html; charset=utf-8",
-                       self._fanout_back(page))
+            self._send(200, "text/html; charset=utf-8", page)
 
         def _stats_page(self) -> None:
             if self.viz_stats_page is None:
                 self.send_error(404)
                 return
-            self._send(200, "text/html; charset=utf-8",
-                       self._fanout_back(self.viz_stats_page))
+            self._send(200, "text/html; charset=utf-8", self.viz_stats_page)
 
         def _query_filters(self):
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)

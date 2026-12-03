@@ -21,7 +21,7 @@ import pytest
 
 from fabriek.viz import VizBus, serve_history, serve_viz
 from fabriek.viz import runs_view
-from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE
+from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE, STATS_PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "unit12"
@@ -621,6 +621,7 @@ class TestFanoutRoutes:
             thread.join(timeout=5)
         page = body.decode("utf-8")
         assert status == 200
+        assert f'<cds-header-name href="{url}">' in page
         assert f'<a class="hdr-link" href="{url}">Fanout</a>' in page
         assert "<!--fanout-back-->" not in page
 
@@ -636,23 +637,25 @@ class TestFanoutRoutes:
         status, _headers, body = _request(history_server, "/")
         assert status == 200
         assert body.decode("utf-8") == RUNS_PAGE
-        assert "<!--fanout-back-->" in body.decode("utf-8")
+        assert 'href="/fanout/' not in body.decode("utf-8")
         assert _request(history_server, "/fanout")[0] == 404
         assert _request(history_server, "/fanout/any-id")[0] == 404
         assert _request(history_server, "/fanout/any-id/data")[0] == 404
 
-    def test_history_and_stats_carry_back_link_with_progress(
+    def test_history_and_stats_have_no_fanout_toolbar_link(
             self, fanout_server):
-        progress = _FakeProgress()
-        link = f'<a class="hdr-link" href="/fanout/{progress.fanout_id}">Fanout</a>'
         for path in ("/history", "/stats"):
             status, _headers, body = _request(fanout_server, path)
             assert status == 200
-            assert link in body.decode("utf-8")
-            assert "<!--fanout-back-->" not in body.decode("utf-8")
+            assert 'href="/fanout/' not in body.decode("utf-8")
 
     def test_history_stays_unchanged_without_progress(self, history_server):
         status, _headers, body = _request(history_server, "/history")
         assert status == 200
-        assert "<!--fanout-back-->" in body.decode("utf-8")
         assert "/fanout/" not in body.decode("utf-8")
+
+
+class TestPageShell:
+    def test_every_page_logo_links_home(self):
+        for page in (PAGE, RUNS_PAGE, STATS_PAGE, FANOUT_PAGE):
+            assert '<cds-header-name href="/">' in page

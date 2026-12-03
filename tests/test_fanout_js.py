@@ -215,6 +215,7 @@ function rowSummary(node) {
     age: cell(node, 4).textContent,
     liveText: liveAnchor ? liveAnchor.textContent : cell(node, 5).textContent,
     liveHref: liveAnchor ? liveAnchor.getAttribute("href") : null,
+    liveTarget: liveAnchor ? liveAnchor.getAttribute("target") : null,
     historyText: historyAnchor ? historyAnchor.textContent : cell(node, 6).textContent,
     historyHref: historyAnchor ? historyAnchor.getAttribute("href") : null
   };
@@ -422,6 +423,7 @@ def test_rows_links_badges_and_summary(boot):
     assert beta["stateClass"] == "badge status-success"
     assert beta["liveText"] == "graph"
     assert beta["liveHref"] == "http://127.0.0.1:50201"
+    assert beta["liveTarget"] is None
     assert beta["historyText"] == "history"
     assert beta["historyHref"] == "/history?fanout=fid&q=demo"
 

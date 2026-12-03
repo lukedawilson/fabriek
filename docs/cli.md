@@ -161,16 +161,19 @@ repos:
   alias only as a label, so renaming a manifest key does not split a repo's
   history and reusing an alias for another path does not merge two repos.
   The Stats page aggregates by that same repo id and its drill-down links
-  carry it back to `/history`. While a fanout is live, both pages show a
-  `Fanout` header link back to the landing page.
+  carry it back to `/history`. The navbar logo is the home link: the fanout
+  landing page during a cross-repo fanout, the live run for a normal run,
+  and the Runs page on a plain report server. History and Stats do not carry
+  a separate `Fanout` button.
   The per-row History link adds `q=<source>`; `q` is a case-insensitive
   substring match over repo, source, branch, and subject, so the per-row
   link is a best-effort source filter rather than an exact one.
   Entry child graph pages do not auto-open during a cross-repo fanout; the
   Live column is the way in, so one tab per entry cannot steal focus from
-  the landing page. Each child graph page carries a `Fanout` header link
-  back to the landing page. A normal single-repo fanout has no landing page,
-  so it keeps its auto-open and its graph pages show no `Fanout` link.
+  the landing page. Live links open in the same tab. Each child graph page
+  carries a `Fanout` header link back to the landing page. A normal
+  single-repo fanout has no landing page, so it keeps its auto-open and its
+  graph pages show no `Fanout` link.
 - **External state dirs.** Central Runs and Stats discovery keeps reading
   direct children of the default global runs root. A pipeline with an
   explicit `state_dir` outside that root still runs, appears in the CLI

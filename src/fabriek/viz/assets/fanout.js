@@ -154,7 +154,7 @@
     cell.appendChild(span);
   }
 
-  function setLinkCell(cell, href, label, newTab) {
+  function setLinkCell(cell, href, label) {
     cell.textContent = "";
     if (!href) {
       cell.textContent = "-";
@@ -162,10 +162,6 @@
     }
     var anchor = document.createElement("a");
     anchor.setAttribute("href", href);
-    if (newTab) {
-      anchor.setAttribute("target", "_blank");
-      anchor.setAttribute("rel", "noopener");
-    }
     anchor.textContent = label;
     cell.appendChild(anchor);
   }
@@ -177,11 +173,11 @@
     cells[2].textContent = asText(row.branch);
     setStateCell(cells[3], row.state);
     cells[4].textContent = asText(row.age);
-    setLinkCell(cells[5], row.live, "graph", true);
+    setLinkCell(cells[5], row.live, "graph");
     if (row.source === "(resolving)") {
       cells[6].textContent = "-";
     } else {
-      setLinkCell(cells[6], rowHistoryUrl(id, row.source), "history", false);
+      setLinkCell(cells[6], rowHistoryUrl(id, row.source), "history");
     }
   }
 
