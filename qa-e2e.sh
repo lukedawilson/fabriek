@@ -21,17 +21,19 @@
 #            (default: ./.venv/bin/python, then ./.venv-sandbox/bin/python,
 #             then python3)
 #   QA_E2E_WORKDIR  temporary workspace path (same as --workdir)
+#   QA_E2E_SECONDS  total demo duration per repo in seconds (default: 180)
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT=8321
+DEMO_SECONDS="${QA_E2E_SECONDS:-180}"
 DRY_RUN=0
 KEEP=0
 WORK_OVERRIDE=""
 
 usage() {
-  sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -65,6 +67,12 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if ! [[ "$DEMO_SECONDS" =~ ^[1-9][0-9]*$ ]] || [[ "$DEMO_SECONDS" -lt 2 ]]; then
+  echo "QA_E2E_SECONDS must be an integer of at least 2." >&2
+  exit 2
+fi
+STEP_SECONDS=$((DEMO_SECONDS / 2))
 
 if [[ -n "$WORK_OVERRIDE" ]]; then
   WORK="$WORK_OVERRIDE"
@@ -156,12 +164,12 @@ agents_dir: agents
 steps:
   - name: write
     command: >-
-      python -c "import pathlib, time; pathlib.Path('artifact.txt').write_text('$name'); time.sleep(2)"
+      python -c "import pathlib, time; pathlib.Path('artifact.txt').write_text('$name'); time.sleep($STEP_SECONDS)"
     mounts: [{path: ".", mode: rw}]
     on_pass: verify
   - name: verify
     command: >-
-      python -c "import pathlib; assert pathlib.Path('artifact.txt').read_text() == '$name'"
+      python -c "import pathlib, time; time.sleep($STEP_SECONDS); assert pathlib.Path('artifact.txt').read_text() == '$name'"
     mounts: [{path: ".", mode: ro}]
     on_pass: success
 YAML
@@ -202,6 +210,7 @@ YAML
 echo "QA_E2E workspace: $WORK"
 echo "Repos: $WORK/repos/alpha, $WORK/repos/beta"
 echo "Manifest: $WORK/fanout.yaml"
+echo "Duration: about ${DEMO_SECONDS}s per repo (${STEP_SECONDS}s per step)"
 
 cd "$WORK"
 fanout_args=(fanout "$WORK/fanout.yaml" --viz-port "$PORT")

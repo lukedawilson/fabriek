@@ -19,10 +19,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "qa-e2e.sh"
 
 
-def _run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _run(
+    tmp_path: Path,
+    *args: str,
+    env_extra: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["PYTHON"] = sys.executable
     env["QA_E2E_WORKDIR"] = str(tmp_path / "workspace")
+    if env_extra:
+        env.update(env_extra)
     return subprocess.run(
         ["bash", str(SCRIPT), "--dry-run", *args],
         cwd=REPO_ROOT,
@@ -70,3 +76,31 @@ def test_dry_run_keeps_the_workspace_for_inspection(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "workspace" / "repos" / "alpha").is_dir()
     assert "Workspace kept" in result.stdout
+
+
+def test_default_demo_runs_for_three_minutes(tmp_path):
+    result = _run(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    for name in ("alpha", "beta"):
+        config = load_config(
+            tmp_path / "workspace" / "repos" / name / "fabriek" / "pipeline.yaml")
+        commands = [step.command or "" for step in config.steps]
+        assert all("time.sleep(90)" in command for command in commands)
+
+
+def test_demo_duration_override_is_split_across_both_steps(tmp_path):
+    result = _run(tmp_path, env_extra={"QA_E2E_SECONDS": "600"})
+
+    assert result.returncode == 0, result.stderr
+    config = load_config(
+        tmp_path / "workspace" / "repos" / "alpha" / "fabriek" / "pipeline.yaml")
+    assert all("time.sleep(300)" in (step.command or "")
+               for step in config.steps)
+
+
+def test_demo_duration_rejects_a_non_positive_value(tmp_path):
+    result = _run(tmp_path, env_extra={"QA_E2E_SECONDS": "0"})
+
+    assert result.returncode == 2
+    assert "QA_E2E_SECONDS" in result.stderr
