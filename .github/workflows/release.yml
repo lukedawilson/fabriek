@@ -203,8 +203,19 @@ jobs:
             found { print }
             substr($0, 1, length(target)) == target { found = 1; next }
           ' CHANGELOG.md > release-notes.md
+      - name: Check for an existing GitHub Release
+        id: check-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: GitHub Release
-        if: steps.check-published.outputs.already_published != 'true'
+        if: steps.check-release.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}

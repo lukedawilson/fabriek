@@ -418,6 +418,17 @@ def main(argv: list[str] | None = None) -> int:
         root = repo_root(args.cwd)
         pyproject = root / "pyproject.toml"
         changelog_path = root / "CHANGELOG.md"
+        if args.prepare:
+            release_changes = git(
+                root, "status", "--porcelain", "--",
+                str(pyproject.name), str(changelog_path.name),
+            ).strip()
+            if release_changes:
+                raise PublishError(
+                    "prepare requires clean release files; commit or stash "
+                    f"changes to {pyproject.name} and {changelog_path.name} "
+                    f"first: {release_changes}"
+                )
         current = current_version(pyproject)
         target = resolve_target(current, args, root)
         tag = f"v{target}"

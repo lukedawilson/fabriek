@@ -584,6 +584,44 @@ class TestPrepare:
         assert "origin/main" in proc.stderr
         assert read_version(repo) == "0.2.0"
 
+    def test_prepare_refuses_dirty_pyproject(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        pyproject = repo / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text().replace('description = "test"',
+                                          'description = "edited"')
+        )
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "pyproject.toml" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "main"
+
+    def test_prepare_refuses_dirty_changelog(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        changelog = repo / "CHANGELOG.md"
+        changelog.write_text(changelog.read_text() + "\nlocal edit\n")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "CHANGELOG.md" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+
+    def test_prepare_refuses_staged_release_file(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        pyproject = repo / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text().replace('description = "test"',
+                                          'description = "staged"')
+        )
+        _git(repo, "add", "pyproject.toml")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "pyproject.toml" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+
     def test_prepare_refuses_existing_release_branch(self, tmp_path):
         repo, _ = make_repo(tmp_path)
         _git(repo, "branch", "release/v0.2.1")
@@ -780,6 +818,17 @@ class TestReleaseWorkflow:
         text = self.WORKFLOW.read_text()
         assert "prerelease: ${{ needs.resolve.outputs.prerelease == 'true' }}" in text
         assert "(a|b|rc|\\.dev)" in text
+
+    def test_retry_creates_missing_release_without_republishing(self):
+        loaded = yaml.safe_load(self.WORKFLOW.read_text())
+        steps = loaded["jobs"]["release"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        check = by_name["Check for an existing GitHub Release"]
+        assert "gh release view" in check["run"]
+        release = by_name["GitHub Release"]
+        assert release["if"] == "steps.check-release.outputs.exists != 'true'"
+        publish = by_name["Publish to PyPI"]
+        assert "already_published" in publish["if"]
 
     def test_skips_versions_that_are_already_tagged(self):
         text = self.WORKFLOW.read_text()
