@@ -82,6 +82,7 @@ fabriek = "fabriek.engine.cli:main"
 dev = [
     "hypothesis>=6.0",
     "pytest>=8.0",
+    "pytest-timeout>=2.0",
     "pip-audit>=2.0",
     "pre-commit>=3.0",
     # tests/test_viz_wheel_contents.py builds a wheel with
@@ -110,6 +111,10 @@ fabriek = ["py.typed"]
 "fabriek.viz" = ["vendor/*"]
 
 [tool.pytest.ini_options]
+# A test that spins forever fails with a traceback instead of hanging the
+# whole run (pytest-timeout). Tests that legitimately need longer mark
+# themselves with @pytest.mark.timeout(...).
+timeout = 120
 markers = [
     "docker: real-Docker integration tests (require a running Linux daemon)",
 ]
