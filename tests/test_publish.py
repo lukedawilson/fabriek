@@ -71,6 +71,7 @@ def make_repo(tmp_path: Path, version: str = "0.2.0", unreleased: str = "",
     bare = tmp_path / "bare.git"
     _git(tmp_path, "init", "--bare", str(bare))
     _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "push", "-u", "origin", "main")
     return repo, bare
 
 
@@ -549,6 +550,16 @@ class TestPrepare:
         assert "main" in proc.stderr
         assert read_version(repo) == "0.2.0"
         assert tags(repo) == []
+
+    def test_prepare_refuses_stale_base(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "later.txt").write_text("later\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "feat: later")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "origin/main" in proc.stderr
+        assert read_version(repo) == "0.2.0"
 
     def test_prepare_refuses_existing_release_branch(self, tmp_path):
         repo, _ = make_repo(tmp_path)

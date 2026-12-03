@@ -301,6 +301,19 @@ def changelog_source(
     return "none"
 
 
+def ensure_at_origin(root: Path, base: str) -> None:
+    """Refuse a release branch built from a stale local base: the PR would
+    miss merges that are already on origin."""
+    git(root, "fetch", "origin", base)
+    head = git(root, "rev-parse", "HEAD").strip()
+    upstream = git(root, "rev-parse", f"origin/{base}").strip()
+    if head != upstream:
+        raise PublishError(
+            f"local {base} is not at origin/{base}; pull or reset before "
+            "preparing a release"
+        )
+
+
 def branch_exists(root: Path, branch: str) -> bool:
     """True when the branch exists locally or on origin. A missing origin is
     a loud failure, not a silent 'does not exist'."""
@@ -437,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                     "the release pull request must be built from the base "
                     "branch"
                 )
+            ensure_at_origin(root, args.base)
             if branch_exists(root, release_branch):
                 raise PublishError(
                     f"branch {release_branch} already exists locally or on "

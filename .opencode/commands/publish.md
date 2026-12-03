@@ -24,9 +24,10 @@ internal commits.
 The dry run output above shows the planned version, the rendered release
 notes publish.py would write, the release branch, and any uncommitted files.
 It also applies the consumer-adoption gate. The prepare flow refuses to run
-from any branch other than `main`; if the dry run reports a different branch,
-stop and ask the user to switch to `main`. Do NOT prepare the release yet.
-Run the flow below:
+from any branch other than `main`, and refuses a local `main` that is not at
+`origin/main`; if the dry run reports either, stop and ask the user to fix
+the checkout before continuing. Do NOT prepare the release yet. Run the flow
+below:
 
 0. Compose candidate notes from the commits since the last tag, dropping
    everything consumer-irrelevant: test fixes, docs commits, internal
