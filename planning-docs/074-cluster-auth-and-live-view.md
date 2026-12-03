@@ -1,6 +1,6 @@
 # Plan 074: Cluster auth and live run view
 
-**Status:** READY
+> **Status: COMPLETED**
 
 **Goal:** Require a bearer token on every cluster API route, derive tenant/owner/viewer from that token instead of request bodies and headers, isolate the control plane with an ingress NetworkPolicy, and make the per-run view live through an SSE feed while the static HTML stays the first paint.
 
