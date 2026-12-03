@@ -1124,15 +1124,6 @@ def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
 
     tenant = getattr(args, "tenant", None) or os.environ.get("FABRIEK_TENANT_ID")
     owner = getattr(args, "owner", None) or os.environ.get("FABRIEK_OWNER_ID")
-    api_url = args.api_url or os.environ.get("FABRIEK_API_URL")
-    api_token = (getattr(args, "api_token", None)
-                 or os.environ.get("FABRIEK_API_TOKEN"))
-    if not api_url:
-        raise FanoutUsageError("cluster mode requires --api-url (or "
-                               "FABRIEK_API_URL)")
-    if not api_token:
-        raise FanoutUsageError("cluster mode requires --api-token (or "
-                               "FABRIEK_API_TOKEN)")
     repo_url = args.repo_url or repo_url_from(repo_root)
     author_name = args.git_author_name or os.environ.get(
         "FABRIEK_GIT_AUTHOR_NAME")
@@ -1144,16 +1135,45 @@ def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
         "FABRIEK_GITHUB_TOKEN_REF")
     teams_webhook_ref = args.teams_webhook_ref or os.environ.get(
         "FABRIEK_TEAMS_WEBHOOK_REF")
-    submissions = build_submissions(
-        entries, pipeline=pipeline, repo_url=repo_url,
-        git_ref=_resolve_branch(repo_root, args.base_ref),
-        git_sha=_resolve_commit(repo_root, args.base_ref),
-        git_author_name=author_name, git_author_email=author_email,
-        tenant_id=tenant, owner_id=owner,
-        git_token_ref=git_token_ref, github_token_ref=github_token_ref,
-        teams_webhook_ref=teams_webhook_ref,
-        pipeline_overrides=pipeline_overrides(pipeline, repo_root=repo_root),
-        repo_root=repo_root)
+
+    def build_submissions_for_dispatch():
+        return build_submissions(
+            entries, pipeline=pipeline, repo_url=repo_url,
+            git_ref=_resolve_branch(repo_root, args.base_ref),
+            git_sha=_resolve_commit(repo_root, args.base_ref),
+            git_author_name=author_name, git_author_email=author_email,
+            tenant_id=tenant, owner_id=owner,
+            git_token_ref=git_token_ref, github_token_ref=github_token_ref,
+            teams_webhook_ref=teams_webhook_ref,
+            pipeline_overrides=pipeline_overrides(pipeline,
+                                                  repo_root=repo_root),
+            repo_root=repo_root)
+
+    # A cluster dry run builds the exact submissions a real dispatch would and
+    # prints them; it must never POST, so the API requirements live below it.
+    if getattr(args, "dry_run", False):
+        for submission in build_submissions_for_dispatch():
+            payload = submission.payload
+            overrides = payload.get("overrides") or {}
+            print(
+                f"{submission.slug}: pipeline={pipeline} "
+                f"repo_url={payload.get('repo_url')} "
+                f"git_ref={payload.get('git_ref')} "
+                f"git_sha={overrides.get('git_sha')} "
+                f"tenant={payload.get('tenant_id')} "
+                f"owner={payload.get('owner_id')}")
+        return 0
+
+    api_url = args.api_url or os.environ.get("FABRIEK_API_URL")
+    api_token = (getattr(args, "api_token", None)
+                 or os.environ.get("FABRIEK_API_TOKEN"))
+    if not api_url:
+        raise FanoutUsageError("cluster mode requires --api-url (or "
+                               "FABRIEK_API_URL)")
+    if not api_token:
+        raise FanoutUsageError("cluster mode requires --api-token (or "
+                               "FABRIEK_API_TOKEN)")
+    submissions = build_submissions_for_dispatch()
     runs = submit_all(ApiClient(api_url, token=api_token), submissions)
     for submission, run in zip(submissions, runs):
         print(f"{submission.slug}: submitted {run['run_id']}")

@@ -12,3 +12,9 @@ tests
 build
 dist
 *.egg-info
+.env
+.env.*
+**/.env
+**/.env.*
+*.env
+.envrc

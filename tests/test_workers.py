@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
+
 import pytest
 
 from fabriek.cluster.api import serve_api
@@ -223,7 +225,7 @@ def test_readoption_notes_and_resumes_from_the_last_passed_step(api, fake_sandbo
 
 def test_submit_derives_identity_from_the_worker_token(api):
     store, client = api
-    run = client.submit(owner_id="o", repo_url="u", git_ref="main")
+    run = client.submit(owner_id="o", repo_url="https://example.test/repo.git", git_ref="main")
     assert (run["tenant_id"], run["owner_id"]) == ("t", "o")
 
 
@@ -501,13 +503,12 @@ def _cluster_ready() -> bool:
 @pytest.mark.skipif(not _cluster_ready(),
                     reason="needs a prepared cluster and FABRIEK_KUBECONFIG_B64")
 def test_worker_provisions_and_runs_a_step_on_a_real_cluster(tmp_path):
-    import uuid
-
     from fabriek.cluster.k8s_backend import (K8sBackend, K8sBackendConfig,
                                              decode_kubeconfig)
+    from tests.conftest import k8s_test_namespace
 
     kubeconfig = decode_kubeconfig(KUBECONFIG)
-    namespace = f"fabriek-worker-{uuid.uuid4().hex[:8]}"
+    namespace, manage_namespace = k8s_test_namespace()
     store = RunStore(tmp_path / "runs.sqlite")
     httpd, _thread = serve_api(store, 0, token_map=TOKENS)
     client = ApiClient(f"http://127.0.0.1:{httpd.server_address[1]}",
@@ -525,7 +526,7 @@ def test_worker_provisions_and_runs_a_step_on_a_real_cluster(tmp_path):
             namespace=namespace, image=DIGEST, workspace_pvc="workspace",
             run_id=run.run_id, tenant_id="t", owner_id="o",
             audit_path=tmp_path / "audit.jsonl", kubeconfig=kubeconfig,
-            timeout=300.0)
+            timeout=300.0, manage_namespace=manage_namespace)
         return K8sBackend(config)
 
     worker = Worker(client, worker_id="w1", backend_factory=backend_factory,
@@ -543,10 +544,11 @@ def test_worker_provisions_and_runs_a_step_on_a_real_cluster(tmp_path):
         from kubernetes import client as k8s_client
         from kubernetes import config as k8s_config
         k8s_config.load_kube_config_from_dict(kubeconfig)
-        try:
-            k8s_client.CoreV1Api().delete_namespace(namespace)
-        except Exception:
-            pass
+        if manage_namespace:
+            try:
+                k8s_client.CoreV1Api().delete_namespace(namespace)
+            except Exception:
+                pass
 
 
 _DIGEST = ("ghcr.io/lukedawilson/fabriek/dev@sha256:"
@@ -882,3 +884,371 @@ steps:
     # is that the ref-keyed map still answers the by-ref lookup.
     assert step_secret_env(cfg, cfg.steps[0], resolved) == {
         "KINDIE_CLIENT_SECRET": "v"}
+
+
+class _FakeResponse:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self):
+        return self._payload
+
+
+def test_client_retries_a_refused_connection_for_any_method(monkeypatch):
+    import urllib.error
+
+    from fabriek.cluster import workers
+
+    calls: list = []
+
+    def fake_urlopen(_request, timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise urllib.error.URLError(ConnectionRefusedError())
+        return _FakeResponse(b'{"run_id": "r1"}')
+
+    monkeypatch.setattr(workers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(workers.time, "sleep", lambda _seconds: None)
+    client = ApiClient("http://api.test")
+    assert client.submit(repo_url="https://example.test/r",
+                         git_ref="main")["run_id"] == "r1"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("exc_type", [ConnectionResetError,
+                                      http.client.RemoteDisconnected])
+def test_a_reset_on_a_post_is_not_retried(monkeypatch, exc_type):
+    from fabriek.cluster import workers
+
+    calls: list = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request)
+        raise exc_type("connection reset")
+
+    monkeypatch.setattr(workers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(workers.time, "sleep", lambda _seconds: None)
+    client = ApiClient("http://api.test")
+    with pytest.raises(workers.ApiClientTransportError) as excinfo:
+        client.submit(repo_url="https://example.test/r", git_ref="main")
+    assert excinfo.value.maybe_sent is True
+    # A mutating reset is never replayed: one attempt, never a duplicate run.
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("exc_type", [ConnectionResetError,
+                                      http.client.RemoteDisconnected])
+def test_a_reset_on_a_get_is_retried(monkeypatch, exc_type):
+    from fabriek.cluster import workers
+
+    calls: list = []
+
+    def fake_urlopen(_request, timeout=None):
+        calls.append(_request)
+        if len(calls) == 1:
+            raise exc_type("connection reset")
+        return _FakeResponse(b'{"run": {"run_id": "r1"}}')
+
+    monkeypatch.setattr(workers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(workers.time, "sleep", lambda _seconds: None)
+    client = ApiClient("http://api.test")
+    assert client.get_run("r1")["run"]["run_id"] == "r1"
+    assert len(calls) == 2
+
+
+def test_record_step_reconciles_a_lost_reset_without_duplicating(api):
+    from fabriek.cluster.workers import ApiClientTransportError
+
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+
+    class ResetAfterRecord(ApiClient):
+        applied = False
+
+        def record_step(self, run_id, **fields):
+            result = super().record_step(run_id, **fields)
+            if not self.applied:
+                type(self).applied = True
+                raise ApiClientTransportError("lost response",
+                                              maybe_sent=True)
+            return result
+
+    worker = Worker(ResetAfterRecord(client.base_url, token=WORKER.token),
+                    worker_id="w1")
+    step = worker._record_step(run.run_id, step_name="dev",
+                               state=StepState.PASSED, attempt=0)
+    assert step["state"] == "PASSED"
+    passed = [row for row in store.step_history(run.run_id, "dev")
+              if row.state is StepState.PASSED]
+    assert len(passed) == 1
+
+
+def test_transition_reconciles_a_lost_reset_without_duplicating(api):
+    from fabriek.cluster.workers import ApiClientTransportError
+
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+
+    class ResetAfterTransition(ApiClient):
+        applied = False
+
+        def transition(self, run_id, state, detail=None, **kwargs):
+            result = super().transition(run_id, state, detail, **kwargs)
+            if not self.applied:
+                type(self).applied = True
+                raise ApiClientTransportError("lost response",
+                                              maybe_sent=True)
+            return result
+
+    worker = Worker(ResetAfterTransition(client.base_url,
+                                         token=WORKER.token),
+                    worker_id="w1")
+    current = worker._transition(run.run_id, RunState.CLONING, "go")
+    assert current["state"] == "CLONING"
+    states = [event["state"] for event in
+              store.events_for_run(run.run_id)]
+    assert states.count("CLONING") == 1
+
+
+def test_claim_reconciles_a_lost_reset(api):
+    from fabriek.cluster.workers import ApiClientTransportError
+
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
+
+    class ResetAfterClaim(ApiClient):
+        applied = False
+
+        def claim(self, worker_id):
+            result = super().claim(worker_id)
+            if not self.applied:
+                type(self).applied = True
+                raise ApiClientTransportError("lost response",
+                                              maybe_sent=True)
+            return result
+
+    worker = Worker(ResetAfterClaim(client.base_url, token=WORKER.token),
+                    worker_id="w1")
+    claimed = worker._claim()
+    assert claimed["run_id"] == run.run_id
+    assert store.get_run(run.run_id).worker_id == "w1"
+
+
+def test_loop_backs_off_on_an_exhausted_claim_instead_of_exiting(api):
+    from fabriek.cluster.workers import ApiClientTransportError
+
+    class Unreachable:
+        def claim(self, _worker_id):
+            raise ApiClientTransportError("no route", maybe_sent=False)
+
+    worker = Worker(Unreachable(), worker_id="w1")
+    sleeps: list[float] = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 3:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        worker.loop(sleep=sleep)
+    assert len(sleeps) == 3
+
+
+def test_annotate_pod_deletion_cost_sets_and_clears():
+    from fabriek.cluster.workers import (POD_DELETION_COST,
+                                         annotate_pod_deletion_cost)
+
+    patches: list[dict] = []
+
+    class Api:
+        def patch_namespaced_pod(self, name, namespace, body):
+            patches.append(body)
+
+    assert annotate_pod_deletion_cost(pod_name="pod-w1", namespace="ns",
+                                      cost=POD_DELETION_COST, api=Api())
+    assert annotate_pod_deletion_cost(pod_name="pod-w1", namespace="ns",
+                                      cost=0, api=Api())
+    annotation = "controller.kubernetes.io/pod-deletion-cost"
+    assert patches[0]["metadata"]["annotations"][annotation] == str(
+        POD_DELETION_COST)
+    assert patches[1]["metadata"]["annotations"][annotation] == "0"
+
+
+def test_annotate_pod_deletion_cost_warns_and_never_raises(caplog):
+    from fabriek.cluster.workers import annotate_pod_deletion_cost
+
+    class Api:
+        def patch_namespaced_pod(self, *_args, **_kwargs):
+            raise RuntimeError("forbidden")
+
+    with caplog.at_level("WARNING"):
+        ok = annotate_pod_deletion_cost(pod_name="pod-w1", namespace="ns",
+                                        cost=1, api=Api())
+    assert ok is False
+    assert "pod-deletion-cost" in caplog.text
+
+
+def test_backend_from_run_fails_loudly_on_an_outside_audit_path(
+        tmp_path, monkeypatch):
+    from fabriek.cluster.workers import _backend_from_run
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
+           "overrides": {"isolation": {"image": _DIGEST},
+                         "audit_path": str(tmp_path / "elsewhere"
+                                           / "audit.jsonl")}}
+    with pytest.raises(ValueError, match="outside the run workspace"):
+        _backend_from_run(run)
+
+
+def test_backend_from_run_accepts_a_contained_audit_path(tmp_path,
+                                                         monkeypatch):
+    from fabriek.cluster.workers import _backend_from_run
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run_dir = tmp_path / "run-1"
+    run_dir.mkdir()
+    audit = run_dir / "audit.jsonl"
+    run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
+           "overrides": {"isolation": {"image": _DIGEST},
+                         "audit_path": str(audit)}}
+    backend = _backend_from_run(run)
+    assert backend.config.audit_path == audit.resolve()
+
+
+def test_backend_from_run_forwards_manage_namespace(tmp_path, monkeypatch):
+    from fabriek.cluster.workers import _backend_from_run
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
+           "overrides": {"isolation": {"image": _DIGEST},
+                         "manage_namespace": False}}
+    backend = _backend_from_run(run)
+    assert backend.config.manage_namespace is False
+
+
+def test_default_report_falls_back_to_the_contained_audit_path(
+        tmp_path, monkeypatch):
+    import json as _json
+
+    from fabriek.cluster.workers import _default_report
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run_dir = tmp_path / "run-2"
+    run_dir.mkdir(parents=True)
+    (run_dir / "audit.jsonl").write_text(_json.dumps({
+        "event": "step_pod", "pod": "contained-pod", "step": "dev",
+        "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
+    outside = tmp_path.parent / "outside-report.jsonl"
+    outside.write_text(_json.dumps({
+        "event": "step_pod", "pod": "outside-pod", "step": "dev",
+        "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
+    body = _default_report({
+        "run": {"run_id": "run-2", "state": "COMPLETED",
+                "overrides": {"audit_path": str(outside)}},
+        "steps": [], "events": []})
+    assert "contained-pod" in body
+    assert "outside-pod" not in body
+
+
+def test_cleanup_uses_a_non_strict_backend_so_deletion_always_proceeds(
+        tmp_path, monkeypatch):
+    import fabriek.cluster.workers as workers_mod
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    captured: dict = {}
+
+    class Backend:
+        def delete_namespace(self):
+            captured["deleted"] = True
+
+        def destroy(self):
+            captured["destroyed"] = True
+
+    def fake_backend_from_run(_run, *, strict=True):
+        captured["strict"] = strict
+        return Backend()
+
+    monkeypatch.setattr(workers_mod, "_backend_from_run",
+                        fake_backend_from_run)
+    run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
+           "overrides": {"audit_path": str(tmp_path / "outside.jsonl")}}
+    workers_mod.cleanup_run_resources(run)
+    assert captured["strict"] is False
+    assert captured["deleted"] is True
+    assert captured["destroyed"] is True
+
+
+def test_lease_keeper_marks_and_clears_its_own_pod(monkeypatch):
+    import fabriek.cluster.workers as workers_mod
+
+    calls: list[tuple[str, str, int]] = []
+
+    def record(*, pod_name, namespace, cost):
+        calls.append((pod_name, namespace, cost))
+        return True
+
+    monkeypatch.setattr(workers_mod, "annotate_pod_deletion_cost", record)
+    monkeypatch.setenv("FABRIEK_WORKER_ID", "worker-pod-1")
+    monkeypatch.setenv("FABRIEK_POD_NAMESPACE", "fabriek-system")
+
+    class Client:
+        def heartbeat(self, *_args, **_kwargs):
+            return True
+
+    worker = Worker(Client(), worker_id="w1", heartbeat_interval=60.0)
+    with worker._lease_keeper("run-1"):
+        pass
+    assert calls == [
+        ("worker-pod-1", "fabriek-system", workers_mod.POD_DELETION_COST),
+        ("worker-pod-1", "fabriek-system", 0),
+    ]
+
+
+def test_lease_keeper_skips_annotation_without_a_pod_namespace(monkeypatch):
+    import fabriek.cluster.workers as workers_mod
+
+    calls: list = []
+    monkeypatch.setattr(workers_mod, "annotate_pod_deletion_cost",
+                        lambda **_kwargs: calls.append(True))
+    monkeypatch.setenv("FABRIEK_WORKER_ID", "worker-pod-1")
+    monkeypatch.delenv("FABRIEK_POD_NAMESPACE", raising=False)
+
+    class Client:
+        def heartbeat(self, *_args, **_kwargs):
+            return True
+
+    worker = Worker(Client(), worker_id="w1", heartbeat_interval=60.0)
+    with worker._lease_keeper("run-1"):
+        pass
+    assert calls == []
+
+
+def test_cleanup_of_a_shared_namespace_never_deletes_it(tmp_path, monkeypatch):
+    import fabriek.cluster.k8s_backend as backend_mod
+    import fabriek.cluster.workers as workers_mod
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    observed: dict = {}
+    real_delete = backend_mod.K8sBackend.delete_namespace
+
+    def spy(self):
+        observed["manage_namespace"] = self.config.manage_namespace
+        return real_delete(self)
+
+    def forbid_cluster_call(_self):
+        raise AssertionError("a shared namespace must never be touched")
+
+    monkeypatch.setattr(backend_mod.K8sBackend, "delete_namespace", spy)
+    monkeypatch.setattr(backend_mod.K8sBackend, "_load", forbid_cluster_call)
+    run = {"run_id": "run-shared", "tenant_id": "t", "owner_id": "o",
+           "overrides": {"isolation": {"image": _DIGEST},
+                         "manage_namespace": False}}
+    workers_mod.cleanup_run_resources(run)
+    assert observed["manage_namespace"] is False

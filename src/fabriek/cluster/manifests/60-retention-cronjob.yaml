@@ -9,6 +9,8 @@ spec:
     spec:
       template:
         spec:
+          securityContext:
+            fsGroup: 1000
           # Retention deletes sandbox namespaces from its own identity and
           # speaks to the API with its automounted token.
           serviceAccountName: fabriek-retention

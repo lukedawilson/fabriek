@@ -139,3 +139,31 @@ subjects:
   - kind: ServiceAccount
     name: fabriek-retention
     namespace: fabriek-system
+
+---
+# A worker holding a run lease marks its own pod with a high deletion cost so a
+# depth-driven scale-down does not delete the pod mid-step. Advisory only:
+# lease fencing and re-adoption remain the correctness backstop.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-worker-pod-cost
+  namespace: fabriek-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-worker-pod-cost
+  namespace: fabriek-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-worker-pod-cost
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system

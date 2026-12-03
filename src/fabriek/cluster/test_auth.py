@@ -16,22 +16,41 @@ import sys
 import time
 from typing import Any
 
-# Mirrors the sandbox Role the worker writes (build_worker_role): pods, jobs,
-# PVCs, ConfigMaps, logs, and exec for workspace transfer. No Secrets.
+# The test-only identity. It is deliberately NOT the sandbox identity
+# (fabriek-worker): a backend test replaces the sandbox Role in the namespace,
+# which would strip this identity's grants for the rest of the run. This Role
+# is the full set the in-namespace test process needs, including the RBAC and
+# Secret grants the sandbox Role must never carry (FR-6.10).
+TEST_AUTH_SERVICE_ACCOUNT = "fabriek-test-auth"
+TEST_AUTH_ROLE = "fabriek-test-auth-role"
+TEST_AUTH_BINDING = "fabriek-test-auth-binding"
+
 ROLE_RULES = [
     {"apiGroups": [""],
-     "resources": ["pods", "persistentvolumeclaims", "configmaps"],
-     "verbs": ["create", "get", "list", "watch", "delete"]},
+     "resources": ["pods", "persistentvolumeclaims", "configmaps",
+                   "serviceaccounts"],
+     "verbs": ["create", "get", "list", "watch", "update", "patch",
+               "delete"]},
     {"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]},
     {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
+    {"apiGroups": [""], "resources": ["secrets"],
+     "verbs": ["create", "get", "list", "watch", "delete"]},
     {"apiGroups": ["batch"], "resources": ["jobs"],
      "verbs": ["create", "get", "list", "watch", "delete"]},
+    {"apiGroups": ["rbac.authorization.k8s.io"],
+     "resources": ["roles", "rolebindings"],
+     "verbs": ["create", "get", "list", "watch", "update", "patch",
+               "delete"]},
+    {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"],
+     "verbs": ["create", "get", "list", "watch", "update", "patch",
+               "delete"]},
 ]
 
 
 def build_kubeconfig(*, server: str, token: str, ca_data: str,
                      namespace: str, cluster_name: str = "fabriek-sandbox",
-                     user_name: str = "fabriek-worker") -> dict[str, Any]:
+                     user_name: str = TEST_AUTH_SERVICE_ACCOUNT
+                     ) -> dict[str, Any]:
     """Render a minimal kubeconfig bound to one namespace."""
     return {
         "apiVersion": "v1",
@@ -59,7 +78,8 @@ def encode_kubeconfig(config: dict[str, Any]) -> str:
     return base64.b64encode(raw).decode("ascii")
 
 
-def role_manifest(*, namespace: str, name: str = "fabriek-worker") -> dict[str, Any]:
+def role_manifest(*, namespace: str, name: str = TEST_AUTH_ROLE
+                  ) -> dict[str, Any]:
     return {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "Role",
@@ -69,12 +89,13 @@ def role_manifest(*, namespace: str, name: str = "fabriek-worker") -> dict[str, 
 
 
 def role_binding_manifest(*, namespace: str, service_account: str,
-                          role_name: str = "fabriek-worker"
+                          name: str = TEST_AUTH_BINDING,
+                          role_name: str = TEST_AUTH_ROLE
                           ) -> dict[str, Any]:
     return {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "RoleBinding",
-        "metadata": {"name": role_name, "namespace": namespace},
+        "metadata": {"name": name, "namespace": namespace},
         "subjects": [{"kind": "ServiceAccount", "name": service_account,
                       "namespace": namespace}],
         "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
@@ -127,17 +148,42 @@ def _cluster_server(api: Any) -> str:
 
 
 def _ca_data(api: Any) -> str:
+    """The cluster CA from the kubeconfig (or --ca-data on the CLI).
+
+    A client certificate (``cert_file``) is never a CA bundle.
+    """
     configuration = api.api_client.configuration
     ca_file = getattr(configuration, "ssl_ca_cert", None)
     if ca_file:
         with open(ca_file, "rb") as handle:
             return base64.b64encode(handle.read()).decode("ascii")
-    ca_data = getattr(configuration, "cert_file", None)
-    if ca_data:
-        with open(ca_data, "rb") as handle:
-            return base64.b64encode(handle.read()).decode("ascii")
     raise RuntimeError(
-        "cannot read the cluster CA from the kubeconfig; pass --ca-file")
+        "cannot read the cluster CA from the kubeconfig; pass --ca-data")
+
+
+def _all_already_exists(exc: BaseException) -> bool:
+    """A create conflict is tolerable only when every failure is a 409.
+
+    ``kubernetes.utils`` raises ``FailToCreateError`` whose class name does
+    not contain "AlreadyExists"; its ``api_exceptions`` list carries the real
+    statuses. A mixed failure (403 + 409) must re-raise loudly.
+    """
+    api_exceptions = getattr(exc, "api_exceptions", None)
+    if api_exceptions is not None:
+        return bool(api_exceptions) and all(
+            getattr(item, "status", None) == 409 for item in api_exceptions)
+    return "AlreadyExists" in type(exc).__name__
+
+
+def create_or_tolerate(api_client: Any, manifests: list[dict[str, Any]],
+                       create: Any) -> None:
+    """Create each manifest, reusing an existing object only on a 409."""
+    for manifest in manifests:
+        try:
+            create(api_client, manifest, verbose=False)
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if not _all_already_exists(exc):
+                raise
 
 
 def run_test_auth(argv: list[str]) -> int:
@@ -161,13 +207,11 @@ def run_test_auth(argv: list[str]) -> int:
                  role_manifest(namespace=args.namespace),
                  role_binding_manifest(namespace=args.namespace,
                                        service_account=args.service_account)]
-    for manifest in manifests:
-        try:
-            k8s_utils.create_from_dict(api_client, manifest, verbose=False)
-        except Exception as exc:  # noqa: BLE001 - already-exists is fine
-            if "AlreadyExists" not in type(exc).__name__:
-                print(f"fabriek: {exc}", file=sys.stderr)
-                return 1
+    try:
+        create_or_tolerate(api_client, manifests, k8s_utils.create_from_dict)
+    except Exception as exc:  # noqa: BLE001 - any other failure is loud
+        print(f"fabriek: {exc}", file=sys.stderr)
+        return 1
     token = mint_token(core, namespace=args.namespace,
                        service_account=args.service_account,
                        expiration_seconds=args.expiration_seconds)
@@ -189,7 +233,8 @@ def _test_auth_parser() -> argparse.ArgumentParser:
         description="Create a scoped sandbox identity and emit a base64 "
                     "kubeconfig for FABRIEK_KUBECONFIG_B64.")
     parser.add_argument("--namespace", default="fabriek-test-auth")
-    parser.add_argument("--service-account", default="fabriek-worker")
+    parser.add_argument("--service-account",
+                        default=TEST_AUTH_SERVICE_ACCOUNT)
     parser.add_argument("--expiration-seconds", type=int, default=3600)
     parser.add_argument("--server", default=None,
                         help="override the API server URL in the kubeconfig")

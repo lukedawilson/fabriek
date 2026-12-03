@@ -4,6 +4,10 @@ metadata:
   name: fabriek-submission-api
   namespace: fabriek-system
 spec:
+  # SQLite has a single writer: overlapping pods during a rollout would
+  # corrupt the run store, so the API is Recreate (a short zero-pod window).
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -13,6 +17,8 @@ spec:
       labels:
         app: fabriek-submission-api
     spec:
+      securityContext:
+        fsGroup: 1000
       serviceAccountName: fabriek-control-plane
       containers:
         - name: api

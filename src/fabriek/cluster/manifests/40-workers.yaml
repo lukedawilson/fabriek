@@ -13,6 +13,8 @@ spec:
       labels:
         app: fabriek-worker
     spec:
+      securityContext:
+        fsGroup: 1000
       # The worker provisions per-run namespaces and creates step pods, so it
       # runs as the fabriek-worker identity. Its ClusterRole carries every
       # verb the sandbox Role needs; the fabriek-system secrets-read Role is
@@ -29,6 +31,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # The namespace of this worker's own pod, so it can annotate
+            # itself with a pod-deletion-cost while it holds a run lease.
+            - name: FABRIEK_POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             # Per-run clone/workspace/audit/log every pod can read lives on the
             # shared run-data volume, so the viz and retention see the same files.
             - name: FABRIEK_CLUSTER_WORKSPACES

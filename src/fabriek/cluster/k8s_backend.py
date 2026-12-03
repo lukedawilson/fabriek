@@ -708,6 +708,10 @@ class K8sBackendConfig:
     kubeconfig: dict[str, Any] | None = None
     poll_interval: float = 2.0
     timeout: float = 3600.0
+    # When false the namespace is operator-owned: a namespaced identity cannot
+    # read or create the cluster-scoped Namespace, and retention must not
+    # delete a shared namespace.
+    manage_namespace: bool = True
 
 
 def worker_role_binding_manifest(config: K8sBackendConfig) -> dict[str, Any]:
@@ -782,6 +786,12 @@ class K8sBackend(Sandbox):
         manifest = build_namespace_manifest(
             namespace=self._config.namespace, run_id=self._config.run_id,
             tenant_id=self._config.tenant_id, owner_id=self._config.owner_id)
+        if not self._config.manage_namespace:
+            # A namespaced Role cannot read or create the cluster-scoped
+            # Namespace. The operator owns it; the first namespaced RBAC write
+            # below fails loudly if it is absent.
+            self.ensure_rbac()
+            return manifest
         try:
             pods.read_namespace(self._config.namespace)
         except Exception:  # noqa: BLE001 - 404 class from the client
@@ -1160,7 +1170,12 @@ class K8sBackend(Sandbox):
         return path
 
     def delete_namespace(self) -> None:
-        """Retention hook: remove the run's sandbox namespace."""
+        """Retention hook: remove the run's sandbox namespace.
+
+        A shared (operator-owned) namespace is never deleted by retention.
+        """
+        if not self._config.manage_namespace:
+            return None
         pods, _ = self._load()
         try:
             pods.delete_namespace(self._config.namespace)

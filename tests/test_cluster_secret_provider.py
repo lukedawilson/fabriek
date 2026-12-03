@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import importlib.util
 import os
-import uuid
 
 import pytest
 
@@ -73,11 +72,14 @@ def test_resolves_from_a_real_kubernetes_secret():
     from fabriek.cluster.k8s_backend import decode_kubeconfig
     from fabriek.cluster.test_auth import namespace_manifest
 
+    from tests.conftest import k8s_test_namespace
+
     kubeconfig = decode_kubeconfig(KUBECONFIG)
     k8s_config.load_kube_config_from_dict(kubeconfig)
     api = k8s_client.CoreV1Api()
-    namespace = f"fabriek-secret-{uuid.uuid4().hex[:8]}"
-    api.create_namespace(namespace_manifest(namespace=namespace))
+    namespace, manage_namespace = k8s_test_namespace()
+    if manage_namespace:
+        api.create_namespace(namespace_manifest(namespace=namespace))
     try:
         api.create_namespaced_secret(namespace, secret_manifest(
             name="tenant", namespace=namespace,
@@ -88,7 +90,9 @@ def test_resolves_from_a_real_kubernetes_secret():
         with pytest.raises(SecretResolutionError):
             provider.resolve(["tenant/missing"])
     finally:
-        api.delete_namespace(namespace)
+        api.delete_namespaced_secret("tenant", namespace)
+        if manage_namespace:
+            api.delete_namespace(namespace)
 
 
 def test_register_cluster_provider_behind_the_seam():
@@ -140,14 +144,6 @@ def test_an_env_ref_is_keyed_by_the_spec_key():
         {"svc-token": {"from": "env", "key": "HOST_TOKEN"}},
         ["svc-token"], environ={"HOST_TOKEN": "abc"})
     assert resolved == {"HOST_TOKEN": "abc"}
-
-
-def test_the_sandbox_role_grants_no_secrets_and_allows_exec():
-    from fabriek.cluster.test_auth import ROLE_RULES
-
-    resources = {res for rule in ROLE_RULES for res in rule["resources"]}
-    assert "secrets" not in resources
-    assert "pods/exec" in resources
 
 
 def test_secret_spec_accepts_the_kubernetes_provider():

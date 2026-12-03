@@ -101,6 +101,54 @@ def validate_run_id(run_id: str) -> str:
     return text
 
 
+GIT_REF_MAX_LENGTH = 255
+_GIT_REF_RE = __import__("re").compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_GIT_SHA_RE = __import__("re").compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+def validate_repo_url(repo_url: str) -> str:
+    """A submission's repo must be an https remote (DDD: loud entry check).
+
+    SSH and other schemes are refused here, matching ``authenticated_url``'s
+    clone-time refusal, so a bad remote never reaches git.
+    """
+    text = str(repo_url or "")
+    if not text:
+        raise ValueError("a submission must carry a repo url")
+    if text.startswith("-") or not text.startswith("https://"):
+        raise ValueError(
+            f"invalid repo url {text!r}: use an https:// remote")
+    if len(text) <= len("https://") or any(ch.isspace() for ch in text):
+        raise ValueError(
+            f"invalid repo url {text!r}: use an https:// remote")
+    return text
+
+
+def validate_git_ref(git_ref: str) -> str:
+    """A ref is a branch or tag name, never a git option or a traversal."""
+    text = str(git_ref or "")
+    if not text:
+        raise ValueError("a submission must carry a git ref")
+    if len(text) > GIT_REF_MAX_LENGTH:
+        raise ValueError(
+            f"invalid git ref {text!r}: longer than {GIT_REF_MAX_LENGTH} "
+            "characters")
+    if ".." in text or not _GIT_REF_RE.fullmatch(text):
+        raise ValueError(
+            f"invalid git ref {text!r}: use a branch or tag name")
+    return text
+
+
+def validate_git_sha(git_sha: str) -> str:
+    """An explicit commit sha is 40 (sha1) or 64 (sha256) lowercase hex."""
+    text = str(git_sha or "")
+    if not _GIT_SHA_RE.fullmatch(text):
+        raise ValueError(
+            f"invalid git sha {text!r}: expected 40 or 64 lowercase hex "
+            "characters")
+    return text
+
+
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 

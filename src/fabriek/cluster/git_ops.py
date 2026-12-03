@@ -17,6 +17,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
+from .run_store import validate_git_ref, validate_git_sha
+
 
 class GitError(RuntimeError):
     """A control-plane git operation failed."""
@@ -53,6 +55,24 @@ def run_workspace_dir(run_id: str) -> Path:
 
 def run_audit_path(run_id: str) -> Path:
     return run_workspace_dir(run_id) / "audit.jsonl"
+
+
+def contained_run_path(run_id: str, candidate: str | Path) -> Path:
+    """Resolve ``candidate`` and require it inside the run's workspace.
+
+    ``overrides["audit_path"]`` is submitter-controlled and ``log_ref`` is
+    worker-written; neither is trusted as a filesystem path. Following
+    symlinks means an escape through a link is refused too.
+    """
+    root = run_workspace_dir(run_id).resolve()
+    path = Path(candidate).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"path {path} is outside the run workspace {root} for run "
+            f"{run_id}") from exc
+    return path
 
 
 def commit_identity(environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -98,6 +118,9 @@ def clone_workspace(run: dict[str, Any], root: Path,
     git_ref = run.get("git_ref") or "main"
     if not repo_url:
         raise GitError("the run carries no repo_url to clone")
+    git_ref = validate_git_ref(str(git_ref))
+    if git_sha:
+        git_sha = validate_git_sha(str(git_sha))
     dest = Path(root) / str(run["run_id"]) / "repo"
     clone_url = authenticated_url(str(repo_url), token)
     if (dest / ".git").is_dir():
@@ -107,7 +130,8 @@ def clone_workspace(run: dict[str, Any], root: Path,
         _run(["git", "clone", "--", clone_url, str(dest)])
     target = git_sha or (None if git_ref in ("HEAD", None) else git_ref)
     if target:
-        _run(["git", "checkout", "--detach", str(target)], cwd=dest)
+        _run(["git", "checkout", "--detach", "--end-of-options",
+              str(target)], cwd=dest)
     if clone_url != repo_url:
         _run(["git", "remote", "set-url", "origin", str(repo_url)], cwd=dest)
     return dest
@@ -128,10 +152,11 @@ def ensure_branch(workspace: Path, branch: str,
          f"refs/remotes/origin/{branch}"],
         cwd=workspace, capture_output=True, text=True, check=False)
     if exists.returncode == 0:
-        _run(["git", "checkout", "-B", branch, f"origin/{branch}"],
-             cwd=workspace)
+        _run(["git", "checkout", "-B", branch, "--end-of-options",
+              f"origin/{branch}"], cwd=workspace)
     elif base_sha:
-        _run(["git", "checkout", "-B", branch, base_sha], cwd=workspace)
+        _run(["git", "checkout", "-B", branch, "--end-of-options",
+              base_sha], cwd=workspace)
     else:
         _run(["git", "checkout", "-B", branch], cwd=workspace)
 

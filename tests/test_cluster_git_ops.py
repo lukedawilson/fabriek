@@ -123,3 +123,70 @@ def test_credentials_are_redacted_from_errors():
     text = "fatal: https://x-access-token:secret@example.test/org/repo.git"
     assert "secret" not in redact(text)
     assert "[REDACTED]" in redact(text)
+
+
+def test_clone_checkout_uses_end_of_options(tmp_path, monkeypatch):
+    from fabriek.cluster import git_ops
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        git_ops, "_run",
+        lambda argv, **_kwargs: calls.append(list(argv)) or "")
+    sha = "a" * 40
+    run = {"run_id": "r1", "repo_url": "https://example.test/repo.git",
+           "git_ref": "main", "overrides": {"git_sha": sha}}
+    git_ops.clone_workspace(run, tmp_path / "root")
+    checkout = next(argv for argv in calls
+                    if argv[:2] == ["git", "checkout"])
+    assert checkout[:4] == [
+        "git", "checkout", "--detach", "--end-of-options"]
+    assert checkout[-1] == sha
+
+
+def test_clone_rejects_a_dash_leading_ref_before_git(tmp_path, monkeypatch):
+    from fabriek.cluster import git_ops
+
+    def must_not_run(*_args, **_kwargs):
+        raise AssertionError("git invoked before ref validation")
+
+    monkeypatch.setattr(git_ops, "_run", must_not_run)
+    run = {"run_id": "r1", "repo_url": "https://example.test/repo.git",
+           "git_ref": "-oops"}
+    with pytest.raises(ValueError, match="git ref"):
+        git_ops.clone_workspace(run, tmp_path / "root")
+
+
+def test_clone_rejects_a_bad_override_sha_before_git(tmp_path, monkeypatch):
+    from fabriek.cluster import git_ops
+
+    def must_not_run(*_args, **_kwargs):
+        raise AssertionError("git invoked before sha validation")
+
+    monkeypatch.setattr(git_ops, "_run", must_not_run)
+    run = {"run_id": "r1", "repo_url": "https://example.test/repo.git",
+           "git_ref": "main", "overrides": {"git_sha": "not-a-sha"}}
+    with pytest.raises(ValueError, match="git sha"):
+        git_ops.clone_workspace(run, tmp_path / "root")
+
+
+def test_ensure_branch_keeps_a_submitted_start_point_positional(
+        tmp_path, monkeypatch):
+    from fabriek.cluster import git_ops
+
+    calls: list[list[str]] = []
+
+    def fake_run(argv, **_kwargs):
+        calls.append(list(argv))
+        if argv[:2] == ["git", "show-ref"]:
+            raise git_ops.GitError("absent")
+        return ""
+
+    monkeypatch.setattr(git_ops, "_run", fake_run)
+    monkeypatch.setattr(
+        git_ops.subprocess, "run",
+        lambda *args, **kwargs: type("R", (), {"returncode": 1})())
+    git_ops.ensure_branch(tmp_path, "loop/fanout/x", base_sha="main")
+    checkout = next(argv for argv in calls
+                    if argv[:2] == ["git", "checkout"])
+    assert checkout == [
+        "git", "checkout", "-B", "loop/fanout/x", "--end-of-options", "main"]

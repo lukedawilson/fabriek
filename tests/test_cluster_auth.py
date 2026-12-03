@@ -58,7 +58,7 @@ def _error(base, method, path, *, token=None, body=None):
 
 
 def _submit(base, token, **fields):
-    body = {"repo_url": "u", "git_ref": "main"}
+    body = {"repo_url": "https://example.test/repo.git", "git_ref": "main"}
     body.update(fields)
     return _call(base, "POST", "/runs", token=token, body=body)
 
@@ -143,10 +143,10 @@ def test_two_tenants_sharing_an_owner_id_stay_isolated(server):
 def test_submit_rejects_body_identity_mismatch(server):
     _, base = server
     assert _error(base, "POST", "/runs", token=VIEWER_A.token,
-                  body={"tenant_id": "tenant-b", "repo_url": "u",
+                  body={"tenant_id": "tenant-b", "repo_url": "https://example.test/repo.git",
                         "git_ref": "main"}).code == 403
     assert _error(base, "POST", "/runs", token=VIEWER_A.token,
-                  body={"owner_id": "owner-b", "repo_url": "u",
+                  body={"owner_id": "owner-b", "repo_url": "https://example.test/repo.git",
                         "git_ref": "main"}).code == 403
 
 
@@ -159,7 +159,7 @@ def test_submit_fills_omitted_identity_from_the_token(server):
 def test_tenant_a_worker_cannot_touch_a_tenant_b_run(server):
     store, base = server
     run = store.submit_run(tenant_id="tenant-b", owner_id="owner-b",
-                           repo_url="u", git_ref="main")
+                           repo_url="https://example.test/repo.git", git_ref="main")
     _, claimed = _call(base, "POST", "/runs/claim", token=WORKER_A.token,
                        body={"worker_id": "w1"})
     assert claimed["run"] is None
@@ -174,9 +174,9 @@ def test_tenant_a_worker_cannot_touch_a_tenant_b_run(server):
 def test_retention_lists_and_deletes_within_its_tenant(server):
     store, base = server
     run_a = store.submit_run(tenant_id="tenant-a", owner_id="owner-a",
-                             repo_url="u", git_ref="main")
+                             repo_url="https://example.test/repo.git", git_ref="main")
     run_b = store.submit_run(tenant_id="tenant-b", owner_id="owner-b",
-                             repo_url="u", git_ref="main")
+                             repo_url="https://example.test/repo.git", git_ref="main")
     _, listed = _call(base, "GET", "/runs", token=RET_A.token)
     assert [item["run_id"] for item in listed["runs"]] == [run_a.run_id]
     assert _error(base, "DELETE", f"/runs/{run_b.run_id}",
@@ -188,9 +188,9 @@ def test_retention_lists_and_deletes_within_its_tenant(server):
 def test_retention_scope_all_lists_and_deletes_every_tenant(server):
     store, base = server
     run_a = store.submit_run(tenant_id="tenant-a", owner_id="owner-a",
-                             repo_url="u", git_ref="main")
+                             repo_url="https://example.test/repo.git", git_ref="main")
     run_b = store.submit_run(tenant_id="tenant-b", owner_id="owner-b",
-                             repo_url="u", git_ref="main")
+                             repo_url="https://example.test/repo.git", git_ref="main")
     _, listed = _call(base, "GET", "/runs", token=RET_ALL.token)
     assert {item["run_id"] for item in listed["runs"]} == {
         run_a.run_id, run_b.run_id}

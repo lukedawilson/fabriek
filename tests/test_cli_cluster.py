@@ -558,3 +558,117 @@ def test_a_second_apply_detects_the_already_exists_conflict():
                                             status=None))
     assert not _is_conflict(SimpleNamespace(api_exceptions=[],
                                             status=403))
+
+def test_submission_api_deployment_uses_recreate_strategy():
+    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    api = next(doc for doc in docs if doc.get("kind") == "Deployment"
+               and doc["metadata"]["name"] == "fabriek-submission-api")
+    assert api["spec"]["strategy"] == {"type": "Recreate"}
+
+
+def test_test_auth_ca_comes_from_ssl_ca_cert_only(tmp_path):
+    pytest.importorskip("kubernetes")
+    from fabriek.cluster.test_auth import _ca_data
+
+    ca = tmp_path / "ca.crt"
+    ca.write_bytes(b"the-ca-bundle")
+    client_cert = tmp_path / "client.crt"
+    client_cert.write_bytes(b"the-client-cert")
+
+    config = SimpleNamespace(ssl_ca_cert=str(ca), cert_file=str(client_cert))
+    api = SimpleNamespace(api_client=SimpleNamespace(configuration=config))
+    assert base64.b64decode(_ca_data(api)) == b"the-ca-bundle"
+
+    client_only = SimpleNamespace(ssl_ca_cert=None,
+                                  cert_file=str(client_cert))
+    api = SimpleNamespace(api_client=SimpleNamespace(configuration=client_only))
+    with pytest.raises(RuntimeError, match="--ca-data"):
+        _ca_data(api)
+
+
+def test_test_auth_tolerates_an_all_409_create_failure():
+    k8s_utils = pytest.importorskip("kubernetes.utils")
+    from kubernetes.client.rest import ApiException
+
+    from fabriek.cluster.test_auth import create_or_tolerate
+
+    calls: list[str] = []
+
+    def create(_client, manifest, **_kwargs):
+        calls.append(manifest["metadata"]["name"])
+        raise k8s_utils.FailToCreateError([ApiException(status=409)])
+
+    create_or_tolerate(object(), [{"metadata": {"name": "a"}},
+                                  {"metadata": {"name": "b"}}], create)
+    assert calls == ["a", "b"]
+
+
+def test_test_auth_rejects_a_mixed_create_failure():
+    k8s_utils = pytest.importorskip("kubernetes.utils")
+    from kubernetes.client.rest import ApiException
+
+    from fabriek.cluster.test_auth import create_or_tolerate
+
+    def create(_client, _manifest, **_kwargs):
+        raise k8s_utils.FailToCreateError(
+            [ApiException(status=409), ApiException(status=403)])
+
+    with pytest.raises(k8s_utils.FailToCreateError):
+        create_or_tolerate(object(), [{"metadata": {"name": "a"}}], create)
+
+
+def test_test_auth_identity_never_collides_with_the_sandbox_identity():
+    from fabriek.cluster import test_auth
+
+    assert test_auth.TEST_AUTH_SERVICE_ACCOUNT != "fabriek-worker"
+    role = test_auth.role_manifest(namespace="ns")
+    binding = test_auth.role_binding_manifest(namespace="ns",
+                                              service_account="sa")
+    assert role["metadata"]["name"] != "fabriek-worker"
+    assert binding["metadata"]["name"] != "fabriek-worker"
+    assert binding["roleRef"]["name"] == role["metadata"]["name"]
+    parsed = test_auth._test_auth_parser_for_tests().parse_args([])
+    assert parsed.service_account == test_auth.TEST_AUTH_SERVICE_ACCOUNT
+
+
+def test_test_auth_role_grants_namespaced_rbac_and_secrets():
+    from fabriek.cluster.test_auth import ROLE_RULES
+
+    resources = {res for rule in ROLE_RULES for res in rule["resources"]}
+    assert {"serviceaccounts", "roles", "rolebindings", "networkpolicies",
+            "secrets", "pods/exec"} <= resources
+
+
+def test_test_auth_role_is_a_verb_for_verb_superset_of_the_sandbox_role():
+    from fabriek.cluster.k8s_backend import build_worker_role
+    from fabriek.cluster.test_auth import ROLE_RULES
+
+    held = {(res, verb) for rule in ROLE_RULES
+            for res in rule["resources"] for verb in rule["verbs"]}
+    sandbox = build_worker_role(name="fabriek-worker", namespace="ns",
+                                run_id="r1")
+    required = {(res, verb) for rule in sandbox["rules"]
+                for res in rule["resources"] for verb in rule["verbs"]}
+    assert required <= held
+
+
+def test_worker_pod_cost_rbac_is_namespaced_and_binds_the_worker():
+    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    role = next(doc for doc in docs if doc.get("kind") == "Role"
+                and doc["metadata"]["name"] == "fabriek-worker-pod-cost")
+    assert role["metadata"]["namespace"] == "fabriek-system"
+    verbs = {verb for rule in role["rules"]
+             if "pods" in rule["resources"] for verb in rule["verbs"]}
+    assert {"get", "patch"} <= verbs
+    binding = next(doc for doc in docs if doc.get("kind") == "RoleBinding"
+                   and doc["metadata"]["name"] == "fabriek-worker-pod-cost")
+    subjects = {(subject["kind"], subject["name"])
+                for subject in binding["subjects"]}
+    assert ("ServiceAccount", "fabriek-worker") in subjects
+
+
+def test_worker_deployment_carries_its_pod_namespace():
+    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    env = _env_entries(docs, "Deployment", "fabriek-workers")
+    assert env["FABRIEK_POD_NAMESPACE"]["valueFrom"]["fieldRef"] == {
+        "fieldPath": "metadata.namespace"}

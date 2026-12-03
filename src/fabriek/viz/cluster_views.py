@@ -17,6 +17,7 @@ automation can drive the views.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -50,6 +51,8 @@ SESSION_COOKIE = "fabriek_session"
 WINDOWS = (7, 30, 90)
 DEFAULT_POLL_INTERVAL = 1.0
 DEFAULT_HEARTBEAT_INTERVAL = 15.0
+
+logger = logging.getLogger("fabriek.viz.cluster_views")
 
 
 class ViewSource(Protocol):
@@ -127,11 +130,18 @@ class ClusterViewData:
         return self.store.events_for_run(run.run_id)
 
     def audit_events(self, run: Run) -> list[dict[str, Any]]:
-        from fabriek.cluster.git_ops import run_audit_path
+        from fabriek.cluster.git_ops import contained_run_path, run_audit_path
         from fabriek.cluster.report import read_audit
 
         explicit = (run.overrides or {}).get("audit_path")
-        return read_audit(explicit or run_audit_path(run.run_id))
+        if explicit:
+            try:
+                return read_audit(contained_run_path(run.run_id, explicit))
+            except ValueError as exc:
+                logger.warning(
+                    "ignoring audit_path outside the run workspace: %s", exc)
+                return []
+        return read_audit(run_audit_path(run.run_id))
 
     def gate_verdicts(self, steps: Iterable[StepRecord]) -> dict[str, str]:
         return {step.step_name: step.gate_verdict for step in steps
@@ -145,11 +155,21 @@ class ClusterViewData:
 
     def run_logs(self, run: Run, steps: Iterable[StepRecord]) -> list[str]:
         """Step logs from their recorded refs, else the pod audit trail."""
+        from fabriek.cluster.git_ops import contained_run_path
+
         lines: list[str] = []
+        warned = False
         for step in steps:
             if not step.log_ref:
                 continue
-            path = Path(step.log_ref)
+            try:
+                path = contained_run_path(run.run_id, step.log_ref)
+            except ValueError as exc:
+                if not warned:
+                    logger.warning(
+                        "ignoring log_ref outside the run workspace: %s", exc)
+                    warned = True
+                continue
             if path.is_file():
                 lines.extend(path.read_text(encoding="utf-8",
                                             errors="replace").splitlines())
@@ -173,13 +193,15 @@ class ClusterViewData:
             run, steps, self.run_logs(run, steps), self.feedback(run),
             self.gate_verdicts(steps))
 
-    def reporting_rows(self, identity: Identity, *, days: int = 30,
-                       now: datetime | None = None) -> list[RepoAggregate]:
+    def windowed_runs(self, identity: Identity, *, days: int = 30,
+                      now: datetime | None = None) -> list[Run]:
+        """The runs inside the reporting window, the single filtered set the
+        cards and the drilldown both derive from."""
         if not identity or not identity.owner_id:
             return []
         current = now or datetime.now(timezone.utc)
         cutoff = current - timedelta(days=days)
-        rows: dict[str, list[Run]] = {}
+        runs: list[Run] = []
         for run in self.store.list_runs(tenant_id=identity.tenant_id,
                                         owner_id=identity.owner_id):
             try:
@@ -188,6 +210,19 @@ class ClusterViewData:
                 continue
             if created < cutoff:
                 continue
+            runs.append(run)
+        return runs
+
+    def reporting_rows(self, identity: Identity, *, days: int = 30,
+                       now: datetime | None = None,
+                       runs: Iterable[Run] | None = None
+                       ) -> list[RepoAggregate]:
+        """Aggregate a windowed run set; ``runs`` lets the route pass the one
+        set it also builds the drilldown from, so the halves cannot drift."""
+        windowed = (list(runs) if runs is not None
+                    else self.windowed_runs(identity, days=days, now=now))
+        rows: dict[str, list[Run]] = {}
+        for run in windowed:
             rows.setdefault(run.repo_url, []).append(run)
         aggregates: list[RepoAggregate] = []
         for repo, runs in sorted(rows.items()):
@@ -233,8 +268,8 @@ def snapshot_payload(run: Run, steps: Iterable[StepRecord],
         "re_adopted": bool(feedback),
         "branch": run.branch,
         "commit_sha": commit_sha,
-        "lease": {"held": run.worker_id is not None,
-                  "worker_id": run.worker_id},
+        "lease": {"held": lease_held(run),
+                  "worker_id": run.worker_id if lease_held(run) else None},
     }
 
 
@@ -442,7 +477,10 @@ def render_reporting(*, viewer_id: str, aggregates: Iterable[RepoAggregate],
         f'<option value="{days}"{" selected" if days == window_days else ""}>last {days} days</option>'
         for days in WINDOWS)
     body = f"""<h1>Reporting</h1>
-<select data-testid="time-window-filter">{options}<option value="custom">custom</option></select>
+<form method="get" action="/reporting" data-testid="window-form">
+<select name="window" data-testid="time-window-filter">{options}</select>
+<button type="submit" data-testid="window-apply">Apply</button>
+</form>
 <section data-testid="repo-aggregates">{''.join(cards) or '<p>No runs in this window.</p>'}</section>
 <section data-testid="run-drilldown"><table><tbody>{''.join(drill)}</tbody></table></section>"""
     return _page("fabriek reporting", body, viewer_id)
@@ -616,10 +654,11 @@ def _handler_class(store: RunStore | None, token_map: TokenMap, *,
                 return
             if path == "/reporting":
                 days = _window(query)
-                rows = data.reporting_rows(identity, days=days)
-                runs = data.runs_for(identity)
+                windowed = data.windowed_runs(identity, days=days)
+                rows = data.reporting_rows(identity, days=days,
+                                           runs=windowed)
                 by_repo: dict[str, list[Run]] = {}
-                for run in runs:
+                for run in windowed:
                     by_repo.setdefault(run.repo_url, []).append(run)
                 self._send(HTTPStatus.OK,
                            render_reporting(viewer_id=identity.owner_id,

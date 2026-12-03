@@ -143,3 +143,26 @@ def test_deployed_retention_requires_its_api_token(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["retention"])
     with pytest.raises(SystemExit, match="FABRIEK_API_TOKEN"):
         _main()
+
+def test_api_retention_client_retries_a_refused_connection(server,
+                                                           monkeypatch):
+    import urllib.error
+
+    from fabriek.cluster import workers
+
+    store, base = server
+    old = _completed(store, age_days=45)
+    real_urlopen = workers.urllib.request.urlopen
+    calls: list = []
+
+    def flaky(request, timeout=None):
+        calls.append(request)
+        if len(calls) == 1:
+            raise urllib.error.URLError(ConnectionRefusedError())
+        return real_urlopen(request, timeout=timeout)
+
+    monkeypatch.setattr(workers.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(workers.time, "sleep", lambda _seconds: None)
+    removed = apply_retention_via_api(base, token=RETENTION.token, days=30)
+    assert len(calls) >= 2
+    assert removed == [old.run_id]

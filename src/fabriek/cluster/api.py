@@ -18,7 +18,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from .auth import Identity, TokenMap, load_token_map
 from .run_store import (Run, RunState, RunStore, StaleLeaseError, StepRecord,
-                        StepState, StoreError, validate_run_id)
+                        StepState, StoreError, validate_git_ref,
+                        validate_repo_url, validate_run_id)
 
 MAX_BODY_BYTES = 1_000_000
 
@@ -74,11 +75,13 @@ class SubmissionApi:
         try:
             if run_id is not None:
                 run_id = validate_run_id(str(run_id))
+            repo_url = validate_repo_url(str(body.get("repo_url") or ""))
+            git_ref = validate_git_ref(str(body.get("git_ref") or ""))
             run = self.store.submit_run(
                 tenant_id=str(body.get("tenant_id") or ""),
                 owner_id=str(body.get("owner_id") or ""),
-                repo_url=str(body.get("repo_url") or ""),
-                git_ref=str(body.get("git_ref") or ""),
+                repo_url=repo_url,
+                git_ref=git_ref,
                 pipeline_path=body.get("pipeline_path"),
                 secret_refs=body.get("secret_refs") or (),
                 overrides=body.get("overrides") or {},
@@ -276,8 +279,14 @@ def _handler_class(api: SubmissionApi,
                     owner = None
                     tenant = (None if identity.scope == "all"
                               else identity.tenant_id)
-                states = [RunState(value)
-                          for value in (query.get("state") or [])]
+                states: list[RunState] = []
+                for value in (query.get("state") or []):
+                    try:
+                        states.append(RunState(value))
+                    except ValueError as exc:
+                        raise ApiError(
+                            HTTPStatus.BAD_REQUEST,
+                            f"unknown run state: {value}") from exc
                 runs = api.store.list_runs(tenant_id=tenant, owner_id=owner,
                                            states=states or None)
                 self._send(HTTPStatus.OK,

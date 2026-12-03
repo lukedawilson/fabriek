@@ -258,16 +258,22 @@ def test_vendor_assets_are_served(store):
         httpd.shutdown()
 
 
-def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path):
+def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path,
+                                                       monkeypatch):
     from fabriek.cluster.run_store import StepState
 
-    log_file = tmp_path / "test.log"
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run_id = "unit-wire-logs"
+    run_dir = tmp_path / run_id
+    run_dir.mkdir(parents=True)
+    log_file = run_dir / "test.log"
     log_file.write_text("pytest says: 3 passed\n", encoding="utf-8")
-    audit_file = tmp_path / "audit.jsonl"
+    audit_file = run_dir / "audit.jsonl"
     audit_file.write_text(json.dumps({
         "event": "step_pod", "pod": "fabriek-test-x", "step": "test",
         "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
-    run = _run(store, owner="o1", overrides={"audit_path": str(audit_file)})
+    run = _run(store, owner="o1", run_id=run_id,
+               overrides={"audit_path": str(audit_file)})
     store.record_step(run_id=run.run_id, step_name="test",
                       state=StepState.PASSED, gate_verdict="PASS",
                       log_ref=str(log_file))
@@ -379,3 +385,149 @@ def test_a_terminal_run_is_not_shown_as_leased(store):
            RunState.READY, RunState.RUNNING, RunState.SYNC_BACK,
            RunState.COMMIT, RunState.COMPLETED)
     assert lease_held(store.get_run(run.run_id)) is False
+
+def test_reporting_window_is_a_get_form():
+    html = render_reporting(viewer_id="o1", aggregates=[])
+    assert 'data-testid="window-form"' in html
+    assert '<form method="get" action="/reporting"' in html
+    assert 'name="window"' in html
+    assert 'data-testid="window-apply"' in html
+    for days in (7, 30, 90):
+        assert f'value="{days}"' in html
+    assert 'value="custom"' not in html
+    assert ">custom<" not in html
+
+
+def _age_run(store, run_id, repo, days):
+    run = _run(store, owner="o1", repo=repo, run_id=run_id)
+    when = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with store._lock, store._conn:
+        store._conn.execute("UPDATE runs SET created_at = ? WHERE run_id = ?",
+                            (when, run_id))
+        store._conn.commit()
+    return run
+
+
+def test_reporting_route_filters_cards_and_drilldown_together(store):
+    recent = _age_run(store, "run-recent", "https://example.test/recent", 1)
+    mid = _age_run(store, "run-mid", "https://example.test/mid", 20)
+    old = _age_run(store, "run-old", "https://example.test/old", 60)
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        status, _headers, body = _get(port, "/reporting",
+                                      cookie=OWNER_1.token)
+        html = body.decode()
+        assert status == 200
+        # The default window shows both recent and 20-day runs.
+        assert recent.run_id in html and mid.run_id in html
+        assert "https://example.test/recent" in html
+        assert "https://example.test/mid" in html
+        # The 60-day run is gone from both the cards and the drilldown.
+        assert old.run_id not in html
+        assert "https://example.test/old" not in html
+
+        status, _headers, body = _get(port, "/reporting?window=7",
+                                      cookie=OWNER_1.token)
+        html = body.decode()
+        assert recent.run_id in html
+        assert mid.run_id not in html
+        assert "https://example.test/mid" not in html
+    finally:
+        httpd.shutdown()
+
+
+def test_audit_events_ignore_a_path_outside_the_run_workspace(
+        store, tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    outside = tmp_path.parent / "outside-audit.jsonl"
+    outside.write_text(json.dumps({
+        "event": "step_pod", "pod": "escaped", "step": "dev",
+        "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
+    _run(store, owner="o1", run_id="run-a",
+         overrides={"audit_path": str(outside)})
+    data = ClusterViewData(store)
+    with caplog.at_level("WARNING"):
+        events = data.audit_events(store.get_run("run-a"))
+    assert events == []
+    assert "outside the run workspace" in caplog.text
+
+
+def test_audit_events_ignore_traversal_and_another_runs_dir(
+        store, tmp_path, monkeypatch):
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    other = tmp_path / "run-b"
+    other.mkdir()
+    (other / "audit.jsonl").write_text(json.dumps({
+        "event": "step_pod", "pod": "other-run"}) + "\n", encoding="utf-8")
+    for run_id, candidate in (("run-a", "../run-b/audit.jsonl"),
+                              ("run-c", str(other / "audit.jsonl"))):
+        _run(store, owner="o1", run_id=run_id,
+             overrides={"audit_path": candidate})
+    data = ClusterViewData(store)
+    for run_id in ("run-a", "run-c"):
+        assert data.audit_events(store.get_run(run_id)) == []
+
+
+def test_audit_events_ignore_a_symlink_escape(store, tmp_path, monkeypatch):
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run_dir = tmp_path / "run-sym"
+    run_dir.mkdir()
+    outside = tmp_path.parent / "outside-symlink.jsonl"
+    outside.write_text(json.dumps({"event": "step_pod", "pod": "escape"})
+                       + "\n", encoding="utf-8")
+    (run_dir / "audit.jsonl").symlink_to(outside)
+    _run(store, owner="o1", run_id="run-sym",
+         overrides={"audit_path": str(run_dir / "audit.jsonl")})
+    data = ClusterViewData(store)
+    assert data.audit_events(store.get_run("run-sym")) == []
+
+
+def test_run_logs_ignore_a_log_ref_outside_the_run_workspace(
+        store, tmp_path, monkeypatch, caplog):
+    from fabriek.cluster.run_store import StepState
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    outside = tmp_path.parent / "secret.log"
+    outside.write_text("SECRET OUTPUT\n", encoding="utf-8")
+    _run(store, owner="o1", run_id="run-log")
+    store.record_step(run_id="run-log", step_name="dev",
+                      state=StepState.PASSED, log_ref=str(outside))
+    data = ClusterViewData(store)
+    with caplog.at_level("WARNING"):
+        lines = data.run_logs(store.get_run("run-log"),
+                              store.steps_for_run("run-log"))
+    assert lines == []
+    assert "outside the run workspace" in caplog.text
+
+
+def test_run_logs_read_a_contained_log_ref(store, tmp_path, monkeypatch):
+    from fabriek.cluster.run_store import StepState
+
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
+    run_dir = tmp_path / "run-inside"
+    run_dir.mkdir()
+    log = run_dir / "dev.log"
+    log.write_text("inside the run\n", encoding="utf-8")
+    _run(store, owner="o1", run_id="run-inside")
+    store.record_step(run_id="run-inside", step_name="dev",
+                      state=StepState.PASSED, log_ref=str(log))
+    data = ClusterViewData(store)
+    assert data.run_logs(store.get_run("run-inside"),
+                         store.steps_for_run("run-inside")) == [
+        "inside the run"]
+
+
+def test_snapshot_lease_is_terminal_aware(store):
+    running = _run(store, owner="o1", run_id="run-running")
+    store.claim_run("worker-x")
+    done = _run(store, owner="o1", run_id="run-done")
+    store.claim_run("worker-y")
+    _drive(store, "run-done", RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING, RunState.SYNC_BACK,
+           RunState.COMMIT, RunState.COMPLETED)
+    data = ClusterViewData(store)
+    live = data.run_snapshot(OWNER_1, running.run_id)
+    assert live["lease"] == {"held": True, "worker_id": "worker-x"}
+    terminal = data.run_snapshot(OWNER_1, done.run_id)
+    assert terminal["lease"] == {"held": False, "worker_id": None}

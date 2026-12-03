@@ -194,14 +194,16 @@ def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
     from kubernetes import client as k8s_client
     from kubernetes import config as k8s_config
 
+    from tests.conftest import k8s_test_namespace
+
     kubeconfig = decode_kubeconfig(KUBECONFIG)
     k8s_config.load_kube_config_from_dict(kubeconfig)
-    namespace = f"fabriek-test-{uuid.uuid4().hex[:8]}"
+    namespace, manage_namespace = k8s_test_namespace()
     config = K8sBackendConfig(
         namespace=namespace, image=DIGEST_IMAGE, workspace_pvc="workspace",
         run_id="r1", tenant_id="t", owner_id="o",
         audit_path=tmp_path / "audit.jsonl", kubeconfig=kubeconfig,
-        timeout=300.0)
+        timeout=300.0, manage_namespace=manage_namespace)
     backend = K8sBackend(config)
     try:
         backend.ensure_namespace()
@@ -218,8 +220,9 @@ def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
     finally:
         backend.delete_namespace()
         backend.close()
-        api = k8s_client.CoreV1Api()
-        api.delete_namespace(namespace)
+        if manage_namespace:
+            api = k8s_client.CoreV1Api()
+            api.delete_namespace(namespace)
 
 
 def test_workspace_mounts_are_strict_by_default():
@@ -633,3 +636,85 @@ def test_stream_logs_waits_for_a_late_started_step():
         thread.join(timeout=1.0)
     # The pump tailed the pod while it was running, not just the final buffer.
     assert tail_calls and set(tail_calls) == {"pod-dev"}
+
+
+class _RecordingNamespaceClient:
+    """Records the namespace-scoped calls a backend makes."""
+
+    def __init__(self, *, namespace_exists=False):
+        self.namespace_exists = namespace_exists
+        self.calls: list[tuple[str, ...]] = []
+
+    def read_namespace(self, namespace):
+        self.calls.append(("read_namespace", namespace))
+        if not self.namespace_exists:
+            raise RuntimeError("404 not found")
+        return object()
+
+    def create_namespace(self, manifest):
+        self.calls.append(("create_namespace", manifest["metadata"]["name"]))
+        self.namespace_exists = True
+
+    def read_namespaced_service_account(self, *_args):
+        self.calls.append(("read_sa",))
+        raise RuntimeError("404 not found")
+
+    def create_namespaced_service_account(self, namespace, _manifest):
+        self.calls.append(("create_sa", namespace))
+
+    def replace_namespaced_role(self, _name, _namespace, _role):
+        self.calls.append(("replace_role",))
+
+    def create_namespaced_role(self, _namespace, _role):
+        self.calls.append(("create_role",))
+
+    def read_namespaced_role_binding(self, *_args):
+        self.calls.append(("read_binding",))
+        raise RuntimeError("404 not found")
+
+    def create_namespaced_role_binding(self, namespace, _binding):
+        self.calls.append(("create_binding", namespace))
+
+    def delete_namespace(self, namespace):
+        self.calls.append(("delete_namespace", namespace))
+
+
+def test_manage_namespace_false_skips_cluster_scoped_calls_but_writes_rbac():
+    client = _RecordingNamespaceClient()
+    config = K8sBackendConfig(
+        namespace="shared-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o", manage_namespace=False)
+    backend = K8sBackend(config, client=client)
+    backend.ensure_namespace()
+    kinds = {call[0] for call in client.calls}
+    assert "read_namespace" not in kinds
+    assert "create_namespace" not in kinds
+    assert {"create_sa", "replace_role", "create_binding"} <= kinds
+    backend.delete_namespace()
+    assert "delete_namespace" not in {call[0] for call in client.calls}
+
+
+def test_manage_namespace_true_reads_or_creates_the_namespace():
+    client = _RecordingNamespaceClient()
+    config = K8sBackendConfig(
+        namespace="owned-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o")
+    backend = K8sBackend(config, client=client)
+    backend.ensure_namespace()
+    kinds = {call[0] for call in client.calls}
+    assert {"read_namespace", "create_namespace", "create_sa",
+            "replace_role", "create_binding"} <= kinds
+    backend.delete_namespace()
+    assert ("delete_namespace", "owned-ns") in client.calls
+
+
+def test_k8s_test_namespace_helper(monkeypatch):
+    from tests.conftest import k8s_test_namespace
+
+    monkeypatch.delenv("FABRIEK_TEST_NAMESPACE", raising=False)
+    fresh, manage = k8s_test_namespace()
+    assert fresh.startswith("fabriek-test-")
+    assert manage is True
+
+    monkeypatch.setenv("FABRIEK_TEST_NAMESPACE", "operator-ns")
+    assert k8s_test_namespace() == ("operator-ns", False)

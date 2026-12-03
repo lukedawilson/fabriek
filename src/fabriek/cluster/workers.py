@@ -15,9 +15,11 @@ passed. Cluster-only PR, report, and notification steps run after the commit.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -37,6 +39,38 @@ logger = logging.getLogger("fabriek.cluster.workers")
 
 class ApiClientError(RuntimeError):
     """The submission API answered with an error status."""
+
+
+class ApiClientTransportError(ApiClientError):
+    """A transport failure (not an HTTP status).
+
+    ``maybe_sent`` is True when the request may have reached the server (a
+    connection reset), so a mutating caller must reconcile by re-reading
+    instead of blindly retrying.
+    """
+
+    def __init__(self, message: str, *, maybe_sent: bool):
+        super().__init__(message)
+        self.maybe_sent = maybe_sent
+
+
+_RETRY_ATTEMPTS = 8
+_RETRY_BASE_DELAY = 0.5
+_RETRY_MAX_DELAY = 4.0
+_READ_METHODS = frozenset({"GET"})
+
+
+def _never_sent(exc: BaseException) -> bool:
+    return (isinstance(exc, urllib.error.URLError)
+            and isinstance(exc.reason,
+                           (ConnectionRefusedError, socket.gaierror)))
+
+
+def _maybe_sent(exc: BaseException) -> bool:
+    reset_types = (ConnectionResetError, http.client.RemoteDisconnected)
+    if isinstance(exc, reset_types):
+        return True
+    return isinstance(getattr(exc, "reason", None), reset_types)
 
 
 class StepExecutionError(RuntimeError):
@@ -184,18 +218,39 @@ class ApiClient:
     def _request(self, method: str, path: str,
                  body: dict[str, Any] | None = None) -> Any:
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        request = urllib.request.Request(
-            self.base_url + path, data=data, method=method,
-            headers=self._headers())
-
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as resp:
-                payload = resp.read()
-                return json.loads(payload.decode("utf-8")) if payload else None
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise ApiClientError(
-                f"{method} {path} failed with {exc.code}: {detail}") from exc
+        attempt = 0
+        delay = _RETRY_BASE_DELAY
+        while True:
+            attempt += 1
+            request = urllib.request.Request(
+                self.base_url + path, data=data, method=method,
+                headers=self._headers())
+            try:
+                with urllib.request.urlopen(request,
+                                            timeout=self.timeout) as resp:
+                    payload = resp.read()
+                    return (json.loads(payload.decode("utf-8"))
+                            if payload else None)
+            except urllib.error.HTTPError as exc:
+                # A 4xx/5xx answer is not a transport blip.
+                detail = exc.read().decode("utf-8", errors="replace")
+                raise ApiClientError(
+                    f"{method} {path} failed with {exc.code}: {detail}"
+                ) from exc
+            except (urllib.error.URLError, ConnectionResetError) as exc:
+                never_sent = _never_sent(exc)
+                reset = _maybe_sent(exc)
+                # A never-sent failure is safe to retry for any method. A
+                # reset may have committed server-side, so only reads retry;
+                # mutating callers reconcile instead (never duplicate).
+                retry = never_sent or (reset
+                                       and method.upper() in _READ_METHODS)
+                if not retry or attempt >= _RETRY_ATTEMPTS:
+                    raise ApiClientTransportError(
+                        f"{method} {path} transport failed: {exc}",
+                        maybe_sent=reset) from exc
+                time.sleep(delay)
+                delay = min(delay * 2, _RETRY_MAX_DELAY)
 
     def submit(self, **fields: Any) -> dict[str, Any]:
         return self._request("POST", "/runs", fields)
@@ -257,6 +312,41 @@ class ApiClient:
         return payload.get("runs", [])
 
 
+POD_DELETION_COST = 1000
+POD_DELETION_COST_ANNOTATION = "controller.kubernetes.io/pod-deletion-cost"
+
+
+def pod_deletion_cost_patch(cost: int) -> dict[str, Any]:
+    return {"metadata": {"annotations": {
+        POD_DELETION_COST_ANNOTATION: str(cost)}}}
+
+
+def annotate_pod_deletion_cost(*, pod_name: str | None, namespace: str | None,
+                               cost: int, api: Any | None = None) -> bool:
+    """Mark our own pod with a pod-deletion-cost (advisory scale-down hint).
+
+    A failure is loud in the log but never fails the run: lease fencing and
+    re-adoption keep a wrongly deleted worker recoverable.
+    """
+    if not pod_name or not namespace:
+        return False
+    try:
+        if api is None:
+            from kubernetes import client as k8s_client
+
+            from .k8s_backend import load_k8s_config
+
+            load_k8s_config()
+            api = k8s_client.CoreV1Api()
+        api.patch_namespaced_pod(pod_name, namespace,
+                                 pod_deletion_cost_patch(cost))
+        return True
+    except Exception as exc:  # noqa: BLE001 - advisory, never fatal
+        logger.warning("could not set pod-deletion-cost on pod %s/%s: %s",
+                       namespace, pod_name, exc)
+        return False
+
+
 class Worker:
     """Drive one adopted run through the cluster lifecycle."""
 
@@ -296,11 +386,62 @@ class Worker:
         return self._fencing_token
 
     def _record_step(self, run_id: str, **fields: Any) -> dict[str, Any]:
-        return self.client.record_step(
-            run_id, fencing_token=self._fencing(), **fields)
+        try:
+            return self.client.record_step(
+                run_id, fencing_token=self._fencing(), **fields)
+        except ApiClientError as exc:
+            if getattr(exc, "maybe_sent", False):
+                applied = self._reconcile_step(run_id, fields)
+                if applied is not None:
+                    return applied
+            raise
+
+    def _reconcile_step(self, run_id: str,
+                        fields: dict[str, Any]) -> dict[str, Any] | None:
+        detail = self.client.get_run(run_id)
+        target = fields.get("state")
+        target = getattr(target, "value", target)
+        attempt = int(fields.get("attempt", 0) or 0)
+        for step in detail.get("steps") or []:
+            if (step.get("step_name") == fields.get("step_name")
+                    and int(step.get("attempt", 0) or 0) == attempt
+                    and step.get("state") == target):
+                return step
+        return None
+
+    def _transition(self, run_id: str, state: RunState,
+                    detail: str | None = None, *,
+                    fencing_token: str | None = None) -> dict[str, Any]:
+        try:
+            return self.client.transition(run_id, state, detail,
+                                          fencing_token=fencing_token)
+        except ApiClientError as exc:
+            if getattr(exc, "maybe_sent", False):
+                current = (self.client.get_run(run_id) or {}).get("run") or {}
+                if current.get("state") == state.value:
+                    return current
+            raise
+
+    def _claim(self) -> dict[str, Any] | None:
+        try:
+            return self.client.claim(self.worker_id)
+        except ApiClientError as exc:
+            if getattr(exc, "maybe_sent", False):
+                held = self._reconcile_claim()
+                if held is not None:
+                    return held
+            raise
+
+    def _reconcile_claim(self) -> dict[str, Any] | None:
+        terminal = {state.value for state in _TERMINAL}
+        for run in self.client.list_runs():
+            if (run.get("worker_id") == self.worker_id
+                    and run.get("state") not in terminal):
+                return run
+        return None
 
     def run_once(self) -> dict[str, Any] | None:
-        run = self.client.claim(self.worker_id)
+        run = self._claim()
         if run is None:
             return None
         return self.process(run)
@@ -340,17 +481,17 @@ class Worker:
                 if current in self._PRE_RUN_STATES:
                     self._advance_to_running(run_id, current, re_adopted)
                     self._run_steps(run, specs, re_adopted=re_adopted)
-                    self.client.transition(run_id, RunState.SYNC_BACK, "sync-back",
+                    self._transition(run_id, RunState.SYNC_BACK, "sync-back",
                                        fencing_token=self._fencing())
                     branch = self._sync_back(run, branch)
                     self.client.set_branch(run_id, branch)
-                    self.client.transition(run_id, RunState.COMMIT, "commit",
+                    self._transition(run_id, RunState.COMMIT, "commit",
                                            fencing_token=self._fencing())
                     self._commit(run, branch)
                 elif current == RunState.SYNC_BACK.value:
                     branch = self._sync_back(run, branch)
                     self.client.set_branch(run_id, branch)
-                    self.client.transition(run_id, RunState.COMMIT,
+                    self._transition(run_id, RunState.COMMIT,
                                            "re-adopted; committing",
                                            fencing_token=self._fencing())
                     self._commit(run, branch)
@@ -370,15 +511,15 @@ class Worker:
                     github_client = self.github_factory(run)
                     if github_client is not None:
                         if current not in self._POST_COMMIT_STATES:
-                            self.client.transition(
+                            self._transition(
                                 run_id, RunState.PR_OPEN, "pr-open",
                                 fencing_token=self._fencing())
                         self._publish(run, branch, client=github_client)
                         if current != RunState.PR_COMMENT.value:
-                            self.client.transition(
+                            self._transition(
                                 run_id, RunState.PR_COMMENT, "pr-comment",
                                 fencing_token=self._fencing())
-                completed = self.client.transition(run_id, RunState.COMPLETED,
+                completed = self._transition(run_id, RunState.COMPLETED,
                                                    "completed",
                                                    fencing_token=self._fencing())
                 # Notify from the completed record so the card carries the final
@@ -390,7 +531,7 @@ class Worker:
         except Exception as exc:  # noqa: BLE001 - the run fails loud
             self._notify(run, "run_failed", outcome=RunState.FAILED.value)
             try:
-                return self.client.transition(
+                return self._transition(
                     run_id, RunState.FAILED, f"{type(exc).__name__}: {exc}",
                     fencing_token=self._fencing())
             except ApiClientError as stale:
@@ -409,6 +550,12 @@ class Worker:
         at step boundaries would let another worker re-adopt a live run
         (NFR-6.4).
         """
+        pod_name = os.environ.get("FABRIEK_WORKER_ID") or self.worker_id
+        namespace = os.environ.get("FABRIEK_POD_NAMESPACE")
+        if namespace:
+            annotate_pod_deletion_cost(pod_name=pod_name,
+                                       namespace=namespace,
+                                       cost=POD_DELETION_COST)
         stop = threading.Event()
 
         def beat() -> None:
@@ -429,6 +576,9 @@ class Worker:
         finally:
             stop.set()
             thread.join(timeout=max(1.0, self.heartbeat_interval * 2))
+            if namespace:
+                annotate_pod_deletion_cost(pod_name=pod_name,
+                                           namespace=namespace, cost=0)
 
     def _advance_to_running(self, run_id: str, current: str | None,
                             re_adopted: bool) -> None:
@@ -443,15 +593,15 @@ class Worker:
             if state is RunState.RUNNING:
                 detail = ("re-adopted; resuming" if re_adopted
                           else "steps started")
-                self.client.transition(run_id, state, detail,
+                self._transition(run_id, state, detail,
                                        fencing_token=self._fencing())
                 continue
-            self.client.transition(run_id, state, state.value.lower(),
+            self._transition(run_id, state, state.value.lower(),
                                    fencing_token=self._fencing())
         if re_adopted and current == RunState.RUNNING.value:
             # Re-adopted mid-run: record the resume note without re-running the
             # completed lifecycle states (the event stream stays append-only).
-            self.client.transition(run_id, RunState.RUNNING,
+            self._transition(run_id, RunState.RUNNING,
                                    "re-adopted; resuming",
                                    fencing_token=self._fencing())
 
@@ -857,7 +1007,13 @@ class Worker:
              sleep: Callable[[float], None] = time.sleep) -> int:
         processed = 0
         while max_runs is None or processed < max_runs:
-            run = self.run_once()
+            try:
+                run = self.run_once()
+            except ApiClientError as exc:
+                logger.warning("claim failed for worker %s; backing off: %s",
+                               self.worker_id, exc)
+                sleep(self.poll_interval)
+                continue
             if run is None:
                 sleep(self.poll_interval)
                 continue
@@ -892,25 +1048,38 @@ def _outstanding_from_detail(detail: dict[str, Any]) -> list[str]:
 def _default_report(detail: dict[str, Any], *,
                     outcome: str | None = None,
                     viz_url: str | None = None) -> str:
-    from .git_ops import run_audit_path
+    from .git_ops import contained_run_path, run_audit_path
     from .report import read_audit, render_report
 
     run = dict(detail.get("run") or {})
     if outcome is not None:
         run["state"] = outcome
-    audit_path = (run.get("overrides") or {}).get("audit_path")
-    if not audit_path and run.get("run_id"):
-        audit_path = run_audit_path(run["run_id"])
+    run_id = run.get("run_id")
+    explicit = (run.get("overrides") or {}).get("audit_path")
+    audit_path = run_audit_path(run_id) if run_id else None
+    if explicit and run_id:
+        try:
+            audit_path = contained_run_path(run_id, explicit)
+        except ValueError:
+            # A submitter path outside the run directory is treated as absent;
+            # the report reads only the contained default.
+            audit_path = run_audit_path(run_id)
     return render_report(run=run,
                          steps=detail.get("steps") or [],
-                         audit_events=read_audit(audit_path),
+                         audit_events=(read_audit(audit_path)
+                                       if audit_path else []),
                          viz_url=viz_url,
                          outstanding=_outstanding_from_detail(detail))
 
 
-def _backend_from_run(run: dict[str, Any]) -> Sandbox:
-    """Build the K8sBackend from the run's submitted isolation config."""
-    from .git_ops import run_audit_path
+def _backend_from_run(run: dict[str, Any], *, strict: bool = True) -> Sandbox:
+    """Build the K8sBackend from the run's submitted isolation config.
+
+    ``strict`` fails loudly on an audit path outside the run directory (the
+    run path); cleanup passes ``strict=False`` so retention can still delete a
+    run whose submitter set a bad path.
+    """
+    from .git_ops import contained_run_path, run_audit_path
     from .k8s_backend import K8sBackend, K8sBackendConfig
 
     overrides = run.get("overrides") or {}
@@ -920,14 +1089,26 @@ def _backend_from_run(run: dict[str, Any]) -> Sandbox:
         raise StepExecutionError(
             "cluster run overrides carry no isolation.image; the submission "
             "must serialise the pipeline's digest-pinned image")
-    namespace = run.get("sandbox_namespace") or f"fabriek-run-{run['run_id']}"
-    audit_path = overrides.get("audit_path") or run_audit_path(run["run_id"])
+    run_id = run["run_id"]
+    namespace = run.get("sandbox_namespace") or f"fabriek-run-{run_id}"
+    explicit = overrides.get("audit_path")
+    if explicit:
+        if strict:
+            audit_path = contained_run_path(run_id, explicit)
+        else:
+            try:
+                audit_path = contained_run_path(run_id, explicit)
+            except ValueError:
+                audit_path = run_audit_path(run_id)
+    else:
+        audit_path = run_audit_path(run_id)
     config = K8sBackendConfig(
         namespace=namespace, image=image,
-        workspace_pvc="workspace", run_id=run["run_id"],
+        workspace_pvc="workspace", run_id=run_id,
         tenant_id=run["tenant_id"], owner_id=run["owner_id"],
         memory=isolation.get("memory"), cpus=isolation.get("cpus"),
-        audit_path=audit_path)
+        audit_path=audit_path,
+        manage_namespace=bool(overrides.get("manage_namespace", True)))
     return K8sBackend(config)
 
 
@@ -1072,7 +1253,7 @@ def cleanup_run_resources(run: dict[str, Any], *,
     # The run directory lives on the retention run-data mount; remove it
     # before the namespace and before the API deletes the store row.
     shutil.rmtree(run_workspace_dir(run["run_id"]), ignore_errors=True)
-    factory = backend_factory or _backend_from_run
+    factory = backend_factory or (lambda r: _backend_from_run(r, strict=False))
     backend = factory(run)
     try:
         delete = getattr(backend, "delete_namespace", None)

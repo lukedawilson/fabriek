@@ -310,3 +310,25 @@ def test_submit_cluster_resolves_head_to_the_checked_out_branch(api, tmp_path):
                     repo_root=repo, args=_args(base, base_ref="HEAD"))
     run = store.list_runs(owner_id="o")[0]
     assert run.git_ref == "main"
+
+
+def test_cluster_dry_run_prints_submissions_and_posts_nothing(
+        tmp_path, monkeypatch, capsys):
+    import fabriek.cluster.submit as submit_mod
+
+    def must_not_submit(*_args, **_kwargs):
+        raise AssertionError("submit_all was called during a dry run")
+
+    monkeypatch.setattr(submit_mod, "submit_all", must_not_submit)
+    args = _args(None, api_url=None, api_token=None, dry_run=True)
+    code = _submit_cluster(_entries(), pipeline=_pipeline(tmp_path),
+                           repo_root=_repo(tmp_path), args=args)
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "a: pipeline=" in out
+    assert "b: pipeline=" in out
+    assert "repo_url=https://example.test/repo.git" in out
+    assert "git_ref=main" in out
+    assert "tenant=t" in out
+    assert "owner=o" in out
+    assert "submitted" not in out

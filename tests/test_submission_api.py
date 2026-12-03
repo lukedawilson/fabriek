@@ -58,7 +58,7 @@ def test_health(server):
 def test_submit_claim_and_complete(server):
     store, base = server
     status, run = _post(base, "/runs",
-                        {"repo_url": "u", "git_ref": "main"}, token=VIEWER.token)
+                        {"repo_url": "https://example.test/repo.git", "git_ref": "main"}, token=VIEWER.token)
     assert status == 201
     assert (run["tenant_id"], run["owner_id"]) == ("t", "o")
     assert run["state"] == "SUBMITTED"
@@ -90,10 +90,10 @@ def test_submit_claim_and_complete(server):
 def test_submit_derives_identity_from_the_token(server):
     _, base = server
     with pytest.raises(urllib.error.HTTPError) as excinfo:
-        _post(base, "/runs", {"repo_url": "u", "git_ref": "main",
+        _post(base, "/runs", {"repo_url": "https://example.test/repo.git", "git_ref": "main",
                               "tenant_id": "other"}, token=VIEWER.token)
     assert excinfo.value.code == 403
-    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+    _, run = _post(base, "/runs", {"repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     assert run["tenant_id"] == "t"
     assert run["owner_id"] == "o"
@@ -108,7 +108,7 @@ def test_unknown_run_is_404(server):
 
 def test_cancel_and_delete(server):
     store, base = server
-    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+    _, run = _post(base, "/runs", {"repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     _, cancelled = _post(base, f"/runs/{run['run_id']}/cancel", {},
                          token=VIEWER.token)
@@ -121,8 +121,8 @@ def test_cancel_and_delete(server):
 
 def test_list_is_scoped_to_the_token(server):
     store, base = server
-    store.submit_run(tenant_id="t", owner_id="o", repo_url="u", git_ref="main")
-    store.submit_run(tenant_id="t", owner_id="other", repo_url="u",
+    store.submit_run(tenant_id="t", owner_id="o", repo_url="https://example.test/repo.git", git_ref="main")
+    store.submit_run(tenant_id="t", owner_id="other", repo_url="https://example.test/repo.git",
                      git_ref="main")
     _, payload = _call(base, "GET", "/runs", token=VIEWER.token)
     assert len(payload["runs"]) == 1
@@ -136,7 +136,7 @@ def test_autoscale_hook_sees_pending_depth(server):
                                token_map=TOKENS)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
-        _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+        _post(base, "/runs", {"repo_url": "https://example.test/repo.git", "git_ref": "main"},
               token=VIEWER.token)
         assert depths[-1] == 1
     finally:
@@ -145,7 +145,7 @@ def test_autoscale_hook_sees_pending_depth(server):
 
 def test_heartbeat_returns_conflict_for_wrong_worker(server):
     _, base = server
-    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+    _, run = _post(base, "/runs", {"repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     _post(base, "/runs/claim", {"worker_id": "w1"}, token=WORKER.token)
     with pytest.raises(urllib.error.HTTPError) as excinfo:
@@ -156,7 +156,7 @@ def test_heartbeat_returns_conflict_for_wrong_worker(server):
 
 def test_state_machine_lists_only_known_states(server):
     _, base = server
-    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+    _, run = _post(base, "/runs", {"repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     with pytest.raises(urllib.error.HTTPError) as excinfo:
         _post(base, f"/runs/{run['run_id']}/state", {"state": "NOPE"},
@@ -259,7 +259,7 @@ def test_invalid_run_ids_are_rejected(server):
     for bad in ("..", "a/b", "/absolute", "x" * 52, "trailing-"):
         with pytest.raises(urllib.error.HTTPError) as excinfo:
             _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                  "repo_url": "u", "git_ref": "main",
+                                  "repo_url": "https://example.test/repo.git", "git_ref": "main",
                                   "run_id": bad}, token=VIEWER.token)
         assert excinfo.value.code == 400, bad
 
@@ -267,7 +267,7 @@ def test_invalid_run_ids_are_rejected(server):
 def test_a_valid_run_id_is_accepted(server):
     _, base = server
     status, run = _post(base, "/runs", {
-        "tenant_id": "t", "owner_id": "o", "repo_url": "u",
+        "tenant_id": "t", "owner_id": "o", "repo_url": "https://example.test/repo.git",
         "git_ref": "main", "run_id": "unit-3"}, token=VIEWER.token)
     assert status == 201
     assert run["run_id"] == "unit-3"
@@ -276,7 +276,7 @@ def test_a_valid_run_id_is_accepted(server):
 def test_clear_steps_removes_passed_rows(server):
     store, base = server
     _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                   "repo_url": "u", "git_ref": "main"},
+                                   "repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     for name in ("dev", "test", "review"):
         _post(base, f"/runs/{run['run_id']}/steps", {
@@ -296,7 +296,7 @@ def test_a_stale_fencing_token_is_409(server):
 
     store, base = server
     _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                   "repo_url": "u", "git_ref": "main"},
+                                   "repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     _, claimed = _post(base, "/runs/claim", {"worker_id": "w1"},
                        token=WORKER.token)
@@ -337,7 +337,7 @@ def test_bearer_token_is_required_when_configured(tmp_path):
 def test_post_steps_clear_removes_passed_rows(server):
     _, base = server
     _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                   "repo_url": "u", "git_ref": "main"},
+                                   "repo_url": "https://example.test/repo.git", "git_ref": "main"},
                    token=VIEWER.token)
     for name in ("dev", "test", "review"):
         _post(base, f"/runs/{run['run_id']}/steps", {
@@ -346,3 +346,60 @@ def test_post_steps_clear_removes_passed_rows(server):
         base, f"/runs/{run['run_id']}/steps/clear",
         {"step_names": ["test", "review"]}, token=WORKER.token)
     assert (status, payload) == (200, {"cleared": 2})
+
+
+BAD_REPO_URLS = [
+    "",
+    "u",
+    "-rf",
+    "ssh://example.test/org/repo.git",
+    "git@example.test:org/repo.git",
+    "http://example.test/org/repo.git",
+]
+
+
+@pytest.mark.parametrize("repo_url", BAD_REPO_URLS)
+def test_submit_rejects_a_bad_repo_url(server, repo_url):
+    _, base = server
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, "/runs", {"repo_url": repo_url, "git_ref": "main"},
+              token=VIEWER.token)
+    assert excinfo.value.code == 400
+
+
+BAD_GIT_REFS = ["", "..", "-oops", "a..b", "x" * 256, "with space"]
+
+
+@pytest.mark.parametrize("git_ref", BAD_GIT_REFS)
+def test_submit_rejects_a_bad_git_ref(server, git_ref):
+    _, base = server
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, "/runs",
+              {"repo_url": "https://example.test/repo.git",
+               "git_ref": git_ref}, token=VIEWER.token)
+    assert excinfo.value.code == 400
+
+
+def test_unknown_state_query_returns_400(server):
+    store, base = server
+    store.submit_run(tenant_id="t", owner_id="o",
+                     repo_url="https://example.test/repo.git", git_ref="main")
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _call(base, "GET", "/runs?state=unknown", token=VIEWER.token)
+    assert excinfo.value.code == 400
+    assert b"unknown run state" in excinfo.value.read()
+
+
+def test_valid_state_query_still_filters(server):
+    store, base = server
+    keep = store.submit_run(tenant_id="t", owner_id="o",
+                            repo_url="https://example.test/repo.git",
+                            git_ref="main")
+    drop = store.submit_run(tenant_id="t", owner_id="o",
+                            repo_url="https://example.test/repo.git",
+                            git_ref="main")
+    store.transition(drop.run_id, RunState.CANCELLED)
+    _, payload = _call(base, "GET", "/runs?state=CANCELLED",
+                       token=VIEWER.token)
+    assert [run["run_id"] for run in payload["runs"]] == [drop.run_id]
+    assert keep.run_id != drop.run_id
