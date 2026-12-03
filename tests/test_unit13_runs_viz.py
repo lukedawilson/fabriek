@@ -21,7 +21,7 @@ import pytest
 
 from fabriek.viz import VizBus, serve_history, serve_viz
 from fabriek.viz import runs_view
-from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE, STATS_PAGE
+from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "unit12"
@@ -224,16 +224,6 @@ class TestRoutes:
         status, payload = _json(history_server, "/history/data")
         assert status == 200
         assert payload["records"]
-
-
-class TestStatsDrilldown:
-    def test_stats_view_links_carry_repo_id_and_window(self):
-        js = (ROOT / "src" / "fabriek" / "viz" / "assets"
-              / "stats.js").read_text(encoding="utf-8")
-        assert 'query.set("repo", row.repo_id || "(unattributed)")' in js
-        assert 'query.set("since", range.since)' in js
-        assert 'query.set("until", range.until)' in js
-        assert 'query.set("fanout", state.fanout)' in js
 
 
 class TestBuildPipeline:
@@ -658,11 +648,10 @@ class TestFanoutRoutes:
 
 class TestPageShell:
     def test_every_page_logo_links_home(self):
-        for page in (PAGE, RUNS_PAGE, STATS_PAGE, FANOUT_PAGE):
+        for page in (PAGE, RUNS_PAGE, FANOUT_PAGE):
             assert '<cds-header-name href="/">' in page
 
     def test_page_titles(self):
         assert "<title>live - fabriek</title>" in PAGE
         assert "<title>analytics - fabriek</title>" in RUNS_PAGE
-        assert "<title>stats - fabriek</title>" in STATS_PAGE
         assert "<title>fabriek</title>" in FANOUT_PAGE

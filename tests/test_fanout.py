@@ -17,7 +17,7 @@ from fabriek.engine import fanout as fanout_module
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
     ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_LANDING_ENV, OUTCOME_PREFIX,
-    PARENT_TOKEN_ENV, PLANNED_PREFIX, TOKEN_ENV,
+    PARENT_TOKEN_ENV, PLANNED_PREFIX, REPO_OUTCOME_PREFIX, TOKEN_ENV,
     FanoutEntry, FanoutPlan, FanoutPlanEntry,
     FanoutStatus, FanoutUsageError, _ChildState, _child_env, _execute, _pump,
     _emit_planned_protocol, _emit_repo_protocol, _shared_flags,
@@ -1052,6 +1052,38 @@ class TestBranchPreflight:
         with pytest.raises(FanoutUsageError, match="already checked out"):
             check_plan_conflicts(plan)
 
+    def test_dry_run_existing_target_without_branch_is_usage_error(
+            self, repo, tmp_path):
+        from fabriek.engine.fanout import check_plan_conflicts
+        plan = _protocol_plan(repo, tmp_path)
+        (tmp_path / "wt" / "a").mkdir(parents=True)
+
+        with pytest.raises(FanoutUsageError,
+                           match="branch loop/fanout/a is missing"):
+            check_plan_conflicts(plan)
+
+    def test_dry_run_existing_foreign_worktree_is_usage_error(
+            self, repo, tmp_path):
+        from fabriek.engine.fanout import check_plan_conflicts
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        held = tmp_path / "held"
+        assert create_worktree(repo, held, "loop/fanout/a", base) is None
+        plan = _protocol_plan(repo, tmp_path)
+        (tmp_path / "wt" / "a").mkdir(parents=True)
+
+        with pytest.raises(FanoutUsageError, match="registered at"):
+            check_plan_conflicts(plan)
+
+    def test_dry_run_accepts_an_existing_registered_worktree(
+            self, repo, tmp_path):
+        from fabriek.engine.fanout import check_plan_conflicts
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        plan = _protocol_plan(repo, tmp_path)
+        assert create_worktree(repo, plan.entries[0].worktree,
+                               plan.entries[0].branch, base) is None
+
+        check_plan_conflicts(plan)
+
 
 class TestChildEnvMetadata:
     def test_metadata_forwarded_and_orchestration_scrubbed(self, monkeypatch):
@@ -1270,6 +1302,56 @@ class TestEntryStartedProtocol:
         payload = json.loads(out.split(ENTRY_PREFIX, 1)[1].splitlines()[0])
         assert payload["worktree"]
         assert payload["slug"] == "a"
+
+
+def _timed_plan(repo, tmp_path):
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    fast = (
+        "import os\n"
+        "token = os.environ['FABRIEK_FANOUT_TOKEN']\n"
+        "print('fast-finishing', flush=True)\n"
+        "print('FABRIEK_FANOUT_OUTCOME:' + token + ':SUCCESS', flush=True)\n"
+    )
+    slow = (
+        "import os, time\n"
+        "print('slow-started', flush=True)\n"
+        "time.sleep(2.0)\n"
+        "print('slow-finishing', flush=True)\n"
+        "token = os.environ['FABRIEK_FANOUT_TOKEN']\n"
+        "print('FABRIEK_FANOUT_OUTCOME:' + token + ':SUCCESS', flush=True)\n"
+    )
+    entries = []
+    for slug, code in (("a", fast), ("b", slow)):
+        entries.append(FanoutPlanEntry(
+            entry=FanoutEntry(slug, "plan " + slug, ()),
+            branch=f"loop/fanout/{slug}",
+            worktree=tmp_path / "wt" / slug,
+            pipeline=repo / "fabriek" / "pipeline.yaml",
+            argv=(sys.executable, "-c", code)))
+    return FanoutPlan(repo_root=repo, base_ref="HEAD", base_commit=base,
+                      worktree_root=tmp_path / "wt", entries=tuple(entries))
+
+
+class TestEntryProtocolTiming:
+    def test_fast_final_row_is_emitted_before_the_slow_entry_finishes(
+            self, repo, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "tok")
+
+        assert _execute(_timed_plan(repo, tmp_path), no_viz=True) == 0
+
+        out = capsys.readouterr().out
+        entry_lines = [line for line in out.splitlines()
+                       if line.startswith(ENTRY_PREFIX)]
+        payloads = [json.loads(line[len(ENTRY_PREFIX):])
+                    for line in entry_lines]
+        assert [payload["slug"] for payload in payloads] == ["a", "b"]
+
+        fast_line = entry_lines[0]
+        slow_line = entry_lines[1]
+        assert out.index(fast_line) < out.index("slow-finishing")
+        assert out.index("slow-finishing") < out.index(slow_line)
+        assert out.index(slow_line) < out.index(
+            f"{REPO_OUTCOME_PREFIX}tok:SUCCESS")
 
 
 class TestWorktreePrefix:

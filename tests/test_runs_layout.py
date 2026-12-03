@@ -137,22 +137,12 @@ def test_new_columns_hide_when_empty():
         assert '"' + name + '"' in js
 
 
-def test_stats_page_uses_existing_shell_and_chart_grid():
-    html = _read("stats.html")
-    assert 'class="runs-shell"' in html
-    assert 'class="chart-grid"' in html
-    assert 'id="stats-body"' in html
-    assert "echarts.min.js" in html
-
-
-def test_history_and_stats_have_no_fanout_back_marker():
-    for name in ("runs.html", "stats.html"):
-        assert _read(name).count("<!--fanout-back-->") == 0
-    from fabriek.viz.page import RUNS_PAGE, STATS_PAGE
+def test_history_has_no_fanout_back_marker():
+    assert _read("runs.html").count("<!--fanout-back-->") == 0
+    from fabriek.viz.page import RUNS_PAGE
     assert RUNS_PAGE.count("<!--fanout-back-->") == 0
-    assert STATS_PAGE.count("<!--fanout-back-->") == 0
 
 
 def test_every_page_logo_links_home():
-    for name in ("page.html", "runs.html", "stats.html", "fanout.html"):
+    for name in ("page.html", "runs.html", "fanout.html"):
         assert '<cds-header-name href="/">' in _read(name)

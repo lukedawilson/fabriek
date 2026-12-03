@@ -83,6 +83,7 @@
   var rowNodes = {};
   var pollHandle = null;
   var stopped = false;
+  var loadSequence = 0;
 
   function setText(id, value) {
     var node = el(id);
@@ -151,15 +152,22 @@
   }
 
   function setLinkCell(cell, href, label) {
-    cell.textContent = "";
     if (!href) {
       cell.textContent = "-";
       return;
     }
-    var anchor = document.createElement("a");
-    anchor.setAttribute("href", href);
-    anchor.textContent = label;
-    cell.appendChild(anchor);
+    var anchor = cell.childNodes && cell.childNodes[0];
+    if (!anchor || String(anchor.tagName).toLowerCase() !== "a") {
+      cell.textContent = "";
+      anchor = document.createElement("a");
+      cell.appendChild(anchor);
+    }
+    if (anchor.getAttribute("href") !== href) {
+      anchor.setAttribute("href", href);
+    }
+    if (anchor.textContent !== label) {
+      anchor.textContent = label;
+    }
   }
 
   function updateRow(node, row, id) {
@@ -254,12 +262,15 @@
   function load() {
     cancelSchedule();
     if (!currentId) { return Promise.resolve(); }
+    var requestId = loadSequence + 1;
+    loadSequence = requestId;
     return fetch(dataUrl(currentId)).then(function (response) {
       if (response && response.ok === false) {
         throw new Error("HTTP " + response.status);
       }
       return response.json();
     }).then(function (snapshot) {
+      if (requestId !== loadSequence) { return; }
       setNotice("");
       render(snapshot);
       if (snapshot && snapshot.state === "finished") {
@@ -268,6 +279,7 @@
       }
       schedule();
     }).catch(function (err) {
+      if (requestId !== loadSequence) { return; }
       var detail = err && err.message ? err.message : String(err);
       setNotice("Live updates paused, showing the last good data: " + detail);
       schedule();

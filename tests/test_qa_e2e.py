@@ -23,6 +23,7 @@ def _run(
     tmp_path: Path,
     *args: str,
     env_extra: dict[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["PYTHON"] = sys.executable
@@ -31,7 +32,7 @@ def _run(
         env.update(env_extra)
     return subprocess.run(
         ["bash", str(SCRIPT), "--dry-run", *args],
-        cwd=REPO_ROOT,
+        cwd=cwd or REPO_ROOT,
         env=env,
         text=True,
         capture_output=True,
@@ -76,6 +77,43 @@ def test_dry_run_keeps_the_workspace_for_inspection(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "workspace" / "repos" / "alpha").is_dir()
     assert "Workspace kept" in result.stdout
+
+
+def test_relative_python_override_is_absolute_before_the_workspace_cd(
+        tmp_path):
+    bin_dir = tmp_path / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    wrapper = bin_dir / "python"
+    wrapper.write_text(
+        "#!/usr/bin/env bash\n"
+        f'exec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+
+    result = _run(tmp_path, env_extra={"PYTHON": "./venv/bin/python"},
+                  cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "workspace" / "fanout.yaml").is_file()
+
+
+def test_bare_python_command_name_is_resolved_through_path(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    wrapper = bin_dir / "python3"
+    wrapper.write_text(
+        "#!/usr/bin/env bash\n"
+        f'exec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    path = f"{bin_dir}:{os.environ.get('PATH', '')}"
+
+    result = _run(tmp_path, env_extra={"PYTHON": "python3", "PATH": path})
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "workspace" / "fanout.yaml").is_file()
 
 
 def test_default_demo_runs_for_three_minutes(tmp_path):

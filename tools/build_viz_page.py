@@ -34,8 +34,6 @@ PAGE_JS = ASSETS / "page.js"
 LAYOUT_JS = ASSETS / "pipeline-layout.js"
 RUNS_HTML = ASSETS / "runs.html"
 RUNS_JS = ASSETS / "runs.js"
-STATS_HTML = ASSETS / "stats.html"
-STATS_JS = ASSETS / "stats.js"
 FANOUT_HTML = ASSETS / "fanout.html"
 FANOUT_JS = ASSETS / "fanout.js"
 ECHARTS_JS = ASSETS / "echarts.min.js"
@@ -49,7 +47,6 @@ LAYOUT_SCRIPT = '<script src="pipeline-layout.js"></script>'
 PAGE_SCRIPT = '<script src="page.js"></script>'
 ECHARTS_SCRIPT = '<script src="echarts.min.js"></script>'
 RUNS_SCRIPT = '<script src="runs.js"></script>'
-STATS_SCRIPT = '<script src="stats.js"></script>'
 FANOUT_SCRIPT = '<script src="fanout.js"></script>'
 
 ECHARTS_SANITIZED_SHA256 = (
@@ -129,26 +126,6 @@ def render_runs_page() -> str | None:
     return page
 
 
-def render_stats_page() -> str | None:
-    """Emit the stats page; ``None`` when the stats assets are not present."""
-    if not (STATS_HTML.is_file() and STATS_JS.is_file()
-            and ECHARTS_JS.is_file()):
-        return None
-    _verify_echarts()
-    html = _read(STATS_HTML)
-    for marker in (THEME_LINK, STYLE_LINK, ECHARTS_SCRIPT, STATS_SCRIPT):
-        if html.count(marker) != 1:
-            raise SystemExit(f"stats.html must contain exactly one {marker!r}")
-    page = (html.replace(THEME_LINK, _inline_theme())
-                .replace(STYLE_LINK, _inline_style())
-                .replace(ECHARTS_SCRIPT, "<script>\n" + _read(ECHARTS_JS)
-                         + "</script>")
-                .replace(STATS_SCRIPT, "<script>\n" + _read(STATS_JS)
-                         + "</script>"))
-    page.encode("ascii")
-    return page
-
-
 def render_fanout_page() -> str | None:
     """Emit the live fanout page; ``None`` when its assets are absent."""
     if not (FANOUT_HTML.is_file() and FANOUT_JS.is_file()):
@@ -172,11 +149,9 @@ def _python_literal(value: str | None) -> str:
 
 
 def render_page_module(page: str, runs_page: str | None = None,
-                       stats_page: str | None = None,
                        fanout_page: str | None = None) -> str:
     body = PAGE_HEADER + json.dumps(page) + "\n"
     body += "\nRUNS_PAGE = " + _python_literal(runs_page) + "\n"
-    body += "\nSTATS_PAGE = " + _python_literal(stats_page) + "\n"
     body += "\nFANOUT_PAGE = " + _python_literal(fanout_page) + "\n"
     return body
 
@@ -195,10 +170,9 @@ def main(argv: list[str] | None = None) -> int:
 
     page = render_page()
     runs_page = render_runs_page()
-    stats_page = render_stats_page()
     fanout_page = render_fanout_page()
     expected = {
-        PAGE_PY: render_page_module(page, runs_page, stats_page, fanout_page),
+        PAGE_PY: render_page_module(page, runs_page, fanout_page),
     }
     reference = render_layout()
     if reference is not None:

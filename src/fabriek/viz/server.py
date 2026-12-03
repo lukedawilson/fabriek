@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from fabriek.core.config import PipelineConfig, Route, route_target
 
 from . import runs_view
-from .page import FANOUT_PAGE, PAGE, RUNS_PAGE, STATS_PAGE
+from .page import FANOUT_PAGE, PAGE, RUNS_PAGE
 
 STATE_WHITELIST = ("attempt", "step_verdicts", "outcome", "failed")
 
@@ -405,7 +405,6 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                    edges: Iterable[dict] | None = None,
                    provider: str | None = None,
                    runs_page: str | None = RUNS_PAGE,
-                   stats_page: str | None = STATS_PAGE,
                    history: bool = False,
                    runs_root: str | None = None,
                    audit_dir: str | None = None,
@@ -422,7 +421,6 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_flow = list(flow or ())
         viz_edges = list(edges or ())
         viz_runs_page = runs_page
-        viz_stats_page = stats_page
         viz_history = history
         viz_runs_root = runs_root
         viz_audit_dir = audit_dir
@@ -451,7 +449,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             elif path == "/history/data":
                 self._runs_list()
             elif path == "/stats":
-                self._stats_page()
+                self._stats_redirect()
             elif path == "/stats/data":
                 self._stats_data()
             elif path.startswith("/history/") and path.endswith("/data"):
@@ -541,7 +539,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                 page = page.replace(RUNS_BACK_MARKER, RUNS_BACK_LINK)
             self._send(200, "text/html; charset=utf-8", page)
 
-        def _stats_page(self) -> None:
+        def _stats_redirect(self) -> None:
             query = urlsplit(self.path).query
             self._redirect("/history" + (f"?{query}" if query else ""))
 

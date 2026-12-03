@@ -375,111 +375,6 @@ def test_runs_page_has_no_stats_header_link(boot_stats_href):
     assert boot_stats_href["href"] is None
 
 
-DRIVER_STATS_PAGE = r"""
-"use strict";
-const fs = require("fs");
-const vm = require("vm");
-const source = fs.readFileSync(process.argv[2], "utf8");
-
-function makeEl(id) {
-  return {
-    id: id, value: "", checked: false, hidden: false, listeners: {}, _attrs: {},
-    innerHTML: "",
-    setAttribute: function (k, v) { this._attrs[k] = v; },
-    getAttribute: function (k) { return (k in this._attrs) ? this._attrs[k] : null; },
-    removeAttribute: function () {},
-    addEventListener: function (type, fn) {
-      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
-    },
-    fire: function (type, event) {
-      (this.listeners[type] || []).forEach(function (fn) {
-        fn(event || { preventDefault: function () {} });
-      });
-    }
-  };
-}
-
-const els = {};
-const windowRadios = ["7", "30", "90", "custom"].map(function (value) {
-  const radio = makeEl("win-" + value);
-  radio.value = value;
-  return radio;
-});
-const payload = {
-  notice: "",
-  repo_options: [{ id: "/repos/api", repo: "api" }],
-  stats: { repos: [
-    { repo: "api", repo_id: "/repos/api", runs: 2,
-      counts: { success: 1, failed: 1, interrupted: 0, running: 0, unreadable: 0 },
-      rates: { success: 50, failed: 50, interrupted: 0, running: 0, unreadable: 0 },
-      wall_time_seconds: 100, runs_per_day: { "2026-12-03": 2 } },
-    { repo: "(unattributed)", repo_id: "", runs: 1,
-      counts: { success: 1, failed: 0, interrupted: 0, running: 0, unreadable: 0 },
-      rates: { success: 100, failed: 0, interrupted: 0, running: 0, unreadable: 0 },
-      wall_time_seconds: 5, runs_per_day: { "2026-12-02": 1 } }
-  ] }
-};
-const sandbox = {
-  window: {
-    matchMedia: () => undefined,
-    localStorage: { getItem: () => null, setItem: () => {} },
-    addEventListener: () => {}
-  },
-  document: {
-    readyState: "complete",
-    hidden: false,
-    addEventListener: () => {},
-    getElementById: (id) => {
-      if (!(id in els)) { els[id] = makeEl(id); }
-      return els[id];
-    },
-    querySelectorAll: (sel) => {
-      if (String(sel).indexOf("window") !== -1) { return windowRadios; }
-      return [];
-    },
-    documentElement: { setAttribute: () => {} }
-  },
-  location: {
-    pathname: "/stats",
-    search: "?repo=%2Frepos%2Fapi&fanout=fid&window=custom&since=2026-12-01&until=2026-12-04"
-  },
-  history: { replaceState: () => {} },
-  fetch: () => Promise.resolve({
-    ok: true, json: () => Promise.resolve(payload)
-  }),
-  URLSearchParams
-};
-vm.runInNewContext(source, sandbox);
-setTimeout(function () {
-  process.stdout.write(JSON.stringify({
-    body: els["stats-body"] ? els["stats-body"].innerHTML : ""
-  }));
-}, 0);
-"""
-
-
-@pytest.fixture
-def boot_stats_page(tmp_path):
-    driver = tmp_path / "stats_page.js"
-    driver.write_text(DRIVER_STATS_PAGE, encoding="utf-8")
-    proc = subprocess.run(
-        ["node", str(driver), str(ROOT / "src" / "fabriek" / "viz"
-                                     / "assets" / "stats.js")],
-        capture_output=True, text=True, check=False)
-    assert proc.returncode == 0, f"node driver failed: {proc.stderr}"
-    return json.loads(proc.stdout)
-
-
-def test_stats_rows_drill_down_by_repo_id_and_window(boot_stats_page):
-    body = boot_stats_page["body"]
-    assert 'href="/history?' in body
-    assert "repo=%2Frepos%2Fapi" in body
-    assert "repo=%28unattributed%29" in body
-    assert "since=2026-12-01" in body
-    assert "until=2026-12-04" in body
-    assert "fanout=fid" in body
-
-
 DRIVER_REPO_CHECKBOXES = r"""
 "use strict";
 const fs = require("fs");
@@ -801,7 +696,14 @@ const sandbox = {
       if (!(id in els)) { els[id] = makeNode(id.toUpperCase(), {}); }
       return els[id];
     },
-    querySelectorAll: function () { return []; },
+    querySelectorAll: function (sel) {
+      if (sel === "cds-checkbox" && mode === "repo-href") {
+        return [{ checked: true,
+          addEventListener: function () {},
+          getAttribute: function () { return "failed"; } }];
+      }
+      return [];
+    },
     documentElement: { setAttribute: function () {} }
   },
   location: { pathname: pathname, search: search },
@@ -943,6 +845,11 @@ if (mode === "sequence" || mode === "staleerror") {
       finish({ before: before, after: fetchCalls.length });
     }, 0);
   }, 0);
+} else if (mode === "repo-href") {
+  setTimeout(function () {
+    const rowLinks = links(containers["repo-stats-body"]);
+    finish({ href: rowLinks.length ? rowLinks[0]._attrs.href : null });
+  }, 0);
 } else {
   finish({});
 }
@@ -1016,6 +923,20 @@ def test_list_poll_preserves_focused_repo_stats_view_link(tmp_path):
     result = _boot_adv(tmp_path, "focus-repo")
     assert result["before"] == 1 and result["after"] == 1
     assert result["focused"] is True
+
+
+def test_repo_view_link_keeps_filters_and_replaces_the_repo(tmp_path):
+    result = _boot_adv(
+        tmp_path, "repo-href",
+        search=("?repo=%2Frepos%2Fapi&repo=%2Frepos%2Fweb"
+                "&status=failed&q=unit&since=2026-11-01&fanout=fid"))
+    query = _query(result["href"])
+    assert "status=failed" in query
+    assert "q=unit" in query
+    assert "since=2026-11-01" in query
+    assert "fanout=fid" in query
+    assert "repo=%2Frepos%2Fapi" in query
+    assert "repo=%2Frepos%2Fweb" not in query
 
 
 def test_list_poll_does_not_reset_search_input(tmp_path):

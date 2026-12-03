@@ -123,6 +123,17 @@ else
   PYTHON="python3"
 fi
 
+# A path-valued override (./.venv/bin/python) has to be absolute before the
+# later cd "$WORK", or the fanout invocation cannot find it. Bare command
+# names (python3) resolve through PATH at every use, so leave them alone.
+if [[ "$PYTHON" == */* && "$PYTHON" != /* ]]; then
+  if ! PYTHON_DIR="$(cd "$(dirname "$PYTHON")" 2>/dev/null && pwd)"; then
+    echo "PYTHON directory does not exist: $(dirname "$PYTHON")" >&2
+    exit 2
+  fi
+  PYTHON="$PYTHON_DIR/$(basename "$PYTHON")"
+fi
+
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 # The demo has no agent steps, but PipelineConfig still requires an LLM
 # block. build_llm resolves its configured key eagerly, so provide a dummy

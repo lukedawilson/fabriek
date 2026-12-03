@@ -29,7 +29,7 @@ const scenario = process.argv[3];
 
 function makeEl(tag) {
   const node = {
-    tagName: tag,
+    tagName: String(tag).toUpperCase(),
     childNodes: [],
     parentNode: null,
     _text: "",
@@ -86,11 +86,26 @@ let nextTimer = 0;
 let hidden = false;
 const fetchCalls = [];
 const responses = [];
+const deferred = [];
 
 function fetchStub(url) {
   fetchCalls.push(url);
   const next = responses.length ? responses.shift()
     : { ok: true, payload: snapshot("finished", []) };
+  if (next.defer) {
+    return new Promise(function (resolve, reject) {
+      deferred.push({
+        resolve: function (payload) {
+          resolve({
+            ok: true,
+            status: 200,
+            json: function () { return Promise.resolve(payload); }
+          });
+        },
+        reject: function (message) { reject(new Error(message)); }
+      });
+    });
+  }
   if (next.error) {
     return Promise.reject(new Error(next.error));
   }
@@ -338,6 +353,70 @@ function headerLinks() {
     fireVisibility(false);
     await flush();
     out.afterVisibleAgain = fetchCalls.length;
+  } else if (scenario === "overlap") {
+    responses.push({ defer: true });
+    responses.push({ defer: true });
+    responses.push({ defer: true });
+    boot();
+    await flush();
+    out.bootFetches = fetchCalls.length;
+    fireVisibility(false);
+    await flush();
+    fireVisibility(false);
+    await flush();
+    out.overlapFetches = fetchCalls.length;
+    deferred[2].resolve(snapshot("finished", [
+      row("alpha", "demo", "passed", "http://x")
+    ]));
+    await flush();
+    body = els["fanout-body"];
+    out.stateAfterFinished = els["fanout-state"].textContent;
+    deferred[1].resolve(snapshot("running", [
+      row("alpha", "demo", "running", "http://x")
+    ]));
+    await flush();
+    out.stateAfterStaleSuccess = els["fanout-state"].textContent;
+    out.rowStateAfterStaleSuccess =
+      child(body.childNodes[0], 3).textContent;
+    deferred[0].reject("network down");
+    await flush();
+    out.noticeAfterStaleError = els["fanout-notice"].textContent;
+    out.pendingAfterStale = pendingTimers();
+  } else if (scenario === "links") {
+    responses.push({ ok: true, payload: snapshot("running", [
+      row("alpha", "demo", "running", "http://a")
+    ]) });
+    responses.push({ ok: true, payload: snapshot("running", [
+      row("alpha", "demo", "running", "http://a")
+    ]) });
+    responses.push({ ok: true, payload: snapshot("running", [
+      row("alpha", "demo", "running", "http://b")
+    ]) });
+    responses.push({ ok: true, payload: snapshot("running", [
+      row("alpha", "demo", "running", "")
+    ]) });
+    boot();
+    await flush();
+    body = els["fanout-body"];
+    const firstAnchor = child(body.childNodes[0], 5);
+    firstAnchor._focused = true;
+    runTimers();
+    await flush();
+    const secondAnchor = child(body.childNodes[0], 5);
+    out.sameAnchorAfterSamePoll = secondAnchor === firstAnchor;
+    out.focusAfterSamePoll = firstAnchor._focused === true;
+    out.hrefAfterSamePoll = secondAnchor.getAttribute("href");
+    out.textAfterSamePoll = secondAnchor.textContent;
+    runTimers();
+    await flush();
+    const thirdAnchor = child(body.childNodes[0], 5);
+    out.sameAnchorAfterChangedHref = thirdAnchor === firstAnchor;
+    out.hrefAfterChangedHref = thirdAnchor.getAttribute("href");
+    runTimers();
+    await flush();
+    out.liveTextAfterEmpty = cell(body.childNodes[0], 5).textContent;
+    out.liveChildrenAfterEmpty =
+      cell(body.childNodes[0], 5).childNodes.length;
   } else if (scenario === "synthetic") {
     responses.push({ ok: true, payload: snapshot("finished", [
       row("alpha", "(resolving)", "starting"),
@@ -467,6 +546,29 @@ def test_visibility_refetch_only_when_visible(boot):
     assert out["afterHidden"] == 1
     assert out["afterVisible"] == 2
     assert out["afterVisibleAgain"] == 2
+
+
+def test_link_anchor_survives_a_poll_and_keeps_focus(boot):
+    out = boot("links")
+    assert out["sameAnchorAfterSamePoll"] is True
+    assert out["focusAfterSamePoll"] is True
+    assert out["hrefAfterSamePoll"] == "http://a"
+    assert out["textAfterSamePoll"] == "graph"
+    assert out["sameAnchorAfterChangedHref"] is True
+    assert out["hrefAfterChangedHref"] == "http://b"
+    assert out["liveTextAfterEmpty"] == "-"
+    assert out["liveChildrenAfterEmpty"] == 0
+
+
+def test_newer_finished_snapshot_wins_over_overlapping_poll(boot):
+    out = boot("overlap")
+    assert out["bootFetches"] == 1
+    assert out["overlapFetches"] == 3
+    assert out["stateAfterFinished"] == "finished"
+    assert out["stateAfterStaleSuccess"] == "finished"
+    assert out["rowStateAfterStaleSuccess"] == "passed"
+    assert out["noticeAfterStaleError"] == ""
+    assert out["pendingAfterStale"] == 0
 
 
 def test_synthetic_rows_have_no_source_query(boot):

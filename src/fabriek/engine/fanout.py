@@ -336,13 +336,45 @@ def branch_checkout_path(repo_root: Path, branch: str) -> Path | None:
     return _worktree_branch_map(repo_root).get(branch)
 
 
+def _existing_worktree_error(repo_root: Path, worktree: Path,
+                             branch: str) -> str | None:
+    """The usage error for an existing target directory, or None when the
+    directory is the registered checkout for ``branch``. Shared by
+    ``create_worktree`` and the dry-run preflight so both enforce the same
+    ownership and branch rules."""
+    target = Path(worktree)
+    if not target.exists():
+        return None
+    if not _branch_exists(repo_root, branch):
+        return (
+            f"worktree {target} exists but branch {branch} is missing; "
+            f"remove it with `git worktree remove {target}` and retry")
+    registered = branch_checkout_path(repo_root, branch)
+    if registered is None:
+        return (
+            f"worktree {target} exists but this repository does not "
+            f"register branch {branch} there; the directory belongs to "
+            f"another repository. Remove that checkout with "
+            f"`git worktree remove {target}` from the owning "
+            f"repository (or delete the directory), then rerun")
+    if registered.resolve() != target.resolve():
+        return (
+            f"worktree {target} exists but branch {branch} is "
+            f"registered at {registered}; remove that checkout with "
+            f"`git worktree remove {registered}` or move it with "
+            f"`git worktree move {registered} {target}`, then rerun")
+    return None
+
+
 def worktree_conflict(repo_root: Path, worktree: Path, branch: str) -> str | None:
-    """An operator-procedure message when ``branch`` is checked out
-    somewhere other than the absent target path. The engine never switches,
-    moves, or removes an existing checkout implicitly."""
+    """An operator-procedure message when ``branch`` conflicts with an
+    existing checkout: either the target directory exists but is not this
+    branch's registered worktree, or the branch is checked out somewhere
+    else. The engine never switches, moves, or removes an existing checkout
+    implicitly."""
     target = Path(worktree)
     if target.exists():
-        return None
+        return _existing_worktree_error(repo_root, target, branch)
     checked_out = branch_checkout_path(repo_root, branch)
     if checked_out is None:
         return None
@@ -431,24 +463,9 @@ def create_worktree(repo_root: Path, worktree: Path, branch: str,
     an existing directory without its branch is a loud usage error."""
     worktree = Path(worktree)
     if worktree.exists():
-        if not _branch_exists(repo_root, branch):
-            raise FanoutUsageError(
-                f"worktree {worktree} exists but branch {branch} is missing; "
-                f"remove it with `git worktree remove {worktree}` and retry")
-        registered = branch_checkout_path(repo_root, branch)
-        if registered is None:
-            raise FanoutUsageError(
-                f"worktree {worktree} exists but this repository does not "
-                f"register branch {branch} there; the directory belongs to "
-                f"another repository. Remove that checkout with "
-                f"`git worktree remove {worktree}` from the owning "
-                f"repository (or delete the directory), then rerun")
-        if registered.resolve() != worktree.resolve():
-            raise FanoutUsageError(
-                f"worktree {worktree} exists but branch {branch} is "
-                f"registered at {registered}; remove that checkout with "
-                f"`git worktree remove {registered}` or move it with "
-                f"`git worktree move {registered} {worktree}`, then rerun")
+        conflict = _existing_worktree_error(repo_root, worktree, branch)
+        if conflict is not None:
+            raise FanoutUsageError(conflict)
         return None
     conflict = worktree_conflict(repo_root, worktree, branch)
     if conflict is not None:
@@ -694,9 +711,15 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
              err: TextIO | None = None) -> int:
     out = out or sys.stdout
     err = err or sys.stderr
-    skipped: dict[str, FanoutStatus] = {}
+    labels = {item.entry.slug: item.entry.label for item in plan.entries}
+    emitted: dict[str, FanoutStatus] = {}
     created: list[FanoutPlanEntry] = []
     started_at: dict[str, str] = {}
+
+    def emit(row: FanoutStatus) -> None:
+        emitted[row.slug] = row
+        _emit_entry_protocol(row, plan.repo_root, labels)
+
     _emit_planned_protocol(plan)
     for item in plan.entries:
         slug = item.entry.slug
@@ -712,9 +735,9 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
                      " (is it tracked in the base commit?)")
         if error is not None:
             print(f"fanout: {slug}: SKIPPED: {error}", file=err, flush=True)
-            skipped[slug] = FanoutStatus(
+            emit(FanoutStatus(
                 slug, item.branch, item.worktree, None, SKIPPED,
-                started_at[slug], started_at[slug])
+                started_at[slug], started_at[slug]))
             continue
         print(f"fanout: {slug}: worktree {item.worktree} "
               f"(branch {item.branch})", file=out, flush=True)
@@ -739,9 +762,9 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
             except OSError as exc:
                 print(f"fanout: {slug}: ABORTED: cannot spawn: {exc}",
                       file=err, flush=True)
-                skipped[slug] = FanoutStatus(
+                emit(FanoutStatus(
                     slug, item.branch, item.worktree, None, ABORTED,
-                    started_at[slug], _utc_now())
+                    started_at[slug], _utc_now()))
                 continue
             state = _ChildState(proc=proc)
             states[slug] = state
@@ -749,29 +772,43 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
                 target=_pump, args=(proc, slug, out, state, token),
                 daemon=True).start()
 
+        def emit_finished() -> None:
+            for item in created:
+                slug = item.entry.slug
+                if slug in emitted:
+                    continue
+                state = states[slug]
+                if not state.done.is_set():
+                    continue
+                emit(FanoutStatus(
+                    slug, item.branch, item.worktree, state.viz_url,
+                    state.outcome if state.outcome else ABORTED,
+                    started_at.get(slug, ""), state.finished_at))
+
         try:
             while not all(state.done.is_set() for state in states.values()):
+                emit_finished()
                 time.sleep(0.05)
+            emit_finished()
         except KeyboardInterrupt:
             interrupted = True
 
         rows: list[FanoutStatus] = []
         for item in plan.entries:
             slug = item.entry.slug
-            if slug in skipped:
-                rows.append(skipped[slug])
-                continue
-            state = states.get(slug)
-            rows.append(FanoutStatus(
-                slug, item.branch, item.worktree,
-                state.viz_url if state else None,
-                (state.outcome if state and state.outcome else ABORTED),
-                started_at.get(slug, ""),
-                state.finished_at if state else _utc_now()))
+            row = emitted.get(slug)
+            if row is None:
+                state = states.get(slug)
+                row = FanoutStatus(
+                    slug, item.branch, item.worktree,
+                    state.viz_url if state else None,
+                    (state.outcome if state and state.outcome else ABORTED),
+                    started_at.get(slug, ""),
+                    state.finished_at if state else _utc_now())
+                emit(row)
+            rows.append(row)
 
-        _emit_repo_protocol(rows, plan.repo_root,
-                            {item.entry.slug: item.entry.label
-                             for item in plan.entries})
+        _emit_repo_outcome(rows)
         print(render_table(rows, plan.repo_root), file=out, end="",
               flush=True)
         if _should_keep_alive(rows, no_viz=no_viz, interrupted=interrupted,
@@ -811,32 +848,45 @@ def _emit_planned_protocol(plan: FanoutPlan) -> None:
             separators=(",", ":"), ensure_ascii=True), flush=True)
 
 
+def _emit_entry_protocol(row: FanoutStatus, repo_root: Path,
+                         labels: dict[str, str] | None = None) -> None:
+    """Emit one entry's final machine line when a parent token is set."""
+    if not os.environ.get(PARENT_TOKEN_ENV):
+        return
+    payload = {
+        "slug": row.slug,
+        "label": (labels or {}).get(row.slug, row.slug),
+        "branch": row.branch,
+        "worktree": _display_path(row.worktree, repo_root),
+        "viz_url": row.viz_url or "",
+        "outcome": row.outcome,
+        "started_at": row.started_at,
+        "finished_at": row.finished_at,
+    }
+    print(ENTRY_PREFIX + json.dumps(
+        payload, separators=(",", ":"), ensure_ascii=True), flush=True)
+
+
+def _emit_repo_outcome(rows: Sequence[FanoutStatus]) -> None:
+    """Emit the aggregate repo outcome once every entry row is out."""
+    token = os.environ.get(PARENT_TOKEN_ENV)
+    if not token:
+        return
+    status = "SUCCESS" if aggregate_exit_code(rows) == 0 else "FAILURE"
+    print(f"{REPO_OUTCOME_PREFIX}{token}:{status}", flush=True)
+
+
 def _emit_repo_protocol(rows: Sequence[FanoutStatus], repo_root: Path,
                         labels: dict[str, str] | None = None) -> None:
-    """Emit the repo-to-parent machine lines when a parent token is set.
+    """Emit every entry row and then the repo outcome.
 
     Entry rows carry the final per-entry state; the repo outcome is SUCCESS
     only when the existing aggregate exit code is 0. No parent token means a
     plain single-repo run and no new lines.
     """
-    token = os.environ.get(PARENT_TOKEN_ENV)
-    if not token:
-        return
     for row in rows:
-        payload = {
-            "slug": row.slug,
-            "label": (labels or {}).get(row.slug, row.slug),
-            "branch": row.branch,
-            "worktree": _display_path(row.worktree, repo_root),
-            "viz_url": row.viz_url or "",
-            "outcome": row.outcome,
-            "started_at": row.started_at,
-            "finished_at": row.finished_at,
-        }
-        print(ENTRY_PREFIX + json.dumps(
-            payload, separators=(",", ":"), ensure_ascii=True), flush=True)
-    status = "SUCCESS" if aggregate_exit_code(rows) == 0 else "FAILURE"
-    print(f"{REPO_OUTCOME_PREFIX}{token}:{status}", flush=True)
+        _emit_entry_protocol(row, repo_root, labels)
+    _emit_repo_outcome(rows)
 
 
 def _print_companion_preflight(cfg, pipeline: Path, workspace: Path) -> None:

@@ -664,13 +664,9 @@
   }
 
   function repoViewHref(row) {
-    var params = new URLSearchParams();
+    var params = filtersFromInputs();
+    params.delete("repo");
     params.set("repo", row.repo_id || "(unattributed)");
-    if (state.fanout) { params.set("fanout", state.fanout); }
-    ["since", "until"].forEach(function (key) {
-      var value = el(key) && el(key).value;
-      if (value) { params.set(key, value); }
-    });
     return "/history?" + params.toString();
   }
 
