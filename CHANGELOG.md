@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.0.0] - 2026-12-03
+
+### Changed
+
+- Declarative pipelines for AI-driven development loops: agent, command and action steps composed in pipeline.yaml, including a native brief step, per-step models and prompts, timeouts, stop-when-green and resumable runs.
+- Containerised execution: agent, command and sandbox-action steps run in an engine-managed Docker sandbox with declared mounts, caches and per-policy egress allowlists through a managed proxy; supported on Linux and WSL2.
+- Sandbox compatibility: the seccomp profile is a superset of Docker's default, so x86_64 loaders that need arch_prctl run normally; containers that die immediately after creation are detected and cleaned up, and daemon-side failures surface as AE-SBX-019 with host troubleshooting guidance.
+- Worktree-isolated runs: each run executes on its own loop/fanout branch in a dedicated git worktree, one per document source, and lands as a branch to merge instead of writing the checked-out tree.
+- Repeatable setup and resume: pipeline-declared setup hooks and caches, plus rerun-on-resume steps that rebuild gitignored output before a resumed step.
+- Companion repositories: named sibling checkouts mounted read-only at /companions/<name> and never synced back.
+- Structured verdicts: agents record verdicts with a tool call, with configurable vocabularies for unverifiable and environmental outcomes, finalize nudges and verdict caps, and forbidden-command deny-lists.
+- LLM backends: any OpenAI-compatible API, the GitHub Copilot subscription, and a Claude Pro or Max subscription, with per-step model and reasoning-effort overrides.
+- Onboarding: init profiles and recipes for Python, dotnet-node and Rust, doctor checks with --fix, engine upgrade, and bundled agent prompt templates.
+- Observability: live pipeline visualization with stage graph and console replay, a historical runs browser with metrics and filters, run-status, and markdown reports.
+
 ## [1.0.0rc6] - 2026-12-03
 
 ### Changed
