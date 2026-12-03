@@ -24,6 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       should_release: ${{ steps.version.outputs.should_release }}
     steps:
       - uses: actions/checkout@v4
@@ -39,12 +40,14 @@ jobs:
         run: |
           python - <<'PY'
           import os
+          import re
           import subprocess
           import tomllib
           from pathlib import Path
 
           version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
           tag = f"v{version}"
+          prerelease = bool(re.search(r"(a|b|rc|\.dev)\d+$", version))
           event = os.environ["GITHUB_EVENT_NAME"]
           ref_type = os.environ["GITHUB_REF_TYPE"]
           force = os.environ.get("FORCE", "false") == "true"
@@ -80,12 +83,13 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
               fh.write(f"version={version}\n")
               fh.write(f"tag={tag}\n")
+              fh.write(f"prerelease={'true' if prerelease else 'false'}\n")
               fh.write(f"should_release={'true' if should_release else 'false'}\n")
 
           print(
-              f"version={version} tag={tag} event={event} "
-              f"ref_type={ref_type} tagged={tagged} on_main={on_main} "
-              f"should_release={should_release}"
+              f"version={version} tag={tag} prerelease={prerelease} "
+              f"event={event} ref_type={ref_type} tagged={tagged} "
+              f"on_main={on_main} should_release={should_release}"
           )
           PY
 
@@ -168,5 +172,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}
+          prerelease: ${{ needs.resolve.outputs.prerelease == 'true' }}
           body_path: release-notes.md
           files: dist/*

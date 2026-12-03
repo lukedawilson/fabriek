@@ -551,6 +551,18 @@ class TestPrepare:
         assert read_version(repo) == "0.2.0"
         assert tags(repo) == []
 
+    def test_prepare_supports_prereleases(self, tmp_path):
+        repo, bare = make_repo(tmp_path)
+        proc = run_publish(repo, "1.0.0rc1", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        assert read_version(repo) == "1.0.0rc1"
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "release/v1.0.0rc1"
+        assert tags(repo) == []
+        refs = _git(repo, "ls-remote", str(bare)).stdout
+        assert "refs/heads/release/v1.0.0rc1" in refs
+        assert "refs/tags/v1.0.0rc1" not in refs
+
     def test_prepare_refuses_stale_base(self, tmp_path):
         repo, _ = make_repo(tmp_path)
         (repo / "later.txt").write_text("later\n")
@@ -656,6 +668,11 @@ class TestReleaseWorkflow:
         assert 'git tag -a "${TAG}"' in text
         assert "tag_name: ${{ needs.resolve.outputs.tag }}" in text
         assert "GITHUB_REF_NAME" not in text
+
+    def test_marks_prereleases_as_prereleases(self):
+        text = self.WORKFLOW.read_text()
+        assert "prerelease: ${{ needs.resolve.outputs.prerelease == 'true' }}" in text
+        assert "(a|b|rc|\\.dev)" in text
 
     def test_skips_versions_that_are_already_tagged(self):
         text = self.WORKFLOW.read_text()

@@ -34,6 +34,11 @@ below:
    plumbing. If nothing remains, the candidate is the single generic line
    "- Security and stability fixes."
 
+   Prereleases are explicit canonical versions: `/publish 1.0.0a1`,
+   `/publish 1.0.0rc1`. The bump selectors move to the next final version;
+   `--major` finalises an `x.0.0` prerelease. To advance `1.0.0a1` to
+   `1.0.0a2` or `1.0.0rc1`, pass the explicit version.
+
 1. If the dry run reported uncommitted files, tell the user they are
    excluded from the release commit. The release PR contains only
    pyproject.toml and CHANGELOG.md; do not offer to sweep them in.
