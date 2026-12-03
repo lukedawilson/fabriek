@@ -3,8 +3,11 @@ locally checked-out sibling repo, one flat presentation.
 
 The parent never imports repo extension code. It validates the manifest,
 spawns a stock ``python -m fabriek`` in each repo's working directory, forwards
-the declared run items as JSON, and consumes only the repo-to-parent machine
-lines (``FABRIEK_FANOUT_ENTRY:`` and ``FABRIEK_FANOUT_REPO_OUTCOME:``). A repo
+the declared run items as JSON, and consumes only the token-bound
+repo-to-parent machine lines (``FABRIEK_FANOUT_ENTRY:<token>:``,
+``FABRIEK_FANOUT_PLANNED:<token>:``,
+``FABRIEK_FANOUT_ENTRY_STARTED:<token>:``, and
+``FABRIEK_FANOUT_REPO_OUTCOME:<token>:``). A repo
 that fails before reporting entries gets one synthetic ``(orchestrator)`` row;
 the parent never invents document entries.
 """
@@ -462,31 +465,34 @@ def build_child_env(repo: ResolvedRepo, *, fanout_id: str,
     return env
 
 
-def _parse_entry_line(line: str) -> dict | None:
-    if not line.startswith(ENTRY_PREFIX):
+def _parse_entry_line(line: str, token: str) -> dict | None:
+    prefix = f"{ENTRY_PREFIX}{token}:"
+    if not token or not line.startswith(prefix):
         return None
     try:
-        payload = json.loads(line[len(ENTRY_PREFIX):])
+        payload = json.loads(line[len(prefix):])
     except ValueError:
         return None
     return payload if isinstance(payload, dict) else None
 
 
-def _parse_planned_line(line: str) -> dict | None:
-    if not line.startswith(PLANNED_PREFIX):
+def _parse_planned_line(line: str, token: str) -> dict | None:
+    prefix = f"{PLANNED_PREFIX}{token}:"
+    if not token or not line.startswith(prefix):
         return None
     try:
-        payload = json.loads(line[len(PLANNED_PREFIX):])
+        payload = json.loads(line[len(prefix):])
     except ValueError:
         return None
     return payload if isinstance(payload, dict) else None
 
 
-def _parse_entry_started_line(line: str) -> dict | None:
-    if not line.startswith(ENTRY_STARTED_PREFIX):
+def _parse_entry_started_line(line: str, token: str) -> dict | None:
+    prefix = f"{ENTRY_STARTED_PREFIX}{token}:"
+    if not token or not line.startswith(prefix):
         return None
     try:
-        payload = json.loads(line[len(ENTRY_STARTED_PREFIX):])
+        payload = json.loads(line[len(prefix):])
     except ValueError:
         return None
     return payload if isinstance(payload, dict) else None
@@ -507,12 +513,12 @@ def _pump_repo(proc: subprocess.Popen, run: RepoRun, out: TextIO,
         for raw in proc.stdout:
             line = raw.rstrip("\n")
             print(f"[{run.repo.name}] {line}", file=out, flush=True)
-            planned = _parse_planned_line(line)
+            planned = _parse_planned_line(line, run.token)
             if planned is not None:
                 if progress is not None:
                     progress.entry_planned(run.repo.name, planned)
                 continue
-            started = _parse_entry_started_line(line)
+            started = _parse_entry_started_line(line, run.token)
             if started is not None:
                 if progress is not None and not progress.entry_started(
                         run.repo.name, started):
@@ -521,7 +527,7 @@ def _pump_repo(proc: subprocess.Popen, run: RepoRun, out: TextIO,
                           f"unknown entry {slug!r} ignored", file=out,
                           flush=True)
                 continue
-            entry = _parse_entry_line(line)
+            entry = _parse_entry_line(line, run.token)
             if entry is not None:
                 run.entries.append(RepoEntry(
                     repo=run.repo.name,

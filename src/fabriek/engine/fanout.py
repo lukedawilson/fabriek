@@ -14,7 +14,10 @@ started in their worktree. Completion is detected from a per-run token the
 child echoes as a machine line (`FABRIEK_FANOUT_OUTCOME:<token>:...`), not
 from exit codes, because a child with viz keeps serving after its run
 finishes; matching an exact token rather than a human sentence keeps
-arbitrary child output from being mistaken for a terminal signal. Nothing
+arbitrary child output from being mistaken for a terminal signal. Every
+repo-to-parent machine line carries the parent token before its payload
+(``<prefix><token>:<json>``), so output an LLM or document source can
+influence cannot impersonate protocol state. Nothing
 here pushes, merges, rebases, or lands: the operator merges each branch by
 hand.
 """
@@ -619,25 +622,27 @@ class _ChildState:
     done: threading.Event = field(default_factory=threading.Event)
 
 
-def _emit_entry_started(slug: str, viz_url: str) -> None:
+def _emit_entry_started(slug: str, viz_url: str, token: str) -> None:
     """Report a child viz URL to the cross-repo parent as a structured line.
 
-    Only a repo child that carries the parent token emits the line; a plain
-    single-repo fanout stays on the human "Live graph viz:" line.
+    The line is bound to the repo child's parent token; a plain single-repo
+    fanout stays on the human "Live graph viz:" line.
     """
-    if not os.environ.get(PARENT_TOKEN_ENV):
+    if not token:
         return
-    print(ENTRY_STARTED_PREFIX + json.dumps(
+    print(f"{ENTRY_STARTED_PREFIX}{token}:" + json.dumps(
         {"slug": slug, "viz_url": viz_url},
         separators=(",", ":"), ensure_ascii=True), flush=True)
 
 
 def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
           state: _ChildState, token: str) -> None:
+    parent_token = os.environ.get(PARENT_TOKEN_ENV, "")
     try:
         result = consume_stream(
             proc.stdout, slug, out, token,
-            on_viz_url=lambda url: _emit_entry_started(slug, url))
+            on_viz_url=lambda url: _emit_entry_started(
+                slug, url, parent_token))
         state.viz_url = result.viz_url
         state.finished = result.finished
         state.failed = result.failed
@@ -836,10 +841,11 @@ def _emit_planned_protocol(plan: FanoutPlan) -> None:
     a row and branch within the first seconds of a run. A plan emitted here
     carries no worktree: the row is intended, not yet materialized.
     """
-    if not os.environ.get(PARENT_TOKEN_ENV):
+    token = os.environ.get(PARENT_TOKEN_ENV)
+    if not token:
         return
     for item in plan.entries:
-        print(PLANNED_PREFIX + json.dumps(
+        print(f"{PLANNED_PREFIX}{token}:" + json.dumps(
             {
                 "slug": item.entry.slug,
                 "label": item.entry.label,
@@ -851,7 +857,8 @@ def _emit_planned_protocol(plan: FanoutPlan) -> None:
 def _emit_entry_protocol(row: FanoutStatus, repo_root: Path,
                          labels: dict[str, str] | None = None) -> None:
     """Emit one entry's final machine line when a parent token is set."""
-    if not os.environ.get(PARENT_TOKEN_ENV):
+    token = os.environ.get(PARENT_TOKEN_ENV)
+    if not token:
         return
     payload = {
         "slug": row.slug,
@@ -863,7 +870,7 @@ def _emit_entry_protocol(row: FanoutStatus, repo_root: Path,
         "started_at": row.started_at,
         "finished_at": row.finished_at,
     }
-    print(ENTRY_PREFIX + json.dumps(
+    print(f"{ENTRY_PREFIX}{token}:" + json.dumps(
         payload, separators=(",", ":"), ensure_ascii=True), flush=True)
 
 

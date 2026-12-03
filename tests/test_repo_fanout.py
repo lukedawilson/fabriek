@@ -324,13 +324,25 @@ class TestChildInvocation:
 
 class TestProtocol:
     def test_entry_line_parsed(self):
+        token = "tok"
         payload = {"slug": "unit-7", "label": "unit unit-7",
                    "branch": "loop/fanout/unit-7", "worktree": "../wt",
                    "viz_url": "http://x", "outcome": PASSED,
                    "started_at": "a", "finished_at": "b"}
-        parsed = _parse_entry_line(ENTRY_PREFIX + json.dumps(payload))
+        parsed = _parse_entry_line(
+            f"{ENTRY_PREFIX}{token}:" + json.dumps(payload), token)
         assert parsed == payload
-        assert _parse_entry_line("human table row") is None
+        assert _parse_entry_line("human table row", token) is None
+
+    def test_entry_line_rejects_unbound_and_wrong_token(self):
+        token = "tok"
+        payload = {"slug": "a"}
+        assert _parse_entry_line(
+            ENTRY_PREFIX + json.dumps(payload), token) is None
+        assert _parse_entry_line(
+            f"{ENTRY_PREFIX}other:" + json.dumps(payload), token) is None
+        assert _parse_entry_line(
+            f"{ENTRY_PREFIX}{token}:" + json.dumps(payload), "") is None
 
     def test_repo_outcome_requires_exact_token(self):
         assert _parse_repo_outcome(
@@ -499,7 +511,8 @@ class TestExecuteLiveness:
             "entry = {'slug': 'a', 'label': 'plan a', "
             "'branch': 'loop/fanout/a', 'worktree': 'w', 'viz_url': '', "
             "'outcome': 'PASSED', 'started_at': 's', 'finished_at': 'f'}\n"
-            "print('FABRIEK_FANOUT_ENTRY:' + json.dumps(entry), flush=True)\n"
+            "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps(entry), "
+            "flush=True)\n"
             "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
             "flush=True)\n"
             "time.sleep(30)\n"
@@ -753,21 +766,48 @@ class TestFanoutProgressRows:
 
 class TestProgressProtocolParsing:
     def test_planned_line_accepts_object_only(self):
+        token = "tok"
+        payload = {"slug": "a", "label": "l", "branch": "b"}
+        prefix = f"{PLANNED_PREFIX}{token}:"
+        assert _parse_planned_line(
+            prefix + json.dumps(payload), token) == payload
+        assert _parse_planned_line(prefix + "not json", token) is None
+        assert _parse_planned_line(prefix + "[]", token) is None
+        assert _parse_planned_line(
+            f"{ENTRY_PREFIX}{token}:" + json.dumps(payload), token) is None
+
+    def test_planned_line_rejects_unbound_and_wrong_token(self):
+        token = "tok"
         payload = {"slug": "a", "label": "l", "branch": "b"}
         assert _parse_planned_line(
-            PLANNED_PREFIX + json.dumps(payload)) == payload
-        assert _parse_planned_line(PLANNED_PREFIX + "not json") is None
-        assert _parse_planned_line(PLANNED_PREFIX + "[]") is None
-        assert _parse_planned_line(ENTRY_PREFIX + json.dumps(payload)) is None
+            PLANNED_PREFIX + json.dumps(payload), token) is None
+        assert _parse_planned_line(
+            f"{PLANNED_PREFIX}other:" + json.dumps(payload), token) is None
+        assert _parse_planned_line(
+            f"{PLANNED_PREFIX}{token}:" + json.dumps(payload), "") is None
 
     def test_entry_started_line_accepts_object_only(self):
+        token = "tok"
+        payload = {"slug": "a", "viz_url": "http://x"}
+        prefix = f"{ENTRY_STARTED_PREFIX}{token}:"
+        assert _parse_entry_started_line(
+            prefix + json.dumps(payload), token) == payload
+        assert _parse_entry_started_line(prefix + "oops", token) is None
+        assert _parse_entry_started_line(prefix + "3", token) is None
+        assert _parse_entry_started_line(
+            f"{PLANNED_PREFIX}{token}:" + json.dumps(payload), token) is None
+
+    def test_entry_started_line_rejects_unbound_and_wrong_token(self):
+        token = "tok"
         payload = {"slug": "a", "viz_url": "http://x"}
         assert _parse_entry_started_line(
-            ENTRY_STARTED_PREFIX + json.dumps(payload)) == payload
-        assert _parse_entry_started_line(ENTRY_STARTED_PREFIX + "oops") is None
-        assert _parse_entry_started_line(ENTRY_STARTED_PREFIX + "3") is None
+            ENTRY_STARTED_PREFIX + json.dumps(payload), token) is None
         assert _parse_entry_started_line(
-            PLANNED_PREFIX + json.dumps(payload)) is None
+            f"{ENTRY_STARTED_PREFIX}other:" + json.dumps(payload),
+            token) is None
+        assert _parse_entry_started_line(
+            f"{ENTRY_STARTED_PREFIX}{token}:" + json.dumps(payload),
+            "") is None
 
 
 class _FakeProc:
@@ -793,12 +833,12 @@ class TestPumpProgress:
                  "worktree": "w", "viz_url": "http://127.0.0.1:9",
                  "outcome": PASSED, "started_at": "s", "finished_at": "f"}
         proc = _FakeProc([
-            PLANNED_PREFIX + json.dumps(
+            f"{PLANNED_PREFIX}tok:" + json.dumps(
                 {"slug": "a", "label": "plan a",
                  "branch": "loop/fanout/a"}),
-            ENTRY_STARTED_PREFIX + json.dumps(
+            f"{ENTRY_STARTED_PREFIX}tok:" + json.dumps(
                 {"slug": "a", "viz_url": "http://127.0.0.1:9"}),
-            ENTRY_PREFIX + json.dumps(entry),
+            f"{ENTRY_PREFIX}tok:" + json.dumps(entry),
             f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
         ])
         _pump_repo(proc, run, io.StringIO(), progress)
@@ -811,12 +851,57 @@ class TestPumpProgress:
         assert snapshot["rows"][0]["live"] == "http://127.0.0.1:9"
         assert snapshot["summary"]["passed"] == 1
 
+    def test_pump_rejects_unbound_and_wrong_token_lines(self):
+        run = self._run()
+        progress = _progress("api")
+        out = io.StringIO()
+        entry = {"slug": "evil", "label": "evil", "branch": "evil",
+                 "worktree": "w", "viz_url": "http://evil",
+                 "outcome": FAILED, "started_at": "s", "finished_at": "f"}
+        proc = _FakeProc([
+            f"{PLANNED_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "label": "plan a",
+                 "branch": "loop/fanout/a"}),
+            f"{ENTRY_STARTED_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "viz_url": "http://trusted"}),
+            PLANNED_PREFIX + json.dumps(
+                {"slug": "ghost", "label": "ghost", "branch": "ghost"}),
+            f"{PLANNED_PREFIX}other:" + json.dumps(
+                {"slug": "ghost2", "label": "ghost", "branch": "ghost"}),
+            ENTRY_STARTED_PREFIX + json.dumps(
+                {"slug": "a", "viz_url": "http://evil"}),
+            f"{ENTRY_STARTED_PREFIX}other:" + json.dumps(
+                {"slug": "a", "viz_url": "http://evil2"}),
+            ENTRY_PREFIX + json.dumps(entry),
+            f"{ENTRY_PREFIX}other:" + json.dumps(entry),
+            f"{REPO_OUTCOME_PREFIX}other:SUCCESS",
+            f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
+        ])
+        _pump_repo(proc, run, out, progress)
+        assert [e.slug for e in run.entries] == []
+        assert run.outcome == "SUCCESS"
+        rows = progress.snapshot()["rows"]
+        assert [row["source"] for row in rows] == ["a"]
+        assert rows[0]["live"] == "http://trusted"
+        assert "protocol: entry-started for unknown entry" not in (
+            out.getvalue())
+
+    def test_pump_ignores_unbound_repo_outcome(self):
+        run = self._run()
+        proc = _FakeProc([
+            f"{REPO_OUTCOME_PREFIX}other:SUCCESS",
+            f"{REPO_OUTCOME_PREFIX}SUCCESS",
+            f"{REPO_OUTCOME_PREFIX}tok:FAILURE",
+        ])
+        _pump_repo(proc, run, io.StringIO(), None)
+        assert run.outcome == "FAILURE"
+
     def test_pump_ignores_unknown_entry_started_with_notice(self):
         run = self._run()
         progress = _progress("api")
         out = io.StringIO()
         proc = _FakeProc([
-            ENTRY_STARTED_PREFIX + json.dumps(
+            f"{ENTRY_STARTED_PREFIX}tok:" + json.dumps(
                 {"slug": "ghost", "viz_url": "http://x"}),
             f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
         ])
@@ -834,7 +919,7 @@ class TestPumpProgress:
                  "worktree": "w", "viz_url": "", "outcome": PASSED,
                  "started_at": "s", "finished_at": "f"}
         proc = _FakeProc([
-            ENTRY_PREFIX + json.dumps(entry),
+            f"{ENTRY_PREFIX}tok:" + json.dumps(entry),
             f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
         ])
         _pump_repo(proc, run, io.StringIO(), progress)
@@ -855,12 +940,13 @@ class TestProgressExecution:
         script = (
             "import json, os\n"
             "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
-            "print('FABRIEK_FANOUT_PLANNED:' + json.dumps("
+            "print('FABRIEK_FANOUT_PLANNED:' + tok + ':' + json.dumps("
             "{'slug': 'a', 'label': 'a', 'branch': 'b'}), flush=True)\n"
             "entry = {'slug': 'a', 'label': 'a', 'branch': 'b', "
             "'worktree': 'w', 'viz_url': '', 'outcome': 'PASSED', "
             "'started_at': 's', 'finished_at': 'f'}\n"
-            "print('FABRIEK_FANOUT_ENTRY:' + json.dumps(entry), flush=True)\n"
+            "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps(entry), "
+            "flush=True)\n"
             "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
             "flush=True)\n")
         monkeypatch.setattr(
@@ -907,14 +993,15 @@ repos:
         return (
             "import json, os\n"
             "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
-            "print('FABRIEK_FANOUT_PLANNED:' + json.dumps("
+            "print('FABRIEK_FANOUT_PLANNED:' + tok + ':' + json.dumps("
             "{'slug': 'a', 'label': 'plan a', 'branch': 'loop/fanout/a'}), "
             "flush=True)\n"
             "entry = {'slug': 'a', 'label': 'plan a', "
             "'branch': 'loop/fanout/a', 'worktree': 'w', "
             "'viz_url': 'http://127.0.0.1:9', 'outcome': 'PASSED', "
             "'started_at': 's', 'finished_at': 'f'}\n"
-            "print('FABRIEK_FANOUT_ENTRY:' + json.dumps(entry), flush=True)\n"
+            "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps(entry), "
+            "flush=True)\n"
             "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
             "flush=True)\n")
 

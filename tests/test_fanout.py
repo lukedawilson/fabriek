@@ -1117,8 +1117,9 @@ class TestRepoProtocolEmission:
         monkeypatch.setenv(PARENT_TOKEN_ENV, "ptok")
         _emit_repo_protocol(self._rows(), Path("/repo"), {"a": "plan a.md"})
         out = capsys.readouterr().out.splitlines()
-        assert out[0].startswith("FABRIEK_FANOUT_ENTRY:")
-        payload = __import__("json").loads(out[0].split(":", 1)[1])
+        prefix = f"{ENTRY_PREFIX}ptok:"
+        assert out[0].startswith(prefix)
+        payload = json.loads(out[0][len(prefix):])
         assert payload["slug"] == "a"
         assert payload["label"] == "plan a.md"
         assert payload["outcome"] == "PASSED"
@@ -1178,7 +1179,9 @@ class TestPlannedProtocol:
         _emit_planned_protocol(_protocol_plan(repo, tmp_path))
         lines = capsys.readouterr().out.splitlines()
         assert len(lines) == 2
-        payload = json.loads(lines[0][len(PLANNED_PREFIX):])
+        prefix = f"{PLANNED_PREFIX}tok:"
+        assert lines[0].startswith(prefix)
+        payload = json.loads(lines[0][len(prefix):])
         assert payload == {"slug": "a", "label": "plan a",
                            "branch": "loop/fanout/a"}
         assert "worktree" not in payload
@@ -1224,12 +1227,26 @@ class TestPlannedProtocol:
 
         assert _execute(plan, no_viz=True) == 0
         assert observed
-        assert PLANNED_PREFIX in observed[0]
+        assert f"{PLANNED_PREFIX}tok:" in observed[0]
         assert observed[0].index(PLANNED_PREFIX) < observed[0].index(
             "loop/fanout/a")
 
 
 class TestEntryStartedProtocol:
+    def test_entry_started_line_is_token_bound(self, capsys):
+        from fabriek.engine.fanout import _emit_entry_started
+        _emit_entry_started("s", "http://127.0.0.1:9", "parent-token")
+        out = capsys.readouterr().out.strip()
+        prefix = f"{ENTRY_STARTED_PREFIX}parent-token:"
+        assert out.startswith(prefix)
+        assert json.loads(out[len(prefix):]) == {
+            "slug": "s", "viz_url": "http://127.0.0.1:9"}
+
+    def test_entry_started_line_omitted_without_token(self, capsys):
+        from fabriek.engine.fanout import _emit_entry_started
+        _emit_entry_started("s", "http://127.0.0.1:9", "")
+        assert capsys.readouterr().out == ""
+
     def test_consume_stream_fires_callback_once(self):
         token = "tok"
         lines = [
@@ -1254,8 +1271,9 @@ class TestEntryStartedProtocol:
         monkeypatch.setenv(PARENT_TOKEN_ENV, "tok")
         _pump(child, "slugx", io.StringIO(), state, "tok")
         out = capsys.readouterr().out
-        assert ENTRY_STARTED_PREFIX in out
-        payload = json.loads(out.split(ENTRY_STARTED_PREFIX, 1)[1].strip())
+        prefix = f"{ENTRY_STARTED_PREFIX}tok:"
+        assert prefix in out
+        payload = json.loads(out.split(prefix, 1)[1].strip())
         assert payload == {"slug": "slugx",
                            "viz_url": "http://127.0.0.1:9009"}
 
@@ -1269,6 +1287,20 @@ class TestEntryStartedProtocol:
         _pump(child, "slugy", io.StringIO(), state, "tok")
         assert ENTRY_STARTED_PREFIX not in capsys.readouterr().out
 
+    def test_pump_binds_entry_started_to_parent_token(
+            self, monkeypatch, capsys):
+        child = subprocess.Popen(
+            [sys.executable, "-c",
+             "print('Live graph viz: http://127.0.0.1:9011', flush=True)"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace")
+        state = _ChildState(proc=child)
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "parent-token")
+        _pump(child, "slugz", io.StringIO(), state, "run-token")
+        out = capsys.readouterr().out
+        assert f"{ENTRY_STARTED_PREFIX}parent-token:" in out
+        assert f"{ENTRY_STARTED_PREFIX}run-token:" not in out
+
     def test_protocol_order_is_planned_started_final_outcome(
             self, monkeypatch, capsys):
         token = "tok"
@@ -1278,11 +1310,11 @@ class TestEntryStartedProtocol:
                  "outcome": "PASSED", "started_at": "s",
                  "finished_at": "f"}
         proc = _LineProc([
-            PLANNED_PREFIX + json.dumps(
+            f"{PLANNED_PREFIX}{token}:" + json.dumps(
                 {"slug": "a", "label": "plan a",
                  "branch": "loop/fanout/a"}),
             "Live graph viz: http://127.0.0.1:9",
-            ENTRY_PREFIX + json.dumps(entry),
+            f"{ENTRY_PREFIX}{token}:" + json.dumps(entry),
             f"{OUTCOME_PREFIX}{token}:SUCCESS",
         ])
         state = _ChildState(proc=proc)
@@ -1299,7 +1331,9 @@ class TestEntryStartedProtocol:
                              "PASSED", "s", "f")]
         _emit_repo_protocol(rows, Path("/repo"))
         out = capsys.readouterr().out
-        payload = json.loads(out.split(ENTRY_PREFIX, 1)[1].splitlines()[0])
+        prefix = f"{ENTRY_PREFIX}tok:"
+        assert out.startswith(prefix)
+        payload = json.loads(out[len(prefix):].splitlines()[0])
         assert payload["worktree"]
         assert payload["slug"] == "a"
 
@@ -1340,9 +1374,10 @@ class TestEntryProtocolTiming:
         assert _execute(_timed_plan(repo, tmp_path), no_viz=True) == 0
 
         out = capsys.readouterr().out
+        prefix = f"{ENTRY_PREFIX}tok:"
         entry_lines = [line for line in out.splitlines()
-                       if line.startswith(ENTRY_PREFIX)]
-        payloads = [json.loads(line[len(ENTRY_PREFIX):])
+                       if line.startswith(prefix)]
+        payloads = [json.loads(line[len(prefix):])
                     for line in entry_lines]
         assert [payload["slug"] for payload in payloads] == ["a", "b"]
 
