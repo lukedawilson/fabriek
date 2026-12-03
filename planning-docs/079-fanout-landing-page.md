@@ -1,5 +1,7 @@
 # Fanout landing page - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Give a live cross-repo fanout its own landing page at
 `/fanout/<fanout_id>`, with one row per repo or source, live child graph
 links, links into the filtered History and Stats views, and a terminal that

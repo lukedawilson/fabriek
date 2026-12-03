@@ -21,7 +21,7 @@ from fabriek.reporting import (
     read_audit,
     read_dir,
 )
-from fabriek.reporting.metrics import Metric
+from fabriek.reporting.metrics import Metric, disambiguate_repo_labels, repo_stats
 from fabriek.reporting.sources import (
     STATUS_VALUES,
     DirData,
@@ -41,6 +41,9 @@ def parse_filters(
     since: str | None,
     until: str | None,
     status: str | list[str] | None,
+    repo: str | list[str] | None = None,
+    fanout: str | None = None,
+    q: str | None = None,
 ) -> tuple[dict | None, str | None]:
     """Validate query filters (BR-5); return ``(filters, error_message)``.
 
@@ -65,7 +68,22 @@ def parse_filters(
     unknown = sorted(set(statuses) - set(STATUS_VALUES))
     if unknown:
         return None, f"invalid status value: {', '.join(unknown)}"
-    return {"since": since, "until": until, "statuses": statuses}, None
+
+    repos: list[str] = []
+    if repo is not None:
+        raw_repos = [repo] if isinstance(repo, str) else list(repo)
+        for item in raw_repos:
+            value = str(item).strip()
+            if value:
+                repos.append(value)
+    return {
+        "since": since,
+        "until": until,
+        "statuses": statuses,
+        "repos": repos,
+        "fanout": fanout or None,
+        "q": (q or "").strip() or None,
+    }, None
 
 
 def _metric_map(metrics: dict) -> dict:
@@ -97,9 +115,18 @@ def _verdict_summary(record: RunRecord) -> dict:
     return summary
 
 
+def _current_step(record: RunRecord) -> str:
+    if record.status == "running" and record.pending:
+        return record.pending[0]
+    if record.attempts:
+        return record.attempts[-1].terminal_step or ""
+    return ""
+
+
 def record_summary(record: RunRecord) -> dict:
     return {
         "thread_id": record.thread_id,
+        "run_id": record.run_id,
         "run_dir": str(record.dir),
         "subject": record.subject,
         "ts_start": record.ts_start,
@@ -107,7 +134,41 @@ def record_summary(record: RunRecord) -> dict:
         "status": record.status,
         "attempt_count": record.attempt_count,
         "verdict_summary": _verdict_summary(record),
+        "repo": record.fanout_repo,
+        "repo_id": record.fanout_repo_id,
+        "fanout": record.fanout_id,
+        "branch": record.fanout_branch,
+        "source": record.fanout_slug,
+        "step": _current_step(record),
     }
+
+
+UNATTRIBUTED = "(unattributed)"
+
+
+def _matches_metadata(
+    record: RunRecord,
+    repos: list[str] | None,
+    fanout: str | None,
+    q: str | None,
+) -> bool:
+    if repos:
+        selected = set(repos)
+        repo_id = record.fanout_repo_id
+        if repo_id:
+            if repo_id not in selected:
+                return False
+        elif UNATTRIBUTED not in selected:
+            return False
+    if fanout and record.fanout_id != fanout:
+        return False
+    if q:
+        needle = q.lower()
+        fields = (record.fanout_repo, record.fanout_slug,
+                  record.fanout_branch, record.subject)
+        if not any(needle in (value or "").lower() for value in fields):
+            return False
+    return True
 
 
 def _sort_key(record: RunRecord) -> tuple[str, str]:
@@ -118,11 +179,48 @@ def _read_record_dirs(runs_root: str | None = None) -> tuple[list[DirData], list
     dirs: list[DirData] = []
     notices: list[str] = []
     for path in discover(runs_root):
-        data = read_dir(path)
+        data = read_dir(path, live=True)
         dirs.append(data)
         if data.notice:
             notices.append(f"{data.run_id}: {data.notice}")
     return dirs, notices
+
+
+def _records_for(
+    since: str | None,
+    until: str | None,
+    statuses: list[str] | None,
+    runs_root: str | None,
+    audit_dir: str | None,
+    repos: list[str] | None,
+    fanout: str | None,
+    q: str | None,
+) -> tuple[list[RunRecord], list[str], list, list[RunRecord]]:
+    dirs, notices = _read_record_dirs(runs_root)
+    audit = read_audit(audit_dir)
+    records = build_run_records(dirs, audit)
+    dated = apply_filters(records, since, until, statuses or [])
+    filtered = [record for record in dated
+                if _matches_metadata(record, repos, fanout, q)]
+    filtered.sort(key=_sort_key, reverse=True)
+    return filtered, notices, audit, records
+
+
+def _repo_options(records: list[RunRecord]) -> list[dict]:
+    """Every discovered repo as an id-valued option with its newest alias.
+
+    Built from all records, not the filtered subset, so an OR group stays
+    usable after the first selection.
+    """
+    labels: dict[str, str] = {}
+    order: list[str] = []
+    for record in sorted(records, key=_sort_key, reverse=True):
+        repo_id = record.fanout_repo_id or UNATTRIBUTED
+        if repo_id not in labels:
+            labels[repo_id] = record.fanout_repo or UNATTRIBUTED
+            order.append(repo_id)
+    labels = disambiguate_repo_labels(labels)
+    return [{"id": repo_id, "repo": labels[repo_id]} for repo_id in order]
 
 
 def list_payload(
@@ -131,22 +229,54 @@ def list_payload(
     statuses: list[str] | None = None,
     runs_root: str | None = None,
     audit_dir: str | None = None,
+    repos: list[str] | None = None,
+    fanout: str | None = None,
+    q: str | None = None,
 ) -> dict:
     """Recompute the runs list for the current filters (BR-3, BR-7)."""
-    dirs, notices = _read_record_dirs(runs_root)
-    audit = read_audit(audit_dir)
-    records = build_run_records(dirs, audit)
-    filtered = apply_filters(records, since, until, statuses or [])
-    filtered.sort(key=_sort_key, reverse=True)
+    filtered, notices, audit, all_records = _records_for(
+        since, until, statuses or [], runs_root, audit_dir, repos, fanout, q)
     metrics = pure_metrics(filtered, audit)
     return {
         "filters": {
             "since": since,
             "until": until,
             "statuses": list(statuses or []),
+            "repos": list(repos or []),
+            "fanout": fanout or None,
+            "q": q or None,
         },
         "records": [record_summary(record) for record in filtered],
+        "repo_options": _repo_options(all_records),
         "metrics": _serialize_metrics(metrics),
+        "repo_stats": repo_stats(filtered),
+        "notice": "; ".join(notices) if notices else None,
+    }
+
+
+def stats_payload(
+    since: str | None = None,
+    until: str | None = None,
+    runs_root: str | None = None,
+    audit_dir: str | None = None,
+    repos: list[str] | None = None,
+    fanout: str | None = None,
+    q: str | None = None,
+) -> dict:
+    """Serialize the reporting per-repo aggregation; no metric is computed
+    here."""
+    filtered, notices, _audit, all_records = _records_for(
+        since, until, [], runs_root, audit_dir, repos, fanout, q)
+    return {
+        "filters": {
+            "since": since,
+            "until": until,
+            "repos": list(repos or []),
+            "fanout": fanout or None,
+            "q": q or None,
+        },
+        "repo_options": _repo_options(all_records),
+        "stats": repo_stats(filtered),
         "notice": "; ".join(notices) if notices else None,
     }
 
@@ -194,7 +324,7 @@ def detail_payload(run_id: str,
     path: Path | None = find_run_dir(run_id, runs_root)
     if path is None:
         return None
-    data = read_dir(path)
+    data = read_dir(path, live=True)
     audit = read_audit(audit_dir)
     records = build_run_records(data, audit)
     metrics = pure_metrics(records, audit)

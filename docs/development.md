@@ -9,6 +9,7 @@ python -m pytest tests/ -q                    # fast suite (in-repo .venv is for
 python -m pytest tests/ -q -m "not docker"    # skip engine-dependent tests
 fabriek fabriek/pipeline.yaml --dry-run   # run the shipped pipeline
 .venv-sandbox/bin/python tests/smoke/viz_demo.py  # viz demo - scripted replay, no pipeline needed
+.venv-sandbox/bin/python tests/smoke/viz_demo.py --fanout  # history + stats pages over fixture runs
 ```
 
 - `setup-venv.sh` builds the throwaway `.venv` for local `pytest` runs. The

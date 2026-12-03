@@ -86,3 +86,65 @@ def test_theme_sheet_inlines_before_skin(build_tool, tmp_path):
     theme_at = page.index("cds-theme-zone-g100")
     skin_at = page.index("body { color: red; }")
     assert theme_at < skin_at, "theme sheet must inline before the skin"
+
+
+def test_missing_pages_emit_none_literal(build_tool):
+    module = build_tool.render_page_module("page", None, None)
+    assert "RUNS_PAGE = None" in module
+    assert "FANOUT_PAGE = None" in module
+    assert "STATS_PAGE" not in module
+    assert "null" not in module
+    compile(module, "<page.py>", "exec")
+
+
+def test_generated_module_has_no_standalone_stats_page(build_tool, tmp_path):
+    _scaffold(build_tool, tmp_path)
+    assert build_tool.main([]) == 0
+    page = (tmp_path / "page.py").read_text()
+    assert "STATS_PAGE" not in page
+
+
+def _scaffold_fanout(build_tool, tmp_path):
+    _scaffold(build_tool, tmp_path)
+    assets = tmp_path / "assets"
+    (assets / "fanout.html").write_text(
+        '<link rel="stylesheet" href="vendor/themes.css">'
+        '<link rel="stylesheet" href="styles.css">'
+        '<script src="fanout.js"></script>'
+        '<main id="fanout-root">fabriek fanout</main>')
+    (assets / "fanout.js").write_text("// fanout body\n")
+    build_tool.FANOUT_HTML = assets / "fanout.html"
+    build_tool.FANOUT_JS = assets / "fanout.js"
+
+
+def test_fanout_assets_are_inlined(build_tool, tmp_path):
+    _scaffold_fanout(build_tool, tmp_path)
+    page = build_tool.render_fanout_page()
+    assert page is not None
+    assert 'id="fanout-root"' in page
+    assert "// fanout body" in page
+    assert "echarts" not in page.lower()
+    assert page.isascii()
+
+
+def test_real_fanout_page_is_generated_and_ascii():
+    from fabriek.viz.page import FANOUT_PAGE
+    assert FANOUT_PAGE
+    assert 'id="fanout-root"' in FANOUT_PAGE
+    assert FANOUT_PAGE.isascii()
+
+
+def test_render_page_module_emits_fanout_page(build_tool):
+    module = build_tool.render_page_module("page", None, "fanout-page")
+    assert 'FANOUT_PAGE = "fanout-page"' in module
+    compile(module, "<page.py>", "exec")
+
+
+def test_hand_edit_to_generated_fanout_output_fails_check(build_tool,
+                                                          tmp_path):
+    _scaffold_fanout(build_tool, tmp_path)
+    assert build_tool.main([]) == 0
+    assert build_tool.main(["--check"]) == 0
+    page_path = tmp_path / "page.py"
+    page_path.write_text(page_path.read_text() + "\n# hand edit\n")
+    assert build_tool.main(["--check"]) == 1

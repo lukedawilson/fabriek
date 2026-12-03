@@ -3,7 +3,10 @@
 
   var charts = [];
   var mode = "list";
-  var state = { payload: null, runId: null };
+  var state = { payload: null, runId: null, selectedRepos: [], fanout: null,
+    listSequence: 0, listInFlight: null, listInFlightSignature: null };
+  var repoBoxes = [];
+  var renderedRepoOptions = null;
 
   function el(id) { return document.getElementById(id); }
 
@@ -11,6 +14,78 @@
     return String(value === null || value === undefined ? "" : value)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function focusKey(node) {
+    if (!node) { return null; }
+    var key = { tag: node.tagName || "" };
+    var get = node.getAttribute;
+    if (get) {
+      var id = get.call(node, "id");
+      if (id) { key.id = id; }
+      var href = get.call(node, "href");
+      if (href) { key.href = href; }
+      var repoId = get.call(node, "data-repo-id");
+      if (repoId) { key.repoId = repoId; }
+      var runId = get.call(node, "data-run-id");
+      if (runId) { key.runId = runId; }
+    }
+    if (node.closest) {
+      if (!key.runId) {
+        var row = node.closest("[data-run-id]");
+        if (row) { key.runId = row.getAttribute("data-run-id"); }
+      }
+      if (!key.expanderId) {
+        var details = node.closest("details.metric-expander");
+        if (details) { key.expanderId = details.getAttribute("id"); }
+      }
+    }
+    return key;
+  }
+
+  function sameFocusKey(a, b) {
+    if (!a || !b || a.tag !== b.tag) { return false; }
+    return a.id === b.id && a.href === b.href && a.runId === b.runId
+      && a.repoId === b.repoId && a.expanderId === b.expanderId;
+  }
+
+  function captureFocus(container) {
+    var active = document.activeElement;
+    if (!container || !active) { return null; }
+    if (container.contains && !container.contains(active)) { return null; }
+    return focusKey(active);
+  }
+
+  function restoreFocus(container, key) {
+    if (!container || !key || !container.querySelectorAll) { return; }
+    var nodes = container.querySelectorAll("*");
+    for (var i = 0; i < nodes.length; i++) {
+      if (sameFocusKey(focusKey(nodes[i]), key)) {
+        if (nodes[i].focus) { nodes[i].focus(); }
+        return;
+      }
+    }
+  }
+
+  function openExpanderIds(container) {
+    var ids = [];
+    if (!container || !container.querySelectorAll) { return ids; }
+    var nodes = container.querySelectorAll("details.metric-expander");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].open && nodes[i].id) { ids.push(nodes[i].id); }
+    }
+    return ids;
+  }
+
+  function reopenExpanders(container, ids) {
+    if (!ids.length || !container || !container.querySelectorAll) { return; }
+    var nodes = container.querySelectorAll("details.metric-expander");
+    for (var i = 0; i < nodes.length; i++) {
+      if (ids.indexOf(nodes[i].id) !== -1) {
+        nodes[i].open = true;
+        populateExpander(nodes[i]);
+      }
+    }
   }
 
   function prettyMetricName(value) {
@@ -498,6 +573,8 @@
   function renderAggregate(payload) {
     var container = el("aggregate");
     if (!container) { return; }
+    var focus = captureFocus(container);
+    var openIds = openExpanderIds(container);
     disposeCharts();
     var metrics = payload.metrics || {};
     var panels = [
@@ -511,11 +588,13 @@
       return panel.html;
     }).join("");
     wireExpanders(container);
+    reopenExpanders(container, openIds);
     panels.forEach(function (panel) {
       panel.mounts.forEach(function (mount) {
         mountChart(mount.id, mount.option);
       });
     });
+    restoreFocus(container, focus);
   }
 
   /* List -------------------------------------------------------------- */
@@ -528,9 +607,16 @@
     var statuses = [];
     var boxes = document.querySelectorAll("cds-checkbox");
     for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
       if (boxes[i].checked) { statuses.push(boxes[i].getAttribute("value")); }
     }
     if (statuses.length) { params.set("status", statuses.join(",")); }
+    var q = el("q") && el("q").value;
+    if (q) { params.set("q", q); }
+    for (var r = 0; r < state.selectedRepos.length; r++) {
+      params.append("repo", state.selectedRepos[r]);
+    }
+    if (state.fanout) { params.set("fanout", state.fanout); }
     return params;
   }
 
@@ -539,11 +625,155 @@
     var until = params.get("until") || "";
     if (el("since")) { el("since").value = since; }
     if (el("until")) { el("until").value = until; }
+    if (el("q")) { el("q").value = params.get("q") || ""; }
+    state.selectedRepos = params.getAll("repo");
+    state.fanout = params.get("fanout");
+    updateFanoutChip();
     var selected = (params.get("status") || "").split(",");
     var boxes = document.querySelectorAll("cds-checkbox");
     for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
       boxes[i].checked = selected.indexOf(boxes[i].getAttribute("value")) !== -1;
     }
+  }
+
+  function renderActiveFilters(payload) {
+    var labels = {};
+    (payload.repo_options || []).forEach(function (option) {
+      labels[option.id] = option.repo;
+    });
+    var parts = [];
+    state.selectedRepos.forEach(function (id) {
+      parts.push("repo=" + (labels[id] || id));
+    });
+    var statuses = [];
+    var boxes = document.querySelectorAll("cds-checkbox");
+    for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
+      if (boxes[i].checked) { statuses.push(boxes[i].getAttribute("value")); }
+    }
+    if (statuses.length) { parts.push("status=" + statuses.join(",")); }
+    if (state.fanout) { parts.push("fanout=" + state.fanout); }
+    setText("active-filters", parts.length ? "active: " + parts.join(", ") : "");
+  }
+
+  function updateFanoutChip() {
+    var chip = el("fanout-chip");
+    setText("fanout-id", state.fanout || "");
+    show(chip, Boolean(state.fanout));
+  }
+
+  function repoViewHref(row) {
+    var params = filtersFromInputs();
+    params.delete("repo");
+    params.set("repo", row.repo_id || "(unattributed)");
+    return "/history?" + params.toString();
+  }
+
+  function renderRepoStats(payload) {
+    var body = el("repo-stats-body");
+    if (!body) { return; }
+    var focus = captureFocus(body);
+    var rows = (payload.repo_stats && payload.repo_stats.repos) || [];
+    setText("repo-stats-count",
+      rows.length + " repo" + (rows.length === 1 ? "" : "s"));
+    if (!rows.length) {
+      body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
+        + "No repositories match these filters.</cds-table-cell></cds-table-row>";
+      restoreFocus(body, focus);
+      return;
+    }
+    function value(number, suffix) {
+      return number === null || number === undefined
+        ? "--" : esc(number) + (suffix || "");
+    }
+    body.innerHTML = rows.map(function (row) {
+      var counts = row.counts || {};
+      var rates = row.rates || {};
+      return "<cds-table-row>"
+        + "<cds-table-cell>" + esc(row.repo) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(row.runs) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.success) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.failed) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.interrupted) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.running) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.unreadable) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(rates.success, "%") + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(row.wall_time_seconds, "s") + "</cds-table-cell>"
+        + '<cds-table-cell><a data-repo-id="' + esc(row.repo_id || "")
+        + '" href="' + esc(repoViewHref(row)) + '">view</a></cds-table-cell>'
+        + "</cds-table-row>";
+    }).join("");
+    restoreFocus(body, focus);
+  }
+
+  function fmtAge(record) {
+    if (!record.ts_start) { return ""; }
+    var start = new Date(record.ts_start);
+    if (isNaN(start.getTime())) { return ""; }
+    var end = record.status === "running" || !record.ts_end
+      ? new Date() : new Date(record.ts_end);
+    var seconds = Math.max((end.getTime() - start.getTime()) / 1000, 0);
+    if (seconds < 60) { return "<1m"; }
+    if (seconds < 3600) { return Math.floor(seconds / 60) + "m"; }
+    if (seconds < 86400) { return Math.floor(seconds / 3600) + "h"; }
+    return Math.floor(seconds / 86400) + "d";
+  }
+
+  function repoOptions(payload) {
+    var container = el("repo-options");
+    if (!container) { return; }
+    var options = payload.repo_options || [];
+    var signature = options.map(function (option) {
+      return String(option.id) + "\u0000" + String(option.repo);
+    }).join("\u0001");
+    if (signature === renderedRepoOptions) {
+      for (var j = 0; j < repoBoxes.length; j++) {
+        var boxId = repoBoxes[j].getAttribute
+          ? repoBoxes[j].getAttribute("value") : null;
+        repoBoxes[j].checked = state.selectedRepos.indexOf(boxId) !== -1;
+      }
+      return;
+    }
+    renderedRepoOptions = signature;
+    repoBoxes = [];
+    var html = options.map(function (option) {
+      var id = option.id;
+      var checked = state.selectedRepos.indexOf(id) !== -1 ? " checked" : "";
+      return '<cds-checkbox name="repo" value="' + esc(id) + '"'
+        + checked + ">" + esc(option.repo) + "</cds-checkbox>";
+    }).join("");
+    container.innerHTML = html;
+    var boxes = container.querySelectorAll
+      ? container.querySelectorAll("cds-checkbox") : [];
+    for (var i = 0; i < boxes.length; i++) {
+      repoBoxes.push(boxes[i]);
+      boxes[i].addEventListener("cds-checkbox-changed", function (event) {
+        var target = (event && event.target) || this;
+        var id = target.getAttribute ? target.getAttribute("value") : null;
+        if (id === null) { return; }
+        var index = state.selectedRepos.indexOf(id);
+        if (target.checked && index === -1) { state.selectedRepos.push(id); }
+        if (!target.checked && index !== -1) { state.selectedRepos.splice(index, 1); }
+        loadList();
+      });
+    }
+  }
+
+  function setColumnVisibility(rows) {
+    var cols = {
+      repo: rows.some(function (r) { return r.repo; }),
+      source: rows.some(function (r) { return r.source; }),
+      branch: rows.some(function (r) { return r.branch; }),
+      step: rows.some(function (r) { return r.step; }),
+      age: rows.some(function (r) { return r.ts_start; })
+    };
+    Object.keys(cols).forEach(function (name) {
+      var headers = document.querySelectorAll
+        ? document.querySelectorAll("cds-table-header-cell.col-" + name) : [];
+      for (var i = 0; i < headers.length; i++) { headers[i].hidden = !cols[name]; }
+    });
+    return cols;
   }
 
   function verdictSummary(summary) {
@@ -559,17 +789,34 @@
     setText("list-notice", payload.notice || "");
     var body = el("runs-body");
     if (!body) { return; }
+    var focus = captureFocus(body);
     var rows = payload.records || [];
     setText("run-count", rows.length + " record" + (rows.length === 1 ? "" : "s"));
+    var cols = setColumnVisibility(rows);
+    repoOptions(payload);
+    renderActiveFilters(payload);
     if (!rows.length) {
       body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
         + "No runs match these filters.</cds-table-cell></cds-table-row>";
+      restoreFocus(body, focus);
       renderAggregate(payload);
+      renderRepoStats(payload);
       return;
     }
+    function maybe(name, value, cls) {
+      var open = "<cds-table-cell" + (cols[name] ? "" : " hidden")
+        + (cls ? ' class="' + cls + '"' : "") + ">";
+      return open + (value || "") + "</cds-table-cell>";
+    }
     body.innerHTML = rows.map(function (record) {
-      var href = "/history/" + encodeURIComponent(record.thread_id);
-      return "<cds-table-row>"
+      var href = "/history/" + encodeURIComponent(record.run_id);
+      var rowKey = record.run_id + ":" + record.thread_id;
+      return '<cds-table-row data-run-id="' + esc(rowKey) + '">'
+        + maybe("repo", esc(record.repo))
+        + maybe("source", esc(record.source), "mono")
+        + maybe("branch", esc(record.branch), "mono")
+        + maybe("step", esc(record.step), "mono")
+        + maybe("age", esc(fmtAge(record)), "mono num")
         + "<cds-table-cell>" + statusBadge(record.status) + "</cds-table-cell>"
         + '<cds-table-cell><a href="' + href + '">' + esc(record.subject || "(no subject)")
         + "</a></cds-table-cell>"
@@ -580,7 +827,9 @@
         + '<cds-table-cell class="mono path">' + esc(record.run_dir) + "</cds-table-cell>"
         + "</cds-table-row>";
     }).join("");
+    restoreFocus(body, focus);
     renderAggregate(payload);
+    renderRepoStats(payload);
   }
 
   function loadList() {
@@ -589,20 +838,42 @@
     try {
       history.replaceState(null, "", query ? "?" + query : location.pathname);
     } catch (err) { /* history API optional */ }
-    fetch("/history/data" + (query ? "?" + query : ""))
+    if (state.listInFlight && state.listInFlightSignature === query) {
+      return state.listInFlight;
+    }
+    var requestId = ++state.listSequence;
+    state.listInFlightSignature = query;
+    var promise = fetch("/history/data" + (query ? "?" + query : ""))
       .then(function (response) {
         return response.json().then(function (payload) {
           return { ok: response.ok, payload: payload };
         });
       })
       .then(function (result) {
+        if (requestId !== state.listSequence) { return; }
         if (!result.ok) {
           setText("list-notice", result.payload.error || "request failed");
           return;
         }
         renderList(result.payload);
       })
-      .catch(function () { setText("list-notice", "failed to load runs"); });
+      .catch(function () {
+        if (requestId !== state.listSequence) { return; }
+        setText("list-notice", "failed to load runs");
+      })
+      .then(function () {
+        if (requestId === state.listSequence
+            && state.listInFlight === promise) {
+          state.listInFlight = null;
+          state.listInFlightSignature = null;
+        }
+      });
+    state.listInFlight = promise;
+    return promise;
+  }
+
+  function poll() {
+    if (mode === "list") { loadList(); }
   }
 
   /* Detail ------------------------------------------------------------ */
@@ -893,8 +1164,19 @@
     if (field) { field.addEventListener("change", autoApply); }
     field = el("until");
     if (field) { field.addEventListener("change", autoApply); }
+    field = el("q");
+    if (field) { field.addEventListener("change", autoApply); }
+    var clear = el("fanout-clear");
+    if (clear) {
+      clear.addEventListener("click", function () {
+        state.fanout = null;
+        updateFanoutChip();
+        loadList();
+      });
+    }
     var boxes = document.querySelectorAll("cds-checkbox");
     for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
       boxes[i].addEventListener("cds-checkbox-changed", autoApply);
     }
     var reset = el("reset");
@@ -902,8 +1184,15 @@
       reset.addEventListener("click", function () {
         if (el("since")) { el("since").value = ""; }
         if (el("until")) { el("until").value = ""; }
+        if (el("q")) { el("q").value = ""; }
+        state.selectedRepos = [];
+        state.fanout = null;
+        updateFanoutChip();
         var boxes = document.querySelectorAll("cds-checkbox");
-        for (var i = 0; i < boxes.length; i++) { boxes[i].checked = false; }
+        for (var i = 0; i < boxes.length; i++) {
+          if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
+          boxes[i].checked = false;
+        }
         loadList();
       });
     }
@@ -920,8 +1209,13 @@
     }
     window.addEventListener("resize", resizeCharts);
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) { load(); }
+      if (!document.hidden) { poll(); }
     });
+    if (window.setInterval) {
+      window.setInterval(function () {
+        if (!document.hidden) { poll(); }
+      }, 5000);
+    }
     load();
   }
 

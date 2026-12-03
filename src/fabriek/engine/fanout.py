@@ -14,7 +14,10 @@ started in their worktree. Completion is detected from a per-run token the
 child echoes as a machine line (`FABRIEK_FANOUT_OUTCOME:<token>:...`), not
 from exit codes, because a child with viz keeps serving after its run
 finishes; matching an exact token rather than a human sentence keeps
-arbitrary child output from being mistaken for a terminal signal. Nothing
+arbitrary child output from being mistaken for a terminal signal. Every
+repo-to-parent machine line carries the parent token before its payload
+(``<prefix><token>:<json>``), so output an LLM or document source can
+influence cannot impersonate protocol state. Nothing
 here pushes, merges, rebases, or lands: the operator merges each branch by
 hand.
 """
@@ -22,6 +25,7 @@ hand.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -31,8 +35,9 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
@@ -48,7 +53,19 @@ SKIPPED = "SKIPPED"
 DEFAULT_SOURCE_SLUG = "run"
 
 TOKEN_ENV = "FABRIEK_FANOUT_TOKEN"
+PARENT_TOKEN_ENV = "FABRIEK_FANOUT_PARENT_TOKEN"
+RUNS_ENV = "FABRIEK_FANOUT_RUNS"
 OUTCOME_PREFIX = "FABRIEK_FANOUT_OUTCOME:"
+ENTRY_PREFIX = "FABRIEK_FANOUT_ENTRY:"
+PLANNED_PREFIX = "FABRIEK_FANOUT_PLANNED:"
+ENTRY_STARTED_PREFIX = "FABRIEK_FANOUT_ENTRY_STARTED:"
+REPO_OUTCOME_PREFIX = "FABRIEK_FANOUT_REPO_OUTCOME:"
+FANOUT_ID_ENV = "FABRIEK_FANOUT_ID"
+FANOUT_LANDING_ENV = "FABRIEK_FANOUT_LANDING_URL"
+FANOUT_REPO_ENV = "FABRIEK_FANOUT_REPO"
+FANOUT_REPO_ID_ENV = "FABRIEK_FANOUT_REPO_ID"
+FANOUT_BRANCH_ENV = "FABRIEK_FANOUT_BRANCH"
+FANOUT_SLUG_ENV = "FABRIEK_FANOUT_SLUG"
 _VIZ_URL = re.compile(r"Live graph viz: (http://\S+)")
 _SLUG_INVALID = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -95,6 +112,8 @@ class FanoutStatus:
     worktree: Path
     viz_url: str | None
     outcome: str
+    started_at: str = ""
+    finished_at: str = ""
 
 
 def default_slug(value: str) -> str:
@@ -108,6 +127,51 @@ def default_slug(value: str) -> str:
             f"cannot derive a git-safe slug from {value!r} - it has no "
             "usable characters")
     return slug
+
+
+def validate_worktree_prefix(prefix: str) -> str:
+    """Reject a prefix that could escape ``--worktree-root``.
+
+    The prefix is operator input, so an unsafe value is refused loudly rather
+    than silently normalized: a silent rewrite of ``foo/../bar`` would hide a
+    path escape attempt.
+    """
+    if not prefix:
+        raise FanoutUsageError("--worktree-prefix must not be empty")
+    if "/" in prefix or "\\" in prefix:
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not contain a path separator")
+    if "\x00" in prefix:
+        raise FanoutUsageError(
+            "--worktree-prefix must not contain a NUL character")
+    if ".." in prefix:
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not contain '..'")
+    if prefix.startswith("-"):
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not start with '-'")
+    if prefix.endswith(".") or prefix.endswith("-"):
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not end with '.' or '-'")
+    if Path(prefix).is_absolute():
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not be an absolute path")
+    if default_slug(prefix) != prefix:
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} is not a git-safe name segment "
+            f"(expected {default_slug(prefix)!r})")
+    return prefix
+
+
+def worktree_name(slug: str, prefix: str | None = None) -> str:
+    """The worktree directory name. A cross-repo child namespaces its
+    worktrees with ``fanout-<repo>@<slug>``; ``@`` cannot appear in either
+    normalized slug, so the boundary is unambiguous. Single-repo runs keep
+    the legacy ``fanout-<slug>`` name."""
+    if prefix:
+        validate_worktree_prefix(prefix)
+        return f"fanout-{prefix}@{slug}"
+    return f"fanout-{slug}"
 
 
 def build_fanout_parser(registry: Registry,
@@ -194,7 +258,8 @@ def resolve_repo_root(cwd: Path) -> Path:
 
 def plan_fanout(entries: Sequence[FanoutEntry], *, pipeline: Path,
                 repo_root: Path, base_ref: str, worktree_root: Path,
-                shared_flags: Sequence[str]) -> FanoutPlan:
+                shared_flags: Sequence[str],
+                worktree_prefix: str | None = None) -> FanoutPlan:
     """Resolve the base commit once, re-root the pipeline into each worktree,
     and compute every child argv. Git reads only - no mutation happens here."""
     repo_root = Path(repo_root).resolve()
@@ -218,11 +283,11 @@ def plan_fanout(entries: Sequence[FanoutEntry], *, pipeline: Path,
     root = root.resolve()
     planned: list[FanoutPlanEntry] = []
     for entry in entries:
-        worktree = root / f"fanout-{entry.slug}"
+        worktree = root / worktree_name(entry.slug, worktree_prefix)
         child_pipeline = worktree / pipeline_rel
         child_invocation = _re_root_document_paths(
             entry.invocation, repo_root, worktree)
-        argv = (sys.executable, "-m", "fabriek",
+        argv = (sys.executable, "-P", "-m", "fabriek",
                 str(child_pipeline), *child_invocation, *shared_flags)
         planned.append(FanoutPlanEntry(
             entry=entry, branch=f"loop/fanout/{entry.slug}",
@@ -251,6 +316,144 @@ def _re_root_document_paths(invocation: Sequence[str], repo_root: Path,
     return tuple(out)
 
 
+def _worktree_branch_map(repo_root: Path) -> dict[str, Path]:
+    """Parse ``git worktree list --porcelain`` into branch -> checkout path."""
+    result = _git("worktree", "list", "--porcelain", cwd=Path(repo_root))
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise FanoutUsageError(
+            "git worktree list --porcelain failed: "
+            f"{detail or f'exit {result.returncode}'}")
+    mapping: dict[str, Path] = {}
+    path: Path | None = None
+    for line in result.stdout.splitlines():
+        if line.startswith("worktree "):
+            path = Path(line[len("worktree "):])
+        elif line.startswith("branch refs/heads/") and path is not None:
+            mapping[line[len("branch refs/heads/"):]] = path
+    return mapping
+
+
+def branch_checkout_path(repo_root: Path, branch: str) -> Path | None:
+    """Where ``branch`` is currently checked out, or None."""
+    return _worktree_branch_map(repo_root).get(branch)
+
+
+def _existing_worktree_error(repo_root: Path, worktree: Path,
+                             branch: str) -> str | None:
+    """The usage error for an existing target directory, or None when the
+    directory is the registered checkout for ``branch``. Shared by
+    ``create_worktree`` and the dry-run preflight so both enforce the same
+    ownership and branch rules."""
+    target = Path(worktree)
+    if not target.exists():
+        return None
+    if not _branch_exists(repo_root, branch):
+        return (
+            f"worktree {target} exists but branch {branch} is missing; "
+            f"remove it with `git worktree remove {target}` and retry")
+    registered = branch_checkout_path(repo_root, branch)
+    if registered is None:
+        return (
+            f"worktree {target} exists but this repository does not "
+            f"register branch {branch} there; the directory belongs to "
+            f"another repository. Remove that checkout with "
+            f"`git worktree remove {target}` from the owning "
+            f"repository (or delete the directory), then rerun")
+    if registered.resolve() != target.resolve():
+        return (
+            f"worktree {target} exists but branch {branch} is "
+            f"registered at {registered}; remove that checkout with "
+            f"`git worktree remove {registered}` or move it with "
+            f"`git worktree move {registered} {target}`, then rerun")
+    return None
+
+
+def worktree_conflict(repo_root: Path, worktree: Path, branch: str) -> str | None:
+    """An operator-procedure message when ``branch`` conflicts with an
+    existing checkout: either the target directory exists but is not this
+    branch's registered worktree, or the branch is checked out somewhere
+    else. The engine never switches, moves, or removes an existing checkout
+    implicitly."""
+    target = Path(worktree)
+    if target.exists():
+        return _existing_worktree_error(repo_root, target, branch)
+    checked_out = branch_checkout_path(repo_root, branch)
+    if checked_out is None:
+        return None
+    slug = branch.rsplit("/", 1)[-1]
+    legacy = Path(repo_root).parent / f"fanout-{slug}"
+    if checked_out.resolve() == legacy.resolve():
+        return (
+            f"branch {branch} is already checked out at the legacy worktree "
+            f"{checked_out}; move it with "
+            f"`git worktree move {checked_out} {target}` or discard it with "
+            f"`git worktree remove {checked_out}`, then rerun")
+    return (
+        f"branch {branch} is already checked out at {checked_out}; switch "
+        f"that checkout to another branch or remove that worktree with "
+        f"`git worktree remove {checked_out}`, then rerun")
+
+
+def check_plan_conflicts(plan: FanoutPlan) -> None:
+    """Dry-run preflight: a held entry branch is a usage error naming the
+    actual checkout and operator procedure."""
+    for item in plan.entries:
+        conflict = worktree_conflict(plan.repo_root, item.worktree,
+                                     item.branch)
+        if conflict is not None:
+            raise FanoutUsageError(conflict)
+
+
+def translate_manifest_runs(registry: Registry, raw: str) -> tuple[str, ...]:
+    """Turn the parent's ``FABRIEK_FANOUT_RUNS`` JSON into raw argv flags.
+
+    Loader-owned options resolve through ``registry.cli_option_owners``;
+    unknown keys and orchestration options (which no loader owns) are usage
+    errors, never forwarded.
+    """
+    try:
+        items = json.loads(raw)
+    except (TypeError, ValueError):
+        raise FanoutUsageError(f"{RUNS_ENV} is not valid JSON")
+    if not isinstance(items, list):
+        raise FanoutUsageError(f"{RUNS_ENV} must be a JSON list")
+    flags: list[str] = []
+    for item in items:
+        if not isinstance(item, dict) or len(item) != 1:
+            raise FanoutUsageError(
+                f"each {RUNS_ENV} item must be a one-key mapping")
+        key, value = next(iter(item.items()))
+        if not isinstance(value, str):
+            raise FanoutUsageError(
+                f"{RUNS_ENV} value for {key!r} must be a string")
+        option = f"--{key}"
+        if option not in registry.cli_option_owners:
+            raise FanoutUsageError(
+                f"unknown run option {key!r} in {RUNS_ENV}; it is not a "
+                "document-loader option")
+        flags.extend([option, value])
+    return tuple(flags)
+
+
+def validate_entry_containment(entries: Sequence[FanoutEntry],
+                               repo_root: Path) -> None:
+    """Manifest mode: every absolute document path must resolve inside the
+    repo, so two repos never silently share and modify one external file."""
+    root = Path(repo_root).resolve()
+    for entry in entries:
+        for token in entry.invocation:
+            path = Path(token)
+            if not path.is_absolute():
+                continue
+            try:
+                path.resolve().relative_to(root)
+            except ValueError:
+                raise FanoutUsageError(
+                    f"document path {token} for {entry.label!r} resolves "
+                    f"outside the repo {root}")
+
+
 def _branch_exists(repo_root: Path, branch: str) -> bool:
     result = _git("show-ref", "--verify", "--quiet", f"refs/heads/{branch}",
                   cwd=Path(repo_root))
@@ -263,11 +466,13 @@ def create_worktree(repo_root: Path, worktree: Path, branch: str,
     an existing directory without its branch is a loud usage error."""
     worktree = Path(worktree)
     if worktree.exists():
-        if not _branch_exists(repo_root, branch):
-            raise FanoutUsageError(
-                f"worktree {worktree} exists but branch {branch} is missing; "
-                f"remove it with `git worktree remove {worktree}` and retry")
+        conflict = _existing_worktree_error(repo_root, worktree, branch)
+        if conflict is not None:
+            raise FanoutUsageError(conflict)
         return None
+    conflict = worktree_conflict(repo_root, worktree, branch)
+    if conflict is not None:
+        return conflict
     try:
         worktree.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -344,8 +549,17 @@ def match_outcome_line(line: str, token: str) -> str | None:
     return None
 
 
-def _child_env(token: str) -> dict[str, str]:
-    return {**os.environ, TOKEN_ENV: token}
+def _child_env(token: str, *, branch: str | None = None,
+               slug: str | None = None) -> dict[str, str]:
+    env = {**os.environ}
+    env.pop(PARENT_TOKEN_ENV, None)
+    env.pop(RUNS_ENV, None)
+    if branch is not None:
+        env[FANOUT_BRANCH_ENV] = branch
+    if slug is not None:
+        env[FANOUT_SLUG_ENV] = slug
+    env[TOKEN_ENV] = token
+    return env
 
 
 def classify_outcome(*, finished: bool, failed: bool,
@@ -370,7 +584,9 @@ class StreamResult:
 
 
 def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
-                   token: str) -> StreamResult:
+                   token: str,
+                   on_viz_url: Callable[[str], None] | None = None,
+                   ) -> StreamResult:
     """Prefix each child line into the parent's stdout and capture the URL and
     token-protocol outcome. A SUCCESS line for this run's token stops the read:
     the child is idle at its keep-alive, so waiting for EOF would block
@@ -381,7 +597,10 @@ def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
         print(f"[{slug}] {line}", file=out, flush=True)
         url = extract_viz_url(line)
         if url is not None:
+            first = result.viz_url is None
             result.viz_url = url
+            if first and on_viz_url is not None:
+                on_viz_url(url)
         status = match_outcome_line(line, token)
         if status == "FAILURE":
             result.failed = True
@@ -399,13 +618,31 @@ class _ChildState:
     finished: bool = False
     failed: bool = False
     outcome: str | None = None
+    finished_at: str = ""
     done: threading.Event = field(default_factory=threading.Event)
+
+
+def _emit_entry_started(slug: str, viz_url: str, token: str) -> None:
+    """Report a child viz URL to the cross-repo parent as a structured line.
+
+    The line is bound to the repo child's parent token; a plain single-repo
+    fanout stays on the human "Live graph viz:" line.
+    """
+    if not token:
+        return
+    print(f"{ENTRY_STARTED_PREFIX}{token}:" + json.dumps(
+        {"slug": slug, "viz_url": viz_url},
+        separators=(",", ":"), ensure_ascii=True), flush=True)
 
 
 def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
           state: _ChildState, token: str) -> None:
+    parent_token = os.environ.get(PARENT_TOKEN_ENV, "")
     try:
-        result = consume_stream(proc.stdout, slug, out, token)
+        result = consume_stream(
+            proc.stdout, slug, out, token,
+            on_viz_url=lambda url: _emit_entry_started(
+                slug, url, parent_token))
         state.viz_url = result.viz_url
         state.finished = result.finished
         state.failed = result.failed
@@ -422,12 +659,24 @@ def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
     except (OSError, ValueError):
         state.outcome = ABORTED
     finally:
+        state.finished_at = _utc_now()
         state.done.set()
 
 
-def _make_sigterm_handler(states: Sequence[_ChildState]):
+def _live_states(states) -> list[_ChildState]:
+    """Resolve the current child states, so a child spawned after the handler
+    was installed is still included in the signal path."""
+    if callable(states):
+        return list(states())
+    if isinstance(states, dict):
+        return list(states.values())
+    return list(states)
+
+
+def _make_sigterm_handler(states):
     def handler(signum, frame):
-        for state in states:
+        live = _live_states(states)
+        for state in live:
             if state.proc.poll() is None:
                 try:
                     state.proc.terminate()
@@ -435,9 +684,9 @@ def _make_sigterm_handler(states: Sequence[_ChildState]):
                     pass
         deadline = time.monotonic() + _SIGTERM_GRACE_SECONDS
         while (time.monotonic() < deadline
-               and any(state.proc.poll() is None for state in states)):
+               and any(state.proc.poll() is None for state in live)):
             time.sleep(0.05)
-        for state in states:
+        for state in live:
             if state.proc.poll() is None:
                 try:
                     state.proc.kill()
@@ -447,27 +696,53 @@ def _make_sigterm_handler(states: Sequence[_ChildState]):
     return handler
 
 
+def _should_keep_alive(rows: Sequence[FanoutStatus], *, no_viz: bool,
+                       interrupted: bool, has_children: bool) -> bool:
+    """Only a live viz URL keeps the parent alive after the run table.
+
+    A failed entry has no viz server, so waiting for ctrl+c would strand the
+    process with nothing to look at. This is the same keep-alive condition the
+    successful path relies on, narrowed to the rows that actually serve.
+    """
+    return bool(
+        has_children
+        and not no_viz
+        and not interrupted
+        and any(row.viz_url for row in rows)
+    )
+
+
 def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
              err: TextIO | None = None) -> int:
     out = out or sys.stdout
     err = err or sys.stderr
-    skipped: dict[str, FanoutStatus] = {}
+    labels = {item.entry.slug: item.entry.label for item in plan.entries}
+    emitted: dict[str, FanoutStatus] = {}
     created: list[FanoutPlanEntry] = []
+    started_at: dict[str, str] = {}
+
+    def emit(row: FanoutStatus) -> None:
+        emitted[row.slug] = row
+        _emit_entry_protocol(row, plan.repo_root, labels)
+
+    _emit_planned_protocol(plan)
     for item in plan.entries:
         slug = item.entry.slug
+        started_at[slug] = _utc_now()
         error: str | None
         try:
             error = create_worktree(plan.repo_root, item.worktree,
                                     item.branch, plan.base_commit)
-        except OSError as exc:
+        except (OSError, FanoutUsageError) as exc:
             error = str(exc)
         if error is None and not item.pipeline.is_file():
             error = (f"pipeline file missing from the worktree: {item.pipeline}"
                      " (is it tracked in the base commit?)")
         if error is not None:
             print(f"fanout: {slug}: SKIPPED: {error}", file=err, flush=True)
-            skipped[slug] = FanoutStatus(
-                slug, item.branch, item.worktree, None, SKIPPED)
+            emit(FanoutStatus(
+                slug, item.branch, item.worktree, None, SKIPPED,
+                started_at[slug], started_at[slug]))
             continue
         print(f"fanout: {slug}: worktree {item.worktree} "
               f"(branch {item.branch})", file=out, flush=True)
@@ -475,57 +750,150 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
 
     token = uuid.uuid4().hex
     states: dict[str, _ChildState] = {}
-    for item in created:
-        slug = item.entry.slug
-        try:
-            proc = subprocess.Popen(
-                list(item.argv), cwd=str(item.worktree), env=_child_env(token),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                encoding="utf-8", errors="replace", bufsize=1)
-        except OSError as exc:
-            print(f"fanout: {slug}: ABORTED: cannot spawn: {exc}", file=err,
-                  flush=True)
-            skipped[slug] = FanoutStatus(
-                slug, item.branch, item.worktree, None, ABORTED)
-            continue
-        state = _ChildState(proc=proc)
-        states[slug] = state
-        threading.Thread(target=_pump, args=(proc, slug, out, state, token),
-                         daemon=True).start()
-
     previous = None
-    if states:
+    if created:
         previous = signal.signal(signal.SIGTERM,
-                                 _make_sigterm_handler(list(states.values())))
+                                 _make_sigterm_handler(states))
     interrupted = False
     try:
-        while not all(state.done.is_set() for state in states.values()):
-            time.sleep(0.05)
-    except KeyboardInterrupt:
-        interrupted = True
+        for item in created:
+            slug = item.entry.slug
+            try:
+                proc = subprocess.Popen(
+                    list(item.argv), cwd=str(item.worktree),
+                    env=_child_env(token, branch=item.branch, slug=slug),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace", bufsize=1)
+            except OSError as exc:
+                print(f"fanout: {slug}: ABORTED: cannot spawn: {exc}",
+                      file=err, flush=True)
+                emit(FanoutStatus(
+                    slug, item.branch, item.worktree, None, ABORTED,
+                    started_at[slug], _utc_now()))
+                continue
+            state = _ChildState(proc=proc)
+            states[slug] = state
+            threading.Thread(
+                target=_pump, args=(proc, slug, out, state, token),
+                daemon=True).start()
 
-    rows: list[FanoutStatus] = []
-    for item in plan.entries:
-        slug = item.entry.slug
-        if slug in skipped:
-            rows.append(skipped[slug])
-            continue
-        state = states.get(slug)
-        rows.append(FanoutStatus(
-            slug, item.branch, item.worktree,
-            state.viz_url if state else None,
-            (state.outcome if state and state.outcome else ABORTED)))
-    if previous is not None:
-        signal.signal(signal.SIGTERM, previous)
+        def emit_finished() -> None:
+            for item in created:
+                slug = item.entry.slug
+                if slug in emitted:
+                    continue
+                state = states[slug]
+                if not state.done.is_set():
+                    continue
+                emit(FanoutStatus(
+                    slug, item.branch, item.worktree, state.viz_url,
+                    state.outcome if state.outcome else ABORTED,
+                    started_at.get(slug, ""), state.finished_at))
 
-    print(render_table(rows, plan.repo_root), file=out, end="", flush=True)
-    if states and not no_viz and not interrupted:
-        print("Fanout finished: press ctrl+c to exit", file=out, flush=True)
         try:
-            _wait_for_interrupt()
+            while not all(state.done.is_set() for state in states.values()):
+                emit_finished()
+                time.sleep(0.05)
+            emit_finished()
         except KeyboardInterrupt:
-            pass
-    return aggregate_exit_code(rows)
+            interrupted = True
+
+        rows: list[FanoutStatus] = []
+        for item in plan.entries:
+            slug = item.entry.slug
+            row = emitted.get(slug)
+            if row is None:
+                state = states.get(slug)
+                row = FanoutStatus(
+                    slug, item.branch, item.worktree,
+                    state.viz_url if state else None,
+                    (state.outcome if state and state.outcome else ABORTED),
+                    started_at.get(slug, ""),
+                    state.finished_at if state else _utc_now())
+                emit(row)
+            rows.append(row)
+
+        _emit_repo_outcome(rows)
+        print(render_table(rows, plan.repo_root), file=out, end="",
+              flush=True)
+        if _should_keep_alive(rows, no_viz=no_viz, interrupted=interrupted,
+                              has_children=bool(states)):
+            print("Fanout finished: press ctrl+c to exit", file=out,
+                  flush=True)
+            try:
+                _wait_for_interrupt()
+            except KeyboardInterrupt:
+                pass
+        return aggregate_exit_code(rows)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _emit_planned_protocol(plan: FanoutPlan) -> None:
+    """Announce the planned entries before any worktree is created.
+
+    The cross-repo parent uses these lines to fill its live landing page with
+    a row and branch within the first seconds of a run. A plan emitted here
+    carries no worktree: the row is intended, not yet materialized.
+    """
+    token = os.environ.get(PARENT_TOKEN_ENV)
+    if not token:
+        return
+    for item in plan.entries:
+        print(f"{PLANNED_PREFIX}{token}:" + json.dumps(
+            {
+                "slug": item.entry.slug,
+                "label": item.entry.label,
+                "branch": item.branch,
+            },
+            separators=(",", ":"), ensure_ascii=True), flush=True)
+
+
+def _emit_entry_protocol(row: FanoutStatus, repo_root: Path,
+                         labels: dict[str, str] | None = None) -> None:
+    """Emit one entry's final machine line when a parent token is set."""
+    token = os.environ.get(PARENT_TOKEN_ENV)
+    if not token:
+        return
+    payload = {
+        "slug": row.slug,
+        "label": (labels or {}).get(row.slug, row.slug),
+        "branch": row.branch,
+        "worktree": _display_path(row.worktree, repo_root),
+        "viz_url": row.viz_url or "",
+        "outcome": row.outcome,
+        "started_at": row.started_at,
+        "finished_at": row.finished_at,
+    }
+    print(f"{ENTRY_PREFIX}{token}:" + json.dumps(
+        payload, separators=(",", ":"), ensure_ascii=True), flush=True)
+
+
+def _emit_repo_outcome(rows: Sequence[FanoutStatus]) -> None:
+    """Emit the aggregate repo outcome once every entry row is out."""
+    token = os.environ.get(PARENT_TOKEN_ENV)
+    if not token:
+        return
+    status = "SUCCESS" if aggregate_exit_code(rows) == 0 else "FAILURE"
+    print(f"{REPO_OUTCOME_PREFIX}{token}:{status}", flush=True)
+
+
+def _emit_repo_protocol(rows: Sequence[FanoutStatus], repo_root: Path,
+                        labels: dict[str, str] | None = None) -> None:
+    """Emit every entry row and then the repo outcome.
+
+    Entry rows carry the final per-entry state; the repo outcome is SUCCESS
+    only when the existing aggregate exit code is 0. No parent token means a
+    plain single-repo run and no new lines.
+    """
+    for row in rows:
+        _emit_entry_protocol(row, repo_root, labels)
+    _emit_repo_outcome(rows)
 
 
 def _print_companion_preflight(cfg, pipeline: Path, workspace: Path) -> None:
@@ -578,8 +946,13 @@ def _run_fanout(argv: list[str]) -> int:
         raise FanoutUsageError(f"pipeline file not found: {pipeline}")
 
     registry, cfg = _registry_for(pipeline)
+    runs_json = os.environ.get(RUNS_ENV)
+    if runs_json:
+        argv = [*argv, *translate_manifest_runs(registry, runs_json)]
     parser = build_fanout_parser(registry, argv)
     args = parser.parse_args(argv)
+    if args.worktree_prefix is not None:
+        validate_worktree_prefix(args.worktree_prefix)
     if explicit is None and args.pipeline is not None:
         raise FanoutUsageError(
             "PIPELINE must come before document-source options")
@@ -597,11 +970,15 @@ def _run_fanout(argv: list[str]) -> int:
     validate_entries(entries)
 
     repo_root = resolve_repo_root(Path.cwd())
+    if PARENT_TOKEN_ENV in os.environ:
+        validate_entry_containment(entries, repo_root)
     worktree_root = args.worktree_root or repo_root.parent
     plan = plan_fanout(entries, pipeline=pipeline, repo_root=repo_root,
                        base_ref=args.base_ref, worktree_root=worktree_root,
-                       shared_flags=_shared_flags(args))
+                       shared_flags=_shared_flags(args),
+                       worktree_prefix=args.worktree_prefix)
     if args.dry_run:
+        check_plan_conflicts(plan)
         print(render_plan(plan))
         _print_companion_preflight(cfg, pipeline, repo_root)
         return 0
@@ -623,6 +1000,9 @@ def _fanout_parser() -> argparse.ArgumentParser:
                         help="parent directory for the per-entry worktrees "
                              "(each named fanout-<slug>; default: the repo "
                              "root's parent directory)")
+    parser.add_argument("--worktree-prefix", default=None,
+                        help="namespace each worktree as "
+                             "fanout-<prefix>@<slug> (cross-repo fanout)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the computed plan without touching git or "
                              "spawning any child")

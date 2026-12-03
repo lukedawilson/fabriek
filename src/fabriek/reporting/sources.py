@@ -1,7 +1,11 @@
 """Read-only discovery and normalization of accumulated run history.
 
-The module never writes: sqlite is opened ``mode=ro&immutable=1`` and prose
-files are opened for reading only. ``exports/`` is never enumerated.
+The module never writes in the offline path: sqlite is opened
+``mode=ro&immutable=1`` and prose files are opened for reading only.
+``exports/`` is never enumerated. The live viz path opens a read-only WAL-aware
+connection (``mode=ro`` plus ``query_only`` and a busy timeout); it may create
+``-wal``/``-shm`` sidecars beside a writable run directory, and falls back to an
+immutable snapshot with a visible notice when the directory is not writable.
 """
 
 from __future__ import annotations
@@ -201,6 +205,30 @@ class RunRecord:
     def attempt_count(self) -> int:
         return len(self.attempts)
 
+    def _final_text(self, key: str) -> str:
+        value = self.final.get(key) if isinstance(self.final, dict) else None
+        return str(value) if value else ""
+
+    @property
+    def fanout_id(self) -> str:
+        return self._final_text("fanout_id")
+
+    @property
+    def fanout_repo(self) -> str:
+        return self._final_text("fanout_repo")
+
+    @property
+    def fanout_repo_id(self) -> str:
+        return self._final_text("fanout_repo_id")
+
+    @property
+    def fanout_branch(self) -> str:
+        return self._final_text("fanout_branch")
+
+    @property
+    def fanout_slug(self) -> str:
+        return self._final_text("fanout_slug")
+
     def attempt_verdicts(self, number: int) -> list[StepVerdict]:
         for attempt in self.attempts:
             if attempt.number == number:
@@ -319,20 +347,51 @@ def read_audit(path: Path | str | None = None) -> list[AuditRecord]:
     return rows
 
 
-def read_dir(run_dir: Path | str, audit_pool=None) -> DirData:
-    """Open one run dir read-only and decode its checkpoint store."""
-    if audit_pool is None:
-        audit_pool = ()
+class _LiveReadUnavailable(Exception):
+    """A live read could not open a writable run directory; retry immutable."""
+
+
+def read_dir(run_dir: Path | str, audit_pool=None, *,
+             live: bool = False) -> DirData:
+    """Open one run dir and decode its checkpoint store.
+
+    ``live=False`` keeps the offline immutable snapshot used by the markdown
+    report. ``live=True`` is WAL-aware: it sees committed frames a writer has
+    not checkpointed, at the cost of possibly creating sidecars. A read-only
+    directory falls back to the immutable snapshot with a visible notice.
+    """
     path = Path(run_dir)
+    if not live:
+        return _read_checkpoint(path)
+    try:
+        return _read_checkpoint(path, live=True)
+    except _LiveReadUnavailable as exc:
+        data = _read_checkpoint(path)
+        data.notice = (
+            f"live WAL read unavailable: {exc}; using immutable snapshot, "
+            "which may be stale")
+        return data
+
+
+def _read_checkpoint(path: Path, *, live: bool = False) -> DirData:
     data = DirData(run_id=path.name, path=path, prose=_read_prose(path))
     db_path = path / CHECKPOINT_DB
     if not db_path.is_file():
         data.notice = f"no {CHECKPOINT_DB}"
         return data
-    uri = f"file:{db_path}?mode=ro&immutable=1"
+    if live:
+        uri = f"file:{db_path}?mode=ro"
+    else:
+        uri = f"file:{db_path}?mode=ro&immutable=1"
     try:
         conn = sqlite3.connect(uri, uri=True)
+        if live:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as exc:
+        if live and "readonly database" in str(exc).lower():
+            raise _LiveReadUnavailable(str(exc))
         data.notice = f"cannot open checkpoint database: {exc}"
         return data
     conn.row_factory = sqlite3.Row

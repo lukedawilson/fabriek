@@ -8,11 +8,12 @@ steer the retry cycle, and a SQLite checkpointer makes runs crash-resumable
 from __future__ import annotations
 
 import operator
+import os
 import time
 import uuid
 import webbrowser
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -23,6 +24,7 @@ from .agents import validate_agent_contracts
 from .companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
+from .fanout import FANOUT_ID_ENV, FANOUT_LANDING_ENV
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
 from .isolation import isolation_state_dir, startup_sandbox
@@ -91,6 +93,12 @@ class LoopState(TypedDict):
     thread_id: str
     brief_hashes: Annotated[dict[str, str], _merge_artifacts]  # step name -> input hash (033)
     brief_retries: Annotated[dict[str, int], _merge_counts]  # step name -> coverage retries used (041)
+    # Cross-repo fanout metadata (informational only; absent on old runs).
+    fanout_id: NotRequired[str]
+    fanout_repo: NotRequired[str]
+    fanout_repo_id: NotRequired[str]
+    fanout_branch: NotRequired[str]
+    fanout_slug: NotRequired[str]
 
 
 def build_graph(runtime: Runtime, checkpointer=None):
@@ -299,6 +307,11 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             "thread_id": thread_id,
             "brief_hashes": {},
             "brief_retries": {},
+            "fanout_id": os.environ.get("FABRIEK_FANOUT_ID", ""),
+            "fanout_repo": os.environ.get("FABRIEK_FANOUT_REPO", ""),
+            "fanout_repo_id": os.environ.get("FABRIEK_FANOUT_REPO_ID", ""),
+            "fanout_branch": os.environ.get("FABRIEK_FANOUT_BRANCH", ""),
+            "fanout_slug": os.environ.get("FABRIEK_FANOUT_SLUG", ""),
         }
     bus = viz_bus
     with SqliteSaver.from_conn_string(db) as saver:
@@ -393,14 +406,16 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             httpd, _thread = viz.serve_viz(
                 bus, topology["mermaid"], start_state["subject"],
                 args.viz_port, topology["nodes"], topology["flow"],
-                topology["edges"], provider_name(cfg.llm.base_url))
+                topology["edges"], provider_name(cfg.llm.base_url),
+                fanout_url=os.environ.get(FANOUT_LANDING_ENV))
             bound = httpd.server_address[1]
             url = f"http://127.0.0.1:{bound}"
             if args.viz_port and bound != args.viz_port:
                 print(f"viz port {args.viz_port} busy - serving on {url}",
                       flush=True)
             print(f"Live graph viz: {url}", flush=True)
-            webbrowser.open(url)
+            if not os.environ.get(FANOUT_ID_ENV):
+                webbrowser.open(url)
 
         if bus is not None:
             start_state = (initial if initial is not None and not resume

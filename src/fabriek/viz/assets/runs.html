@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fabriek run history</title>
+<title>analytics - fabriek</title>
 <link rel="stylesheet" href="vendor/themes.css">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="/vendor/ui-shell.min.js"></script>
@@ -14,9 +14,9 @@
 </head>
 <body>
 <a class="skip" href="#runs-main">Skip to run history</a>
-<cds-header class="hdr" aria-label="fabriek history">
-  <cds-header-name><span class="mark" aria-hidden="true"></span>fabriek history</cds-header-name>
-  <nav class="hdr-right" aria-label="History actions">
+<cds-header class="hdr" aria-label="fabriek analytics">
+  <cds-header-name href="/"><span class="mark" aria-hidden="true"></span>fabriek</cds-header-name>
+  <nav class="hdr-right" aria-label="Analytics actions">
     <!--runs-back-->
     <cds-header-global-action id="theme-toggle"
             data-testid="theme-toggle" aria-label="Switch to light theme">
@@ -38,6 +38,10 @@
     <form id="filters" class="filters" autocomplete="off">
       <div class="panel-h"><span>Filters</span></div>
       <div class="filters-row">
+        <fieldset class="field repo-field" id="repo-field">
+          <legend>Repo</legend>
+          <span id="repo-options"></span>
+        </fieldset>
         <label class="field">Since
           <input id="since" type="date" name="since"></label>
         <label class="field">Until
@@ -48,11 +52,19 @@
           <cds-checkbox name="status" value="failed">failed</cds-checkbox>
           <cds-checkbox name="status" value="interrupted">interrupted</cds-checkbox>
           <cds-checkbox name="status" value="running">running</cds-checkbox>
+          <cds-checkbox name="status" value="unreadable">unreadable</cds-checkbox>
         </fieldset>
+        <label class="field">Search
+          <input id="q" type="search" name="q"></label>
+        <span id="fanout-chip" class="fanout-chip" hidden>Fanout
+          <span id="fanout-id" class="mono"></span>
+          <cds-button id="fanout-clear" kind="ghost" size="sm">Clear</cds-button>
+        </span>
         <cds-button id="reset" kind="tertiary" size="sm">Reset</cds-button>
       </div>
     </form>
     <div id="list-notice" class="notice" role="status" aria-live="polite"></div>
+    <div id="active-filters" class="legend mono"></div>
     <section class="panel aggregate" aria-label="Aggregate metrics">
       <div class="panel-h"><span>Aggregate metrics</span>
         <span class="legend mono">[mechanical] / [parsed] / [claimed]</span></div>
@@ -65,6 +77,11 @@
         <cds-table class="runs-table" size="sm">
           <cds-table-head>
             <cds-table-header-row>
+              <cds-table-header-cell class="col-repo">Repo</cds-table-header-cell>
+              <cds-table-header-cell class="col-source">Source</cds-table-header-cell>
+              <cds-table-header-cell class="col-branch">Branch</cds-table-header-cell>
+              <cds-table-header-cell class="col-step">Step</cds-table-header-cell>
+              <cds-table-header-cell class="col-age">Age</cds-table-header-cell>
               <cds-table-header-cell>Status</cds-table-header-cell>
               <cds-table-header-cell>Subject</cds-table-header-cell>
               <cds-table-header-cell>Thread</cds-table-header-cell>
@@ -75,6 +92,29 @@
             </cds-table-header-row>
           </cds-table-head>
           <cds-table-body id="runs-body"></cds-table-body>
+        </cds-table>
+      </div>
+    </section>
+    <section class="panel" aria-label="Repositories">
+      <div class="panel-h"><span>Repositories</span>
+        <span id="repo-stats-count" class="legend mono"></span></div>
+      <div class="table-wrap">
+        <cds-table class="runs-table" size="sm">
+          <cds-table-head>
+            <cds-table-header-row>
+              <cds-table-header-cell>Repo</cds-table-header-cell>
+              <cds-table-header-cell>Runs</cds-table-header-cell>
+              <cds-table-header-cell>Success</cds-table-header-cell>
+              <cds-table-header-cell>Failed</cds-table-header-cell>
+              <cds-table-header-cell>Interrupted</cds-table-header-cell>
+              <cds-table-header-cell>Running</cds-table-header-cell>
+              <cds-table-header-cell>Unreadable</cds-table-header-cell>
+              <cds-table-header-cell>Success rate</cds-table-header-cell>
+              <cds-table-header-cell>Wall time</cds-table-header-cell>
+              <cds-table-header-cell>View</cds-table-header-cell>
+            </cds-table-header-row>
+          </cds-table-head>
+          <cds-table-body id="repo-stats-body"></cds-table-body>
         </cds-table>
       </div>
     </section>

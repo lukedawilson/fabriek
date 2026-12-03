@@ -367,3 +367,239 @@ class TestReportServer:
     def test_markdown_only_options_require_markdown(self, capsys):
         assert main(["report", "--since", "2026-01-01"]) == 2
         assert "--markdown" in capsys.readouterr().err
+
+
+def _fanout_record(thread_id, *, status="success",
+                   ts_start="2026-12-03T12:00:00+00:00",
+                   ts_end="2026-12-03T12:10:00+00:00",
+                   fanout_id="", repo="", repo_id="", branch="", slug=""):
+    final = {}
+    if fanout_id:
+        final["fanout_id"] = fanout_id
+    if repo:
+        final["fanout_repo"] = repo
+    if repo_id:
+        final["fanout_repo_id"] = repo_id
+    if branch:
+        final["fanout_branch"] = branch
+    if slug:
+        final["fanout_slug"] = slug
+    return RunRecord(
+        thread_id=thread_id, run_id=thread_id, dir=Path("/runs") / thread_id,
+        subject=thread_id, ts_start=ts_start, ts_end=ts_end, status=status,
+        attempts=[], final=final)
+
+
+class TestRunMetadata:
+    def test_old_checkpoint_returns_blank_fields(self):
+        record = _fanout_record("old")
+        assert (record.fanout_id, record.fanout_repo, record.fanout_repo_id,
+                record.fanout_branch, record.fanout_slug) == ("",) * 5
+
+    def test_new_checkpoint_round_trips_all_five_fields(self):
+        record = _fanout_record(
+            "new", fanout_id="20261203T120000Z-1", repo="api",
+            repo_id="/repos/api", branch="loop/fanout/a", slug="a")
+        assert record.fanout_id == "20261203T120000Z-1"
+        assert record.fanout_repo == "api"
+        assert record.fanout_repo_id == "/repos/api"
+        assert record.fanout_branch == "loop/fanout/a"
+        assert record.fanout_slug == "a"
+
+
+class TestRepoStats:
+    def _records(self):
+        return [
+            _fanout_record("a1", status="success", repo="api",
+                           repo_id="/repos/api", slug="a",
+                           ts_start="2026-12-01T10:00:00+00:00",
+                           ts_end="2026-12-01T10:10:00+00:00"),
+            _fanout_record("a2", status="failed", repo="api",
+                           repo_id="/repos/api", slug="b",
+                           ts_start="2026-12-01T11:00:00+00:00",
+                           ts_end="2026-12-01T11:05:00+00:00"),
+            _fanout_record("a3", status="interrupted", repo="api",
+                           repo_id="/repos/api", slug="c",
+                           ts_start="2026-12-02T09:00:00+00:00",
+                           ts_end="2026-12-02T09:01:00+00:00"),
+            _fanout_record("w1", status="running", repo="web",
+                           repo_id="/repos/web", slug="d",
+                           ts_start="2026-12-02T12:00:00+00:00",
+                           ts_end="2026-12-02T12:02:00+00:00"),
+            _fanout_record("u1", status="unreadable",
+                           ts_start="2026-12-03T12:00:00+00:00",
+                           ts_end="2026-12-03T12:00:00+00:00"),
+        ]
+
+    def test_counts_and_rates_over_all_records(self):
+        from fabriek.reporting.metrics import repo_stats
+        stats = repo_stats(self._records())
+        api = next(row for row in stats["repos"]
+                   if row["repo_id"] == "/repos/api")
+        assert api["runs"] == 3
+        assert api["counts"] == {
+            "success": 1, "failed": 1, "interrupted": 1,
+            "running": 0, "unreadable": 0}
+        assert api["rates"]["success"] == round(100 / 3, 1)
+        assert api["rates"]["failed"] == round(100 / 3, 1)
+
+    def test_wall_time_and_daily_buckets(self):
+        from fabriek.reporting.metrics import repo_stats
+        api = next(row for row in repo_stats(self._records())["repos"]
+                   if row["repo_id"] == "/repos/api")
+        assert api["wall_time_seconds"] == 960.0
+        assert api["runs_per_day"] == {"2026-12-01": 2, "2026-12-02": 1}
+
+    def test_unattributed_group_reconciles_totals(self):
+        from fabriek.reporting.metrics import repo_stats
+        stats = repo_stats(self._records())
+        unattributed = next(row for row in stats["repos"]
+                            if row["repo_id"] == "")
+        assert unattributed["repo"] == "(unattributed)"
+        assert unattributed["runs"] == 1
+        assert stats["unattributed_runs"] == 1
+        assert stats["total_runs"] == 5
+
+    def test_grouping_follows_repo_id_across_alias_rename(self):
+        from fabriek.reporting.metrics import repo_stats
+        records = [
+            _fanout_record("old", repo="api-old", repo_id="/repos/api",
+                           ts_start="2026-12-01T10:00:00+00:00"),
+            _fanout_record("new", repo="api-new", repo_id="/repos/api",
+                           ts_start="2026-12-02T10:00:00+00:00"),
+        ]
+        stats = repo_stats(records)
+        assert len(stats["repos"]) == 1
+        assert stats["repos"][0]["runs"] == 2
+        assert stats["repos"][0]["repo"] == "api-new"
+
+    def test_equal_aliases_with_different_paths_stay_separate(self):
+        from fabriek.reporting.metrics import repo_stats
+        records = [
+            _fanout_record("one", repo="api", repo_id="/repos/one"),
+            _fanout_record("two", repo="api", repo_id="/repos/two"),
+        ]
+        stats = repo_stats(records)
+        labels = {row["repo_id"]: row["repo"] for row in stats["repos"]}
+        assert set(labels) == {"/repos/one", "/repos/two"}
+        assert labels["/repos/one"] == "api (/repos/one)"
+        assert labels["/repos/two"] == "api (/repos/two)"
+        assert labels["/repos/one"] != labels["/repos/two"]
+
+
+import os
+import sqlite3
+
+import msgpack
+
+from fabriek.viz.runs_view import detail_payload, list_payload
+
+
+def _create_wal_run(root: Path):
+    run_dir = root / "walrun"
+    run_dir.mkdir(parents=True)
+    db = run_dir / "loop-checkpoints.sqlite"
+    writer = sqlite3.connect(str(db))
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute(
+        "CREATE TABLE checkpoints (thread_id TEXT, checkpoint_ns TEXT, "
+        "checkpoint_id TEXT, parent_checkpoint_id TEXT, type TEXT, "
+        "checkpoint BLOB, metadata BLOB)")
+    writer.execute(
+        "CREATE TABLE writes (thread_id TEXT, checkpoint_ns TEXT, "
+        "checkpoint_id TEXT, task_id TEXT, task_path TEXT, idx INTEGER, "
+        "channel TEXT, type TEXT, value BLOB)")
+
+    def insert(thread_id: str, ts: str) -> None:
+        channel_values = {
+            "subject": thread_id, "attempt": 1, "max_attempts": 1,
+            "outcome": "success", "failed": False, "failed_step": None,
+            "retry_target": None, "step_verdicts": {}, "artifacts": {},
+            "brief_retries": {},
+        }
+        blob = msgpack.packb({
+            "v": 4, "ts": ts, "id": "cp-" + thread_id,
+            "channel_values": channel_values, "channel_versions": {},
+            "versions_seen": {}, "updated_channels": [],
+        })
+        writer.execute(
+            "INSERT INTO checkpoints VALUES (?, '', ?, NULL, 'msgpack', ?, ?)",
+            (thread_id, "cp-" + thread_id, blob,
+             msgpack.packb({"source": "loop"})))
+        writer.commit()
+
+    insert("old-thread", "2026-11-01T00:00:00+00:00")
+    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    insert("wal-thread", "2026-12-01T00:00:00+00:00")
+    return run_dir, writer
+
+
+def _copy_fixture_db(tmp_path: Path) -> Path:
+    source = FIXTURE_RUNS / "111111111111" / "loop-checkpoints.sqlite"
+    run_dir = tmp_path / "copied"
+    run_dir.mkdir()
+    shutil.copy2(source, run_dir / "loop-checkpoints.sqlite")
+    for sidecar in ("-wal", "-shm"):
+        candidate = run_dir / ("loop-checkpoints.sqlite" + sidecar)
+        if candidate.exists():
+            candidate.unlink()
+    return run_dir
+
+
+def test_read_dir_live_sees_committed_wal_record(tmp_path):
+    run_dir, writer = _create_wal_run(tmp_path / "runs")
+    try:
+        live = read_dir(run_dir, live=True)
+        assert {thread.thread_id for thread in live.threads} == {
+            "old-thread", "wal-thread"}
+        offline = read_dir(run_dir, live=False)
+        assert {thread.thread_id for thread in offline.threads} == {
+            "old-thread"}
+    finally:
+        writer.close()
+
+
+def test_list_payload_reads_committed_wal_record(tmp_path):
+    root = tmp_path / "runs"
+    _run_dir, writer = _create_wal_run(root)
+    try:
+        payload = list_payload(runs_root=str(root))
+        ids = [record["thread_id"] for record in payload["records"]]
+        assert "wal-thread" in ids
+    finally:
+        writer.close()
+
+
+def test_detail_payload_reads_committed_wal_record(tmp_path):
+    root = tmp_path / "runs"
+    _run_dir, writer = _create_wal_run(root)
+    try:
+        payload = detail_payload("walrun", runs_root=str(root))
+        assert payload is not None
+        ids = [thread["thread_id"] for thread in payload["threads"]]
+        assert "wal-thread" in ids
+    finally:
+        writer.close()
+
+
+def test_read_dir_live_falls_back_to_immutable_on_read_only_directory(
+        tmp_path):
+    run_dir = _copy_fixture_db(tmp_path)
+    before = sorted(path.name for path in run_dir.iterdir())
+    run_dir.chmod(0o555)
+    try:
+        data = read_dir(run_dir, live=True)
+        assert data.threads
+        assert "using immutable snapshot" in (data.notice or "")
+        assert "live WAL read unavailable" in (data.notice or "")
+        assert sorted(path.name for path in run_dir.iterdir()) == before
+    finally:
+        run_dir.chmod(0o755)
+
+
+def test_read_dir_offline_uses_immutable_and_creates_no_sidecars(tmp_path):
+    run_dir = _copy_fixture_db(tmp_path)
+    data = read_dir(run_dir, live=False)
+    assert data.threads
+    assert not (run_dir / "loop-checkpoints.sqlite-wal").exists()
+    assert not (run_dir / "loop-checkpoints.sqlite-shm").exists()

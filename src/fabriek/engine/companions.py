@@ -82,7 +82,7 @@ class CompanionSet:
         ]
 
 
-def _expand_env(name: str, raw: str, environ: Mapping[str, str]) -> str:
+def expand_env(name: str, raw: str, environ: Mapping[str, str]) -> str:
     """Expand ``${VAR}`` references from ``environ``.
 
     Only the brace form is a reference; every other ``$`` is literal. An
@@ -124,7 +124,7 @@ def _overlaps(a: Path, b: Path) -> bool:
 
 def _resolve_path(name: str, raw: str, pipeline_dir: Path,
                   environ: Mapping[str, str]) -> Path:
-    expanded = _expand_env(name, raw, environ)
+    expanded = expand_env(name, raw, environ)
     candidate = Path(expanded).expanduser()
     if not candidate.is_absolute():
         candidate = pipeline_dir / candidate

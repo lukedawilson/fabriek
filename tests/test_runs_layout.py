@@ -90,3 +90,59 @@ def test_status_checkboxes_stack_on_mobile():
     assert (".filters-row { flex-wrap: wrap; } "
             ".status-field label { display: flex; }") in css, (
         "status labels may only stack vertically inside the 800px media query")
+
+
+NEW_COLUMNS = ["Repo", "Source", "Branch", "Step", "Age"]
+EXISTING_COLUMNS = ["Status", "Subject", "Thread", "Started", "Attempts",
+                    "Verdicts", "Run dir"]
+
+
+def test_new_columns_render_before_existing_columns():
+    html = _read("runs.html")
+    positions = [html.index(">" + name + "</cds-table-header-cell>")
+                 for name in NEW_COLUMNS + EXISTING_COLUMNS]
+    assert positions == sorted(positions), (
+        "new metadata columns must sit left of the retained existing columns")
+    for name in EXISTING_COLUMNS:
+        assert ">" + name + "</cds-table-header-cell>" in html
+
+
+def test_repo_filter_search_and_repo_table_render():
+    html = _read("runs.html")
+    assert 'id="stats-link"' not in html
+    assert 'id="repo-stats-body"' in html
+    assert 'id="repo-options"' in html
+    assert 'id="q"' in html and 'type="search"' in html
+    assert 'id="fanout-chip"' in html and "Clear" in html
+
+
+def test_all_five_status_filters_are_exposed():
+    html = _read("runs.html")
+    for status in ("success", "failed", "interrupted", "running",
+                   "unreadable"):
+        assert 'value="' + status + '"' in html
+
+
+def test_rows_link_to_the_existing_detail_view():
+    js = _read("runs.js")
+    # The detail route resolves a run directory name, not a thread id.
+    assert '"/history/" + encodeURIComponent(record.run_id)' in js
+    assert 'encodeURIComponent(record.thread_id)' not in js
+
+
+def test_new_columns_hide_when_empty():
+    js = _read("runs.js")
+    assert "setColumnVisibility" in js
+    for name in ("repo", "source", "branch", "step", "age"):
+        assert '"' + name + '"' in js
+
+
+def test_history_has_no_fanout_back_marker():
+    assert _read("runs.html").count("<!--fanout-back-->") == 0
+    from fabriek.viz.page import RUNS_PAGE
+    assert RUNS_PAGE.count("<!--fanout-back-->") == 0
+
+
+def test_every_page_logo_links_home():
+    for name in ("page.html", "runs.html", "fanout.html"):
+        assert '<cds-header-name href="/">' in _read(name)

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fabriek import viz
 from fabriek.core.config import load_config
+from fabriek.viz import runs_view
 
 from tests.smoke import viz_demo
 
@@ -124,3 +125,48 @@ class TestDemoScenario:
         assert len(run_started) == 1
         assert run_started[0]["max_attempts"] == \
             load_config(SELF_PIPELINE).max_attempts
+
+
+class TestFanoutDemo:
+    """The fanout demo seeds real fixture runs with fanout metadata."""
+
+    def test_seed_stamps_three_repos_and_leaves_one_unattributed(self, tmp_path):
+        runs_root = viz_demo.seed_fanout_runs(tmp_path / "runs")
+
+        payload = runs_view.list_payload(
+            runs_root=str(runs_root), fanout=viz_demo.FANOUT_ID)
+        records = payload["records"]
+        assert len(records) == 5
+        assert {record["repo"] for record in records} == {
+            "fabriek", "web-console", "schema-service"}
+        assert all(record["fanout"] == viz_demo.FANOUT_ID
+                   for record in records)
+        assert all(record["repo_id"] and record["branch"] and record["source"]
+                   for record in records)
+        assert "111111111111" in {record["run_id"] for record in records}
+
+        stats = runs_view.stats_payload(
+            runs_root=str(runs_root), fanout=viz_demo.FANOUT_ID)
+        assert stats["stats"]["total_runs"] == 5
+        assert {row["repo"] for row in stats["stats"]["repos"]} == {
+            "fabriek", "web-console", "schema-service"}
+
+        all_records = runs_view.list_payload(
+            runs_root=str(runs_root))["records"]
+        assert len(all_records) == 6
+        unattributed = [record for record in all_records
+                        if not record["repo_id"]]
+        assert len(unattributed) == 1
+        assert unattributed[0]["run_id"] == "222222222222"
+        assert unattributed[0]["status"] == "unreadable"
+
+    def test_fanout_urls_target_both_pages(self):
+        history, stats = viz_demo.fanout_urls(9000)
+        assert history == (
+            "http://127.0.0.1:9000/history?fanout=demo-fanout")
+        assert stats == "http://127.0.0.1:9000/stats?fanout=demo-fanout"
+
+    def test_port_warning_names_the_fallback(self):
+        assert viz_demo.port_warning(8321, 8321) is None
+        assert viz_demo.port_warning(8321, 49965) == (
+            "Port 8321 is already in use; serving on 49965 instead.")
