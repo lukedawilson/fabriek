@@ -109,11 +109,20 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
   re-running it buys nothing, since the mechanical test gate re-runs the
   exact command after you regardless of what you ran.
 
-## LONG-RUNNING COMMANDS
+## LONG-RUNNING AND BLOCKING COMMANDS
 
-- Your terminal kills commands at its per-action timeout (300 seconds by
-  default). Wrap long runs in `timeout 600 ...` so a slow suite is not killed
-  mid-run; a killed run wastes your budget and proves nothing.
+- Never author a command that can block without a bound. Any wait, loop,
+  retry, or read inside a script or test you write must have an explicit
+  limit and a failure message when it expires.
+- Never read a child process's stdout to detect readiness. Poll the
+  service's health endpoint (or a port you control) with a bounded retry
+  loop instead.
+- A test that can wait forever is a defect. Fix it: bound the wait inside
+  the test. The suite's pytest-timeout backstop is not a design.
+- The engine kills a single terminal call that outlives its per-action
+  timeout (600 seconds). That kill is a backstop, not a strategy: do not
+  author commands that depend on it, and wrap any legitimately long run in
+  `timeout` below the per-action limit so it fails with its own message.
 
 ## DEPENDENCIES
 

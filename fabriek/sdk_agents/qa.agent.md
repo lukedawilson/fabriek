@@ -152,6 +152,13 @@ turns building synthetic fixtures or debugging the harness.
   (e.g. missing system dependency), confirm with a direct check. External
   flake is noted in the report but does NOT fail the verdict - only code
   defects do.
+- **Service probes.** When a check requires a running service (the
+  submission API, the viz server, or any process the change under review
+  starts), start it with output redirected to a file, wait for readiness
+  by polling its `/health` endpoint (or the port it binds) with a bounded
+  retry, and terminate it in a `finally` block. Never wait for readiness
+  by reading the child's stdout line by line: a buffered banner can stall
+  that read forever while the service is already serving.
 - **Never substitute unrelated generic probes for a listed acceptance
   check.** If a check cannot be executed in this sandbox (no docker, no
   host access, a missing system dependency), report that check as
