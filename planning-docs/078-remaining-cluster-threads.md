@@ -134,9 +134,9 @@ Every other change lands in an existing file.
 - `src/fabriek/cluster/manifests/10-rbac.yaml` (worker pods get/patch Role in fabriek-system)
 - `src/fabriek/cluster/api.py` (validate repo_url/git_ref on submit; 400 on unknown state)
 - `src/fabriek/cluster/run_store.py` (repo_url/git_ref validators beside `validate_run_id`)
-- `src/fabriek/cluster/git_ops.py` (workspace containment helper; `--end-of-options` on checkout; overrides `git_sha` validation)
-- `src/fabriek/cluster/workers.py` (ApiClient retry; audit-path containment in both readers; deletion-cost helper)
-- `src/fabriek/cluster/k8s_backend.py` (`manage_namespace` config field)
+- `src/fabriek/cluster/git_ops.py` (workspace containment helper; `--end-of-options` on checkout; `git_ref` and overrides `git_sha` validation)
+- `src/fabriek/cluster/workers.py` (ApiClient retry policy; audit-path containment in both readers and the cleanup bypass; deletion-cost helper)
+- `src/fabriek/cluster/k8s_backend.py` (`manage_namespace` config field, delete gating)
 - `src/fabriek/cluster/test_auth.py` (extended Role, CA handling, FailToCreateError, namespace reuse)
 - `src/fabriek/viz/cluster_views.py` (containment on reads; reporting form and windowed drilldown; terminal-aware snapshot lease)
 - `src/fabriek/engine/fanout.py` (cluster-mode dry-run branch before submission)
@@ -144,10 +144,11 @@ Every other change lands in an existing file.
 - `tests/test_cli_cluster.py` (Recreate strategy assertion; test-auth CA, FailToCreateError and Role assertions)
 - `tests/test_k8s_backend.py` (manage_namespace cases, namespace helper)
 - `tests/test_workers.py` (retry, containment, deletion cost, namespace helper, https repo_url fixtures)
-- `tests/test_cluster_secret_provider.py` (prepared-namespace path)
-- `tests/test_cluster_views.py` (containment, reporting form and drilldown, snapshot lease)
+- `tests/test_cluster_secret_provider.py` (prepared-namespace path; move the `ROLE_RULES` no-secrets assertion to `build_worker_role`)
+- `tests/test_cluster_views.py` (containment incl. the moved `log_ref` fixture, reporting form and drilldown, snapshot lease)
 - `tests/test_submission_api.py` (input validation, state query, https repo_url fixtures)
 - `tests/test_cluster_auth.py` (https repo_url fixtures)
+- `tests/test_cluster_retention.py` (retention client retries; cleanup deletes despite a bad audit path)
 - `tests/test_fanout_cluster.py` (dry-run does not submit)
 - `tests/test_cluster_git_ops.py` (`--end-of-options`, overrides `git_sha`)
 - `aidlc-docs/construction/unit-6/code/deployment.md` (engine image build, non-root cutover)
@@ -159,7 +160,6 @@ Every other change lands in an existing file.
 **Read (context only):**
 - `src/fabriek/cluster/deploy.py` (manifest validation and apply path)
 - `src/fabriek/cluster/secret_provider.py` (secrets the sandbox Role must NOT gain)
-- `tests/test_cluster_retention.py` (retention client retry expectations)
 - `tests/test_e2e_fixtures.py` (pipeline fixture secret handling)
 - `src/fabriek/engine/fanout.py` call sites of `_submit_cluster`
 - `src/fabriek/viz/assets/page.js` (existing client polling/stream patterns for carbon markup)
@@ -185,11 +185,14 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
   `securityContext: {fsGroup: 1000}` so the uid-1000 engine can write the
   run-store PVC (API) and run-data PVC (workers, viz, retention).
 - Cutover rule from AGENTS.md (no tightening without deletion instructions):
-  before the first non-root deploy the operator deletes the root-owned SQLite
-  file and its WAL/SHM siblings from the run-store volume (which holds only
-  `runs.sqlite`), and the root-owned `cluster/` directory from the run-data
-  volume (the two volumes are distinct; both mount at `/var/lib/fabriek` in
-  their respective workloads). The docs steps in `code/deployment.md` and
+  before the first non-root deploy the operator scales the four control-plane
+  workloads to zero (while root processes still run they can recreate
+  root-owned WAL/SHM or `cluster/` files after the delete), deletes the
+  root-owned SQLite file and its WAL/SHM siblings from the run-store volume
+  (which holds only `runs.sqlite`), deletes the root-owned `cluster/`
+  directory from the run-data volume (the two volumes are distinct; both
+  mount at `/var/lib/fabriek` in their respective workloads), then applies the
+  non-root manifests. The docs steps in `code/deployment.md` and
   `deployment-architecture.md` carry the commands.
 - Rejected: running as root with `fsGroup` absent (fails the review thread and
   loses least privilege), and a floating `python:3.12-slim` tag (supply-chain
@@ -200,18 +203,39 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
 
 - `30-submission-api.yaml` sets `strategy: {type: Recreate}`. SQLite has one
   writer; overlapping pods would corrupt it.
-- `workers.ApiClient` retries `URLError` and `ConnectionResetError` with
-  bounded backoff: 5 attempts, 0.5s doubling, capped at 4s. `HTTPError` is
-  still converted to `ApiClientError` immediately (a 4xx/5xx answer from a
-  live server is not a transport blip).
-- `workers.ApiClient._request` is the single client all three callers already
-  share: workers directly, retention via `from .workers import ApiClient`
-  (`retention.py:79`), and viz via the `api_client.py` re-export
-  (`api_client.py:15`). The retry goes there once; no second client and no
-  change to `api_client.py`.
+- `workers.ApiClient` classifies a transport failure before retrying:
+  - definitely never sent (`URLError` whose reason is `ConnectionRefusedError`
+    or `socket.gaierror`): retried for every method, including submission,
+    with bounded backoff (8 attempts, 0.5s doubling, capped at 4s, about 20s
+    of total backoff: enough to ride out a Recreate gap);
+  - `ConnectionResetError` / `http.client.RemoteDisconnected` (the request may
+    have reached the server): retried only for GET/read calls. POST and DELETE
+    surface the error, so a retried submission cannot create a duplicate run
+    (`submit_run` inserts a fresh uuid per accepted request) and a replayed
+    `record_step` cannot append duplicate rows.
+  `HTTPError` is still converted to `ApiClientError` immediately (a 4xx/5xx
+  answer from a live server is not a transport blip).
+- A reset during a mutating worker call is not blindly retried: the worker
+  reconciles after the transport error by re-reading the run or step with a
+  GET (which does retry). If the mutation is already reflected (the run
+  claimed by this worker, the step row present, the run in the target state)
+  the call is treated as applied; otherwise the error surfaces. No duplicate
+  row and no false failure.
+- `Worker.loop` catches an exhausted claim retry (and a transport error during
+  claim), logs it, and backs off to the next poll instead of exiting the
+  process; a run that is genuinely unreachable stays SUBMITTED for the next
+  attempt.
+- `workers.ApiClient._request` is the single client every caller shares:
+  workers directly, retention via `from .workers import ApiClient`
+  (`retention.py:79`), viz via the `api_client.py` re-export
+  (`api_client.py:15`), and the cluster submission path in
+  `src/fabriek/engine/fanout.py:654` through `submit_all`. The retry policy
+  lives there once; no second client and no change to `api_client.py`.
 - Rejected: RollingUpdate with a readiness gate (still two SQLite writers
-  during the overlap) and unbounded retries (a dead API would hang a worker
-  forever).
+  during the overlap), unbounded retries (a dead API would hang a worker
+  forever), and retrying POST resets on the theory that a duplicate is
+  cheaper than a failure (a duplicate run costs a full re-execution and
+  corrupts the landing page's run list).
 
 ### Decision 3: Audit and log path containment (thread 8154)
 
@@ -229,8 +253,16 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
 - `cluster_views.audit_events` and `run_logs` treat an outside path as absent
   data: no read, empty result, one warning log line. Reads never throw a 500
   for submitter data.
-- `tests/test_cluster_views.py`'s existing `overrides={"audit_path": ...}`
-  fixture moves its file under `run_workspace_dir(run_id)`.
+- `cleanup_run_resources` must never be blocked by the strict check: it builds
+  its backend through `_backend_from_run`, so that factory gains a
+  `strict=False` mode for cleanup that falls back to `run_audit_path(run_id)`.
+  Retention then deletes the namespace, PVC and logs even when the run's
+  submitter set a bad `audit_path`; no run is skipped because of it.
+- `tests/test_cluster_views.py`'s existing fixtures move their files under
+  `run_workspace_dir(run_id)` (both `overrides={"audit_path": ...}` and the
+  `log_ref` recorded at line ~273); the test sets
+  `FABRIEK_CLUSTER_WORKSPACES` to its temp root so the run directory is
+  isolated.
 - Tests cover `..`, an absolute path, a symlink escape and a path inside the
   shared root but in ANOTHER run's directory.
 - Rejected: trusting the store (the submitter writes `overrides`), and
@@ -269,13 +301,24 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
 
 ### Decision 6: Test-auth identity (threads 8618, 8689, 8730)
 
+- `cluster test-auth` mints its ServiceAccount, Role and RoleBinding under
+  distinct names (`fabriek-test-auth`, `fabriek-test-auth-role`,
+  `fabriek-test-auth-binding`), never `fabriek-worker`: `ensure_rbac()`
+  replaces Role `fabriek-worker` in the namespace with the sandbox Role (no
+  secrets, no RBAC, no network-policy grants) and the backend's step pods use
+  that same service account, so a shared name would strip the test process's
+  permissions on the first backend test and a re-mint could not repair it
+  (the all-409 path tolerates the existing Role). A test asserts the
+  test-auth names never collide with the sandbox names.
 - `ROLE_RULES` becomes the full set the in-namespace test process needs:
   pods, pods/exec, pods/log, jobs, PVCs, configmaps, service accounts, roles,
   role bindings and network policies, with the verbs the suite uses
   (create/get/list/watch/update/patch/delete where applicable), plus secrets
   get/create/delete for the secret-provider tests. This Role is minted only by
   the operator-run `cluster test-auth`; the sandbox Role the backend writes
-  per run keeps NO secrets grant (business rule from probe 4).
+  per run keeps NO secrets grant (business rule from probe 4). The module
+  comment claiming this Role mirrors the sandbox Role with no secrets is
+  updated to say it is the test-only identity.
 - `_ca_data` reads `configuration.ssl_ca_cert` (populated from
   `certificate-authority-data`) or `--ca-data`, and raises a RuntimeError
   naming `--ca-data` when neither exists. The `cert_file` fallback is deleted.
@@ -284,9 +327,14 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
   any other failure re-raises loudly. A second re-mint into an existing
   namespace then succeeds.
 - `K8sBackendConfig` gains `manage_namespace: bool = True`. When false,
-  `ensure_namespace()` skips the namespace read/create only; `ensure_rbac()`
-  still writes the sandbox service account, Role and RoleBinding (the minted
-  Role can write those).
+  `ensure_namespace()` skips the cluster-scoped `read_namespace` call
+  entirely (a namespaced Role cannot authorize it) and goes straight to
+  `ensure_rbac()`, whose first namespaced write fails loudly if the namespace
+  is absent; `ensure_rbac()` still writes the sandbox service account, Role
+  and RoleBinding (the minted Role can write those), and `delete_namespace()`
+  is a no-op: the operator owns the namespace.
+  `_backend_from_run` forwards `overrides["manage_namespace"]` when present,
+  so a retention pass over a run whose namespace is shared cannot delete it.
 - A `tests/conftest.py` helper `k8s_test_namespace()` returns
   `(FABRIEK_TEST_NAMESPACE, False)` when the variable is set, otherwise
   `(f"fabriek-test-{uuid4().hex[:8]}", True)`. Per-test reconciliation, because
@@ -305,8 +353,17 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
   the `cluster test-auth --namespace` value for token-auth runs, and that the
   operator (not a run) deletes the shared namespace when testing is done.
 - Tests: CA-only behaviour (no `cert_file` read), all-409 tolerated,
-  mixed-409 rejected, Role resource list asserted, `manage_namespace` false
-  skips the namespace while still writing RBAC.
+  mixed-409 rejected, and the test-auth names do not collide with the sandbox
+  identity. With `manage_namespace=False` a recording fake client shows NO
+  `read_namespace` and NO `create_namespace` call while RBAC is still written,
+  and `delete_namespace` is a no-op; a shared-namespace
+  `cleanup_run_resources` run asserts `delete_namespace` is never called
+  (`_backend_from_run` forwards the override). `ROLE_RULES` is asserted a
+  verb-for-verb superset of `build_worker_role` (the API server refuses a
+  replacement Role that grants more than the caller holds, and the create
+  fallback swallows that refusal). The CA and FailToCreateError tests start
+  with `pytest.importorskip("kubernetes")` so the dev-only CI job stays green
+  without the `[cloud]` extra.
 - Rejected: granting namespaces cluster-wide to the minted identity (defeats
   the point of a namespaced token) and widening the sandbox Role (violates
   the FR-6.10 rule that step pods never see secrets).
@@ -327,8 +384,8 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
 
 - The `GET /runs` route wraps `RunState(value)` in try/except `ValueError` and
   raises `ApiError(HTTPStatus.BAD_REQUEST, f"unknown run state: {value}")`.
-- Test: `?state=unknown` returns 400 with the message, and `?state=running`
-  still filters.
+- Test: `?state=unknown` returns 400 with the message, and `?state=RUNNING`
+  still filters (the enum values are uppercase).
 - Rejected: ignoring the bad value (silently widens the query) and dropping
   the filter feature (used by the viz).
 
@@ -368,6 +425,10 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
     `overrides["git_sha"]` (it is not a submission body field: `submit.py:183`
     places it there). `clone_workspace` validates it before it reaches git
     and raises a ValueError naming the field.
+- `clone_workspace` also runs the `git_ref` validator before checkout
+  (defence in depth: the API validates submissions, but the clone path does
+  not rely on it), so a ref beginning with `-` is rejected before git is
+  invoked.
 - `SubmissionApi.submit` calls the `repo_url` and `git_ref` validators and
   raises `ApiError(BAD_REQUEST)` naming the field.
 - `git_ops.clone_workspace` runs
@@ -379,9 +440,10 @@ Rejected alternatives are stated so the dev agent does not re-litigate them.
   `tests/test_workers.py:226`. A test that is not exercising the submission
   path may call `store.submit_run` directly instead.
 - Tests: submit returns 400 for each bad repo_url/git_ref input; a ref
-  beginning with `-` never reaches git; an overrides `git_sha` that is not
-  40/64 hex fails loudly before clone; a git_ops test proves the argument
-  order.
+  beginning with `-` never reaches git in `clone_workspace` (validator) and
+  the checkout argument order keeps any accepted ref positional; an
+  overrides `git_sha` that is not 40/64 hex fails loudly before clone; a
+  git_ops test proves the argument order.
 - Rejected: relying on `--` alone (git's option terminator for checkout is
   `--end-of-options` in the argument position that accepts a revision) and
   normalising bad input silently (the DDD rule: validate at the entry point,
@@ -395,7 +457,7 @@ classification members, tests, docs, qa fixtures and scripts referencing it).
 This list is a floor, not the set.
 
 - `src/fabriek/cluster/test_auth.py` `_ca_data`: delete the
-  `configuration.cert_file` fallback (lines ~133-137). The client certificate
+  `configuration.cert_file` fallback (lines 135-138). The client certificate
   is never a CA bundle.
 - `src/fabriek/viz/cluster_views.py` `render_reporting`: delete the inert
   `<option value="custom">` markup (line 445). `_window` has no `custom`
@@ -409,6 +471,22 @@ This list is a floor, not the set.
   `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`
   resolved live from the Docker Hub registry API on 2026-12-03.
 - Verified: local git 2.54.0 accepts `git checkout --detach --end-of-options`.
+- Verified (2026-12-03): the three Decision 6 RBAC constraints were confirmed
+  against the Kubernetes RBAC reference ("Privilege escalation prevention and
+  bootstrapping": a Role or ClusterRole can only be created or updated by a
+  caller who already holds every permission it contains at that scope, or who
+  holds the `escalate` verb; a binding only when the caller holds the
+  referenced role's permissions, or holds `bind`; namespaced Roles grant
+  namespaced resources only) and on kind `fabriek-dev` (v1.36.4) and AKS
+  `fabriek-probe` (v1.36.5) by impersonation and direct API calls: a namespaced Role cannot read or create
+  the cluster-scoped Namespace (`can-i` no; direct
+  `GET /api/v1/namespaces/<ns>` 403 with a real TokenRequest token while the
+  pods list is 200), while creating service accounts, Roles and RoleBindings
+  in the namespace, pods/exec, pods/log, NetworkPolicy create/update and
+  secrets get all succeed. A Role granting a permission the caller does not
+  hold (secrets list/watch) is refused with "attempting to grant RBAC
+  permissions not currently held"; binding the admin ClusterRole is refused
+  the same way; a subset Role and its binding are allowed.
 - Unverified: the ReplicaSet controller honours
   `controller.kubernetes.io/pod-deletion-cost` on the pinned AKS and kind
   versions. It is a documented stable Kubernetes feature since 1.22, not
@@ -428,10 +506,14 @@ This list is a floor, not the set.
   present on all four control-plane manifests.
 - `tests/test_cli_cluster.py`: `strategy: Recreate` on the API Deployment.
 - `tests/test_workers.py`: ApiClient retries a refused connection then
-  succeeds; audit path outside the run directory fails loudly before the
-  backend config; the report falls back to the contained audit path without
-  reading the outside file; deletion-cost helper set/clear/warn; namespace
-  helper wiring.
+  succeeds; a POST that raises `ConnectionResetError`/`RemoteDisconnected` is
+  attempted once and surfaces (never duplicated), while a GET retries;
+  reconciliation after a reset on claim/`record_step`/transition treats an
+  applied mutation as success and does not duplicate; an exhausted claim retry
+  backs off instead of exiting the worker loop; audit path outside the run
+  directory fails loudly before the backend config; the report falls back to
+  the contained audit path without reading the outside file; deletion-cost
+  helper set/clear/warn; namespace helper wiring.
 - `tests/test_cluster_views.py`: containment (.., absolute, symlink, another
   run's directory) returns empty data and never reads; reporting form markup
   and filtered drilldown; terminal snapshot lease.
@@ -447,6 +529,10 @@ This list is a floor, not the set.
 - `tests/test_cli_cluster.py`, test-auth additions: CA-only (the `cert_file`
   fallback is gone), FailToCreateError all-409 tolerated, mixed-409 rejected,
   Role resource list.
+- `tests/test_cluster_secret_provider.py` drops its `ROLE_RULES` no-secrets
+  assertion; the sandbox-Role equivalent already lives in
+  `tests/test_k8s_backend.py:291-303`, so the expanded test-auth Role does not
+  redden the suite.
 - `tests/test_cluster_retention.py`: retention client retries the same
   transport errors.
 - Existing k8s tests that create namespaces switch to the conftest helper and
@@ -467,8 +553,12 @@ This list is a floor, not the set.
    the pod carries the annotation while leasing and loses it after; this also
    exercises `FABRIEK_TEST_NAMESPACE` end to end.
 6. kind apply of the API with `strategy: Recreate` and `fsGroup: 1000`, then
-   `kubectl rollout restart` during an idle period: exactly one API pod exists
-   throughout and the SQLite store reopens cleanly (health endpoint answers).
+   `kubectl rollout restart` during an idle period: never more than one API
+   pod exists at a time (Recreate has a short zero-pod window), the rollout
+   completes, and the SQLite store reopens cleanly (health endpoint answers
+   afterwards). Repeat once during a running step: the worker reconciles the
+   interrupted mutation and the run completes; it is not marked FAILED for
+   the restart.
 7. `fabriek cluster apply --engine-image <local tag>` still substitutes the
    placeholder, and `fabriek <pipeline> --cluster --dry-run` prints without
    reaching the network (verified by running it with no API reachable).
@@ -621,3 +711,87 @@ Important and two Minor findings:
 - Minor - Evidence said `submit_run` checks `repo_url` and `git_ref`
   non-empty. Fixed: only `repo_url` is checked; `git_ref` is not checked at
   all.
+
+Round 3 (confirmation pair). The blind-spots reviewer returned 1 Critical and
+2 Important; the structure reviewer returned 8 Important (the retry finding
+was duplicated). On the user's instruction all ten were folded into this plan
+as the final patch, and a further review round (round 4) was requested:
+
+- Critical - `cluster test-auth` defaults its ServiceAccount, Role and
+  RoleBinding to `fabriek-worker`, colliding with the sandbox identity that
+  `ensure_rbac()` replaces in the same namespace; the test process loses its
+  grants on the first backend test and a re-mint cannot repair it (all-409).
+  Fixed: distinct `fabriek-test-auth*` names, a no-collision test, and the
+  runbook pairing.
+- Important - the `_request` retry covered `POST /runs`, so a
+  `ConnectionResetError` after the server committed could create a duplicate
+  run. Fixed: classified policy (never-sent failures retried for all methods;
+  resets retried only for reads), fanout named as the fourth caller, POST
+  no-retry test.
+- Important - retention cleanup was blocked by the new `_backend_from_run`
+  containment failure. Fixed: `strict=False` cleanup mode falls back to
+  `run_audit_path(run_id)`; deletion always proceeds.
+- Important - `manage_namespace=False` did not gate `delete_namespace()`, so
+  retention could delete the operator-owned shared namespace. Fixed: delete
+  is a no-op when false, `_backend_from_run` forwards the override, test
+  added.
+- Important - the `log_ref` fixture in `tests/test_cluster_views.py` sits
+  outside the run directory and would break under `run_logs` containment.
+  Fixed: fixtures move under `run_workspace_dir(run_id)` with
+  `FABRIEK_CLUSTER_WORKSPACES` pointed at the test temp root.
+- Important - constructing `FailToCreateError` imports kubernetes, so those
+  tests would fail the dev-only CI job. Fixed: `pytest.importorskip`.
+- Important - `?state=running` is invalid (uppercase enum). Fixed: the test
+  uses `?state=RUNNING`.
+- Important - a `-`-leading ref was not rejected before git invocation.
+  Fixed: `clone_workspace` runs the `git_ref` validator before checkout.
+- Important - Verification item 6 demanded an impossible Recreate invariant
+  (exactly one pod throughout). Fixed: never more than one pod at a time,
+  health answered after the rollout.
+- Important - `tests/test_cluster_retention.py` had a promised test but was
+  only in the Read list. Fixed: moved to Modify with its scope.
+- Minor - the `cert_file` fallback line range is 135-138. Fixed.
+
+Round 4 (the user-requested extra round; final). The structure reviewer
+returned 1 Critical and 2 Important, the blind-spots reviewer 3 Important; all
+six were applied as reviewer-prescribed fixes, with no further round:
+
+- Critical - `manage_namespace=False` cannot read the cluster-scoped
+  `Namespace` with a namespaced Role, so `ensure_rbac()` would never run and
+  every shared-namespace test would 403. Fixed: the flag skips
+  `read_namespace` entirely and goes straight to `ensure_rbac()`, whose first
+  namespaced write fails loudly if the namespace is absent.
+- Important - adding secrets to `ROLE_RULES` reddens
+  `tests/test_cluster_secret_provider.py:145-150`, which asserts no secrets.
+  Fixed: that assertion moves to `build_worker_role` (already covered in
+  `tests/test_k8s_backend.py`), the file is in Modify, and the stale module
+  comment is updated.
+- Important - the POST/DELETE no-retry property had no test. Fixed: the
+  `test_workers.py` bullet now pins a one-attempt POST reset and a retried
+  GET.
+- Important - a worker mid-step during a Recreate could fail the run or exit
+  the loop. Fixed: reconciliation by re-read for mutating calls, a longer
+  never-sent backoff (8 attempts, ~20s), `Worker.loop` catching an exhausted
+  claim, and a mid-step rollout check in Verification 6.
+- Important - the new `manage_namespace`/cleanup/Role-superset behaviours were
+  not pinned. Fixed: Decision 6's Tests bullet now asserts no
+  `read_namespace`/`create_namespace`, the `delete_namespace` no-op, a
+  shared-namespace cleanup that never deletes, and a verb-for-verb
+  `ROLE_RULES` superset of `build_worker_role`.
+- Important - the D1 cutover deleted root-owned files while the root
+  workloads still ran. Fixed: scale the four control-plane workloads to zero,
+  delete, then apply the non-root manifests.
+
+Round 5 (user-requested documentation and live-cluster verification,
+2026-12-03). No findings; evidence only, recorded in Assumptions. The
+Kubernetes RBAC reference and a real kind cluster confirm every Decision 6
+mechanism: a namespaced Role cannot touch the cluster-scoped Namespace
+(direct API 403 with a real token, pods list 200), namespaced writes
+(service accounts, Roles, RoleBindings, pods/exec, pods/log, NetworkPolicy,
+secrets get) succeed, and escalation prevention refuses a Role or binding
+that would grant permissions the caller does not hold while allowing a
+subset Role and its binding. The personal AKS cluster (`fabriek-probe`,
+v1.36.5) reproduced every decisive result: a direct GET of the cluster-scoped
+Namespace returns 403 and the pods list 200 using a real TokenRequest token;
+creating a subset Role and a real step pod is allowed; a Role granting
+secrets list/watch is refused; binding the admin ClusterRole is refused.
