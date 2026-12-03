@@ -485,3 +485,121 @@ class TestRepoStats:
         assert labels["/repos/one"] == "api (/repos/one)"
         assert labels["/repos/two"] == "api (/repos/two)"
         assert labels["/repos/one"] != labels["/repos/two"]
+
+
+import os
+import sqlite3
+
+import msgpack
+
+from fabriek.viz.runs_view import detail_payload, list_payload
+
+
+def _create_wal_run(root: Path):
+    run_dir = root / "walrun"
+    run_dir.mkdir(parents=True)
+    db = run_dir / "loop-checkpoints.sqlite"
+    writer = sqlite3.connect(str(db))
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute(
+        "CREATE TABLE checkpoints (thread_id TEXT, checkpoint_ns TEXT, "
+        "checkpoint_id TEXT, parent_checkpoint_id TEXT, type TEXT, "
+        "checkpoint BLOB, metadata BLOB)")
+    writer.execute(
+        "CREATE TABLE writes (thread_id TEXT, checkpoint_ns TEXT, "
+        "checkpoint_id TEXT, task_id TEXT, task_path TEXT, idx INTEGER, "
+        "channel TEXT, type TEXT, value BLOB)")
+
+    def insert(thread_id: str, ts: str) -> None:
+        channel_values = {
+            "subject": thread_id, "attempt": 1, "max_attempts": 1,
+            "outcome": "success", "failed": False, "failed_step": None,
+            "retry_target": None, "step_verdicts": {}, "artifacts": {},
+            "brief_retries": {},
+        }
+        blob = msgpack.packb({
+            "v": 4, "ts": ts, "id": "cp-" + thread_id,
+            "channel_values": channel_values, "channel_versions": {},
+            "versions_seen": {}, "updated_channels": [],
+        })
+        writer.execute(
+            "INSERT INTO checkpoints VALUES (?, '', ?, NULL, 'msgpack', ?, ?)",
+            (thread_id, "cp-" + thread_id, blob,
+             msgpack.packb({"source": "loop"})))
+        writer.commit()
+
+    insert("old-thread", "2026-11-01T00:00:00+00:00")
+    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    insert("wal-thread", "2026-12-01T00:00:00+00:00")
+    return run_dir, writer
+
+
+def _copy_fixture_db(tmp_path: Path) -> Path:
+    source = FIXTURE_RUNS / "111111111111" / "loop-checkpoints.sqlite"
+    run_dir = tmp_path / "copied"
+    run_dir.mkdir()
+    shutil.copy2(source, run_dir / "loop-checkpoints.sqlite")
+    for sidecar in ("-wal", "-shm"):
+        candidate = run_dir / ("loop-checkpoints.sqlite" + sidecar)
+        if candidate.exists():
+            candidate.unlink()
+    return run_dir
+
+
+def test_read_dir_live_sees_committed_wal_record(tmp_path):
+    run_dir, writer = _create_wal_run(tmp_path / "runs")
+    try:
+        live = read_dir(run_dir, live=True)
+        assert {thread.thread_id for thread in live.threads} == {
+            "old-thread", "wal-thread"}
+        offline = read_dir(run_dir, live=False)
+        assert {thread.thread_id for thread in offline.threads} == {
+            "old-thread"}
+    finally:
+        writer.close()
+
+
+def test_list_payload_reads_committed_wal_record(tmp_path):
+    root = tmp_path / "runs"
+    _run_dir, writer = _create_wal_run(root)
+    try:
+        payload = list_payload(runs_root=str(root))
+        ids = [record["thread_id"] for record in payload["records"]]
+        assert "wal-thread" in ids
+    finally:
+        writer.close()
+
+
+def test_detail_payload_reads_committed_wal_record(tmp_path):
+    root = tmp_path / "runs"
+    _run_dir, writer = _create_wal_run(root)
+    try:
+        payload = detail_payload("walrun", runs_root=str(root))
+        assert payload is not None
+        ids = [thread["thread_id"] for thread in payload["threads"]]
+        assert "wal-thread" in ids
+    finally:
+        writer.close()
+
+
+def test_read_dir_live_falls_back_to_immutable_on_read_only_directory(
+        tmp_path):
+    run_dir = _copy_fixture_db(tmp_path)
+    before = sorted(path.name for path in run_dir.iterdir())
+    run_dir.chmod(0o555)
+    try:
+        data = read_dir(run_dir, live=True)
+        assert data.threads
+        assert "using immutable snapshot" in (data.notice or "")
+        assert "live WAL read unavailable" in (data.notice or "")
+        assert sorted(path.name for path in run_dir.iterdir()) == before
+    finally:
+        run_dir.chmod(0o755)
+
+
+def test_read_dir_offline_uses_immutable_and_creates_no_sidecars(tmp_path):
+    run_dir = _copy_fixture_db(tmp_path)
+    data = read_dir(run_dir, live=False)
+    assert data.threads
+    assert not (run_dir / "loop-checkpoints.sqlite-wal").exists()
+    assert not (run_dir / "loop-checkpoints.sqlite-shm").exists()

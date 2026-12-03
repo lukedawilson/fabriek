@@ -179,7 +179,7 @@ def _read_record_dirs(runs_root: str | None = None) -> tuple[list[DirData], list
     dirs: list[DirData] = []
     notices: list[str] = []
     for path in discover(runs_root):
-        data = read_dir(path)
+        data = read_dir(path, live=True)
         dirs.append(data)
         if data.notice:
             notices.append(f"{data.run_id}: {data.notice}")
@@ -324,7 +324,7 @@ def detail_payload(run_id: str,
     path: Path | None = find_run_dir(run_id, runs_root)
     if path is None:
         return None
-    data = read_dir(path)
+    data = read_dir(path, live=True)
     audit = read_audit(audit_dir)
     records = build_run_records(data, audit)
     metrics = pure_metrics(records, audit)

@@ -3,7 +3,8 @@
 
   var charts = [];
   var mode = "list";
-  var state = { payload: null, runId: null, selectedRepos: [], fanout: null };
+  var state = { payload: null, runId: null, selectedRepos: [], fanout: null,
+    listSequence: 0, listInFlight: null, listInFlightSignature: null };
   var repoBoxes = [];
   var renderedRepoOptions = null;
 
@@ -13,6 +14,78 @@
     return String(value === null || value === undefined ? "" : value)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function focusKey(node) {
+    if (!node) { return null; }
+    var key = { tag: node.tagName || "" };
+    var get = node.getAttribute;
+    if (get) {
+      var id = get.call(node, "id");
+      if (id) { key.id = id; }
+      var href = get.call(node, "href");
+      if (href) { key.href = href; }
+      var repoId = get.call(node, "data-repo-id");
+      if (repoId) { key.repoId = repoId; }
+      var runId = get.call(node, "data-run-id");
+      if (runId) { key.runId = runId; }
+    }
+    if (node.closest) {
+      if (!key.runId) {
+        var row = node.closest("[data-run-id]");
+        if (row) { key.runId = row.getAttribute("data-run-id"); }
+      }
+      if (!key.expanderId) {
+        var details = node.closest("details.metric-expander");
+        if (details) { key.expanderId = details.getAttribute("id"); }
+      }
+    }
+    return key;
+  }
+
+  function sameFocusKey(a, b) {
+    if (!a || !b || a.tag !== b.tag) { return false; }
+    return a.id === b.id && a.href === b.href && a.runId === b.runId
+      && a.repoId === b.repoId && a.expanderId === b.expanderId;
+  }
+
+  function captureFocus(container) {
+    var active = document.activeElement;
+    if (!container || !active) { return null; }
+    if (container.contains && !container.contains(active)) { return null; }
+    return focusKey(active);
+  }
+
+  function restoreFocus(container, key) {
+    if (!container || !key || !container.querySelectorAll) { return; }
+    var nodes = container.querySelectorAll("*");
+    for (var i = 0; i < nodes.length; i++) {
+      if (sameFocusKey(focusKey(nodes[i]), key)) {
+        if (nodes[i].focus) { nodes[i].focus(); }
+        return;
+      }
+    }
+  }
+
+  function openExpanderIds(container) {
+    var ids = [];
+    if (!container || !container.querySelectorAll) { return ids; }
+    var nodes = container.querySelectorAll("details.metric-expander");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].open && nodes[i].id) { ids.push(nodes[i].id); }
+    }
+    return ids;
+  }
+
+  function reopenExpanders(container, ids) {
+    if (!ids.length || !container || !container.querySelectorAll) { return; }
+    var nodes = container.querySelectorAll("details.metric-expander");
+    for (var i = 0; i < nodes.length; i++) {
+      if (ids.indexOf(nodes[i].id) !== -1) {
+        nodes[i].open = true;
+        populateExpander(nodes[i]);
+      }
+    }
   }
 
   function prettyMetricName(value) {
@@ -500,6 +573,8 @@
   function renderAggregate(payload) {
     var container = el("aggregate");
     if (!container) { return; }
+    var focus = captureFocus(container);
+    var openIds = openExpanderIds(container);
     disposeCharts();
     var metrics = payload.metrics || {};
     var panels = [
@@ -513,11 +588,13 @@
       return panel.html;
     }).join("");
     wireExpanders(container);
+    reopenExpanders(container, openIds);
     panels.forEach(function (panel) {
       panel.mounts.forEach(function (mount) {
         mountChart(mount.id, mount.option);
       });
     });
+    restoreFocus(container, focus);
   }
 
   /* List -------------------------------------------------------------- */
@@ -600,12 +677,14 @@
   function renderRepoStats(payload) {
     var body = el("repo-stats-body");
     if (!body) { return; }
+    var focus = captureFocus(body);
     var rows = (payload.repo_stats && payload.repo_stats.repos) || [];
     setText("repo-stats-count",
       rows.length + " repo" + (rows.length === 1 ? "" : "s"));
     if (!rows.length) {
       body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
         + "No repositories match these filters.</cds-table-cell></cds-table-row>";
+      restoreFocus(body, focus);
       return;
     }
     function value(number, suffix) {
@@ -625,9 +704,11 @@
         + '<cds-table-cell class="mono num">' + value(counts.unreadable) + "</cds-table-cell>"
         + '<cds-table-cell class="mono num">' + value(rates.success, "%") + "</cds-table-cell>"
         + '<cds-table-cell class="mono num">' + value(row.wall_time_seconds, "s") + "</cds-table-cell>"
-        + '<cds-table-cell><a href="' + esc(repoViewHref(row)) + '">view</a></cds-table-cell>'
+        + '<cds-table-cell><a data-repo-id="' + esc(row.repo_id || "")
+        + '" href="' + esc(repoViewHref(row)) + '">view</a></cds-table-cell>'
         + "</cds-table-row>";
     }).join("");
+    restoreFocus(body, focus);
   }
 
   function fmtAge(record) {
@@ -712,6 +793,7 @@
     setText("list-notice", payload.notice || "");
     var body = el("runs-body");
     if (!body) { return; }
+    var focus = captureFocus(body);
     var rows = payload.records || [];
     setText("run-count", rows.length + " record" + (rows.length === 1 ? "" : "s"));
     var cols = setColumnVisibility(rows);
@@ -720,6 +802,7 @@
     if (!rows.length) {
       body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
         + "No runs match these filters.</cds-table-cell></cds-table-row>";
+      restoreFocus(body, focus);
       renderAggregate(payload);
       renderRepoStats(payload);
       return;
@@ -731,7 +814,8 @@
     }
     body.innerHTML = rows.map(function (record) {
       var href = "/history/" + encodeURIComponent(record.run_id);
-      return "<cds-table-row>"
+      var rowKey = record.run_id + ":" + record.thread_id;
+      return '<cds-table-row data-run-id="' + esc(rowKey) + '">'
         + maybe("repo", esc(record.repo))
         + maybe("source", esc(record.source), "mono")
         + maybe("branch", esc(record.branch), "mono")
@@ -747,6 +831,7 @@
         + '<cds-table-cell class="mono path">' + esc(record.run_dir) + "</cds-table-cell>"
         + "</cds-table-row>";
     }).join("");
+    restoreFocus(body, focus);
     renderAggregate(payload);
     renderRepoStats(payload);
   }
@@ -757,20 +842,42 @@
     try {
       history.replaceState(null, "", query ? "?" + query : location.pathname);
     } catch (err) { /* history API optional */ }
-    fetch("/history/data" + (query ? "?" + query : ""))
+    if (state.listInFlight && state.listInFlightSignature === query) {
+      return state.listInFlight;
+    }
+    var requestId = ++state.listSequence;
+    state.listInFlightSignature = query;
+    var promise = fetch("/history/data" + (query ? "?" + query : ""))
       .then(function (response) {
         return response.json().then(function (payload) {
           return { ok: response.ok, payload: payload };
         });
       })
       .then(function (result) {
+        if (requestId !== state.listSequence) { return; }
         if (!result.ok) {
           setText("list-notice", result.payload.error || "request failed");
           return;
         }
         renderList(result.payload);
       })
-      .catch(function () { setText("list-notice", "failed to load runs"); });
+      .catch(function () {
+        if (requestId !== state.listSequence) { return; }
+        setText("list-notice", "failed to load runs");
+      })
+      .then(function () {
+        if (requestId === state.listSequence
+            && state.listInFlight === promise) {
+          state.listInFlight = null;
+          state.listInFlightSignature = null;
+        }
+      });
+    state.listInFlight = promise;
+    return promise;
+  }
+
+  function poll() {
+    if (mode === "list") { loadList(); }
   }
 
   /* Detail ------------------------------------------------------------ */
@@ -1106,11 +1213,11 @@
     }
     window.addEventListener("resize", resizeCharts);
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) { load(); }
+      if (!document.hidden) { poll(); }
     });
     if (window.setInterval) {
       window.setInterval(function () {
-        if (!document.hidden) { load(); }
+        if (!document.hidden) { poll(); }
       }, 5000);
     }
     load();

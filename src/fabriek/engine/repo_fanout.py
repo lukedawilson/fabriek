@@ -50,6 +50,9 @@ from .fanout import (
 )
 
 SIGTERM_GRACE_SECONDS = 10.0
+# The parent outwaits its repo orchestrator: the orchestrator starts later and
+# needs its own 10 second budget to reap entry children before the parent acts.
+PARENT_SIGTERM_GRACE_SECONDS = 30.0
 
 STARTING = "STARTING"
 RUNNING = "RUNNING"
@@ -430,7 +433,7 @@ def new_fanout_id(now: datetime | None = None, pid: int | None = None) -> str:
 def build_child_argv(repo: ResolvedRepo, *, base_ref: str,
                      worktree_root: Path | None,
                      shared_flags: tuple[str, ...]) -> list[str]:
-    argv = [sys.executable, "-m", "fabriek", repo.pipeline,
+    argv = [sys.executable, "-P", "-m", "fabriek", repo.pipeline,
             "--base-ref", base_ref, "--worktree-prefix", repo.prefix]
     if worktree_root is not None:
         argv.extend(["--worktree-root", str(worktree_root)])
@@ -554,14 +557,15 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _terminate(procs: list[subprocess.Popen]) -> None:
+def _terminate(procs: list[subprocess.Popen], *,
+               grace: float = SIGTERM_GRACE_SECONDS) -> None:
     for proc in procs:
         if proc.poll() is None:
             try:
                 proc.terminate()
             except OSError:
                 pass
-    deadline = time.monotonic() + SIGTERM_GRACE_SECONDS
+    deadline = time.monotonic() + grace
     while (time.monotonic() < deadline
            and any(proc.poll() is None for proc in procs)):
         time.sleep(0.05)
@@ -573,10 +577,11 @@ def _terminate(procs: list[subprocess.Popen]) -> None:
                 pass
 
 
-def _make_sigterm_handler(procs: list[subprocess.Popen]):
+def _make_sigterm_handler(procs: list[subprocess.Popen], *,
+                          grace: float = SIGTERM_GRACE_SECONDS):
     """Terminate and reap every repo child, then exit like a SIGTERM."""
     def handler(signum, frame):
-        _terminate(procs)
+        _terminate(procs, grace=grace)
         raise SystemExit(143)
     return handler
 
@@ -599,8 +604,9 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                 for repo in repos]
     procs: list[subprocess.Popen] = []
     threads: list[threading.Thread] = []
-    previous = signal.signal(signal.SIGTERM,
-                             _make_sigterm_handler(procs))
+    previous = signal.signal(
+        signal.SIGTERM,
+        _make_sigterm_handler(procs, grace=PARENT_SIGTERM_GRACE_SECONDS))
     try:
         for run in runs:
             argv = build_child_argv(run.repo, base_ref=base_ref,
@@ -638,9 +644,9 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                 time.sleep(0.05)
         except KeyboardInterrupt:
             interrupted = True
-            _terminate(procs)
+            _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
             for thread in threads:
-                thread.join(timeout=SIGTERM_GRACE_SECONDS)
+                thread.join(timeout=PARENT_SIGTERM_GRACE_SECONDS)
 
         rows: list[RepoRun] = []
         for run in runs:
@@ -651,7 +657,7 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
             rows.append(run)
         return rows, _aggregate_repo_exit(rows), procs, interrupted
     except BaseException:
-        _terminate(procs)
+        _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
         raise
     finally:
         signal.signal(signal.SIGTERM, previous)
@@ -878,8 +884,9 @@ def _run_repo_fanout(argv: list[str]) -> int:
     procs: list[subprocess.Popen] = []
     history = None
     fanout_url = None
-    previous = signal.signal(signal.SIGTERM,
-                             _make_sigterm_handler(procs))
+    previous = signal.signal(
+        signal.SIGTERM,
+        _make_sigterm_handler(procs, grace=PARENT_SIGTERM_GRACE_SECONDS))
     try:
         history = _start_history(args, progress)
         if history is not None:
@@ -909,7 +916,7 @@ def _run_repo_fanout(argv: list[str]) -> int:
                 pass
         return exit_code
     finally:
-        _terminate(procs)
+        _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
         if history is not None:
             history[0].shutdown()
         signal.signal(signal.SIGTERM, previous)

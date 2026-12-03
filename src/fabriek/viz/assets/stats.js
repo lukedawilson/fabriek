@@ -6,6 +6,8 @@
   var repoBoxes = [];
   var renderedRepoOptions = null;
   var loadSequence = 0;
+  var inFlightSignature = null;
+  var inFlightPromise = null;
 
   function el(id) { return document.getElementById(id); }
 
@@ -22,6 +24,42 @@
 
   function show(node, visible) {
     if (node) { node.hidden = !visible; }
+  }
+
+  function focusKey(node) {
+    if (!node) { return null; }
+    var key = { tag: node.tagName || "" };
+    var get = node.getAttribute;
+    if (get) {
+      var href = get.call(node, "href");
+      if (href) { key.href = href; }
+      var repoId = get.call(node, "data-repo-id");
+      if (repoId) { key.repoId = repoId; }
+    }
+    return key;
+  }
+
+  function sameFocusKey(a, b) {
+    if (!a || !b || a.tag !== b.tag) { return false; }
+    return a.href === b.href && a.repoId === b.repoId;
+  }
+
+  function captureFocus(container) {
+    var active = document.activeElement;
+    if (!container || !active) { return null; }
+    if (container.contains && !container.contains(active)) { return null; }
+    return focusKey(active);
+  }
+
+  function restoreFocus(container, key) {
+    if (!container || !key || !container.querySelectorAll) { return; }
+    var nodes = container.querySelectorAll("*");
+    for (var i = 0; i < nodes.length; i++) {
+      if (sameFocusKey(focusKey(nodes[i]), key)) {
+        if (nodes[i].focus) { nodes[i].focus(); }
+        return;
+      }
+    }
   }
 
   /* Theme ------------------------------------------------------------- */
@@ -107,6 +145,11 @@
     for (var i = 0; i < radios.length; i++) {
       radios[i].checked = (radios[i].value === preset);
     }
+    if (preset !== "custom") {
+      var range = windowRange();
+      if (el("since")) { el("since").value = range.since; }
+      if (el("until")) { el("until").value = range.until; }
+    }
   }
 
   /* Filters ----------------------------------------------------------- */
@@ -183,11 +226,13 @@
   function renderTable(payload) {
     var body = el("stats-body");
     if (!body) { return; }
+    var focus = captureFocus(body);
     var rows = (payload.stats && payload.stats.repos) || [];
     setText("repo-count", rows.length + " repo" + (rows.length === 1 ? "" : "s"));
     if (!rows.length) {
       body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
         + "No repos match these filters.</cds-table-cell></cds-table-row>";
+      restoreFocus(body, focus);
       return;
     }
     body.innerHTML = rows.map(function (row) {
@@ -203,9 +248,11 @@
         + '<cds-table-cell class="mono num">' + num(counts.unreadable) + "</cds-table-cell>"
         + '<cds-table-cell class="mono num">' + pct(rates.success) + "</cds-table-cell>"
         + '<cds-table-cell class="mono num">' + num(row.wall_time_seconds) + "s</cds-table-cell>"
-        + '<cds-table-cell><a href="' + esc(viewHref(row)) + '">view</a></cds-table-cell>'
+        + '<cds-table-cell><a data-repo-id="' + esc(row.repo_id || "")
+        + '" href="' + esc(viewHref(row)) + '">view</a></cds-table-cell>'
         + "</cds-table-row>";
     }).join("");
+    restoreFocus(body, focus);
   }
 
   /* Chart ------------------------------------------------------------- */
@@ -283,13 +330,17 @@
 
   /* Load -------------------------------------------------------------- */
   function load() {
-    var requestId = ++loadSequence;
     var params = filtersFromInputs();
-    var query = params.toString();
+    var signature = params.toString();
+    if (inFlightPromise && inFlightSignature === signature) {
+      return inFlightPromise;
+    }
+    var requestId = ++loadSequence;
+    var query = signature;
     try {
       history.replaceState(null, "", query ? "?" + query : location.pathname);
     } catch (err) { /* history API optional */ }
-    fetch("/stats/data" + (query ? "?" + query : ""))
+    var promise = fetch("/stats/data" + (query ? "?" + query : ""))
       .then(function (response) {
         return response.json().then(function (payload) {
           return { ok: response.ok, payload: payload };
@@ -310,7 +361,16 @@
       .catch(function () {
         if (requestId !== loadSequence) { return; }
         setText("stats-notice", "failed to load stats");
+      })
+      .then(function () {
+        if (requestId === loadSequence && inFlightPromise === promise) {
+          inFlightPromise = null;
+          inFlightSignature = null;
+        }
       });
+    inFlightPromise = promise;
+    inFlightSignature = signature;
+    return promise;
   }
 
   function init() {
@@ -327,6 +387,15 @@
       });
     }
     var autoApply = function () { load(); };
+    var applyWindow = function () {
+      var preset = windowPreset();
+      if (preset !== "custom") {
+        var range = windowRange();
+        if (el("since")) { el("since").value = range.since; }
+        if (el("until")) { el("until").value = range.until; }
+      }
+      load();
+    };
     var applyCustom = function () {
       var options = document.querySelectorAll(
         '#window-field input[name="window"]');
@@ -337,7 +406,7 @@
     };
     var radios = document.querySelectorAll('#window-field input[name="window"]');
     for (var i = 0; i < radios.length; i++) {
-      radios[i].addEventListener("change", autoApply);
+      radios[i].addEventListener("change", applyWindow);
     }
     var field = el("since");
     if (field) { field.addEventListener("change", applyCustom); }
@@ -356,11 +425,17 @@
       reset.addEventListener("click", function () {
         state.selected = [];
         state.fanout = null;
-        if (el("since")) { el("since").value = ""; }
-        if (el("until")) { el("until").value = ""; }
-        var repoBoxes = el("repo-options")
+        var windowRadios = document.querySelectorAll(
+          '#window-field input[name="window"]');
+        for (var i = 0; i < windowRadios.length; i++) {
+          windowRadios[i].checked = (windowRadios[i].value === "30");
+        }
+        var range = windowRange();
+        if (el("since")) { el("since").value = range.since; }
+        if (el("until")) { el("until").value = range.until; }
+        var boxes = el("repo-options")
           ? el("repo-options").querySelectorAll("cds-checkbox") : [];
-        for (var j = 0; j < repoBoxes.length; j++) { repoBoxes[j].checked = false; }
+        for (var j = 0; j < boxes.length; j++) { boxes[j].checked = false; }
         fanoutChip();
         load();
       });

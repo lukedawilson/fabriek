@@ -333,9 +333,9 @@ class TestPlanner:
         assert first.worktree == tmp_path / "wt" / "fanout-a"
         assert first.pipeline == (tmp_path / "wt" / "fanout-a"
                                   / "fabriek" / "pipeline.yaml")
-        assert first.argv[:3] == (sys.executable, "-m", "fabriek")
-        assert first.argv[3] == str(first.pipeline)
-        assert first.argv[4:6] == ("--plan",
+        assert first.argv[:4] == (sys.executable, "-P", "-m", "fabriek")
+        assert first.argv[4] == str(first.pipeline)
+        assert first.argv[5:7] == ("--plan",
                                    str(first.worktree / "plan-a.md"))
         assert first.argv[-1] == "--no-viz"
 
@@ -1270,3 +1270,235 @@ class TestEntryStartedProtocol:
         payload = json.loads(out.split(ENTRY_PREFIX, 1)[1].splitlines()[0])
         assert payload["worktree"]
         assert payload["slug"] == "a"
+
+
+class TestWorktreePrefix:
+    def test_rejects_path_separators(self):
+        from fabriek.engine.fanout import validate_worktree_prefix
+        with pytest.raises(FanoutUsageError, match="separator"):
+            validate_worktree_prefix("foo/../../other")
+        with pytest.raises(FanoutUsageError, match="separator"):
+            validate_worktree_prefix("foo\\bar")
+
+    def test_rejects_parent_segments(self):
+        from fabriek.engine.fanout import validate_worktree_prefix
+        with pytest.raises(FanoutUsageError, match="\\.\\."):
+            validate_worktree_prefix("foo..bar")
+
+    @pytest.mark.parametrize("value", ["\x00bad", "-leading", "trailing.",
+                                       "trailing-", "/absolute/path"])
+    def test_rejects_all_unsafe_forms(self, value):
+        from fabriek.engine.fanout import validate_worktree_prefix
+        with pytest.raises(FanoutUsageError):
+            validate_worktree_prefix(value)
+
+    def test_accepts_normalized_slug(self):
+        from fabriek.engine.fanout import validate_worktree_prefix
+        assert validate_worktree_prefix("api") == "api"
+        assert validate_worktree_prefix("api-1.2") == "api-1.2"
+
+    def test_worktree_name_validates_defensively(self):
+        from fabriek.engine.fanout import worktree_name
+        with pytest.raises(FanoutUsageError):
+            worktree_name("slug", "foo/../../other")
+        assert worktree_name("slug") == "fanout-slug"
+
+
+def test_child_argv_includes_dash_p(repo, tmp_path):
+    pipeline = repo / "fabriek" / "pipeline.yaml"
+    plan = plan_fanout(
+        _two_entries(repo), pipeline=pipeline, repo_root=repo,
+        base_ref="HEAD", worktree_root=tmp_path / "wt", shared_flags=())
+    for item in plan.entries:
+        assert item.argv[0] == sys.executable
+        assert item.argv[1] == "-P"
+
+
+def _run_python(args, *, cwd, env=None):
+    run_env = os.environ.copy()
+    if env:
+        run_env.update(env)
+    return subprocess.run([sys.executable, *args], cwd=cwd, env=run_env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_child_does_not_import_cwd_yaml(tmp_path):
+    src = Path(__file__).resolve().parents[1] / "src"
+    (tmp_path / "yaml.py").write_text(
+        "import pathlib\n"
+        "pathlib.Path('cwd-marker').write_text('imported')\n",
+        encoding="utf-8")
+    env = {"PYTHONPATH": str(src)}
+    result = _run_python(["-P", "-m", "fabriek", "--help"], cwd=tmp_path,
+                         env=env)
+    assert not (tmp_path / "cwd-marker").exists(), (
+        "the child imported cwd yaml.py before boundary checks: "
+        + result.stdout + result.stderr)
+    probe = _run_python(
+        ["-P", "-c",
+         "import pathlib, yaml; "
+         "pathlib.Path('yaml-probe').write_text(yaml.__file__)"],
+        cwd=tmp_path, env=env)
+    assert probe.returncode == 0, probe.stderr
+    reported = (tmp_path / "yaml-probe").read_text(encoding="utf-8")
+    assert str(tmp_path) not in reported
+
+
+def test_worktree_branch_map_raises_when_git_fails(repo, monkeypatch):
+    import shutil
+    import uuid
+    root = Path(__file__).resolve().parents[1]
+    # /tmp is noexec in the sandbox, so the fake git must live on the exec
+    # filesystem; create it inside the repo and remove it afterwards.
+    bin_dir = root / (".tmp-fakegit-" + uuid.uuid4().hex)
+    bin_dir.mkdir()
+    real_git = shutil.which("git")
+    fake = bin_dir / "git"
+    fake.write_text(
+        "#!/bin/sh\n"
+        "case \"$*\" in\n"
+        "  *worktree*list*) echo 'boom stderr' >&2; exit 128 ;;\n"
+        "esac\n"
+        f"exec {real_git} \"$@\"\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    try:
+        with pytest.raises(FanoutUsageError) as exc:
+            fanout_module._worktree_branch_map(repo)
+    finally:
+        shutil.rmtree(bin_dir, ignore_errors=True)
+    message = str(exc.value)
+    assert "git worktree list" in message
+    assert "boom stderr" in message
+
+
+def _two_entry_plan(repo, tmp_path):
+    pipeline = repo / "fabriek" / "pipeline.yaml"
+    entries = (
+        FanoutEntry("a", "plan a", ()),
+        FanoutEntry("b", "plan b", ()),
+    )
+    items = tuple(
+        FanoutPlanEntry(
+            entry=entry, branch=f"loop/fanout/{entry.slug}",
+            worktree=tmp_path / "wt" / entry.slug, pipeline=pipeline,
+            argv=(sys.executable, "-P", "-m", "fabriek"))
+        for entry in entries)
+    return FanoutPlan(repo_root=repo, base_ref="HEAD",
+                      base_commit="0" * 40,
+                      worktree_root=tmp_path / "wt", entries=items)
+
+
+class _FakeProc:
+    def __init__(self):
+        self.terminated = False
+
+    def poll(self):
+        return 0 if self.terminated else None
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.terminated = True
+
+
+class _ImmediateThread:
+    def __init__(self, target, args, daemon=None):
+        self.target = target
+        self.args = args
+
+    def start(self):
+        self.target(*self.args)
+
+
+def _fake_pump(PASSED):
+    def pump(proc, slug, out, state, token):
+        state.outcome = PASSED
+        state.done.set()
+    return pump
+
+
+def test_execute_skips_entry_on_worktree_usage_error(repo, tmp_path,
+                                                    monkeypatch):
+    from fabriek.engine.fanout import PASSED
+
+    def fake_create(repo_root, worktree, branch, base):
+        if branch.endswith("/a"):
+            raise FanoutUsageError("foreign directory refused")
+        return None
+
+    monkeypatch.setattr(fanout_module, "create_worktree", fake_create)
+    monkeypatch.setattr(fanout_module.subprocess, "Popen",
+                        lambda *a, **k: _FakeProc())
+    monkeypatch.setattr(fanout_module, "_pump", _fake_pump(PASSED))
+    monkeypatch.setattr(fanout_module.threading, "Thread",
+                        _ImmediateThread)
+    out = io.StringIO()
+    err = io.StringIO()
+    code = _execute(_two_entry_plan(repo, tmp_path), no_viz=True, out=out,
+                    err=err)
+    text = out.getvalue()
+    assert code == 1
+    assert "a" in text and "SKIPPED" in text
+    assert "b" in text and "PASSED" in text
+    assert "foreign directory refused" in err.getvalue()
+
+
+def test_execute_skips_all_entries_when_git_worktree_list_fails(
+        repo, tmp_path, monkeypatch):
+    calls = []
+
+    def fake_create(repo_root, worktree, branch, base):
+        raise FanoutUsageError("git worktree list --porcelain failed: boom")
+
+    def fake_popen(*args, **kwargs):
+        calls.append(args)
+        return _FakeProc()
+
+    monkeypatch.setattr(fanout_module, "create_worktree", fake_create)
+    monkeypatch.setattr(fanout_module.subprocess, "Popen", fake_popen)
+    out = io.StringIO()
+    err = io.StringIO()
+    code = _execute(_two_entry_plan(repo, tmp_path), no_viz=True, out=out,
+                    err=err)
+    text = out.getvalue()
+    assert code == 1
+    assert calls == [], "a child spawned despite the worktree preflight failure"
+    assert text.count("SKIPPED") == 2
+    assert "git worktree list --porcelain failed: boom" in err.getvalue()
+
+
+def test_sigterm_handler_sees_child_spawned_after_install():
+    states = {}
+    handler = fanout_module._make_sigterm_handler(states)
+    state = _ChildState(proc=_FakeProc())
+    states["late"] = state
+    with pytest.raises(SystemExit) as exc:
+        handler(signal.SIGTERM, None)
+    assert exc.value.code == 143
+    assert state.proc.terminated
+
+
+def test_handler_installed_before_first_spawn(repo, tmp_path, monkeypatch):
+    from fabriek.engine.fanout import PASSED
+    installed = []
+
+    def fake_signal(signum, handler):
+        installed.append(handler)
+        return "PREVIOUS"
+
+    def fake_popen(*args, **kwargs):
+        assert installed, "Popen ran before the SIGTERM handler was installed"
+        return _FakeProc()
+
+    monkeypatch.setattr(fanout_module, "create_worktree",
+                        lambda *a, **k: None)
+    monkeypatch.setattr(fanout_module.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(fanout_module, "_pump", _fake_pump(PASSED))
+    monkeypatch.setattr(fanout_module.threading, "Thread",
+                        _ImmediateThread)
+    monkeypatch.setattr(fanout_module.signal, "signal", fake_signal)
+    assert _execute(_two_entry_plan(repo, tmp_path), no_viz=True) == 0
+    assert installed

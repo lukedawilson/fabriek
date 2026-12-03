@@ -82,6 +82,11 @@ else
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/fabriek-qa-e2e.XXXXXX")"
 fi
 
+# Resolve to an absolute path before any directory change: a relative
+# --workdir or QA_E2E_WORKDIR would otherwise double against the later cd.
+mkdir -p "$WORK"
+WORK="$(cd "$WORK" && pwd)"
+
 case "$WORK" in
   ""|"/")
     echo "Refusing to use an unsafe workspace path: $WORK" >&2

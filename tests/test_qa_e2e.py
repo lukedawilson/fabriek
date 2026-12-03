@@ -104,3 +104,41 @@ def test_demo_duration_rejects_a_non_positive_value(tmp_path):
 
     assert result.returncode == 2
     assert "QA_E2E_SECONDS" in result.stderr
+
+
+def _run_relative(tmp_path: Path, relative: str, *,
+                  env_extra: dict[str, str] | None = None,
+                  use_env: bool = False) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["PYTHON"] = sys.executable
+    env.pop("QA_E2E_WORKDIR", None)
+    if use_env:
+        env["QA_E2E_WORKDIR"] = relative
+    if env_extra:
+        env.update(env_extra)
+    args = ["bash", str(SCRIPT), "--dry-run"]
+    if not use_env:
+        args.extend(["--workdir", relative])
+    return subprocess.run(
+        args, cwd=REPO_ROOT, env=env, text=True, capture_output=True,
+        timeout=120, check=False)
+
+
+def test_relative_workdir_is_resolved_to_absolute(tmp_path):
+    target = tmp_path / "relative-workspace"
+    relative = os.path.relpath(target, REPO_ROOT)
+    result = _run_relative(tmp_path, relative)
+    assert result.returncode == 0, result.stderr
+    manifest = target / "fanout.yaml"
+    assert manifest.is_file()
+    assert str(target) in result.stdout
+    assert str(target) != relative
+
+
+def test_relative_qa_e2e_workdir_is_resolved_to_absolute(tmp_path):
+    target = tmp_path / "env-workspace"
+    relative = os.path.relpath(target, REPO_ROOT)
+    result = _run_relative(tmp_path, relative, use_env=True)
+    assert result.returncode == 0, result.stderr
+    assert (target / "fanout.yaml").is_file()
+    assert str(target) in result.stdout

@@ -281,11 +281,11 @@ class TestChildInvocation:
         argv = build_child_argv(
             repo, base_ref="HEAD", worktree_root=tmp_path / "wt",
             shared_flags=("--no-viz",))
-        assert argv[:3] == [sys.executable, "-m", "fabriek"]
-        assert argv[3] == "fabriek/pipeline.yaml"
-        assert argv[4:8] == ["--base-ref", "HEAD",
+        assert argv[:4] == [sys.executable, "-P", "-m", "fabriek"]
+        assert argv[4] == "fabriek/pipeline.yaml"
+        assert argv[5:9] == ["--base-ref", "HEAD",
                              "--worktree-prefix", "api"]
-        assert argv[8:10] == ["--worktree-root", str(tmp_path / "wt")]
+        assert argv[9:11] == ["--worktree-root", str(tmp_path / "wt")]
         assert argv[-1] == "--no-viz"
 
     def test_env_runs_json_omitted_when_absent(self, tmp_path, monkeypatch):
@@ -1052,3 +1052,169 @@ class TestOpenFanoutPage:
             release.set()
             thread.join(timeout=5)
         assert not thread.is_alive()
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_repo_child_argv_includes_dash_p(tmp_path):
+    repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                        pipeline="fabriek/pipeline.yaml")
+    argv = build_child_argv(repo, base_ref="HEAD", worktree_root=None,
+                            shared_flags=())
+    assert argv[:2] == [sys.executable, "-P"]
+
+
+def test_repo_child_does_not_import_cwd_yaml(tmp_path):
+    (tmp_path / "yaml.py").write_text(
+        "import pathlib\n"
+        "pathlib.Path('cwd-marker').write_text('imported')\n",
+        encoding="utf-8")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src")
+    result = subprocess.run(
+        [sys.executable, "-P", "-m", "fabriek", "--help"], cwd=tmp_path,
+        env=env, capture_output=True, text=True, timeout=120)
+    assert not (tmp_path / "cwd-marker").exists(), (
+        result.stdout + result.stderr)
+    probe = subprocess.run(
+        [sys.executable, "-P", "-c",
+         "import pathlib, yaml; "
+         "pathlib.Path('yaml-probe').write_text(yaml.__file__)"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert probe.returncode == 0, probe.stderr
+    assert str(tmp_path) not in (tmp_path / "yaml-probe").read_text(
+        encoding="utf-8")
+
+
+def test_parent_uses_longer_shutdown_grace():
+    assert repo_fanout.PARENT_SIGTERM_GRACE_SECONDS == 30.0
+    assert repo_fanout.SIGTERM_GRACE_SECONDS == 10.0
+    assert (repo_fanout.PARENT_SIGTERM_GRACE_SECONDS
+            > repo_fanout.SIGTERM_GRACE_SECONDS)
+
+
+def test_terminate_uses_default_grace():
+    class DeadProc:
+        def poll(self):
+            return 0
+
+    repo_fanout._terminate([DeadProc()])
+
+
+def test_terminate_accepts_parent_grace():
+    repo_fanout._terminate([], grace=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
+
+
+def test_sigterm_handler_uses_parent_grace(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        repo_fanout, "_terminate",
+        lambda procs, *, grace=repo_fanout.SIGTERM_GRACE_SECONDS:
+        seen.append(grace))
+    handler = repo_fanout._make_sigterm_handler(
+        [], grace=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
+    with pytest.raises(SystemExit) as exc:
+        handler(signal.SIGTERM, None)
+    assert exc.value.code == 143
+    assert seen == [repo_fanout.PARENT_SIGTERM_GRACE_SECONDS]
+
+
+def test_repo_keyboard_interrupt_uses_parent_grace(tmp_path, monkeypatch):
+    repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                        pipeline="fabriek/pipeline.yaml")
+    script = (
+        "import signal, sys, time\n"
+        "def stop(*a):\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "time.sleep(30)\n")
+    monkeypatch.setattr(
+        repo_fanout, "build_child_argv",
+        lambda *a, **k: [sys.executable, "-c", script])
+    real_terminate = repo_fanout._terminate
+    graces = []
+
+    def record_terminate(procs, *, grace=repo_fanout.SIGTERM_GRACE_SECONDS):
+        graces.append(grace)
+        real_terminate(procs, grace=grace)
+
+    monkeypatch.setattr(repo_fanout, "_terminate", record_terminate)
+    real_sleep = time.sleep
+    state = {"raised": False}
+
+    def fake_sleep(seconds):
+        if not state["raised"]:
+            state["raised"] = True
+            raise KeyboardInterrupt
+        real_sleep(seconds)
+
+    monkeypatch.setattr(repo_fanout.time, "sleep", fake_sleep)
+
+    runs, code, procs, interrupted = execute_repos(
+        [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+        fanout_id="fid")
+    try:
+        assert interrupted is True
+        assert repo_fanout.PARENT_SIGTERM_GRACE_SECONDS in graces
+        assert code == 1
+    finally:
+        repo_fanout._terminate(procs)
+
+
+def test_interrupted_run_reaches_summary_and_exit_code(siblings, monkeypatch,
+                                                       capsys):
+    root, _api, _web = siblings
+    manifest = root / "fanout.yaml"
+    if not manifest.is_file():
+        manifest.write_text("repos:\n  api:\n    path: api\n"
+                            "  web:\n    path: web\n", encoding="utf-8")
+    monkeypatch.setattr(
+        repo_fanout, "execute_repos",
+        lambda *a, **k: ([], 1, [], True))
+    monkeypatch.setattr(repo_fanout, "_wait_for_interrupt", lambda: None)
+    code = repo_fanout._run_repo_fanout([str(manifest), "--no-viz"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "Exit 1." in out
+
+
+def test_parent_sigterm_handler_reaps_child_and_grandchild(tmp_path):
+    child_pid = tmp_path / "child.pid"
+    grand_pid = tmp_path / "grand.pid"
+    script = (
+        "import os, signal, subprocess, sys, time\n"
+        f"g = subprocess.Popen([sys.executable, '-c', "
+        f"'import time; time.sleep(60)'])\n"
+        f"open({str(grand_pid)!r}, 'w').write(str(g.pid))\n"
+        "def stop(*a):\n"
+        "    g.terminate()\n"
+        "    try:\n"
+        "        g.wait(5)\n"
+        "    except Exception:\n"
+        "        g.kill()\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        f"open({str(child_pid)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n")
+    proc = subprocess.Popen([sys.executable, "-c", script])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not (
+            child_pid.exists() and grand_pid.exists()):
+        time.sleep(0.05)
+    assert child_pid.exists() and grand_pid.exists()
+    gp = int(grand_pid.read_text(encoding="utf-8"))
+    handler = repo_fanout._make_sigterm_handler(
+        [proc], grace=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
+    with pytest.raises(SystemExit):
+        handler(signal.SIGTERM, None)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(gp, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(gp, signal.SIGKILL)
+        pytest.fail("grandchild survived the parent SIGTERM")

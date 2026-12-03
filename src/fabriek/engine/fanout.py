@@ -126,12 +126,47 @@ def default_slug(value: str) -> str:
     return slug
 
 
+def validate_worktree_prefix(prefix: str) -> str:
+    """Reject a prefix that could escape ``--worktree-root``.
+
+    The prefix is operator input, so an unsafe value is refused loudly rather
+    than silently normalized: a silent rewrite of ``foo/../bar`` would hide a
+    path escape attempt.
+    """
+    if not prefix:
+        raise FanoutUsageError("--worktree-prefix must not be empty")
+    if "/" in prefix or "\\" in prefix:
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not contain a path separator")
+    if "\x00" in prefix:
+        raise FanoutUsageError(
+            "--worktree-prefix must not contain a NUL character")
+    if ".." in prefix:
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not contain '..'")
+    if prefix.startswith("-"):
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not start with '-'")
+    if prefix.endswith(".") or prefix.endswith("-"):
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not end with '.' or '-'")
+    if Path(prefix).is_absolute():
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} must not be an absolute path")
+    if default_slug(prefix) != prefix:
+        raise FanoutUsageError(
+            f"--worktree-prefix {prefix!r} is not a git-safe name segment "
+            f"(expected {default_slug(prefix)!r})")
+    return prefix
+
+
 def worktree_name(slug: str, prefix: str | None = None) -> str:
     """The worktree directory name. A cross-repo child namespaces its
     worktrees with ``fanout-<repo>@<slug>``; ``@`` cannot appear in either
     normalized slug, so the boundary is unambiguous. Single-repo runs keep
     the legacy ``fanout-<slug>`` name."""
     if prefix:
+        validate_worktree_prefix(prefix)
         return f"fanout-{prefix}@{slug}"
     return f"fanout-{slug}"
 
@@ -249,7 +284,7 @@ def plan_fanout(entries: Sequence[FanoutEntry], *, pipeline: Path,
         child_pipeline = worktree / pipeline_rel
         child_invocation = _re_root_document_paths(
             entry.invocation, repo_root, worktree)
-        argv = (sys.executable, "-m", "fabriek",
+        argv = (sys.executable, "-P", "-m", "fabriek",
                 str(child_pipeline), *child_invocation, *shared_flags)
         planned.append(FanoutPlanEntry(
             entry=entry, branch=f"loop/fanout/{entry.slug}",
@@ -282,7 +317,10 @@ def _worktree_branch_map(repo_root: Path) -> dict[str, Path]:
     """Parse ``git worktree list --porcelain`` into branch -> checkout path."""
     result = _git("worktree", "list", "--porcelain", cwd=Path(repo_root))
     if result.returncode != 0:
-        return {}
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise FanoutUsageError(
+            "git worktree list --porcelain failed: "
+            f"{detail or f'exit {result.returncode}'}")
     mapping: dict[str, Path] = {}
     path: Path | None = None
     for line in result.stdout.splitlines():
@@ -603,9 +641,20 @@ def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
         state.done.set()
 
 
-def _make_sigterm_handler(states: Sequence[_ChildState]):
+def _live_states(states) -> list[_ChildState]:
+    """Resolve the current child states, so a child spawned after the handler
+    was installed is still included in the signal path."""
+    if callable(states):
+        return list(states())
+    if isinstance(states, dict):
+        return list(states.values())
+    return list(states)
+
+
+def _make_sigterm_handler(states):
     def handler(signum, frame):
-        for state in states:
+        live = _live_states(states)
+        for state in live:
             if state.proc.poll() is None:
                 try:
                     state.proc.terminate()
@@ -613,9 +662,9 @@ def _make_sigterm_handler(states: Sequence[_ChildState]):
                     pass
         deadline = time.monotonic() + _SIGTERM_GRACE_SECONDS
         while (time.monotonic() < deadline
-               and any(state.proc.poll() is None for state in states)):
+               and any(state.proc.poll() is None for state in live)):
             time.sleep(0.05)
-        for state in states:
+        for state in live:
             if state.proc.poll() is None:
                 try:
                     state.proc.kill()
@@ -656,7 +705,7 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
         try:
             error = create_worktree(plan.repo_root, item.worktree,
                                     item.branch, plan.base_commit)
-        except OSError as exc:
+        except (OSError, FanoutUsageError) as exc:
             error = str(exc)
         if error is None and not item.pipeline.is_file():
             error = (f"pipeline file missing from the worktree: {item.pipeline}"
@@ -673,32 +722,33 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
 
     token = uuid.uuid4().hex
     states: dict[str, _ChildState] = {}
-    for item in created:
-        slug = item.entry.slug
-        try:
-            proc = subprocess.Popen(
-                list(item.argv), cwd=str(item.worktree),
-                env=_child_env(token, branch=item.branch, slug=slug),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                encoding="utf-8", errors="replace", bufsize=1)
-        except OSError as exc:
-            print(f"fanout: {slug}: ABORTED: cannot spawn: {exc}", file=err,
-                  flush=True)
-            skipped[slug] = FanoutStatus(
-                slug, item.branch, item.worktree, None, ABORTED,
-                started_at[slug], _utc_now())
-            continue
-        state = _ChildState(proc=proc)
-        states[slug] = state
-        threading.Thread(target=_pump, args=(proc, slug, out, state, token),
-                         daemon=True).start()
-
     previous = None
-    if states:
+    if created:
         previous = signal.signal(signal.SIGTERM,
-                                 _make_sigterm_handler(list(states.values())))
+                                 _make_sigterm_handler(states))
     interrupted = False
     try:
+        for item in created:
+            slug = item.entry.slug
+            try:
+                proc = subprocess.Popen(
+                    list(item.argv), cwd=str(item.worktree),
+                    env=_child_env(token, branch=item.branch, slug=slug),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace", bufsize=1)
+            except OSError as exc:
+                print(f"fanout: {slug}: ABORTED: cannot spawn: {exc}",
+                      file=err, flush=True)
+                skipped[slug] = FanoutStatus(
+                    slug, item.branch, item.worktree, None, ABORTED,
+                    started_at[slug], _utc_now())
+                continue
+            state = _ChildState(proc=proc)
+            states[slug] = state
+            threading.Thread(
+                target=_pump, args=(proc, slug, out, state, token),
+                daemon=True).start()
+
         try:
             while not all(state.done.is_set() for state in states.values()):
                 time.sleep(0.05)
@@ -844,6 +894,8 @@ def _run_fanout(argv: list[str]) -> int:
         argv = [*argv, *translate_manifest_runs(registry, runs_json)]
     parser = build_fanout_parser(registry, argv)
     args = parser.parse_args(argv)
+    if args.worktree_prefix is not None:
+        validate_worktree_prefix(args.worktree_prefix)
     if explicit is None and args.pipeline is not None:
         raise FanoutUsageError(
             "PIPELINE must come before document-source options")
