@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PUBLISH = REPO_ROOT / "tools" / "publish.py"
@@ -70,6 +71,7 @@ def make_repo(tmp_path: Path, version: str = "0.2.0", unreleased: str = "",
     bare = tmp_path / "bare.git"
     _git(tmp_path, "init", "--bare", str(bare))
     _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "push", "-u", "origin", "main")
     return repo, bare
 
 
@@ -514,6 +516,142 @@ class TestNoAdd:
         assert "excluded from the release commit" in proc.stdout
 
 
+class TestPrepare:
+    def test_prepare_creates_release_branch_without_tag(self, tmp_path):
+        repo, bare = make_repo(tmp_path)
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        assert read_version(repo) == "0.2.1"
+        assert "## [0.2.1]" in read_changelog(repo)
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "release/v0.2.1"
+        assert last_subject(repo) == "release: v0.2.1"
+        assert tags(repo) == []
+        refs = _git(repo, "ls-remote", str(bare)).stdout
+        assert "refs/heads/release/v0.2.1" in refs
+        assert "refs/tags/v0.2.1" not in refs
+        assert "release/v0.2.1" in proc.stdout
+
+    def test_prepare_never_sweeps_uncommitted_files(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "wip.txt").write_text("wip\n")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        committed = set(_git(repo, "show", "--pretty=format:", "--name-only",
+                             "HEAD").stdout.split())
+        assert committed == {"CHANGELOG.md", "pyproject.toml"}
+        assert "wip.txt" in _git(repo, "status", "--porcelain").stdout
+
+    def test_prepare_does_not_commit_already_staged_files(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "staged.txt").write_text("staged\n")
+        _git(repo, "add", "staged.txt")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        committed = set(_git(repo, "show", "--pretty=format:", "--name-only",
+                             "HEAD").stdout.split())
+        assert committed == {"CHANGELOG.md", "pyproject.toml"}
+        assert "staged.txt" in _git(repo, "status", "--porcelain").stdout
+
+    def test_prepare_refuses_off_base_branch(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "switch", "-c", "feature")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "main" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+
+    def test_prepare_supports_prereleases(self, tmp_path):
+        repo, bare = make_repo(tmp_path)
+        proc = run_publish(repo, "1.0.0rc1", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        assert read_version(repo) == "1.0.0rc1"
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "release/v1.0.0rc1"
+        assert tags(repo) == []
+        refs = _git(repo, "ls-remote", str(bare)).stdout
+        assert "refs/heads/release/v1.0.0rc1" in refs
+        assert "refs/tags/v1.0.0rc1" not in refs
+
+    def test_prepare_refuses_stale_base(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "later.txt").write_text("later\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "feat: later")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "origin/main" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+
+    def test_prepare_refuses_dirty_pyproject(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        pyproject = repo / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text().replace('description = "test"',
+                                          'description = "edited"')
+        )
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "pyproject.toml" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "main"
+
+    def test_prepare_refuses_dirty_changelog(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        changelog = repo / "CHANGELOG.md"
+        changelog.write_text(changelog.read_text() + "\nlocal edit\n")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "CHANGELOG.md" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+
+    def test_prepare_refuses_staged_release_file(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        pyproject = repo / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text().replace('description = "test"',
+                                          'description = "staged"')
+        )
+        _git(repo, "add", "pyproject.toml")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "pyproject.toml" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+
+    def test_prepare_refuses_existing_release_branch(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "branch", "release/v0.2.1")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "release/v0.2.1" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+
+    def test_prepare_dry_run_changes_nothing(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        before_pyproject = (repo / "pyproject.toml").read_text()
+        before_changelog = (repo / "CHANGELOG.md").read_text()
+        proc = run_publish(repo, "--minor", "--prepare", "--dry-run")
+        assert proc.returncode == 0, proc.stderr
+        assert "release/v0.3.0" in proc.stdout
+        assert (repo / "pyproject.toml").read_text() == before_pyproject
+        assert (repo / "CHANGELOG.md").read_text() == before_changelog
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "main"
+        assert tags(repo) == []
+
+    def test_prepare_rejects_no_add(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr", "--no-add")
+        assert proc.returncode != 0
+        assert "--no-add" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+
+
 class TestArgs:
     def test_no_selector_fails(self, tmp_path):
         repo, _ = make_repo(tmp_path)
@@ -548,3 +686,154 @@ class TestPublishCommandFile:
                     "a publish.py shell block without --dry-run would cut "
                     "a release before the user is asked: %r" % line
                 )
+
+    def test_real_publish_uses_prepare(self):
+        text = self.COMMAND_FILE.read_text()
+        assert "tools/publish.py $ARGUMENTS --prepare --yes" in text, (
+            "the real publish must prepare a release PR; the tag and PyPI "
+            "publish happen after the PR merges"
+        )
+
+
+class TestReleaseWorkflow:
+    """release.yml is the post-merge publisher: it must tag the merged
+    commit and publish that version, never publish a feature branch."""
+
+    WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
+
+    def _triggers(self) -> dict:
+        loaded = yaml.safe_load(self.WORKFLOW.read_text())
+        return loaded["on"] if "on" in loaded else loaded[True]
+
+    def _resolve_run(self) -> str:
+        loaded = yaml.safe_load(self.WORKFLOW.read_text())
+        for step in loaded["jobs"]["resolve"]["steps"]:
+            if step.get("name") == "Resolve the version to release":
+                return step["run"]
+        raise AssertionError("resolve step not found")
+
+    def _run_resolve(
+        self, repo: Path, tmp_path: Path, *, event: str = "push",
+        ref_type: str = "branch", ref: str = "refs/heads/main",
+        force: str = "false",
+    ) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+        script = tmp_path / "resolve.sh"
+        script.write_text(self._resolve_run())
+        out = tmp_path / "resolve.out"
+        env = {
+            **os.environ,
+            "GITHUB_OUTPUT": str(out),
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF_TYPE": ref_type,
+            "GITHUB_REF": ref,
+            "FORCE": force,
+            "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+        }
+        proc = subprocess.run(
+            ["bash", str(script)], cwd=repo, capture_output=True,
+            text=True, env=env,
+        )
+        outputs: dict[str, str] = {}
+        if out.exists():
+            for line in out.read_text().splitlines():
+                key, _, value = line.partition("=")
+                outputs[key] = value
+        return proc, outputs
+
+    def test_resolve_untagged_main_releases(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        proc, out = self._run_resolve(repo, tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert out["version"] == "0.2.0"
+        assert out["should_release"] == "true"
+
+    def test_resolve_tagged_main_skips(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v0.2.0", "-m", "release v0.2.0")
+        _git(repo, "push", "origin", "v0.2.0")
+        proc, out = self._run_resolve(repo, tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert out["should_release"] == "false"
+
+    def test_resolve_matching_tag_push_releases(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v0.2.0", "-m", "release v0.2.0")
+        _git(repo, "push", "origin", "v0.2.0")
+        proc, out = self._run_resolve(
+            repo, tmp_path, ref_type="tag", ref="refs/tags/v0.2.0")
+        assert proc.returncode == 0, proc.stderr
+        assert out["should_release"] == "true"
+
+    def test_resolve_rejects_tag_push_with_mismatched_version(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v9.9.9", "-m", "wrong tag")
+        _git(repo, "push", "origin", "v9.9.9")
+        proc, _ = self._run_resolve(
+            repo, tmp_path, ref_type="tag", ref="refs/tags/v9.9.9")
+        assert proc.returncode != 0
+        assert "does not match" in proc.stderr
+
+    def test_resolve_dispatch_from_feature_branch_skips_even_with_force(
+        self, tmp_path
+    ):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "switch", "-c", "feature")
+        (repo / "feature.txt").write_text("feature\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "feat: feature")
+        proc, out = self._run_resolve(
+            repo, tmp_path, event="workflow_dispatch", ref_type="branch",
+            ref="refs/heads/feature", force="true")
+        assert proc.returncode == 0, proc.stderr
+        assert out["should_release"] == "false"
+
+    def test_resolve_force_refuses_existing_tag_on_older_commit(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v0.2.0", "-m", "release v0.2.0")
+        _git(repo, "push", "origin", "v0.2.0")
+        (repo / "later.txt").write_text("later\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "feat: later")
+        _git(repo, "push", "origin", "main")
+        proc, _ = self._run_resolve(
+            repo, tmp_path, event="workflow_dispatch", ref_type="branch",
+            ref="refs/heads/main", force="true")
+        assert proc.returncode != 0
+        assert "different commit" in proc.stderr
+
+    def test_triggers_on_main_and_tags(self):
+        triggers = self._triggers()
+        assert triggers["push"]["branches"] == ["main"]
+        assert triggers["push"]["tags"] == ["v*"]
+        assert "workflow_dispatch" in triggers
+
+    def test_tags_the_resolved_version(self):
+        text = self.WORKFLOW.read_text()
+        assert "needs.resolve.outputs.tag" in text
+        assert 'git tag -a "${TAG}"' in text
+        assert "tag_name: ${{ needs.resolve.outputs.tag }}" in text
+        assert "GITHUB_REF_NAME" not in text
+
+    def test_marks_prereleases_as_prereleases(self):
+        text = self.WORKFLOW.read_text()
+        assert "prerelease: ${{ needs.resolve.outputs.prerelease == 'true' }}" in text
+        assert "(a|b|rc|\\.dev)" in text
+
+    def test_retry_creates_missing_release_without_republishing(self):
+        loaded = yaml.safe_load(self.WORKFLOW.read_text())
+        steps = loaded["jobs"]["release"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        check = by_name["Check for an existing GitHub Release"]
+        assert "gh release view" in check["run"]
+        release = by_name["GitHub Release"]
+        assert release["if"] == "steps.check-release.outputs.exists != 'true'"
+        publish = by_name["Publish to PyPI"]
+        assert "already_published" in publish["if"]
+
+    def test_skips_versions_that_are_already_tagged(self):
+        text = self.WORKFLOW.read_text()
+        assert "should_release" in text
+        assert "ls-remote --tags" in text
+        assert '"merge-base"' in text
+        assert '"--is-ancestor"' in text
+        assert "already_published" in text
