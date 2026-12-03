@@ -345,11 +345,17 @@ def create_pull_request(
         f"Merging this pull request triggers release.yml, which tags {tag} "
         "and publishes to PyPI.\n"
     )
-    proc = subprocess.run(
-        ["gh", "pr", "create", "--base", base, "--head", head,
-         "--title", f"release: {tag}", "--body", body],
-        cwd=root, capture_output=True, text=True,
-    )
+    try:
+        proc = subprocess.run(
+            ["gh", "pr", "create", "--base", base, "--head", head,
+             "--title", f"release: {tag}", "--body", body],
+            cwd=root, capture_output=True, text=True,
+        )
+    except FileNotFoundError as exc:
+        raise PublishError(
+            f"{head} is pushed but the gh CLI was not found; open the pull "
+            f"request manually against {base}."
+        ) from exc
     if proc.returncode != 0:
         raise PublishError(
             f"{head} is pushed but `gh pr create` failed: "
