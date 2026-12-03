@@ -76,6 +76,33 @@ def test_workflow_covers_every_required_check_class() -> None:
     assert {"trivy-fs", "trivy-image", "codeql", "gitleaks", "zizmor"} <= set(jobs(workflow))
 
 
+def test_docs_only_changes_do_not_trigger_scans() -> None:
+    workflow = load_workflow()
+    declared = triggers(workflow)
+    docs_paths = {
+        "**/*.md",
+        "docs/**",
+        "planning-docs/**",
+        "aidlc-docs/**",
+        "brainstorming/**",
+    }
+    code_paths = {
+        "src/**",
+        "tests/**",
+        ".github/workflows/**",
+        "Dockerfile*",
+        "pyproject.toml",
+        "uv.lock",
+    }
+    for event in ("push", "pull_request"):
+        event_config = declared[event]
+        assert isinstance(event_config, dict), f"{event} must be a mapping"
+        ignored = set(event_config.get("paths-ignore") or [])
+        assert docs_paths <= ignored, f"{event} must ignore docs-only changes"
+        assert not (code_paths & ignored), f"{event} must not ignore code paths"
+        assert "paths" not in event_config, f"{event} must use paths-ignore, not an allowlist"
+
+
 def test_top_level_permissions_are_empty() -> None:
     workflow = load_workflow()
     assert workflow.get("permissions") == {}, "top-level permissions must be empty; each job opts in"

@@ -3,7 +3,21 @@ name: Security
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "planning-docs/**"
+      - "aidlc-docs/**"
+      - "brainstorming/**"
+      - "LICENSE"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "planning-docs/**"
+      - "aidlc-docs/**"
+      - "brainstorming/**"
+      - "LICENSE"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
