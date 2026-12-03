@@ -526,6 +526,7 @@ def test_network_policy_falls_back_to_create_when_replace_fails():
 
 
 def test_workspace_transfer_uses_pods_exec(monkeypatch, tmp_path):
+    pytest.importorskip("kubernetes")
     config = K8sBackendConfig(
         namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
         run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)

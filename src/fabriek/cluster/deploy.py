@@ -168,8 +168,6 @@ def _is_conflict(exc: Exception) -> bool:
 
 def _replace_existing(api: Any, k8s_client: Any,
                       doc: dict[str, Any]) -> None:
-    from kubernetes.client.exceptions import ApiException
-
     kind = doc.get("kind")
     meta = doc.get("metadata") or {}
     name = str(meta.get("name"))

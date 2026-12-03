@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -483,6 +487,64 @@ def test_replace_existing_pvc_is_create_only_and_rejects_a_size_change():
     with pytest.raises(ManifestError, match="Delete the claim"):
         _replace_existing(api, _FakeClient(api), doc)
     assert api.replaced == []
+
+
+def test_replace_existing_does_not_require_the_kubernetes_client(tmp_path):
+    """CI installs only the dev extra, so _replace_existing must not import
+    the optional [cloud] client. Run the helper in a child process with
+    kubernetes blocked from import, against the real duck-typed fakes."""
+    src_dir = Path(__file__).resolve().parents[1] / "src"
+    script = tmp_path / "replace_without_kubernetes.py"
+    script.write_text(
+        "import sys\n"
+        "class _Block:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'kubernetes' or fullname.startswith('kubernetes.'):\n"
+        "            raise ModuleNotFoundError('blocked', name=fullname)\n"
+        "sys.meta_path.insert(0, _Block())\n"
+        "from types import SimpleNamespace\n"
+        "from fabriek.cluster.deploy import _replace_existing\n"
+        "class _FakeApi:\n"
+        "    def __init__(self, existing):\n"
+        "        self.existing = existing\n"
+        "        self.replaced = []\n"
+        "    def read_namespaced_service(self, name, namespace):\n"
+        "        return self.existing\n"
+        "    def replace_namespaced_service(self, name, namespace, doc):\n"
+        "        self.replaced.append(doc)\n"
+        "class _FakeClient:\n"
+        "    def __init__(self, api):\n"
+        "        self._api = api\n"
+        "    def CoreV1Api(self):\n"
+        "        return self._api\n"
+        "    def RbacAuthorizationV1Api(self):\n"
+        "        return self._api\n"
+        "    def NetworkingV1Api(self):\n"
+        "        return self._api\n"
+        "    def AppsV1Api(self):\n"
+        "        return self._api\n"
+        "    def BatchV1Api(self):\n"
+        "        return self._api\n"
+        "existing = SimpleNamespace(\n"
+        "    metadata=SimpleNamespace(resource_version='42'),\n"
+        "    spec=SimpleNamespace(cluster_ip='10.0.0.7',\n"
+        "                         cluster_ips=['10.0.0.7'],\n"
+        "                         ip_families=['IPv4']))\n"
+        "api = _FakeApi(existing)\n"
+        "doc = {'apiVersion': 'v1', 'kind': 'Service',\n"
+        "       'metadata': {'name': 'svc', 'namespace': 'fabriek-system'},\n"
+        "       'spec': {'type': 'ClusterIP', 'ports': [{'port': 80}]}}\n"
+        "_replace_existing(api, _FakeClient(api), doc)\n"
+        "assert api.replaced\n"
+        "print('replace-existing-ok')\n",
+        encoding="utf-8")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(src_dir), str(tmp_path)])
+    result = subprocess.run([sys.executable, str(script)],
+                            capture_output=True, text=True, env=env,
+                            timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "replace-existing-ok" in result.stdout
 
 
 def test_a_second_apply_detects_the_already_exists_conflict():
