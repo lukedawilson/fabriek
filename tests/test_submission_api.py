@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -175,3 +179,47 @@ def test_autoscaler_from_env_reads_the_deployment_name(monkeypatch):
     monkeypatch.setenv("FABRIEK_WORKER_DEPLOYMENT", "fabriek-workers")
     monkeypatch.setenv("FABRIEK_WORKER_NAMESPACE", "fabriek-system")
     assert callable(autoscaler_from_env())
+
+
+def _readline_within(stream, seconds):
+    """Read one line from a pipe with a bound; None when nothing arrives.
+
+    A readiness probe must never block forever on a child's stdout (see the
+    qa.agent.md service-probe rule).
+    """
+    result: dict = {}
+
+    def read() -> None:
+        result["line"] = stream.readline()
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return result.get("line")
+
+
+def test_startup_banner_is_flushed_and_readable_from_a_pipe(tmp_path):
+    """The API's banner must arrive on a piped stdout while it still runs.
+
+    With block buffering, `readline()` on the pipe only returns at process
+    exit, which deadlocked the 074 qa probe: the server was already serving
+    but the probe waited forever for the line.
+    """
+    env = os.environ.copy()
+    env["FABRIEK_RUN_STORE"] = str(tmp_path / "runs.sqlite")
+    env["FABRIEK_API_PORT"] = "0"
+    env["FABRIEK_BIND_HOST"] = "127.0.0.1"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "fabriek.cluster.api"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        text=True,
+    )
+    try:
+        line = _readline_within(proc.stdout, 5)
+        assert line is not None, "no banner line within 5s: stdout not flushed"
+        assert line.startswith("submission API on"), f"unexpected banner: {line!r}"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

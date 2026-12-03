@@ -371,7 +371,7 @@ def _main() -> int:
     store = RunStore(store_path)
     httpd, _thread = serve_api(store, port, autoscale=autoscaler_from_env(),
                                host=host)
-    print(f"submission API on {host}:{httpd.server_address[1]}")
+    print(f"submission API on {host}:{httpd.server_address[1]}", flush=True)
     try:
         import time
         while True:
