@@ -542,6 +542,17 @@ class TestPrepare:
         assert committed == {"CHANGELOG.md", "pyproject.toml"}
         assert "wip.txt" in _git(repo, "status", "--porcelain").stdout
 
+    def test_prepare_does_not_commit_already_staged_files(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "staged.txt").write_text("staged\n")
+        _git(repo, "add", "staged.txt")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        committed = set(_git(repo, "show", "--pretty=format:", "--name-only",
+                             "HEAD").stdout.split())
+        assert committed == {"CHANGELOG.md", "pyproject.toml"}
+        assert "staged.txt" in _git(repo, "status", "--porcelain").stdout
+
     def test_prepare_refuses_off_base_branch(self, tmp_path):
         repo, _ = make_repo(tmp_path)
         _git(repo, "switch", "-c", "feature")
@@ -655,6 +666,102 @@ class TestReleaseWorkflow:
     def _triggers(self) -> dict:
         loaded = yaml.safe_load(self.WORKFLOW.read_text())
         return loaded["on"] if "on" in loaded else loaded[True]
+
+    def _resolve_run(self) -> str:
+        loaded = yaml.safe_load(self.WORKFLOW.read_text())
+        for step in loaded["jobs"]["resolve"]["steps"]:
+            if step.get("name") == "Resolve the version to release":
+                return step["run"]
+        raise AssertionError("resolve step not found")
+
+    def _run_resolve(
+        self, repo: Path, tmp_path: Path, *, event: str = "push",
+        ref_type: str = "branch", ref: str = "refs/heads/main",
+        force: str = "false",
+    ) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+        script = tmp_path / "resolve.sh"
+        script.write_text(self._resolve_run())
+        out = tmp_path / "resolve.out"
+        env = {
+            **os.environ,
+            "GITHUB_OUTPUT": str(out),
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF_TYPE": ref_type,
+            "GITHUB_REF": ref,
+            "FORCE": force,
+            "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+        }
+        proc = subprocess.run(
+            ["bash", str(script)], cwd=repo, capture_output=True,
+            text=True, env=env,
+        )
+        outputs: dict[str, str] = {}
+        if out.exists():
+            for line in out.read_text().splitlines():
+                key, _, value = line.partition("=")
+                outputs[key] = value
+        return proc, outputs
+
+    def test_resolve_untagged_main_releases(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        proc, out = self._run_resolve(repo, tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert out["version"] == "0.2.0"
+        assert out["should_release"] == "true"
+
+    def test_resolve_tagged_main_skips(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v0.2.0", "-m", "release v0.2.0")
+        _git(repo, "push", "origin", "v0.2.0")
+        proc, out = self._run_resolve(repo, tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert out["should_release"] == "false"
+
+    def test_resolve_matching_tag_push_releases(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v0.2.0", "-m", "release v0.2.0")
+        _git(repo, "push", "origin", "v0.2.0")
+        proc, out = self._run_resolve(
+            repo, tmp_path, ref_type="tag", ref="refs/tags/v0.2.0")
+        assert proc.returncode == 0, proc.stderr
+        assert out["should_release"] == "true"
+
+    def test_resolve_rejects_tag_push_with_mismatched_version(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v9.9.9", "-m", "wrong tag")
+        _git(repo, "push", "origin", "v9.9.9")
+        proc, _ = self._run_resolve(
+            repo, tmp_path, ref_type="tag", ref="refs/tags/v9.9.9")
+        assert proc.returncode != 0
+        assert "does not match" in proc.stderr
+
+    def test_resolve_dispatch_from_feature_branch_skips_even_with_force(
+        self, tmp_path
+    ):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "switch", "-c", "feature")
+        (repo / "feature.txt").write_text("feature\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "feat: feature")
+        proc, out = self._run_resolve(
+            repo, tmp_path, event="workflow_dispatch", ref_type="branch",
+            ref="refs/heads/feature", force="true")
+        assert proc.returncode == 0, proc.stderr
+        assert out["should_release"] == "false"
+
+    def test_resolve_force_refuses_existing_tag_on_older_commit(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "-a", "v0.2.0", "-m", "release v0.2.0")
+        _git(repo, "push", "origin", "v0.2.0")
+        (repo / "later.txt").write_text("later\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "feat: later")
+        _git(repo, "push", "origin", "main")
+        proc, _ = self._run_resolve(
+            repo, tmp_path, event="workflow_dispatch", ref_type="branch",
+            ref="refs/heads/main", force="true")
+        assert proc.returncode != 0
+        assert "different commit" in proc.stderr
 
     def test_triggers_on_main_and_tags(self):
         triggers = self._triggers()

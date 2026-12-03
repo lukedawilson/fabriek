@@ -520,8 +520,10 @@ def main(argv: list[str] | None = None) -> int:
             (pyproject).write_text(
                 bump_pyproject_text(pyproject.read_text(), str(target)))
             changelog_path.write_text(new_changelog)
-            git(root, "add", "--", str(pyproject.name), str(changelog_path.name))
-            git(root, "commit", "-m", f"release: {tag}")
+            # Pathspec commit, not `git add`: unrelated files that were
+            # already staged must not ride into the release commit.
+            git(root, "commit", "-m", f"release: {tag}", "--",
+                str(pyproject.name), str(changelog_path.name))
             git(root, "push", "-u", "origin",
                 f"HEAD:refs/heads/{release_branch}")
             print(f"Prepared {tag} on {release_branch}.")
