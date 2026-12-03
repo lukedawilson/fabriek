@@ -48,7 +48,7 @@ def test_table_columns_and_footer():
                    "Analytics"):
         assert f">{column}</cds-table-header-cell>" in page
     assert 'class="runs-table"' in page
-    assert "Press ctrl+c in the terminal to stop the fanout" in page
+    assert "Press ctrl+c in the terminal to stop the run" in page
     assert 'id="fanout-body"' in page
 
 

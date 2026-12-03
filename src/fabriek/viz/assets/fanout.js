@@ -114,7 +114,7 @@
 
   function renderTop(snapshot) {
     if (snapshot.fanout_id) { currentId = snapshot.fanout_id; }
-    setText("fanout-heading", "Fanout " + asText(currentId));
+    setText("fanout-heading", "Live " + asText(currentId));
     var badge = el("fanout-state");
     if (badge) {
       var state = asText(snapshot.state || "starting");

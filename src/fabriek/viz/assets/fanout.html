@@ -10,7 +10,7 @@
 <script type="module" src="/vendor/data-table.min.js"></script>
 </head>
 <body>
-<a class="skip" href="#fanout-main">Skip to fanout</a>
+<a class="skip" href="#fanout-main">Skip to live</a>
 <cds-header class="hdr" aria-label="fabriek">
   <cds-header-name href="/"><span class="mark" aria-hidden="true"></span>fabriek</cds-header-name>
   <nav class="hdr-right" aria-label="fabriek actions">
@@ -31,9 +31,9 @@
   </nav>
 </cds-header>
 <main class="runs-shell" id="fanout-root">
-  <section id="fanout-main" aria-label="Live fanout">
-    <section class="panel aggregate" aria-label="Fanout summary">
-      <div class="panel-h"><span id="fanout-heading">Fanout</span>
+  <section id="fanout-main" aria-label="Live run">
+    <section class="panel aggregate" aria-label="Live summary">
+      <div class="panel-h"><span id="fanout-heading">Live</span>
         <span id="fanout-state" class="badge status-running">starting</span></div>
       <div class="aggregate-body">
         <div class="metric-grid">
@@ -49,7 +49,7 @@
       </div>
     </section>
     <div id="fanout-notice" class="notice" role="status" aria-live="polite"></div>
-    <section class="panel" aria-label="Fanout entries">
+    <section class="panel" aria-label="Live entries">
       <div class="panel-h"><span>Live entries</span>
         <span id="fanout-count" class="mono"></span></div>
       <div class="table-wrap">
@@ -69,7 +69,7 @@
         </cds-table>
       </div>
     </section>
-    <p class="empty">Press ctrl+c in the terminal to stop the fanout and its live servers.</p>
+    <p class="empty">Press ctrl+c in the terminal to stop the run and its live servers.</p>
   </section>
 </main>
 <script src="fanout.js"></script>
