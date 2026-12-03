@@ -206,14 +206,15 @@ class TestTerminalTimeoutOverride:
         ex(TerminalAction(command="echo hi", timeout=30), None)
         assert fake_sandbox.requests[0].timeout == 30
 
-    def test_unset_keeps_none(self, fake_sandbox, tmp_path):
+    def test_unset_gets_engine_default(self, fake_sandbox, tmp_path):
         from openhands.tools.terminal import TerminalAction
 
+        from fabriek.engine.agents import DEFAULT_TERMINAL_TIMEOUT
         from fabriek.engine.agents import SandboxTerminalExecutor
         ex = SandboxTerminalExecutor(
             fake_sandbox, workspace=str(tmp_path), env={"PATH": "/bin"})
         ex(TerminalAction(command="echo hi"), None)
-        assert fake_sandbox.requests[0].timeout is None
+        assert fake_sandbox.requests[0].timeout == DEFAULT_TERMINAL_TIMEOUT
 
 
 class TestRegisterSandboxTerminal:

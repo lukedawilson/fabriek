@@ -121,6 +121,8 @@ def load_brief_agent(name: str, sections: list[str], llm: LLM) -> "Agent":
     return agent_definition_to_factory(agent_def)(llm)
 
 
+DEFAULT_TERMINAL_TIMEOUT = 600.0  # seconds - one terminal invocation; same budget as a command step
+
 class SandboxTerminalExecutor(ToolExecutor):
     """A stateless terminal executor: each action is a fresh ``Sandbox.run``
     (no persistent shell session). ``is_input`` degrades to an unsupported
@@ -168,6 +170,8 @@ class SandboxTerminalExecutor(ToolExecutor):
         timeout = action.timeout
         if timeout is None and self._terminal_timeout is not None:
             timeout = self._terminal_timeout
+        if timeout is None:
+            timeout = DEFAULT_TERMINAL_TIMEOUT
         argv = command_argv(action.command)
         forbidden = match_forbidden_command(argv, self._forbidden_commands)
         if forbidden is not None:

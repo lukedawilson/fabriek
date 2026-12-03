@@ -93,7 +93,7 @@ steps:
 | `secrets:` (top-level) / step `secrets:` | Declares secret **refs only - never values**; each step opts in to the refs it needs. Resolved host-side and injected into that step's exec env only. See [secrets](#secrets). |
 | `profile:` (top-level) | Names a bundled toolchain profile (`python`, `dotnet-node`, `rust`) or a consumer profile file path, merged at load time: isolation key-wise with the pipeline winning, caches unioned profile-first. A path-shaped ref resolves relative to the pipeline file's directory, so path profiles work from any working directory. |
 | `isolation:` (optional) | Configures the sandbox - image override, resource caps, `allow_git_mutations`, `seccomp_profile`. It can never disable it. See [isolation](#isolation). |
-| `terminal_timeout:` | Optional agent-step per-action timeout in seconds; overrides the SDK tool default. |
+| `terminal_timeout:` | Optional agent-step per-action timeout in seconds. When neither the step nor the per-call value sets one, the engine default of 600 seconds applies (the same budget as a command step). Set it higher only for steps whose single invocations legitimately run longer. |
 | `finalize_nudge_turns:` | Optional agent-step final-response nudge; requires `max_iterations:` and must be less than it. |
 | `deps_policy:` / `lockfiles:` | `locked` (default) or `open`. The human-owned lockfile is the source of truth under `locked`; see [dependency policy](#dependency-policy-locked-by-default). |
 | `caches:` / `sync_excludes:` | Top-level run-wide lists. `caches:` names toolchain cache dirs bind-mounted rw from host-side stores (a `setup:` hook can warm them); `sync_excludes:` names non-gitignored scratch paths skipped from export and sync-back. |
