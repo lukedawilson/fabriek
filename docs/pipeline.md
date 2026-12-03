@@ -149,6 +149,17 @@ isolation:
   the sandbox. An explicit `state_dir:` keeps working unchanged; pointing it
   inside the workspace is an author-accepted exposure.
 
+## Fanout run metadata
+
+A run started under `fabriek fanout` records five informational values in
+its checkpoint: the fanout id, the repo display name, the resolved repo-root
+path, the worktree branch, and the document source slug. They drive the Runs
+repo filter and the per-repo Stats aggregation and nothing else: they do not
+participate in checkpoint selection, state-dir hashing, resume, or pipeline
+behavior. Older checkpoints have none of these keys and render blank repo
+fields, aggregating under `(unattributed)` in Stats; there is no migration or
+backfill, and resume does not rewrite them.
+
 ## Mounts and egress
 
 Per-step workspace isolation: a step mounts only what its `mounts:` declares

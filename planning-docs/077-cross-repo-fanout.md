@@ -1,5 +1,7 @@
 # Cross-repo fanout - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Add `fabriek fanout <manifest>` so one command fans out across locally checked-out sibling repos, each repo running its own pipeline and document sources independently, and present the resulting runs in one flat, filterable run list with per-repo stats.
 
 **Size:** Large. It adds a parent orchestrator and manifest format, a repo-to-parent status protocol, run metadata, worktree namespacing, and viz list and stats changes.
