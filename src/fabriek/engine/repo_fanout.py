@@ -35,6 +35,7 @@ from .fanout import (
     ENTRY_PREFIX,
     ENTRY_STARTED_PREFIX,
     FANOUT_ID_ENV,
+    FANOUT_LANDING_ENV,
     FANOUT_REPO_ENV,
     FANOUT_REPO_ID_ENV,
     FAILED,
@@ -438,13 +439,18 @@ def build_child_argv(repo: ResolvedRepo, *, base_ref: str,
 
 
 def build_child_env(repo: ResolvedRepo, *, fanout_id: str,
-                    token: str) -> dict[str, str]:
+                    token: str,
+                    landing_url: str | None = None) -> dict[str, str]:
     env = {**os.environ}
     env.pop(TOKEN_ENV, None)
     env[PARENT_TOKEN_ENV] = token
     env[FANOUT_ID_ENV] = fanout_id
     env[FANOUT_REPO_ENV] = repo.name
     env[FANOUT_REPO_ID_ENV] = str(repo.path)
+    if landing_url is None:
+        env.pop(FANOUT_LANDING_ENV, None)
+    else:
+        env[FANOUT_LANDING_ENV] = landing_url
     if repo.runs is None:
         env.pop(RUNS_ENV, None)
     else:
@@ -580,6 +586,7 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                   shared_flags: tuple[str, ...], fanout_id: str,
                   out: TextIO | None = None,
                   progress: FanoutProgress | None = None,
+                  landing_url: str | None = None,
                   ) -> tuple[list[RepoRun], int, list[subprocess.Popen], bool]:
     """Spawn every repo child concurrently and consume its machine lines."""
     out = out or sys.stdout
@@ -600,7 +607,8 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                                     worktree_root=worktree_root,
                                     shared_flags=shared_flags)
             env = build_child_env(run.repo, fanout_id=fanout_id,
-                                  token=run.token)
+                                  token=run.token,
+                                  landing_url=landing_url)
             run.started_at = _utc_now()
             try:
                 proc = subprocess.Popen(
@@ -869,6 +877,7 @@ def _run_repo_fanout(argv: list[str]) -> int:
     progress = FanoutProgress(fanout_id, repos)
     procs: list[subprocess.Popen] = []
     history = None
+    fanout_url = None
     previous = signal.signal(signal.SIGTERM,
                              _make_sigterm_handler(procs))
     try:
@@ -884,7 +893,8 @@ def _run_repo_fanout(argv: list[str]) -> int:
 
         runs, exit_code, children, interrupted = execute_repos(
             repos, base_ref=args.base_ref, worktree_root=worktree_root,
-            shared_flags=shared, fanout_id=fanout_id, progress=progress)
+            shared_flags=shared, fanout_id=fanout_id, progress=progress,
+            landing_url=fanout_url)
         progress.finish(exit_code, interrupted)
         procs.extend(children)
         rows = flat_rows(runs)

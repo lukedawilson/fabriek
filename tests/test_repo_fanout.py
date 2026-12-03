@@ -47,9 +47,9 @@ from fabriek.engine.repo_fanout import (
     _pump_repo,
 )
 from fabriek.engine.fanout import (
-    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, PARENT_TOKEN_ENV, PLANNED_PREFIX,
-    REPO_OUTCOME_PREFIX, RUNS_ENV, SKIPPED, TOKEN_ENV,
-    PASSED, FAILED, ABORTED,
+    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_LANDING_ENV,
+    PARENT_TOKEN_ENV, PLANNED_PREFIX, REPO_OUTCOME_PREFIX, RUNS_ENV,
+    SKIPPED, TOKEN_ENV, PASSED, FAILED, ABORTED,
 )
 
 
@@ -303,6 +303,18 @@ class TestChildInvocation:
         repo = self._repo(tmp_path, ({"plan": "a.md"},))
         env = build_child_env(repo, fanout_id="id", token="tok")
         assert json.loads(env[RUNS_ENV]) == [{"plan": "a.md"}]
+
+    def test_env_carries_the_landing_url_only_when_present(
+            self, tmp_path, monkeypatch):
+        repo = self._repo(tmp_path, None)
+        monkeypatch.setenv(FANOUT_LANDING_ENV, "http://stale")
+        env = build_child_env(
+            repo, fanout_id="id", token="tok",
+            landing_url="http://127.0.0.1:8501/fanout/fid")
+        assert env[FANOUT_LANDING_ENV] == (
+            "http://127.0.0.1:8501/fanout/fid")
+        env = build_child_env(repo, fanout_id="id", token="tok")
+        assert FANOUT_LANDING_ENV not in env
 
     def test_fanout_id_shape(self):
         value = new_fanout_id(pid=4210)

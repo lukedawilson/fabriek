@@ -16,8 +16,9 @@ import pytest
 from fabriek.engine import fanout as fanout_module
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
-    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, OUTCOME_PREFIX, PARENT_TOKEN_ENV,
-    PLANNED_PREFIX, TOKEN_ENV, FanoutEntry, FanoutPlan, FanoutPlanEntry,
+    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_LANDING_ENV, OUTCOME_PREFIX,
+    PARENT_TOKEN_ENV, PLANNED_PREFIX, TOKEN_ENV,
+    FanoutEntry, FanoutPlan, FanoutPlanEntry,
     FanoutStatus, FanoutUsageError, _ChildState, _child_env, _execute, _pump,
     _emit_planned_protocol, _emit_repo_protocol, _shared_flags,
     _should_keep_alive, aggregate_exit_code, build_fanout_parser,
@@ -696,6 +697,12 @@ class TestStreamMatchers:
     def test_child_env_overrides_preexisting_token(self, monkeypatch):
         monkeypatch.setenv(TOKEN_ENV, "stale")
         assert _child_env("fresh")[TOKEN_ENV] == "fresh"
+
+    def test_child_env_preserves_the_landing_url(self, monkeypatch):
+        url = "http://127.0.0.1:8501/fanout/fid"
+        monkeypatch.setenv(FANOUT_LANDING_ENV, url)
+        env = _child_env("fresh")
+        assert env[FANOUT_LANDING_ENV] == url
 
     def test_pump_threads_token_end_to_end(self):
         token = "feedfacefeedface"

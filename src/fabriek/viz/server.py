@@ -55,11 +55,11 @@ def _vendor_files() -> dict:
 RUNS_BACK_MARKER = "<!--runs-back-->"
 RUNS_BACK_LINK = '<a class="hdr-link" href="/">Current run</a>'
 
-# The history and stats pages carry the same placeholder: a live fanout
-# parent replaces it with a link back to the fanout landing page; a plain
-# report server leaves the inert comment in place.
+# The history, stats, and entry graph pages carry the same placeholder: a
+# live cross-repo fanout replaces it with a link back to the landing page; a
+# plain report or single-repo fanout leaves the inert comment in place.
 FANOUT_BACK_MARKER = "<!--fanout-back-->"
-FANOUT_BACK_LINK = '<a class="hdr-link" href="/fanout/{id}">Fanout</a>'
+FANOUT_BACK_LINK = '<a class="hdr-link" href="{url}">Fanout</a>'
 
 
 @dataclass(frozen=True)
@@ -416,7 +416,9 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                    history: bool = False,
                    runs_root: str | None = None,
                    audit_dir: str | None = None,
-                   fanout=None) -> type[BaseHTTPRequestHandler]:
+                   fanout=None,
+                   fanout_url: str | None = None
+                   ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         viz_bus = bus
@@ -432,6 +434,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_runs_root = runs_root
         viz_audit_dir = audit_dir
         viz_fanout = fanout
+        viz_fanout_url = fanout_url
 
         def log_message(self, *_args) -> None:  # keep test output quiet
             pass
@@ -471,7 +474,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             elif path == "/" and self.viz_history:
                 self._runs_page()
             elif path == "/" and not self.viz_history:
-                self._send(200, "text/html; charset=utf-8", PAGE)
+                self._run_page()
             elif path == "/topology" and not self.viz_history:
                 body = json.dumps({"mermaid": self.viz_topology,
                                    "subject": self.viz_subject,
@@ -531,9 +534,17 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         def _fanout_back(self, page: str) -> str:
             if self.viz_fanout is None:
                 return page
+            url = f"/fanout/{self.viz_fanout.fanout_id}"
             return page.replace(
-                FANOUT_BACK_MARKER,
-                FANOUT_BACK_LINK.format(id=self.viz_fanout.fanout_id))
+                FANOUT_BACK_MARKER, FANOUT_BACK_LINK.format(url=url))
+
+        def _run_page(self) -> None:
+            page = PAGE
+            if self.viz_fanout_url:
+                page = page.replace(
+                    FANOUT_BACK_MARKER,
+                    FANOUT_BACK_LINK.format(url=self.viz_fanout_url))
+            self._send(200, "text/html; charset=utf-8", page)
 
         def _runs_page(self) -> None:
             if self.viz_runs_page is None:
@@ -690,7 +701,9 @@ def serve_viz(bus: VizBus, topology_mermaid: str, subject: str,
               port: int, nodes: Iterable[str] = (),
               flow: Iterable[dict] | None = None,
               edges: Iterable[dict] | None = None,
-              provider: str | None = None) -> tuple[_ReuseSafeServer, threading.Thread]:
+              provider: str | None = None,
+              fanout_url: str | None = None
+              ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Bind a loopback HTTP server on ``port`` and serve it on a daemon
     thread. Returns ``(httpd, thread)`` - the caller reads the real bound
     port from ``httpd.server_address[1]``.
@@ -700,7 +713,7 @@ def serve_viz(bus: VizBus, topology_mermaid: str, subject: str,
     free port. Any other bind error (e.g. ``EACCES`` on a privileged port)
     still fails loud, naming ``--viz-port``."""
     handler = _handler_class(bus, topology_mermaid, subject, nodes,
-                             flow, edges, provider)
+                             flow, edges, provider, fanout_url=fanout_url)
     return _bind_server(handler, port)
 
 

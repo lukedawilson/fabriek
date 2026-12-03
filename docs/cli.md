@@ -168,7 +168,9 @@ repos:
   link is a best-effort source filter rather than an exact one.
   Entry child graph pages do not auto-open during a cross-repo fanout; the
   Live column is the way in, so one tab per entry cannot steal focus from
-  the landing page. A normal single-repo fanout keeps its auto-open.
+  the landing page. Each child graph page carries a `Fanout` header link
+  back to the landing page. A normal single-repo fanout has no landing page,
+  so it keeps its auto-open and its graph pages show no `Fanout` link.
 - **External state dirs.** Central Runs and Stats discovery keeps reading
   direct children of the default global runs root. A pipeline with an
   explicit `state_dir` outside that root still runs, appears in the CLI

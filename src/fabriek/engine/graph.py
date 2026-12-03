@@ -24,7 +24,7 @@ from .agents import validate_agent_contracts
 from .companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
-from .fanout import FANOUT_ID_ENV
+from .fanout import FANOUT_ID_ENV, FANOUT_LANDING_ENV
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
 from .isolation import isolation_state_dir, startup_sandbox
@@ -406,7 +406,8 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             httpd, _thread = viz.serve_viz(
                 bus, topology["mermaid"], start_state["subject"],
                 args.viz_port, topology["nodes"], topology["flow"],
-                topology["edges"], provider_name(cfg.llm.base_url))
+                topology["edges"], provider_name(cfg.llm.base_url),
+                fanout_url=os.environ.get(FANOUT_LANDING_ENV))
             bound = httpd.server_address[1]
             url = f"http://127.0.0.1:{bound}"
             if args.viz_port and bound != args.viz_port:

@@ -609,6 +609,29 @@ class TestFanoutRoutes:
         assert _request(
             fanout_server, "/fanout/other-id/data")[0] == 404
 
+    def test_run_page_carries_fanout_link_when_configured(self):
+        url = "http://127.0.0.1:8501/fanout/fid"
+        httpd, thread = serve_viz(
+            VizBus(), "graph TD;\n", "subject", 0, fanout_url=url)
+        try:
+            status, _headers, body = _request(
+                httpd.server_address[1], "/")
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
+        page = body.decode("utf-8")
+        assert status == 200
+        assert f'<a class="hdr-link" href="{url}">Fanout</a>' in page
+        assert "<!--fanout-back-->" not in page
+
+    def test_run_page_has_no_fanout_link_without_a_landing_page(
+            self, pipeline_server):
+        status, _headers, body = _request(pipeline_server, "/")
+        page = body.decode("utf-8")
+        assert status == 200
+        assert "<!--fanout-back-->" in page
+        assert "Fanout" not in page
+
     def test_plain_server_has_no_fanout_route(self, history_server):
         status, _headers, body = _request(history_server, "/")
         assert status == 200
