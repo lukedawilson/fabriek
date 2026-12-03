@@ -119,3 +119,24 @@ CIDR: the API server's public IP can change across stop/start.
 
 TokenRequest tokens expire (default 1 hour). Re-run test-auth before each AKS
 verification run.
+
+
+## Prepared test namespace (FABRIEK_TEST_NAMESPACE)
+
+The minted `cluster test-auth` identity is namespaced: it cannot read or
+create the cluster-scoped Namespace, so tests that need a prepared sandbox
+namespace set `FABRIEK_TEST_NAMESPACE` to the same value passed as
+`cluster test-auth --namespace` (default `fabriek-test-auth`):
+
+       export FABRIEK_TEST_NAMESPACE=fabriek-test-auth
+
+When the variable is set, the k8s tests run inside that shared namespace and
+skip namespace creation and deletion; they still delete their own PVCs, pods,
+secrets, and network policies. The operator deletes the shared namespace when
+testing is done: no run does it, because a run's minted Role cannot.
+
+The test-auth identity is minted under distinct names
+(`fabriek-test-auth`, `fabriek-test-auth-role`, `fabriek-test-auth-binding`),
+never the sandbox `fabriek-worker` identity. Re-run `fabriek cluster test-auth`
+to re-mint (tokens expire after an hour); an existing namespace and Role are
+tolerated on re-mint.

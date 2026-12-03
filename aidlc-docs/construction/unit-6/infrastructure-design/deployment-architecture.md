@@ -109,3 +109,28 @@ Per-run sandbox namespace (created at run time by the control plane):
 ## Cost notes (dev environment)
 
 Free-tier cluster management is $0; the D2s_v4 node bills ~$0.10/hr only while running; the OS disk and any PVC disks bill while parked; ACR Basic ~$5/month (provenance: probe-session pricing checks, 2026-11). Stop the cluster between probe sessions.
+
+
+## Hardening (plan 078)
+
+- The control-plane image runs as uid/gid 1000 (pinned base digest,
+  `HOME=/home/fabriek`, `USER 1000`); every control-plane pod sets
+  `securityContext.fsGroup: 1000`. Before the first non-root apply the operator
+  scales the four workloads to zero, deletes the root-owned store file plus its
+  WAL/SHM siblings from the run-store PVC, and deletes the root-owned
+  `cluster/` directory from the run-data PVC.
+- The submission API is `Recreate` (single SQLite writer). Workers and the
+  shared `ApiClient` retry never-sent transport failures and reconcile a reset
+  on a mutating call by re-reading, never by replaying a POST.
+- A leasing worker annotates its own pod with a high
+  `controller.kubernetes.io/pod-deletion-cost` (via
+  `FABRIEK_POD_NAMESPACE` and a namespaced pods get/patch Role) and clears it
+  to `0` on release; the hint is advisory and lease fencing stays the
+  correctness backstop.
+- Retention cleanup builds its backend with `strict=False`, so a run whose
+  submitter set an out-of-workspace `audit_path` is still deleted. A shared
+  namespace (`manage_namespace: false`) is never deleted by retention.
+- Test processes that run against a real cluster use `FABRIEK_TEST_NAMESPACE`
+  to name an operator-prepared namespace (the namespaced minted Role cannot
+  create or delete the cluster-scoped Namespace). When it is unset, the tests
+  create and delete their own namespace.

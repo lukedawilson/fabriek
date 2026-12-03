@@ -36,3 +36,31 @@ Files: `src/fabriek/cluster/deploy.py`, `test_auth.py`, `cli.py`,
   `--git-author-name/--git-author-email` (or `FABRIEK_GIT_AUTHOR_*`).
 - `pyproject.toml` gains the optional `[cloud]` extra pinning
   `kubernetes==36.0.3`.
+
+
+- `Dockerfile.engine` pins the Python base by multi-arch index digest and runs
+  as uid/gid 1000: the image creates `fabriek` with `HOME=/home/fabriek`,
+  chowns `/src` and `/workspace`, and ends with `USER 1000`. `.dockerignore`
+  excludes every `.env*` form so a local env file never bakes into a layer.
+  The `engine-image` CI job builds the image and smoke-imports the control
+  plane.
+- Before the first non-root apply, the operator scales the four control-plane
+  workloads to zero, deletes the root-owned `runs.sqlite` (and its `-wal`/`-shm`
+  siblings) from the run-store PVC, and deletes the root-owned `cluster/`
+  directory from the run-data PVC, then applies the manifests. All four
+  manifests set pod-level `securityContext.fsGroup: 1000` so the uid-1000
+  process can write both volumes.
+- The submission API Deployment uses `strategy: Recreate` (SQLite has one
+  writer). `ApiClient._request` retries bounded transport failures: a
+  never-sent failure (`ConnectionRefusedError`/`gaierror`) retries any method
+  with about 20s of doubling backoff, while a reset retries only reads.
+  Mutating callers reconcile by re-reading the run or step, so a retry never
+  duplicates a run or a step row.
+- `--cluster --dry-run` builds the same submissions a real dispatch would and
+  prints one line per entry without any HTTP. `repo_url` (https only),
+  `git_ref`, and `overrides["git_sha"]` are validated at submission and again
+  before git; `git checkout` uses `--detach --end-of-options`.
+- The test-auth identity (`fabriek-test-auth*`) is distinct from the sandbox
+  identity; its Role is the test-only superset. `manage_namespace: false`
+  reuses an operator-prepared namespace without reading, creating, or deleting
+  it.
