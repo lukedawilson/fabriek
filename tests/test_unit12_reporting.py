@@ -480,5 +480,8 @@ class TestRepoStats:
             _fanout_record("two", repo="api", repo_id="/repos/two"),
         ]
         stats = repo_stats(records)
-        assert {row["repo_id"] for row in stats["repos"]} == {
-            "/repos/one", "/repos/two"}
+        labels = {row["repo_id"]: row["repo"] for row in stats["repos"]}
+        assert set(labels) == {"/repos/one", "/repos/two"}
+        assert labels["/repos/one"] == "api (/repos/one)"
+        assert labels["/repos/two"] == "api (/repos/two)"
+        assert labels["/repos/one"] != labels["/repos/two"]

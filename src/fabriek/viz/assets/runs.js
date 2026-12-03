@@ -5,6 +5,7 @@
   var mode = "list";
   var state = { payload: null, runId: null, selectedRepos: [], fanout: null };
   var repoBoxes = [];
+  var renderedRepoOptions = null;
 
   function el(id) { return document.getElementById(id); }
 
@@ -614,8 +615,20 @@
   function repoOptions(payload) {
     var container = el("repo-options");
     if (!container) { return; }
-    repoBoxes = [];
     var options = payload.repo_options || [];
+    var signature = options.map(function (option) {
+      return String(option.id) + "\u0000" + String(option.repo);
+    }).join("\u0001");
+    if (signature === renderedRepoOptions) {
+      for (var j = 0; j < repoBoxes.length; j++) {
+        var boxId = repoBoxes[j].getAttribute
+          ? repoBoxes[j].getAttribute("value") : null;
+        repoBoxes[j].checked = state.selectedRepos.indexOf(boxId) !== -1;
+      }
+      return;
+    }
+    renderedRepoOptions = signature;
+    repoBoxes = [];
     var html = options.map(function (option) {
       var id = option.id;
       var checked = state.selectedRepos.indexOf(id) !== -1 ? " checked" : "";
@@ -1063,6 +1076,11 @@
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) { load(); }
     });
+    if (window.setInterval) {
+      window.setInterval(function () {
+        if (!document.hidden) { load(); }
+      }, 5000);
+    }
     load();
   }
 

@@ -485,3 +485,139 @@ def test_stats_rows_drill_down_by_repo_id_and_window(boot_stats_page):
     assert "since=2026-12-01" in body
     assert "until=2026-12-04" in body
     assert "fanout=fid" in body
+
+
+DRIVER_REPO_CHECKBOXES = r"""
+"use strict";
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[2], "utf8");
+
+function makeEl(id) {
+  return {
+    id: id, value: "", checked: false, hidden: false, listeners: {}, _attrs: {},
+    textContent: "", innerHTML: "",
+    setAttribute: function (k, v) { this._attrs[k] = v; },
+    getAttribute: function (k) { return (k in this._attrs) ? this._attrs[k] : null; },
+    removeAttribute: function () {},
+    addEventListener: function (type, fn) {
+      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+    },
+    fire: function (type, event) {
+      (this.listeners[type] || []).forEach(function (fn) {
+        fn(event || { preventDefault: function () {} });
+      });
+    }
+  };
+}
+
+function makeContainer(id) {
+  const node = makeEl(id);
+  let children = [];
+  Object.defineProperty(node, "innerHTML", {
+    get: function () { return ""; },
+    set: function (html) {
+      children = [];
+      const re = /<cds-checkbox[^>]*value="([^"]*)"[^>]*>([\s\S]*?)<\/cds-checkbox>/g;
+      let match = re.exec(html);
+      while (match) {
+        const child = makeEl("repo-" + match[1]);
+        child._attrs.value = match[1];
+        child.textContent = match[2];
+        children.push(child);
+        match = re.exec(html);
+      }
+    }
+  });
+  node.querySelectorAll = function (sel) {
+    return sel === "cds-checkbox" ? children : [];
+  };
+  node.children = function () { return children; };
+  return node;
+}
+
+const els = {};
+const repoContainer = makeContainer("repo-options");
+const statusBoxes = [makeEl("status-failed")];
+statusBoxes[0]._attrs.value = "failed";
+const payload = {
+  notice: "",
+  records: [],
+  metrics: {},
+  repo_options: [
+    { id: "/repos/api", repo: "api" },
+    { id: "/repos/web", repo: "web" }
+  ]
+};
+const fetchCalls = [];
+const sandbox = {
+  window: {
+    matchMedia: () => undefined,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener: () => {}
+  },
+  document: {
+    readyState: "complete",
+    hidden: false,
+    addEventListener: () => {},
+    getElementById: (id) => {
+      if (id === "repo-options") { return repoContainer; }
+      if (!(id in els)) { els[id] = makeEl(id); }
+      return els[id];
+    },
+    querySelectorAll: (sel) => {
+      if (sel === "cds-checkbox") { return statusBoxes; }
+      return [];
+    },
+    documentElement: { setAttribute: () => {} }
+  },
+  location: { pathname: "/history", search: "" },
+  history: { replaceState: () => {} },
+  fetch: (url) => {
+    fetchCalls.push(url);
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) });
+  },
+  URLSearchParams
+};
+vm.runInNewContext(source, sandbox);
+
+setTimeout(function () {
+  const before = repoContainer.children();
+  const saved = before[0];
+  saved._focused = true;
+  saved.checked = true;
+  els.since.value = "2026-11-01";
+  els.since.fire("change");
+  setTimeout(function () {
+    const after = repoContainer.children();
+    process.stdout.write(JSON.stringify({
+      bootBoxes: before.length,
+      afterBoxes: after.length,
+      sameNode: after[0] === saved,
+      stillFocused: saved._focused === true,
+      fetchCount: fetchCalls.length
+    }));
+  }, 0);
+}, 0);
+"""
+
+
+@pytest.fixture
+def boot_repo_checkboxes(tmp_path):
+    driver = tmp_path / "repo_checkboxes.js"
+    driver.write_text(DRIVER_REPO_CHECKBOXES, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(driver), str(RUNS_JS)],
+        capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"node driver failed: {proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+def test_repo_checkbox_nodes_survive_an_unchanged_reload(
+        boot_repo_checkboxes):
+    result = boot_repo_checkboxes
+    assert result["bootBoxes"] == 2
+    assert result["afterBoxes"] == 2
+    assert result["sameNode"], "the checkbox node was rebuilt on reload"
+    assert result["stillFocused"], "focus state was lost on reload"
+    assert result["fetchCount"] >= 2

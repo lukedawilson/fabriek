@@ -5,21 +5,23 @@ add` against a temp repo."""
 
 import io
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from fabriek.engine import fanout as fanout_module
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
-    OUTCOME_PREFIX, TOKEN_ENV, FanoutEntry, FanoutStatus, FanoutUsageError,
-    _ChildState, _child_env, _pump, _shared_flags, _should_keep_alive,
-    aggregate_exit_code, build_fanout_parser, classify_outcome,
-    collect_fanout_entries, consume_stream, create_worktree, default_slug,
-    extract_viz_url, in_loop_worktree, match_outcome_line, plan_fanout,
-    render_plan, render_table, resolve_default_entries, resolve_repo_root,
-    run_fanout, validate_entries,
+    OUTCOME_PREFIX, TOKEN_ENV, FanoutEntry, FanoutPlan, FanoutPlanEntry,
+    FanoutStatus, FanoutUsageError, _ChildState, _child_env, _execute, _pump,
+    _shared_flags, _should_keep_alive, aggregate_exit_code, build_fanout_parser,
+    classify_outcome, collect_fanout_entries, consume_stream, create_worktree,
+    default_slug, extract_viz_url, in_loop_worktree, match_outcome_line,
+    plan_fanout, render_plan, render_table, resolve_default_entries,
+    resolve_repo_root, run_fanout, validate_entries,
 )
 from fabriek.engine.loaders import PlanDocumentLoader
 from fabriek.engine.registry import Registry
@@ -399,6 +401,29 @@ class TestWorktrees:
         with pytest.raises(FanoutUsageError, match="git worktree remove"):
             create_worktree(repo, worktree, "loop/fanout/a", base)
 
+    def test_foreign_repo_worktree_is_refused(self, repo, tmp_path):
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        target = tmp_path / "wt" / "shared"
+        assert create_worktree(repo, target, "loop/fanout/shared",
+                               base) is None
+
+        other = tmp_path / "other"
+        other.mkdir()
+        _git(other, "init", "-q")
+        (other / "README.md").write_text("other")
+        _git(other, "add", "-A")
+        _git(other, "commit", "-q", "-m", "init")
+        other_base = _git(other, "rev-parse", "HEAD").stdout.strip()
+        _git(other, "branch", "loop/fanout/shared", other_base)
+
+        with pytest.raises(FanoutUsageError,
+                           match="another repository") as exc:
+            create_worktree(other, target, "loop/fanout/shared", other_base)
+
+        message = str(exc.value)
+        assert str(target) in message
+        assert f"git worktree remove {target}" in message
+
 
 class TestTable:
     def _rows(self):
@@ -459,6 +484,67 @@ class TestKeepAlive:
             live, no_viz=False, interrupted=True, has_children=True)
         assert not _should_keep_alive(
             live, no_viz=False, interrupted=False, has_children=False)
+
+
+class TestExecuteSignalHandler:
+    def _plan(self, repo, tmp_path):
+        pipeline = repo / "fabriek" / "pipeline.yaml"
+        entry = FanoutEntry("a", "plan a", ())
+        item = FanoutPlanEntry(
+            entry=entry, branch="loop/fanout/a",
+            worktree=tmp_path / "wt" / "a", pipeline=pipeline,
+            argv=(sys.executable, "-m", "fabriek"))
+        return FanoutPlan(repo_root=repo, base_ref="HEAD",
+                          base_commit="0" * 40,
+                          worktree_root=tmp_path / "wt", entries=(item,))
+
+    def test_handler_stays_installed_through_keep_alive(self, repo, tmp_path,
+                                                        monkeypatch):
+        from fabriek.engine.fanout import PASSED
+
+        calls = []
+        seen = {}
+
+        class FakeProc:
+            def poll(self):
+                return None
+
+        class ImmediateThread:
+            def __init__(self, target, args, daemon=None):
+                self.target = target
+                self.args = args
+
+            def start(self):
+                self.target(*self.args)
+
+        def fake_pump(proc, slug, out, state, token):
+            state.viz_url = "http://127.0.0.1:9000"
+            state.outcome = PASSED
+            state.done.set()
+
+        def fake_signal(signum, handler):
+            calls.append((signum, handler))
+            return "PREVIOUS"
+
+        def fake_wait():
+            seen["handler"] = calls[-1][1]
+
+        monkeypatch.setattr(fanout_module, "create_worktree",
+                            lambda *args, **kwargs: None)
+        monkeypatch.setattr(fanout_module.subprocess, "Popen",
+                            lambda *args, **kwargs: FakeProc())
+        monkeypatch.setattr(fanout_module, "_pump", fake_pump)
+        monkeypatch.setattr(fanout_module.threading, "Thread", ImmediateThread)
+        monkeypatch.setattr(fanout_module.signal, "signal", fake_signal)
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt", fake_wait)
+
+        assert _execute(self._plan(repo, tmp_path), no_viz=False) == 0
+
+        assert callable(seen["handler"]), (
+            "the SIGTERM handler was restored before keep-alive")
+        assert calls[-1] == (signal.SIGTERM, "PREVIOUS"), (
+            "the previous SIGTERM handler was not restored after _execute")
+        assert calls[0][1] is seen["handler"]
 
 
 class TestStreamMatchers:

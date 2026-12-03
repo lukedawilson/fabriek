@@ -526,7 +526,8 @@ class TestRenameAndAliasReuse:
         api = next(row for row in stats["repos"]
                    if row["repo_id"] == "/repos/api")
         assert api["runs"] == 2
-        assert api["repo"] == "api-new"
+        # /repos/other reuses the api-new alias, so the label carries its id.
+        assert api["repo"] == "api-new (/repos/api)"
         history = [r for r in records
                    if runs_view._matches_metadata(
                        r, [api["repo_id"]], None, None)]
@@ -541,3 +542,16 @@ class TestRenameAndAliasReuse:
         assert {r.run_id for r in other} == {"other"}
         stats = repo_stats(records)
         assert len(stats["repos"]) == 2
+
+    def test_repo_options_disambiguate_equal_aliases(self):
+        from fabriek.reporting.sources import build_run_records
+        dirs = [
+            _dir_data("one", "api", "/repos/one",
+                      "2026-12-01T10:00:00+00:00"),
+            _dir_data("two", "api", "/repos/two",
+                      "2026-12-02T10:00:00+00:00"),
+        ]
+        options = runs_view._repo_options(build_run_records(dirs, []))
+        labels = {option["id"]: option["repo"] for option in options}
+        assert labels["/repos/one"] == "api (/repos/one)"
+        assert labels["/repos/two"] == "api (/repos/two)"

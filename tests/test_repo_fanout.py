@@ -9,6 +9,8 @@ require a pipeline execution.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import uuid
@@ -211,6 +213,53 @@ other: nope
         with pytest.raises(RepoFanoutUsageError, match="not found"):
             load_manifest(tmp_path / "absent.yaml")
 
+    def test_duplicate_mapping_keys_rejected(self, siblings):
+        root, _api, _web = siblings
+        manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+  api:
+    path: web
+""")
+        with pytest.raises(RepoFanoutUsageError, match="duplicate key") as exc:
+            load_manifest(manifest)
+        assert "'api'" in str(exc.value)
+
+
+class TestEnvFileBoundary:
+    def test_env_file_inside_declared_repo_rejected(self, siblings,
+                                                    monkeypatch):
+        from fabriek.engine.cli import _load_env_file
+        _root, api, web = siblings
+        monkeypatch.chdir(api)
+        env_file = api / "secret.env"
+        env_file.write_text("TOKEN=1\n")
+
+        error = _load_env_file(env_file,
+                               workspaces=[api.resolve(), web.resolve()])
+
+        assert error is not None
+        assert "inside the workspace" in error
+        assert str(api.resolve()) in error
+
+    def test_env_file_outside_declared_repos_accepted_from_other_cwd(
+            self, siblings, tmp_path, monkeypatch):
+        from fabriek.engine.cli import _load_env_file
+        _root, api, web = siblings
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        env_file = elsewhere / "shared.env"
+        env_file.write_text("FABRIEK_TEST_ENV_FILE=loaded\n")
+        monkeypatch.setenv("FABRIEK_TEST_ENV_FILE", "")
+
+        error = _load_env_file(env_file,
+                               workspaces=[api.resolve(), web.resolve()])
+
+        assert error is None
+        assert os.environ["FABRIEK_TEST_ENV_FILE"] == "loaded"
+
 
 class TestChildInvocation:
     def _repo(self, tmp_path, runs):
@@ -385,6 +434,34 @@ class TestHistoryServerLifecycle:
     def test_dry_run_starts_no_server(self):
         from fabriek.engine.repo_fanout import _start_history
         assert _start_history(self._args(dry_run=True)) is None
+
+
+class TestParentSigterm:
+    def test_handler_terminates_children_and_exits_143(self):
+        from fabriek.engine.repo_fanout import _make_sigterm_handler
+
+        class FakeProc:
+            def __init__(self):
+                self.terminated = False
+                self.killed = False
+
+            def poll(self):
+                return 0 if (self.terminated or self.killed) else None
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.killed = True
+
+        proc = FakeProc()
+        handler = _make_sigterm_handler([proc])
+
+        with pytest.raises(SystemExit) as exc:
+            handler(signal.SIGTERM, None)
+
+        assert exc.value.code == 143
+        assert proc.terminated
 
 
 class TestExecuteLiveness:

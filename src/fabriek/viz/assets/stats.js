@@ -3,6 +3,9 @@
 
   var chart = null;
   var state = { payload: null, selected: [], fanout: null };
+  var repoBoxes = [];
+  var renderedRepoOptions = null;
+  var loadSequence = 0;
 
   function el(id) { return document.getElementById(id); }
 
@@ -89,7 +92,7 @@
     var days = parseInt(preset, 10) || 30;
     var until = new Date();
     until.setUTCDate(until.getUTCDate() + 1);
-    var since = new Date();
+    var since = new Date(until.getTime());
     since.setUTCDate(since.getUTCDate() - days);
     return { since: isoDate(since), until: isoDate(until) };
   }
@@ -109,6 +112,7 @@
   /* Filters ----------------------------------------------------------- */
   function filtersFromInputs() {
     var params = new URLSearchParams();
+    params.set("window", windowPreset());
     var range = windowRange();
     if (range.since) { params.set("since", range.since); }
     if (range.until) { params.set("until", range.until); }
@@ -123,6 +127,19 @@
     var container = el("repo-options");
     if (!container) { return; }
     var repos = (state.payload && state.payload.repo_options) || [];
+    var signature = repos.map(function (row) {
+      return String(row.id) + "\u0000" + String(row.repo);
+    }).join("\u0001");
+    if (signature === renderedRepoOptions) {
+      for (var j = 0; j < repoBoxes.length; j++) {
+        var boxId = repoBoxes[j].getAttribute
+          ? repoBoxes[j].getAttribute("value") : null;
+        repoBoxes[j].checked = state.selected.indexOf(boxId) !== -1;
+      }
+      return;
+    }
+    renderedRepoOptions = signature;
+    repoBoxes = [];
     var html = repos.map(function (row) {
       var id = row.id;
       var checked = state.selected.indexOf(id) !== -1 ? " checked" : "";
@@ -133,6 +150,7 @@
     var boxes = container.querySelectorAll
       ? container.querySelectorAll("cds-checkbox") : [];
     for (var i = 0; i < boxes.length; i++) {
+      repoBoxes.push(boxes[i]);
       boxes[i].addEventListener("cds-checkbox-changed", function (event) {
         var target = (event && event.target) || this;
         var id = target.getAttribute ? target.getAttribute("value") : null;
@@ -191,17 +209,42 @@
   }
 
   /* Chart ------------------------------------------------------------- */
+  function dayFromIso(value) {
+    var day = new Date(String(value) + "T00:00:00Z");
+    return isNaN(day.getTime()) ? null : day;
+  }
+
+  function dailyDates(rows) {
+    var range = windowRange();
+    var start = range.since ? dayFromIso(range.since) : null;
+    var end = range.until ? dayFromIso(range.until) : null;
+    if (!start || !end || start.getTime() >= end.getTime()) {
+      var days = {};
+      rows.forEach(function (row) {
+        Object.keys(row.runs_per_day || {}).forEach(function (day) {
+          days[day] = true;
+        });
+      });
+      var keys = Object.keys(days).sort();
+      if (!keys.length) { return []; }
+      start = dayFromIso(keys[0]);
+      end = dayFromIso(keys[keys.length - 1]);
+      end.setUTCDate(end.getUTCDate() + 1);
+    }
+    var dates = [];
+    for (var day = new Date(start.getTime());
+         day.getTime() < end.getTime();
+         day.setUTCDate(day.getUTCDate() + 1)) {
+      dates.push(day.toISOString().slice(0, 10));
+    }
+    return dates;
+  }
+
   function renderChart(payload) {
     var mount = el("chart-runs");
     if (!mount || typeof echarts === "undefined") { return; }
     var rows = (payload.stats && payload.stats.repos) || [];
-    var days = {};
-    rows.forEach(function (row) {
-      Object.keys(row.runs_per_day || {}).forEach(function (day) {
-        days[day] = true;
-      });
-    });
-    var dates = Object.keys(days).sort();
+    var dates = dailyDates(rows);
     var colors = {
       text: token("--cds-text-primary") || "#EEF1F3",
       line: token("--cds-border-subtle-01") || "#2E353B"
@@ -240,6 +283,7 @@
 
   /* Load -------------------------------------------------------------- */
   function load() {
+    var requestId = ++loadSequence;
     var params = filtersFromInputs();
     var query = params.toString();
     try {
@@ -252,6 +296,7 @@
         });
       })
       .then(function (result) {
+        if (requestId !== loadSequence) { return; }
         if (!result.ok) {
           setText("stats-notice", result.payload.error || "request failed");
           return;
@@ -262,7 +307,10 @@
         renderChart(result.payload);
         repoOptions();
       })
-      .catch(function () { setText("stats-notice", "failed to load stats"); });
+      .catch(function () {
+        if (requestId !== loadSequence) { return; }
+        setText("stats-notice", "failed to load stats");
+      });
   }
 
   function init() {
@@ -279,14 +327,22 @@
       });
     }
     var autoApply = function () { load(); };
+    var applyCustom = function () {
+      var options = document.querySelectorAll(
+        '#window-field input[name="window"]');
+      for (var i = 0; i < options.length; i++) {
+        options[i].checked = (options[i].value === "custom");
+      }
+      load();
+    };
     var radios = document.querySelectorAll('#window-field input[name="window"]');
     for (var i = 0; i < radios.length; i++) {
       radios[i].addEventListener("change", autoApply);
     }
     var field = el("since");
-    if (field) { field.addEventListener("change", autoApply); }
+    if (field) { field.addEventListener("change", applyCustom); }
     field = el("until");
-    if (field) { field.addEventListener("change", autoApply); }
+    if (field) { field.addEventListener("change", applyCustom); }
     var clear = el("fanout-clear");
     if (clear) {
       clear.addEventListener("click", function () {
@@ -323,6 +379,11 @@
     window.addEventListener("resize", function () {
       if (chart) { chart.resize(); }
     });
+    if (window.setInterval) {
+      window.setInterval(function () {
+        if (!document.hidden) { load(); }
+      }, 5000);
+    }
     load();
   }
 

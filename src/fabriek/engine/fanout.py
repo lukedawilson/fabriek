@@ -394,6 +394,20 @@ def create_worktree(repo_root: Path, worktree: Path, branch: str,
             raise FanoutUsageError(
                 f"worktree {worktree} exists but branch {branch} is missing; "
                 f"remove it with `git worktree remove {worktree}` and retry")
+        registered = branch_checkout_path(repo_root, branch)
+        if registered is None:
+            raise FanoutUsageError(
+                f"worktree {worktree} exists but this repository does not "
+                f"register branch {branch} there; the directory belongs to "
+                f"another repository. Remove that checkout with "
+                f"`git worktree remove {worktree}` from the owning "
+                f"repository (or delete the directory), then rerun")
+        if registered.resolve() != worktree.resolve():
+            raise FanoutUsageError(
+                f"worktree {worktree} exists but branch {branch} is "
+                f"registered at {registered}; remove that checkout with "
+                f"`git worktree remove {registered}` or move it with "
+                f"`git worktree move {registered} {worktree}`, then rerun")
         return None
     conflict = worktree_conflict(repo_root, worktree, branch)
     if conflict is not None:
@@ -661,39 +675,43 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
                                  _make_sigterm_handler(list(states.values())))
     interrupted = False
     try:
-        while not all(state.done.is_set() for state in states.values()):
-            time.sleep(0.05)
-    except KeyboardInterrupt:
-        interrupted = True
-
-    rows: list[FanoutStatus] = []
-    for item in plan.entries:
-        slug = item.entry.slug
-        if slug in skipped:
-            rows.append(skipped[slug])
-            continue
-        state = states.get(slug)
-        rows.append(FanoutStatus(
-            slug, item.branch, item.worktree,
-            state.viz_url if state else None,
-            (state.outcome if state and state.outcome else ABORTED),
-            started_at.get(slug, ""),
-            state.finished_at if state else _utc_now()))
-    if previous is not None:
-        signal.signal(signal.SIGTERM, previous)
-
-    _emit_repo_protocol(rows, plan.repo_root,
-                        {item.entry.slug: item.entry.label
-                         for item in plan.entries})
-    print(render_table(rows, plan.repo_root), file=out, end="", flush=True)
-    if _should_keep_alive(rows, no_viz=no_viz, interrupted=interrupted,
-                          has_children=bool(states)):
-        print("Fanout finished: press ctrl+c to exit", file=out, flush=True)
         try:
-            _wait_for_interrupt()
+            while not all(state.done.is_set() for state in states.values()):
+                time.sleep(0.05)
         except KeyboardInterrupt:
-            pass
-    return aggregate_exit_code(rows)
+            interrupted = True
+
+        rows: list[FanoutStatus] = []
+        for item in plan.entries:
+            slug = item.entry.slug
+            if slug in skipped:
+                rows.append(skipped[slug])
+                continue
+            state = states.get(slug)
+            rows.append(FanoutStatus(
+                slug, item.branch, item.worktree,
+                state.viz_url if state else None,
+                (state.outcome if state and state.outcome else ABORTED),
+                started_at.get(slug, ""),
+                state.finished_at if state else _utc_now()))
+
+        _emit_repo_protocol(rows, plan.repo_root,
+                            {item.entry.slug: item.entry.label
+                             for item in plan.entries})
+        print(render_table(rows, plan.repo_root), file=out, end="",
+              flush=True)
+        if _should_keep_alive(rows, no_viz=no_viz, interrupted=interrupted,
+                              has_children=bool(states)):
+            print("Fanout finished: press ctrl+c to exit", file=out,
+                  flush=True)
+            try:
+                _wait_for_interrupt()
+            except KeyboardInterrupt:
+                pass
+        return aggregate_exit_code(rows)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
 
 
 def _utc_now() -> str:

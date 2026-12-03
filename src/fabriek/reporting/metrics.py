@@ -593,22 +593,48 @@ def apply_filters(
     return result
 
 
+def disambiguate_repo_labels(labels: dict[str, str]) -> dict[str, str]:
+    """Append the stable repo id to labels shared by different repos.
+
+    Two repos can reuse one manifest alias; their rows would otherwise be
+    indistinguishable in filters, tables, and chart legends. The id stays the
+    filter value; only the display label gains the ``(id)`` suffix.
+    """
+    counts: dict[str, int] = {}
+    for label in labels.values():
+        counts[label] = counts.get(label, 0) + 1
+    return {
+        repo_id: (f"{label} ({repo_id})"
+                  if counts[label] > 1 and repo_id else label)
+        for repo_id, label in labels.items()
+    }
+
+
 def repo_stats(run_records: list[RunRecord]) -> dict:
     """Pure per-repo aggregation keyed by the stable repo id.
 
     Grouping follows ``fanout_repo_id`` (the resolved repo-root path); the
-    display label is the newest record's ``fanout_repo``. Records with no
-    metadata form one ``(unattributed)`` group with an empty id so totals
-    reconcile with the run list.
+    display label is the newest record's ``fanout_repo``, disambiguated with
+    the id when different repos reuse one alias. Records with no metadata form
+    one ``(unattributed)`` group with an empty id so totals reconcile with the
+    run list.
     """
     groups: dict[str, list[RunRecord]] = {}
     for record in run_records:
         groups.setdefault(record.fanout_repo_id, []).append(record)
 
+    newest_by_id = {
+        repo_id: max(group, key=lambda r: (r.ts_start or "", r.thread_id))
+        for repo_id, group in groups.items()
+    }
+    labels = disambiguate_repo_labels({
+        repo_id: record.fanout_repo or "(unattributed)"
+        for repo_id, record in newest_by_id.items()
+    })
+
     rows: list[dict] = []
     for repo_id, group in groups.items():
-        newest = max(group, key=lambda r: (r.ts_start or "", r.thread_id))
-        label = newest.fanout_repo or "(unattributed)"
+        label = labels[repo_id]
         total = len(group)
         counts = {status: sum(1 for r in group if r.status == status)
                   for status in STATUS_VALUES}

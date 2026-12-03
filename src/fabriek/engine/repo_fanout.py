@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -44,6 +45,36 @@ from .fanout import (
 )
 
 SIGTERM_GRACE_SECONDS = 10.0
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate keys in every mapping, recursively.
+
+    ``yaml.safe_load`` silently keeps the last value for a duplicate key, so
+    a manifest that repeats a repo name would drop the earlier repo before
+    validation ever sees it.
+    """
+
+    def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            raise yaml.constructor.ConstructorError(
+                None, None, "expected a mapping node", node.start_mark)
+        self.flatten_mapping(node)
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                hash(key)
+            except TypeError:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    "found unhashable key", key_node.start_mark)
+            if key in mapping:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"found duplicate key {key!r}", key_node.start_mark)
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
 
 
 class RepoFanoutUsageError(Exception):
@@ -157,7 +188,8 @@ def load_manifest(path: Path | str,
         raise RepoFanoutUsageError(f"manifest file not found: {manifest_path}")
     manifest_path = manifest_path.resolve()
     try:
-        raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        raw = yaml.load(manifest_path.read_text(encoding="utf-8"),
+                        Loader=_UniqueKeyLoader)
     except yaml.YAMLError as exc:
         raise RepoFanoutUsageError(f"invalid manifest YAML: {exc}")
     if not isinstance(raw, dict):
@@ -311,6 +343,14 @@ def _terminate(procs: list[subprocess.Popen]) -> None:
                 pass
 
 
+def _make_sigterm_handler(procs: list[subprocess.Popen]):
+    """Terminate and reap every repo child, then exit like a SIGTERM."""
+    def handler(signum, frame):
+        _terminate(procs)
+        raise SystemExit(143)
+    return handler
+
+
 def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                   worktree_root: Path | None,
                   shared_flags: tuple[str, ...], fanout_id: str,
@@ -322,45 +362,54 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
             for repo in repos]
     procs: list[subprocess.Popen] = []
     threads: list[threading.Thread] = []
-    for run in runs:
-        argv = build_child_argv(run.repo, base_ref=base_ref,
-                                worktree_root=worktree_root,
-                                shared_flags=shared_flags)
-        env = build_child_env(run.repo, fanout_id=fanout_id, token=run.token)
-        run.started_at = _utc_now()
-        try:
-            proc = subprocess.Popen(
-                argv, cwd=str(run.repo.path), env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                encoding="utf-8", errors="replace", bufsize=1)
-        except OSError as exc:
-            print(f"[{run.repo.name}] cannot spawn: {exc}", file=out,
-                  flush=True)
-            run.outcome = "FAILURE"
-            run.finished_at = _utc_now()
-            continue
-        procs.append(proc)
-        thread = threading.Thread(target=_pump_repo, args=(proc, run, out),
-                                  daemon=True)
-        threads.append(thread)
-        thread.start()
-
-    interrupted = False
+    previous = signal.signal(signal.SIGTERM,
+                             _make_sigterm_handler(procs))
     try:
-        while any(thread.is_alive() for thread in threads):
-            time.sleep(0.05)
-    except KeyboardInterrupt:
-        interrupted = True
-        _terminate(procs)
-        for thread in threads:
-            thread.join(timeout=SIGTERM_GRACE_SECONDS)
+        for run in runs:
+            argv = build_child_argv(run.repo, base_ref=base_ref,
+                                    worktree_root=worktree_root,
+                                    shared_flags=shared_flags)
+            env = build_child_env(run.repo, fanout_id=fanout_id,
+                                  token=run.token)
+            run.started_at = _utc_now()
+            try:
+                proc = subprocess.Popen(
+                    argv, cwd=str(run.repo.path), env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    encoding="utf-8", errors="replace", bufsize=1)
+            except OSError as exc:
+                print(f"[{run.repo.name}] cannot spawn: {exc}", file=out,
+                      flush=True)
+                run.outcome = "FAILURE"
+                run.finished_at = _utc_now()
+                continue
+            procs.append(proc)
+            thread = threading.Thread(target=_pump_repo, args=(proc, run, out),
+                                      daemon=True)
+            threads.append(thread)
+            thread.start()
 
-    rows: list[RepoRun] = []
-    for run in runs:
-        if run.outcome is None:
-            run.outcome = "FAILURE"
-        rows.append(run)
-    return rows, _aggregate_repo_exit(rows), procs, interrupted
+        interrupted = False
+        try:
+            while any(thread.is_alive() for thread in threads):
+                time.sleep(0.05)
+        except KeyboardInterrupt:
+            interrupted = True
+            _terminate(procs)
+            for thread in threads:
+                thread.join(timeout=SIGTERM_GRACE_SECONDS)
+
+        rows: list[RepoRun] = []
+        for run in runs:
+            if run.outcome is None:
+                run.outcome = "FAILURE"
+            rows.append(run)
+        return rows, _aggregate_repo_exit(rows), procs, interrupted
+    except BaseException:
+        _terminate(procs)
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _aggregate_repo_exit(runs: list[RepoRun]) -> int:
@@ -539,13 +588,14 @@ def _run_repo_fanout(argv: list[str]) -> int:
         _parser().print_help()
         return 0
     args = _parser().parse_args(argv)
+    repos = load_manifest(args.manifest)
     if args.env is not None:
         from .cli import _load_env_file
-        error = _load_env_file(Path(args.env))
+        error = _load_env_file(
+            Path(args.env), workspaces=[repo.path for repo in repos])
         if error is not None:
             print(f"fabriek: {error}", file=sys.stderr)
             return 1
-    repos = load_manifest(args.manifest)
     worktree_root = (Path(args.worktree_root).expanduser().resolve()
                      if args.worktree_root is not None else None)
     shared = _shared_flags(args)
@@ -556,31 +606,39 @@ def _run_repo_fanout(argv: list[str]) -> int:
                         out=sys.stdout, err=sys.stderr)
 
     fanout_id = new_fanout_id()
-    history = _start_history(args)
-    if history is not None:
-        httpd, _thread = history
-        port = httpd.server_address[1]
-        print(f"Runs: http://127.0.0.1:{port}/history?fanout={fanout_id}")
-        print(f"Stats: http://127.0.0.1:{port}/stats?fanout={fanout_id}")
+    procs: list[subprocess.Popen] = []
+    history = None
+    previous = signal.signal(signal.SIGTERM,
+                             _make_sigterm_handler(procs))
+    try:
+        history = _start_history(args)
+        if history is not None:
+            httpd, _thread = history
+            port = httpd.server_address[1]
+            print(f"Runs: http://127.0.0.1:{port}/history?fanout={fanout_id}")
+            print(f"Stats: http://127.0.0.1:{port}/stats?fanout={fanout_id}")
 
-    runs, exit_code, procs, interrupted = execute_repos(
-        repos, base_ref=args.base_ref, worktree_root=worktree_root,
-        shared_flags=shared, fanout_id=fanout_id)
-    rows = flat_rows(runs)
-    print(flush=True)
-    print(render_table(rows), end="", flush=True)
-    print(flush=True)
-    print(render_summary(runs, exit_code), flush=True)
-    if not interrupted and history is not None and not args.no_viz:
-        print("Fanout finished: press ctrl+c to exit", flush=True)
-        try:
-            _wait_for_interrupt()
-        except KeyboardInterrupt:
-            pass
-    _terminate(procs)
-    if history is not None:
-        httpd.shutdown()
-    return exit_code
+        runs, exit_code, children, interrupted = execute_repos(
+            repos, base_ref=args.base_ref, worktree_root=worktree_root,
+            shared_flags=shared, fanout_id=fanout_id)
+        procs.extend(children)
+        rows = flat_rows(runs)
+        print(flush=True)
+        print(render_table(rows), end="", flush=True)
+        print(flush=True)
+        print(render_summary(runs, exit_code), flush=True)
+        if not interrupted and history is not None and not args.no_viz:
+            print("Fanout finished: press ctrl+c to exit", flush=True)
+            try:
+                _wait_for_interrupt()
+            except KeyboardInterrupt:
+                pass
+        return exit_code
+    finally:
+        _terminate(procs)
+        if history is not None:
+            history[0].shutdown()
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _wait_for_interrupt() -> None:

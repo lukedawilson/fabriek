@@ -21,7 +21,7 @@ from fabriek.reporting import (
     read_audit,
     read_dir,
 )
-from fabriek.reporting.metrics import Metric, repo_stats
+from fabriek.reporting.metrics import Metric, disambiguate_repo_labels, repo_stats
 from fabriek.reporting.sources import (
     STATUS_VALUES,
     DirData,
@@ -219,6 +219,7 @@ def _repo_options(records: list[RunRecord]) -> list[dict]:
         if repo_id not in labels:
             labels[repo_id] = record.fanout_repo or UNATTRIBUTED
             order.append(repo_id)
+    labels = disambiguate_repo_labels(labels)
     return [{"id": repo_id, "repo": labels[repo_id]} for repo_id in order]
 
 

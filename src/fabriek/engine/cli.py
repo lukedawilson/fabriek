@@ -11,6 +11,7 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 from fabriek.core.config import PipelineConfig, load_config
@@ -409,20 +410,28 @@ def _probe_parser() -> argparse.ArgumentParser:
     return probe
 
 
-def _load_env_file(path: Path) -> str | None:
+def _load_env_file(path: Path,
+                   workspaces: Iterable[Path] | None = None) -> str | None:
     """Load KEY=VALUE lines from a host file into the process environment.
 
     The file must live outside the workspace (doctor refuses workspace
-    ``.env*`` files; the run path uses the same boundary). Values already set
-    in the environment win, so a file never overrides the operator's shell.
-    An empty ambient value counts as unset.
+    ``.env*`` files; the run path uses the same boundary). ``workspaces``
+    supplies the declared repo roots when the caller runs outside any single
+    repo; without it the current directory is the only boundary. Values
+    already set in the environment win, so a file never overrides the
+    operator's shell. An empty ambient value counts as unset.
     Returns an error message, or ``None`` on success.
     """
     target = path.expanduser().resolve()
-    workspace = Path.cwd().resolve()
-    if target == workspace or target.is_relative_to(workspace):
-        return (f"--env file {target} is inside the workspace {workspace}; "
-                "secret files must live outside the workspace")
+    if workspaces is None:
+        boundaries = [Path.cwd().resolve()]
+    else:
+        boundaries = [Path(workspace).resolve() for workspace in workspaces]
+    for workspace in boundaries:
+        if target == workspace or target.is_relative_to(workspace):
+            return (f"--env file {target} is inside the workspace "
+                    f"{workspace}; secret files must live outside the "
+                    "workspace")
     if not target.is_file():
         return f"--env file not found: {target}"
     for raw in target.read_text(encoding="utf-8").splitlines():

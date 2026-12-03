@@ -129,3 +129,11 @@ def test_real_stats_page_is_generated_and_ascii():
     assert "fabriek stats" in STATS_PAGE
     assert 'id="stats-body"' in STATS_PAGE
     assert STATS_PAGE.isascii()
+
+
+def test_missing_pages_emit_none_literal(build_tool):
+    module = build_tool.render_page_module("page", None, None)
+    assert "RUNS_PAGE = None" in module
+    assert "STATS_PAGE = None" in module
+    assert "null" not in module
+    compile(module, "<page.py>", "exec")

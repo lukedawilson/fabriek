@@ -146,11 +146,16 @@ def render_stats_page() -> str | None:
     return page
 
 
+def _python_literal(value: str | None) -> str:
+    """JSON is valid Python except for ``null``; missing pages are ``None``."""
+    return "None" if value is None else json.dumps(value)
+
+
 def render_page_module(page: str, runs_page: str | None = None,
                        stats_page: str | None = None) -> str:
     body = PAGE_HEADER + json.dumps(page) + "\n"
-    body += "\nRUNS_PAGE = " + json.dumps(runs_page) + "\n"
-    body += "\nSTATS_PAGE = " + json.dumps(stats_page) + "\n"
+    body += "\nRUNS_PAGE = " + _python_literal(runs_page) + "\n"
+    body += "\nSTATS_PAGE = " + _python_literal(stats_page) + "\n"
     return body
 
 
