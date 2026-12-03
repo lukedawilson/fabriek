@@ -37,6 +37,12 @@ STATE_WHITELIST = ("attempt", "step_verdicts", "outcome", "failed")
 
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
+
+def _header_safe(value: str) -> str:
+    """Strip CR and LF so user-controlled text cannot split a header."""
+    return value.replace("\r", "").replace("\n", "")
+
+
 # Vendored Carbon Web Components (plan 064): flat, closed chunk graph pinned
 # by manifest.json, served read-only so the pages' module scripts resolve.
 _VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -518,7 +524,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
 
         def _redirect(self, location: str) -> None:
             self.send_response(302)
-            self.send_header("Location", location)
+            self.send_header("Location", _header_safe(location))
             self.send_header("Content-Length", "0")
             self.end_headers()
 

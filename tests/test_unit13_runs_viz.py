@@ -22,6 +22,7 @@ import pytest
 from fabriek.viz import VizBus, serve_history, serve_viz
 from fabriek.viz import runs_view
 from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE
+from fabriek.viz.server import _header_safe
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "unit12"
@@ -442,6 +443,21 @@ class TestStatsRoutes:
         status, payload = _json(history_server, "/stats/data")
         assert status == 200
         assert payload["stats"]["total_runs"] == 6
+
+    def test_header_safe_strips_cr_and_lf(self):
+        assert _header_safe("a\rb") == "ab"
+        assert _header_safe("a\nb") == "ab"
+        assert _header_safe("a\r\nb") == "ab"
+        assert _header_safe("/history?window=7") == "/history?window=7"
+
+    def test_stats_window_redirect_keeps_query_without_crlf(
+            self, runs_env, history_server):
+        status, headers, _body = _request(
+            history_server, "/stats?window=7")
+        assert status == 302
+        assert headers["Location"] == "/history?window=7"
+        assert "\r" not in headers["Location"]
+        assert "\n" not in headers["Location"]
 
     def test_stats_data_repo_and_window_filters(self, runs_env,
                                                 history_server):
