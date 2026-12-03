@@ -220,6 +220,7 @@ class TestViz:
         import queue
 
         fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+        monkeypatch.delenv("FABRIEK_FANOUT_LANDING_URL", raising=False)
         captured = {}
         order = []
         sweep_calls = []
@@ -229,7 +230,8 @@ class TestViz:
             order.append("sweep")
 
         def fake_serve_viz(bus, topology, subject, port, nodes=(),
-                           flow=(), edges=(), provider=None):
+                           flow=(), edges=(), provider=None,
+                           fanout_url=None):
             captured["bus"] = bus
             captured["topology"] = topology
             captured["subject"] = subject
@@ -238,6 +240,7 @@ class TestViz:
             captured["flow"] = flow
             captured["edges"] = edges
             captured["provider"] = provider
+            captured["fanout_url"] = fanout_url
             order.append("serve")
             return types.SimpleNamespace(server_address=("127.0.0.1", port)), \
                 object()
@@ -263,6 +266,7 @@ class TestViz:
         assert captured["subject"] == "plan plan.md"
         assert captured["port"] == 8321
         assert captured["provider"] == "OpenAI"
+        assert captured["fanout_url"] is None
         assert opened == ["http://127.0.0.1:8321"]
         assert sweep_calls == [(8321, "fabriek", repo.resolve())]
         assert order == ["sweep", "serve"]
