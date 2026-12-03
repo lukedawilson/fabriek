@@ -10,7 +10,6 @@ dist/
 build/
 site/
 .claude-local/
-uv.lock
 .DS_Store
 
 .review-venv/

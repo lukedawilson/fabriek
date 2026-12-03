@@ -1,0 +1,4 @@
+# The sandbox engine runs every container with --user host uid:gid,
+# --cap-drop ALL, and a read-only rootfs, so the image default user is never
+# used at runtime. Revisit when the images gain a non-root default.
+DS-0002

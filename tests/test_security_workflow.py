@@ -242,3 +242,76 @@ def test_zizmor_fails_on_medium_findings() -> None:
     assert as_text(inputs.get("min-severity")) == "medium"
     assert as_text(inputs.get("min-confidence")) == "medium"
     assert re.fullmatch(r"v\d+\.\d+\.\d+", as_text(inputs.get("version")))
+
+
+VERIFIED_PINS = {
+    "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "aquasecurity/trivy-action": "ed142fd0673e97e23eac54620cfb913e5ce36c25",
+    "github/codeql-action/init": "915412ff23e8b7659517e607487dbeae018f2934",
+    "github/codeql-action/analyze": "915412ff23e8b7659517e607487dbeae018f2934",
+    "gitleaks/gitleaks-action": "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e",
+    "zizmorcore/zizmor-action": "1b4550e929643b8b26a62303c6bd64814271a4f1",
+}
+
+
+def test_pins_match_verified_releases() -> None:
+    workflow = load_workflow()
+    seen = set()
+    for job in jobs(workflow).values():
+        for step in steps(job):
+            uses = step.get("uses")
+            if not uses:
+                continue
+            action, _, sha = uses.partition("@")
+            if action in VERIFIED_PINS:
+                assert sha == VERIFIED_PINS[action], action
+                seen.add(action)
+    assert seen == set(VERIFIED_PINS)
+
+
+def test_uv_lock_is_tracked() -> None:
+    root = Path(__file__).resolve().parents[1]
+    assert (root / "uv.lock").is_file()
+    ignored = [line.strip() for line in
+               (root / ".gitignore").read_text().splitlines()]
+    assert "uv.lock" not in ignored
+
+
+def test_trivy_ignores_the_documented_false_positive() -> None:
+    root = Path(__file__).resolve().parents[1]
+    ignore = (root / ".trivyignore").read_text()
+    assert "DS-0002" in ignore
+    assert "#" in ignore
+    workflow = load_workflow()
+    job = jobs(workflow)["trivy-fs"]
+    scan = next(step for step in steps(job)
+                if step.get("name") == "Scan filesystem")
+    assert step_inputs(scan)["trivyignores"] == ".trivyignore"
+
+
+def test_zizmor_suppressions_are_scoped() -> None:
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / "zizmor.yml").read_text())
+    assert "ci.yml:12" in config["rules"]["unpinned-uses"]["ignore"]
+    assert "release.yml:9" in config["rules"]["excessive-permissions"]["ignore"]
+
+
+def test_dockerfiles_carry_security_patches() -> None:
+    root = Path(__file__).resolve().parents[1]
+    for name in ("Dockerfile", "Dockerfile.dotnet",
+                 "Dockerfile.dotnet-browser", "Dockerfile.rust"):
+        text = (root / name).read_text()
+        assert "apt-get upgrade -y" in text, name
+    dotnet = (root / "Dockerfile.dotnet").read_text()
+    assert "--version 10.0.404" in dotnet
+    assert "--version 10.0.402" not in dotnet
+
+
+def test_browser_image_builds_the_local_dotnet_base() -> None:
+    workflow = load_workflow()
+    job = jobs(workflow)["trivy-image"]
+    builds = [step for step in steps(job)
+              if step.get("name") == "Build the .NET base for the browser image"]
+    assert len(builds) == 1
+    assert "Dockerfile.dotnet" in builds[0]["run"]

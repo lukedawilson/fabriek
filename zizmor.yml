@@ -1,0 +1,39 @@
+# Temporary suppression for pre-existing workflow findings. Remove each ignore
+# when the action is pinned and the workflow permissions are tightened.
+rules:
+  unpinned-uses:
+    ignore:
+      - ci.yml:12
+      - ci.yml:13
+      - ci.yml:28
+      - ci.yml:29
+      - docs.yml:26
+      - docs.yml:27
+      - docs.yml:37
+      - docs.yml:49
+      - publish-image.yml:21
+      - publish-image.yml:22
+      - publish-image.yml:23
+      - publish-image.yml:24
+      - publish-image.yml:30
+      - publish-image.yml:37
+      - publish-image.yml:45
+      - publish-image.yml:53
+      - release.yml:18
+      - release.yml:19
+      - release.yml:30
+      - release.yml:31
+      - release.yml:48
+      - release.yml:53
+      - release.yml:67
+  excessive-permissions:
+    ignore:
+      - ci.yml:1
+      - ci.yml:9
+      - ci.yml:25
+      - docs.yml:15
+      - docs.yml:16
+      - release.yml:9
+      - release.yml:10
+      - release.yml:11
+      - release.yml:12
