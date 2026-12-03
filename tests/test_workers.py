@@ -5,19 +5,23 @@ from __future__ import annotations
 import pytest
 
 from fabriek.cluster.api import serve_api
+from fabriek.cluster.auth import Identity, TokenMap
 from fabriek.cluster.run_store import (RunState, RunStore, StepState,
                                        CLAIMABLE_STATES)
 from fabriek.cluster.workers import (ApiClient, StepSpec, Worker,
                                      pending_steps, step_request,
                                      step_specs_from_overrides)
 
+WORKER = Identity("worker", "t", "", "worker")
+TOKENS = TokenMap({WORKER.token: WORKER})
+
 
 @pytest.fixture()
 def api(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
-    httpd, thread = serve_api(store, 0)
+    httpd, thread = serve_api(store, 0, token_map=TOKENS)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    yield store, ApiClient(base)
+    yield store, ApiClient(base, token=WORKER.token)
     httpd.shutdown()
     store.close()
 
@@ -204,10 +208,10 @@ def test_readoption_notes_and_resumes_from_the_last_passed_step(api, fake_sandbo
     assert [request.step for request in fake_sandbox.requests] == ["test"]
 
 
-def test_missing_tenant_is_refused(api):
-    _, client = api
-    with pytest.raises(Exception):
-        client.submit(owner_id="o", repo_url="u", git_ref="main")
+def test_submit_derives_identity_from_the_worker_token(api):
+    store, client = api
+    run = client.submit(owner_id="o", repo_url="u", git_ref="main")
+    assert (run["tenant_id"], run["owner_id"]) == ("t", "o")
 
 
 def test_step_specs_parse_command_shapes():
@@ -402,7 +406,8 @@ def test_heartbeat_fires_while_a_long_step_runs(api, fake_sandbox):
 
     fake_sandbox.script(slow_step)
     run = _run(store, steps=[{"name": "slow", "argv": ["true"]}])
-    worker = Worker(CountingClient(client.base_url), worker_id="w1",
+    worker = Worker(CountingClient(client.base_url, token=WORKER.token),
+                    worker_id="w1",
                     backend_factory=lambda _run: fake_sandbox,
                     heartbeat_interval=0.05)
     assert worker.run_once()["state"] == "COMPLETED"
@@ -489,8 +494,9 @@ def test_worker_provisions_and_runs_a_step_on_a_real_cluster(tmp_path):
     kubeconfig = decode_kubeconfig(KUBECONFIG)
     namespace = f"fabriek-worker-{uuid.uuid4().hex[:8]}"
     store = RunStore(tmp_path / "runs.sqlite")
-    httpd, _thread = serve_api(store, 0)
-    client = ApiClient(f"http://127.0.0.1:{httpd.server_address[1]}")
+    httpd, _thread = serve_api(store, 0, token_map=TOKENS)
+    client = ApiClient(f"http://127.0.0.1:{httpd.server_address[1]}",
+                       token=WORKER.token)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "hello.txt").write_text("hello from the clone\n",

@@ -18,6 +18,7 @@ Both clusters run the same manifests; the only per-cluster differences are the A
 
 - Pods hold private VNet IPs only. On AKS there is no path to a pod from the public internet unless a LoadBalancer Service or an Ingress is explicitly created (observed on fabriek-probe 2026-11-30: node internal IP 10.224.0.4, no external IP).
 - The manifests contain no LoadBalancer Service and no Ingress, for any component, ever. Viz and the submission API are ClusterIP-only (ID-5).
+- A default-deny ingress NetworkPolicy on `fabriek-system` admits only same-namespace pods, so the control plane is reachable pod-to-pod only from within the namespace; `kubectl port-forward` remains the operator path.
 - Access from a laptop is kubectl port-forward / SSH tunnel through the Entra-authenticated API server (NFR-Q5).
 - Corporate-network visibility, where desired, comes from the employer peering the cluster VNet with the corporate network. That is employer-controlled infrastructure, not a manifest concern; adding a public surface later is a design change requiring a new unit, not a manifest edit.
 
@@ -32,6 +33,7 @@ Control-plane namespace (`fabriek-system`):
 | workers | Deployment (min 1, cap 30 via API-driven autoscaling) | drives the existing engine loop with K8sBackend (ID-7) |
 | viz | Deployment + Service | central landing page + per-run views + reporting; internal-only (ID-5) |
 | retention | CronJob | idempotent per-run cleanup (ID-9) |
+| control-plane ingress | NetworkPolicy | default-deny ingress + same-namespace allow (plan 074) |
 | worker-sa + role | ServiceAccount + Role | namespaced grants only; written into each sandbox namespace by the control plane (ID-3) |
 
 Per-run sandbox namespace (created at run time by the control plane):
@@ -47,9 +49,22 @@ Per-run sandbox namespace (created at run time by the control plane):
 
 1. Create `fabriek-system` namespace (manifest).
 2. Apply RBAC: control-plane ServiceAccount + its cluster-scoped Role (namespaces + RBAC objects only).
-3. Apply API Deployment + 5Gi PVC; workers Deployment (replicas 1); viz Deployment; retention CronJob.
-4. Attach ACR: `az aks update --attach-acr` (or equivalent for the employer ACR) (provenance: V14).
-5. Store secrets: LLM API key, per-tenant git PAT (ID-8).
+3. Create the four token Secrets, one `kubectl create secret generic` per Secret:
+   `fabriek-viewer-tokens` (key `tokens`, mounted as `FABRIEK_API_TOKENS` in the API and the viz),
+   `fabriek-system-tokens` (key `tokens`, mounted as `FABRIEK_SYSTEM_TOKENS` in the API only),
+   `fabriek-worker-token` (key `token`, mounted as `FABRIEK_API_TOKEN` in workers), and
+   `fabriek-retention-token` (key `token`, mounted as `FABRIEK_API_TOKEN` in retention).
+   The single-token Secrets must hold a token that also appears in
+   `fabriek-system-tokens` with the matching role and tenant: the API authenticates
+   the worker and retention requests against its merged map, so a token present only
+   in `fabriek-worker-token` or `fabriek-retention-token` produces a 401 loop. Create
+   the system map first, then copy one worker entry and one retention entry into
+   their single-token Secrets.
+   No control-plane container starts without its Secret; a missing one fails loudly
+   as `CreateContainerConfigError`.
+4. Apply API Deployment + 5Gi PVC; workers Deployment (replicas 1); viz Deployment; retention CronJob.
+5. Attach ACR: `az aks update --attach-acr` (or equivalent for the employer ACR) (provenance: V14).
+6. Store secrets: LLM API key, per-tenant git PAT (ID-8).
 
 ## Deploy runbook (per release)
 

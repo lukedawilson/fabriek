@@ -8,16 +8,20 @@ from types import SimpleNamespace
 import pytest
 
 from fabriek.cluster.api import serve_api
+from fabriek.cluster.auth import Identity, TokenMap
 from fabriek.cluster.run_store import RunStore
 from fabriek.cluster.submit import (build_submissions, pipeline_overrides,
                                      serialize_step)
 from fabriek.engine.fanout import FanoutEntry, FanoutUsageError, _submit_cluster
 
+WORKER = Identity("worker", "t", "", "worker")
+TOKENS = TokenMap({WORKER.token: WORKER})
+
 
 @pytest.fixture()
 def api(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
-    httpd, _thread = serve_api(store, 0)
+    httpd, _thread = serve_api(store, 0, token_map=TOKENS)
     yield store, f"http://127.0.0.1:{httpd.server_address[1]}"
     httpd.shutdown()
     store.close()
@@ -30,6 +34,7 @@ def _entries():
 
 def _args(base, **overrides):
     fields = dict(tenant="t", owner="o", api_url=base,
+                  api_token=WORKER.token,
                   repo_url="https://example.test/repo.git", base_ref="main")
     fields.update(overrides)
     return SimpleNamespace(**fields)
@@ -44,13 +49,19 @@ def test_build_submissions_one_run_per_entry():
     assert submissions[0].payload["overrides"]["slug"] == "a"
 
 
-def test_build_submissions_requires_tenant_and_owner():
-    with pytest.raises(ValueError, match="tenant"):
-        build_submissions(_entries(), pipeline=Path("p"), repo_url="u",
-                          git_ref="main", tenant_id="", owner_id="o")
-    with pytest.raises(ValueError, match="owner"):
-        build_submissions(_entries(), pipeline=Path("p"), repo_url="u",
-                          git_ref="main", tenant_id="t", owner_id="")
+def test_build_submissions_omits_identity_when_unset():
+    submissions = build_submissions(_entries(), pipeline=Path("p"),
+                                    repo_url="u", git_ref="main")
+    assert "tenant_id" not in submissions[0].payload
+    assert "owner_id" not in submissions[0].payload
+
+
+def test_build_submissions_includes_explicit_identity():
+    submissions = build_submissions(_entries(), pipeline=Path("p"),
+                                    repo_url="u", git_ref="main",
+                                    tenant_id="t", owner_id="o")
+    assert submissions[0].payload["tenant_id"] == "t"
+    assert submissions[0].payload["owner_id"] == "o"
 
 
 PIPELINE = """\
@@ -119,11 +130,12 @@ def test_serialize_step_keeps_routing_and_verdicts():
     assert serialized["retry"] is True
 
 
-def test_submit_cluster_requires_tenant(api):
+def test_submit_cluster_requires_an_api_token(api):
     _, base = api
-    with pytest.raises(FanoutUsageError, match="tenant"):
+    with pytest.raises(FanoutUsageError, match="api-token"):
         _submit_cluster(_entries(), pipeline=Path("p"),
-                        repo_root=Path.cwd(), args=_args(base, tenant=None))
+                        repo_root=Path.cwd(),
+                        args=_args(base, api_token=None))
 
 
 def test_submit_cluster_requires_api_url(api):
@@ -137,9 +149,10 @@ def test_fanout_parser_accepts_cluster_flags():
     from fabriek.engine.fanout import _fanout_parser
     args = _fanout_parser().parse_args(
         ["--cluster", "--tenant", "t", "--owner", "o",
-         "--api-url", "http://api"])
+         "--api-url", "http://api", "--api-token", "tok"])
     assert args.cluster is True
     assert args.tenant == "t"
+    assert args.api_token == "tok"
 
 MOUNT_PIPELINE = """\
 name: mount-loop

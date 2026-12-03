@@ -296,10 +296,14 @@ class RunStore:
                 (run_id,)).fetchone()
         return _run_from_row(row) if row else None
 
-    def list_runs(self, *, owner_id: str | None = None,
+    def list_runs(self, *, tenant_id: str | None = None,
+                  owner_id: str | None = None,
                   states: Iterable[RunState] | None = None) -> list[Run]:
         clauses: list[str] = []
         params: list[Any] = []
+        if tenant_id is not None:
+            clauses.append("tenant_id = ?")
+            params.append(tenant_id)
         if owner_id is not None:
             clauses.append("owner_id = ?")
             params.append(owner_id)
@@ -363,16 +367,21 @@ class RunStore:
 
     # -- leasing --------------------------------------------------------
 
-    def claim_run(self, worker_id: str, *, now: float | None = None) -> Run | None:
+    def claim_run(self, worker_id: str, *, now: float | None = None,
+                  tenant_id: str | None = None) -> Run | None:
         if not worker_id:
             raise StoreError("a claim requires a worker id")
         current = time.time() if now is None else now
+        clauses = ["state IN (" + ",".join("?" * len(CLAIMABLE_STATES)) + ")"]
+        params: list[Any] = [state.value for state in CLAIMABLE_STATES]
+        if tenant_id is not None:
+            clauses.append("tenant_id = ?")
+            params.append(tenant_id)
+        where = " AND ".join(clauses)
         with self._lock, self._conn:
-            placeholders = ",".join("?" * len(CLAIMABLE_STATES))
             rows = self._conn.execute(
                 f"SELECT {_RUN_COLUMNS} FROM runs "
-                f"WHERE state IN ({placeholders}) ORDER BY created_at",
-                tuple(state.value for state in CLAIMABLE_STATES)).fetchall()
+                f"WHERE {where} ORDER BY created_at", params).fetchall()
             for row in rows:
                 run = _run_from_row(row)
                 if not run.claimable(current):

@@ -152,16 +152,24 @@ def step_request(spec: StepSpec, run_id: str, *,
 class ApiClient:
     """Thin JSON client for the submission API (real HTTP, stdlib only)."""
 
-    def __init__(self, base_url: str, *, timeout: float = 30.0):
+    def __init__(self, base_url: str, *, token: str | None = None,
+                 timeout: float = 30.0):
         self.base_url = base_url.rstrip("/")
+        self.token = token
         self.timeout = timeout
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
 
     def _request(self, method: str, path: str,
                  body: dict[str, Any] | None = None) -> Any:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         request = urllib.request.Request(
             self.base_url + path, data=data, method=method,
-            headers={"Content-Type": "application/json"})
+            headers=self._headers())
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as resp:
                 payload = resp.read()
@@ -809,12 +817,23 @@ def cleanup_run_resources(run: dict[str, Any], *,
         shutil.rmtree(run_workspace_dir(run["run_id"]), ignore_errors=True)
 
 
+def api_client_from_env(environ: dict[str, str] | None = None) -> ApiClient:
+    """Build the worker client, failing fast when its token is absent."""
+    from .auth import api_token_from_env
+
+    env = os.environ if environ is None else environ
+    base_url = env.get("FABRIEK_API_URL")
+    if not base_url:
+        raise SystemExit("FABRIEK_API_URL is not set")
+    return ApiClient(base_url, token=api_token_from_env(env))
+
+
 def _main() -> int:
     base_url = os.environ.get("FABRIEK_API_URL")
     if not base_url:
         raise SystemExit("FABRIEK_API_URL is not set")
     worker_id = os.environ.get("FABRIEK_WORKER_ID", "worker-1")
-    Worker(ApiClient(base_url), worker_id=worker_id,
+    Worker(api_client_from_env(), worker_id=worker_id,
            backend_factory=_backend_from_run,
            secret_provider_factory=_secret_provider_from_run,
            workspace_factory=_workspace_from_run,

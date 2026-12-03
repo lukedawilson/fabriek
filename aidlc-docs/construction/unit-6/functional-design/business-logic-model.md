@@ -110,10 +110,10 @@ branches on "which tenant is the cluster operator" (FR-6.3, FR-6.11).
 
 ## Viewer scoping
 
-Every viz read carries the viewer id (FD-6 header). The read path filters on owner
-id. In the first slice the value is self-declared at the network boundary and
-nothing verifies it (NFR-6.2); when Entra auth lands, the ingress overwrites the
-declared value with the verified identity and nothing downstream changes.
+Every viz read is scoped by the token identity: the read path filters on tenant id
+and owner id derived from the bearer token held in the HttpOnly session cookie. No
+request header or query parameter declares the viewer. The submission API applies
+the same rule to every route (NFR-6.2).
 
 ## Stepping stone
 

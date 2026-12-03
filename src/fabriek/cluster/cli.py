@@ -46,8 +46,12 @@ def _run_viz(argv: list[str]) -> int:
                         help="path to the run-store SQLite database")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)
+    from fabriek.cluster.auth import viewer_token_map_from_env
     from fabriek.viz.cluster_views import serve_cluster_viz_at
-    httpd, _thread = serve_cluster_viz_at(args.store, args.port)
+
+    tokens = viewer_token_map_from_env()
+    httpd, _thread = serve_cluster_viz_at(args.store, args.port,
+                                          token_map=tokens)
     print(f"Cluster viz: http://127.0.0.1:{httpd.server_address[1]}/")
     try:
         import threading

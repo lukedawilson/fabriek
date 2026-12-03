@@ -29,6 +29,12 @@ spec:
               value: "0.0.0.0"
             - name: FABRIEK_CLUSTER_WORKSPACES
               value: /var/lib/fabriek/cluster
+            # The viz keeps the viewer map only; system tokens never land here.
+            - name: FABRIEK_API_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-viewer-tokens
+                  key: tokens
           volumeMounts:
             # Mounted read-write only because SQLite WAL readers need the
             # shared-memory file; the viz opens the store read-only and never

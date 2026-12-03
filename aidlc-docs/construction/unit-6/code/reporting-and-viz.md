@@ -13,9 +13,14 @@ Files: `src/fabriek/cluster/report.py`, `github_client.py`, `notify.py`,
 - `TeamsNotifier` renders a message card for run completed, run failed, and
   gate waiting for review; delivery failure is error-logged and returns
   `delivered=False` without changing the run outcome.
-- `ClusterViewData` is the single read path: every method takes `viewer_id`
-  and filters on owner id. The HTTP surface resolves the self-declared
-  viewer from `X-Fabriek-Viewer` (or `?viewer=`).
+- `ClusterViewData` is the single read path: every method takes the
+  token-derived identity and filters on tenant id and owner id.
+- The HTTP surface authenticates a `fabriek_session` HttpOnly SameSite=Strict
+  cookie set by `/login`; `/login` and `/vendor/*` are unauthenticated. No
+  header or query parameter declares a viewer.
 - Landing, per-run (timeline, log pane, gate panel, sync-back panel,
   re-adopt notice), and reporting (window filter, repo cards, drill-down)
   views carry `data-testid` hooks and reuse the Carbon conventions.
+- The per-run page opens `/runs/<id>/events`: an SSE feed whose first frame is a
+  full snapshot, followed by changed frames, a `:hb` heartbeat every 15s, and a
+  terminal frame that the page uses to close the stream.

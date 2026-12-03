@@ -7,15 +7,19 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from fabriek.cluster.api import serve_api
+from fabriek.cluster.auth import Identity, TokenMap
 from fabriek.cluster.retention import (apply_retention,
                                        apply_retention_via_api)
 from fabriek.cluster.run_store import RunState, RunStore
+
+RETENTION = Identity("retention", "t", "", "retention")
+TOKENS = TokenMap({RETENTION.token: RETENTION})
 
 
 @pytest.fixture()
 def server(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
-    httpd, _thread = serve_api(store, 0)
+    httpd, _thread = serve_api(store, 0, token_map=TOKENS)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     yield store, base
     httpd.shutdown()
@@ -49,7 +53,7 @@ def test_api_retention_deletes_through_the_submission_api(server):
     store, base = server
     old = _completed(store, age_days=45)
     fresh = _completed(store, age_days=1)
-    removed = apply_retention_via_api(base, days=30)
+    removed = apply_retention_via_api(base, token=RETENTION.token, days=30)
     assert removed == [old.run_id]
     assert store.get_run(old.run_id) is None
     assert store.get_run(fresh.run_id) is not None
@@ -61,7 +65,8 @@ def test_api_retention_cleans_cluster_resources_before_deleting_rows(server):
     fresh = _completed(store, age_days=1)
     cleaned: list[str] = []
     removed = apply_retention_via_api(
-        base, days=30, cleanup=lambda run: cleaned.append(run["run_id"]))
+        base, token=RETENTION.token, days=30,
+        cleanup=lambda run: cleaned.append(run["run_id"]))
     assert cleaned == [old.run_id]
     assert removed == [old.run_id]
 
@@ -73,7 +78,8 @@ def test_api_retention_leaves_rows_when_cleanup_fails(server):
     def boom(_run):
         raise RuntimeError("namespace still terminating")
 
-    removed = apply_retention_via_api(base, days=30, cleanup=boom)
+    removed = apply_retention_via_api(base, token=RETENTION.token, days=30,
+                                      cleanup=boom)
     assert removed == []
     # The run stays discoverable so the next idempotent pass retries cleanup.
     assert store.get_run(old.run_id) is not None
@@ -101,3 +107,12 @@ def test_cleanup_run_resources_deletes_namespace_and_workspace(tmp_path,
 
     assert calls == ["namespace", "destroy"]
     assert not workspace.exists()
+
+
+def test_api_retention_sends_the_token(server):
+    from fabriek.cluster.workers import ApiClientError
+
+    store, base = server
+    _completed(store, age_days=45)
+    with pytest.raises(ApiClientError):
+        apply_retention_via_api(base, token="wrong", days=30)

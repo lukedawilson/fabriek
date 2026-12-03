@@ -64,7 +64,8 @@ def _expired_among(runs: list[dict[str, Any]], *, days: int,
 
 
 def apply_retention_via_api(
-        base_url: str, *, days: int, now: datetime | None = None,
+        base_url: str, *, token: str, days: int,
+        now: datetime | None = None,
         cleanup: Callable[[dict[str, Any]], None] | None = None) -> list[str]:
     """Delete expired runs through the submission API (the only writer).
 
@@ -75,7 +76,7 @@ def apply_retention_via_api(
     """
     from .workers import ApiClient
 
-    client = ApiClient(base_url)
+    client = ApiClient(base_url, token=token)
     runs = client.list_runs(states=TERMINAL_STATES)
     by_id = {str(run["run_id"]): run for run in runs}
     removed: list[str] = []
@@ -97,14 +98,23 @@ def _main() -> int:
     parser.add_argument("--store", default=os.environ.get("FABRIEK_RUN_STORE"))
     parser.add_argument("--api-url", default=os.environ.get("FABRIEK_API_URL"))
     parser.add_argument(
+        "--api-token", default=os.environ.get("FABRIEK_API_TOKEN"))
+    parser.add_argument(
         "--days", type=int,
         default=int(os.environ.get("FABRIEK_RETENTION_DAYS", "30")))
     args = parser.parse_args()
     if args.api_url:
+        from .auth import TokenConfigError, api_token_from_env
         from .workers import cleanup_run_resources
 
+        try:
+            token = args.api_token or api_token_from_env()
+        except TokenConfigError as exc:
+            # API mode requires a token; direct-store mode does not.
+            raise SystemExit(str(exc)) from exc
         removed = apply_retention_via_api(
-            args.api_url, days=args.days, cleanup=cleanup_run_resources)
+            args.api_url, token=token, days=args.days,
+            cleanup=cleanup_run_resources)
     elif args.store:
         removed = apply_retention(RunStore(args.store), days=args.days)
     else:

@@ -41,7 +41,9 @@ THEMES_URL = ("https://1.www.s81c.com/common/carbon/web-components"
 
 # Every custom-element entry point the viz pages may load. code-snippet and
 # copy-button are vendored but not referenced (negligible bytes; keeps the
-# door open without a re-vendor).
+# door open without a re-vendor). text-input is not fetched: the cluster viz
+# login ships a small local shim at viz/assets/text-input.js, so the Carbon
+# manifest only ever records upstream bytes.
 ENTRIES = [
     "accordion",
     "button",

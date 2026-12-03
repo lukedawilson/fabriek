@@ -291,3 +291,73 @@ def test_apply_dry_run_requires_and_substitutes_the_engine_image(capsys):
     output = capsys.readouterr().out
     assert ENGINE_IMAGE in output
     assert "__ENGINE_IMAGE__" not in output
+
+
+def _env_entries(documents, kind, name):
+    doc = next(d for d in documents
+               if d.get("kind") == kind and d["metadata"]["name"] == name)
+    spec = doc["spec"]
+    if kind == "CronJob":
+        spec = spec["jobTemplate"]["spec"]
+    containers = spec["template"]["spec"]["containers"]
+    return {entry["name"]: entry for container in containers
+            for entry in container.get("env", [])}
+
+
+def test_control_plane_mounts_the_token_secrets():
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    api_env = _env_entries(documents, "Deployment", "fabriek-submission-api")
+    assert api_env["FABRIEK_API_TOKENS"]["valueFrom"]["secretKeyRef"] == {
+        "name": "fabriek-viewer-tokens", "key": "tokens"}
+    assert api_env["FABRIEK_SYSTEM_TOKENS"]["valueFrom"]["secretKeyRef"] == {
+        "name": "fabriek-system-tokens", "key": "tokens"}
+
+    worker_env = _env_entries(documents, "Deployment", "fabriek-workers")
+    assert worker_env["FABRIEK_API_TOKEN"]["valueFrom"]["secretKeyRef"] == {
+        "name": "fabriek-worker-token", "key": "token"}
+
+    viz_env = _env_entries(documents, "Deployment", "fabriek-viz")
+    assert viz_env["FABRIEK_API_TOKENS"]["valueFrom"]["secretKeyRef"] == {
+        "name": "fabriek-viewer-tokens", "key": "tokens"}
+    assert "FABRIEK_SYSTEM_TOKENS" not in viz_env
+
+    retention_env = _env_entries(documents, "CronJob", "fabriek-retention")
+    assert retention_env["FABRIEK_API_TOKEN"]["valueFrom"]["secretKeyRef"] == {
+        "name": "fabriek-retention-token", "key": "token"}
+
+
+def test_control_plane_ingress_network_policy_denies_then_allows_the_namespace():
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    policies = [d for d in documents if d.get("kind") == "NetworkPolicy"
+                and d["metadata"]["namespace"] == "fabriek-system"]
+    assert policies
+    deny = [p for p in policies
+            if p["spec"].get("policyTypes") == ["Ingress"]
+            and not p["spec"].get("ingress")]
+    assert deny, "a default-deny ingress policy is required"
+    allow = [p for p in policies if p["spec"].get("ingress")]
+    assert allow
+    assert all(p["spec"]["podSelector"] == {} for p in policies)
+    rules = [rule for policy in allow for rule in policy["spec"]["ingress"]]
+    assert any(rule.get("from") == [{"podSelector": {}}] for rule in rules)
+
+
+def test_generated_html_carries_no_viewer_query(tmp_path):
+    from fabriek.cluster.run_store import RunStore
+    from fabriek.viz.cluster_views import (render_landing, render_login,
+                                           render_per_run, render_reporting)
+
+    store = RunStore(tmp_path / "runs.sqlite")
+    try:
+        run = store.submit_run(tenant_id="t", owner_id="o1", repo_url="u",
+                               git_ref="main")
+        html = "".join([
+            render_login(),
+            render_landing("o1", [run]),
+            render_reporting(viewer_id="o1", aggregates=[]),
+            render_per_run(viewer_id="o1", run=run, steps=[]),
+        ])
+    finally:
+        store.close()
+    assert "?viewer=" not in html
+    assert "X-Fabriek-Viewer" not in html

@@ -32,6 +32,18 @@ spec:
               value: fabriek-workers
             - name: FABRIEK_WORKER_NAMESPACE
               value: fabriek-system
+            # Viewer and system token maps; the API merges them at startup and
+            # fails fast when either secret is absent (plan 074).
+            - name: FABRIEK_API_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-viewer-tokens
+                  key: tokens
+            - name: FABRIEK_SYSTEM_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-system-tokens
+                  key: tokens
           envFrom:
             - secretRef:
                 name: fabriek-tenant-secrets

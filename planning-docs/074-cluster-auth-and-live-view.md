@@ -161,3 +161,27 @@ Round 1 (two subagents, structure and assumptions). All findings applied.
 | I7 | Important | 076 sequencing contradicted its own plan | Sequencing now states 076 lands after 075 |
 | I8 | Important | Carbon text-input pointed at a nonexistent symbol | Already fixed in the structure round (`CARBON_SCRIPTS` in `cluster_views.py:30`) |
 | I9 | Important | Calico would also activate the existing sandbox egress policies, untested | Verification 4 adds the positive egress check (DNS plus `host.docker.internal:6443` from a sandbox pod) |
+
+## Implementation notes (applied)
+
+Files beyond the Create/Modify lists above, recorded so the artifact matches the
+delivered tree:
+
+- `src/fabriek/cluster/auth.py` - new shared token-map/identity module used by
+  both the API and the viz (cohesion: one constant-time comparison and one
+  route matrix).
+- `src/fabriek/cluster/run_store.py` - `list_runs` and `claim_run` gain an
+  optional `tenant_id` filter so reads and claims are tenant-scoped.
+- `src/fabriek/viz/assets/text-input.js` - the login input shim, served from
+  `/assets/text-input.js`. The real Carbon `text-input` bundle is not vendored
+  in this change: fetching it needs the network, and the previously committed
+  hand-written bytes were recorded under the Carbon `2.65.0` manifest, which
+  misstated provenance. The shim now lives outside the Carbon vendor tree so
+  `vendor/manifest.json` only records upstream bytes and
+  `tools/vendor_carbon_wc.py --check` stays truthful.
+
+Historical AI-DLC records (`aidlc-docs/construction/plans/`,
+`aidlc-docs/inception/requirements/unit-6-requirement-verification-questions.md`,
+`aidlc-docs/audit.md`) still contain the superseded "network isolation only" and
+"self-declared" language as immutable history; the normative docs named in the
+Files list carry the token-derived model.

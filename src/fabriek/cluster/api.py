@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
+from .auth import Identity, TokenMap, load_token_map
 from .run_store import (Run, RunState, RunStore, StepRecord, StepState,
                         StoreError)
 
@@ -82,10 +83,11 @@ class SubmissionApi:
         self.autoscale(self.store.pending_depth())
         return run_payload(run)
 
-    def claim(self, worker_id: str) -> dict[str, Any] | None:
+    def claim(self, worker_id: str,
+              tenant_id: str | None = None) -> dict[str, Any] | None:
         if not worker_id:
             raise ApiError(HTTPStatus.BAD_REQUEST, "worker_id is required")
-        run = self.store.claim_run(worker_id)
+        run = self.store.claim_run(worker_id, tenant_id=tenant_id)
         return run_payload(run) if run else None
 
     def transition(self, run_id: str, state: str,
@@ -128,13 +130,16 @@ class SubmissionApi:
 
 
 class ApiError(Exception):
-    def __init__(self, status: HTTPStatus, message: str):
+    def __init__(self, status: HTTPStatus, message: str,
+                 headers: dict[str, str] | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.headers = headers or {}
 
 
-def _handler_class(api: SubmissionApi) -> type[BaseHTTPRequestHandler]:
+def _handler_class(api: SubmissionApi,
+                   token_map: TokenMap) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "fabriek-submission/1"
@@ -142,11 +147,14 @@ def _handler_class(api: SubmissionApi) -> type[BaseHTTPRequestHandler]:
         def log_message(self, *_args) -> None:
             pass
 
-        def _send(self, status: int, payload: Any) -> None:
+        def _send(self, status: int, payload: Any,
+                  headers: dict[str, str] | None = None) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -170,7 +178,61 @@ def _handler_class(api: SubmissionApi) -> type[BaseHTTPRequestHandler]:
             try:
                 self._route(method)
             except ApiError as exc:
-                self._send(exc.status, {"error": exc.message})
+                self._send(exc.status, {"error": exc.message}, exc.headers)
+
+        def _identity(self) -> Identity:
+            identity = token_map.authenticate(self.headers.get("Authorization"))
+            if identity is None:
+                raise ApiError(
+                    HTTPStatus.UNAUTHORIZED, "missing or invalid bearer token",
+                    {"WWW-Authenticate": "Bearer"})
+            return identity
+
+        @staticmethod
+        def _require_role(identity: Identity, *roles: str) -> None:
+            if identity.role not in roles:
+                raise ApiError(
+                    HTTPStatus.FORBIDDEN,
+                    f"role {identity.role!r} may not perform this operation")
+
+        @staticmethod
+        def _require_view(identity: Identity, run: Run) -> None:
+            if not identity.may_view(tenant_id=run.tenant_id,
+                                     owner_id=run.owner_id):
+                raise ApiError(HTTPStatus.FORBIDDEN,
+                               "token cannot read this run")
+
+        @staticmethod
+        def _require_worker_on(identity: Identity, run: Run) -> None:
+            Handler._require_role(identity, "worker")
+            if not identity.may_mutate(tenant_id=run.tenant_id):
+                raise ApiError(HTTPStatus.FORBIDDEN,
+                               "worker token is scoped to another tenant")
+
+        def _submit_body(self, identity: Identity) -> dict[str, Any]:
+            Handler._require_role(identity, "viewer", "worker")
+            body = self._body()
+            tenant = str(body.get("tenant_id") or "").strip()
+            owner = str(body.get("owner_id") or "").strip()
+            if tenant and tenant != identity.tenant_id:
+                raise ApiError(HTTPStatus.FORBIDDEN,
+                               "body tenant_id does not match the token")
+            if owner and identity.owner_id and owner != identity.owner_id:
+                raise ApiError(HTTPStatus.FORBIDDEN,
+                               "body owner_id does not match the token")
+            resolved_owner = owner or identity.owner_id
+            if not resolved_owner:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "owner_id is required")
+            body = dict(body)
+            body["tenant_id"] = identity.tenant_id
+            body["owner_id"] = resolved_owner
+            return body
+
+        def _run(self, run_id: str) -> Run:
+            current = api.store.get_run(run_id)
+            if current is None:
+                raise ApiError(HTTPStatus.NOT_FOUND, f"unknown run: {run_id}")
+            return current
 
         def _route(self, method: str) -> None:
             parsed = urlsplit(self.path)
@@ -179,19 +241,34 @@ def _handler_class(api: SubmissionApi) -> type[BaseHTTPRequestHandler]:
             if method == "GET" and path == "/health":
                 self._send(HTTPStatus.OK, {"status": "ok"})
                 return
+            identity = self._identity()
             if method == "POST" and path == "/runs":
-                self._send(HTTPStatus.CREATED, api.submit(self._body()))
+                self._send(HTTPStatus.CREATED,
+                           api.submit(self._submit_body(identity)))
                 return
             if method == "POST" and path == "/runs/claim":
+                self._require_role(identity, "worker")
                 worker_id = str(self._body().get("worker_id") or "")
-                claimed = api.claim(worker_id)
+                tenant = (None if identity.scope == "all"
+                          else identity.tenant_id)
+                claimed = api.claim(worker_id, tenant_id=tenant)
                 self._send(HTTPStatus.OK, {"run": claimed})
                 return
             if method == "GET" and path == "/runs":
-                owner = (query.get("owner_id") or [None])[0]
+                if identity.role == "viewer":
+                    requested = (query.get("owner_id") or [None])[0]
+                    if requested and requested != identity.owner_id:
+                        raise ApiError(HTTPStatus.FORBIDDEN,
+                                       "token cannot list another owner")
+                    owner = identity.owner_id
+                    tenant = identity.tenant_id
+                else:
+                    owner = None
+                    tenant = (None if identity.scope == "all"
+                              else identity.tenant_id)
                 states = [RunState(value)
                           for value in (query.get("state") or [])]
-                runs = api.store.list_runs(owner_id=owner,
+                runs = api.store.list_runs(tenant_id=tenant, owner_id=owner,
                                            states=states or None)
                 self._send(HTTPStatus.OK,
                            {"runs": [run_payload(run) for run in runs]})
@@ -200,49 +277,70 @@ def _handler_class(api: SubmissionApi) -> type[BaseHTTPRequestHandler]:
             if len(parts) >= 2 and parts[0] == "runs":
                 run_id = parts[1]
                 suffix = parts[2] if len(parts) > 2 else None
-                current = api.store.get_run(run_id)
-                if current is None and not (method == "DELETE"):
-                    raise ApiError(HTTPStatus.NOT_FOUND,
-                                   f"unknown run: {run_id}")
+                if method == "DELETE" and suffix is None:
+                    self._delete(identity, run_id)
+                    return
+                current = self._run(run_id)
                 if method == "GET" and suffix is None:
+                    self._require_view(identity, current)
                     self._send(HTTPStatus.OK, self._detail(api, run_id))
                     return
                 if suffix == "steps" and method == "POST":
+                    self._require_worker_on(identity, current)
                     self._send(HTTPStatus.CREATED,
                                api.record_step(run_id, self._body()))
                     return
                 if suffix == "steps" and method == "GET":
+                    self._require_role(identity, "worker")
+                    if not identity.may_mutate(tenant_id=current.tenant_id):
+                        raise ApiError(HTTPStatus.FORBIDDEN,
+                                       "worker token is scoped to another tenant")
                     steps = [step_payload(step)
                              for step in api.store.steps_for_run(run_id)]
                     self._send(HTTPStatus.OK, {"steps": steps})
                     return
                 if suffix == "heartbeat" and method == "POST":
+                    self._require_worker_on(identity, current)
                     worker_id = str(self._body().get("worker_id") or "")
                     ok = api.store.heartbeat(run_id, worker_id)
                     self._send(HTTPStatus.OK if ok else HTTPStatus.CONFLICT,
                                {"ok": ok})
                     return
                 if suffix == "state" and method == "POST":
+                    self._require_worker_on(identity, current)
                     body = self._body()
                     self._send(HTTPStatus.OK, api.transition(
                         run_id, str(body.get("state") or ""),
                         body.get("detail")))
                     return
                 if suffix == "cancel" and method == "POST":
+                    if not identity.may_cancel(tenant_id=current.tenant_id,
+                                               owner_id=current.owner_id):
+                        raise ApiError(HTTPStatus.FORBIDDEN,
+                                       "token cannot cancel this run")
                     self._send(HTTPStatus.OK,
                                run_payload(api.store.cancel_run(run_id)))
                     return
                 if suffix == "branch" and method == "POST":
+                    self._require_worker_on(identity, current)
                     branch = str(self._body().get("branch") or "")
                     self._send(HTTPStatus.OK,
                                run_payload(api.store.set_branch(run_id, branch)))
                     return
-            if method == "DELETE" and len(parts) == 2 and parts[0] == "runs":
-                removed = api.store.delete_run(parts[1])
-                self._send(HTTPStatus.OK if removed else HTTPStatus.NOT_FOUND,
-                           {"deleted": removed})
-                return
             raise ApiError(HTTPStatus.NOT_FOUND, f"no route: {method} {path}")
+
+        def _delete(self, identity: Identity, run_id: str) -> None:
+            if identity.role not in ("retention", "worker"):
+                raise ApiError(HTTPStatus.FORBIDDEN,
+                               "token may not delete runs")
+            current = api.store.get_run(run_id)
+            if current is not None and not identity.may_delete(
+                    tenant_id=current.tenant_id):
+                raise ApiError(HTTPStatus.FORBIDDEN,
+                               "token is scoped to another tenant")
+            removed = api.store.delete_run(run_id)
+            self._send(HTTPStatus.OK if removed else HTTPStatus.NOT_FOUND,
+                       {"deleted": removed})
 
         @staticmethod
         def _detail(api: SubmissionApi, run_id: str) -> dict[str, Any]:
@@ -348,15 +446,18 @@ def autoscaler_from_env() -> Callable[[int], None] | None:
 
 def serve_api(store: RunStore, port: int = 0,
               autoscale: Callable[[int], None] | None = None,
-              host: str = "127.0.0.1"
+              host: str = "127.0.0.1",
+              token_map: TokenMap | None = None
               ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Bind the submission API and serve it on a daemon thread.
 
     ``host`` defaults to loopback for local use; the in-cluster Deployment
-    binds ``0.0.0.0`` so the ClusterIP Service can reach the pod.
+    binds ``0.0.0.0`` so the ClusterIP Service can reach the pod. ``token_map``
+    defaults to the merged env map and fails fast when it is absent.
     """
     api = SubmissionApi(store, autoscale=autoscale)
-    httpd = _ReuseSafeServer((host, port), _handler_class(api))
+    tokens = token_map if token_map is not None else load_token_map()
+    httpd = _ReuseSafeServer((host, port), _handler_class(api, tokens))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     return httpd, thread

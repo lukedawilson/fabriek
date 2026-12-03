@@ -1,9 +1,13 @@
-"""Central viz for cluster mode: landing, live run, and reporting.
+"""Central viz for cluster mode: login, live run, and reporting.
 
-Every read goes through :class:`ClusterViewData`, which takes the viewer id
-and filters on owner id. The first slice self-declares the viewer at the
-network boundary (``X-Fabriek-Viewer``); a later Entra ingress overwrites the
-same value and nothing downstream changes (FD-6, NFR-6.2).
+A bearer token is the identity. The browser keeps its viewer token in an
+HttpOnly ``fabriek_session`` cookie set by ``/login``; every other route
+validates that cookie against the viewer token map and derives the tenant and
+owner from it. No request header or query parameter declares a viewer.
+
+The per-run page renders its first paint from the store, then opens an SSE
+feed at ``/runs/<id>/events`` that replays a full snapshot and streams changed
+frames until the run reaches a terminal state.
 
 The markup reuses the existing Carbon conventions (``cds-*`` elements and
 ``--cds-*`` tokens). Interactive elements carry ``data-testid`` attributes so
@@ -14,36 +18,45 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Iterable
-from urllib.parse import parse_qs, quote, urlsplit
+from typing import Any, Iterable, Protocol
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from fabriek.cluster.run_store import Run, RunState, RunStore, StepRecord
+from fabriek.cluster.auth import Identity, TokenMap, viewer_token_map_from_env
+from fabriek.cluster.run_store import (TERMINAL_STATES, Run, RunState,
+                                       RunStore, StepRecord)
 from fabriek.viz.server import (_VENDOR_DIR, _VENDOR_NAME_RE, _vendor_files)
 
 CARBON_SCRIPTS = ("ui-shell", "notification", "tile", "tag", "button",
                   "data-table", "checkbox", "link")
 
-VIEWER_HEADER = "X-Fabriek-Viewer"
+# The login input is a small local custom element, not a Carbon bundle: the
+# Carbon text-input build is not vendored, so it is served from assets/ and
+# never appears in the Carbon manifest.
+_ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+_LOCAL_SCRIPTS = ("text-input.js",)
+_ASSET_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.js\Z")
+
+SESSION_COOKIE = "fabriek_session"
 WINDOWS = (7, 30, 90)
+DEFAULT_POLL_INTERVAL = 1.0
+DEFAULT_HEARTBEAT_INTERVAL = 15.0
 
 
-def viewer_from(*, headers: Any = None, query: dict[str, list[str]] | None = None
-                ) -> str:
-    """Resolve the self-declared viewer id at the network boundary."""
-    if headers is not None:
-        value = headers.get(VIEWER_HEADER) or headers.get(VIEWER_HEADER.lower())
-        if value:
-            return value.strip()
-    if query and query.get("viewer"):
-        return query["viewer"][0].strip()
-    return ""
+class ViewSource(Protocol):
+    """The view-data seam: SSE reads snapshots, never the store directly."""
+
+    def run_snapshot(self, identity: Identity,
+                     run_id: str) -> dict[str, Any] | None: ...
 
 
 def _esc(value: Any) -> str:
@@ -82,22 +95,26 @@ class RepoAggregate:
 
 
 class ClusterViewData:
-    """The only read path: every method takes viewer_id and filters on owner."""
+    """The only read path: tenant and owner come from the token identity."""
 
     def __init__(self, store: RunStore):
         self.store = store
 
-    def runs_for(self, viewer_id: str) -> list[Run]:
-        if not viewer_id:
+    def runs_for(self, identity: Identity) -> list[Run]:
+        if not identity or not identity.owner_id:
             return []
-        return self.store.list_runs(owner_id=viewer_id)
+        return self.store.list_runs(tenant_id=identity.tenant_id,
+                                    owner_id=identity.owner_id)
 
-    def run_for(self, viewer_id: str, run_id: str
+    def run_for(self, identity: Identity, run_id: str
                 ) -> tuple[Run, list[StepRecord]] | None:
-        if not viewer_id:
+        if not identity:
             return None
         run = self.store.get_run(run_id)
-        if run is None or run.owner_id != viewer_id:
+        if run is None:
+            return None
+        if (run.tenant_id != identity.tenant_id
+                or run.owner_id != identity.owner_id):
             return None
         return run, self.store.steps_for_run(run_id)
 
@@ -141,14 +158,25 @@ class ClusterViewData:
                 f"{event.get('state', '?')}")
         return lines
 
-    def reporting_rows(self, viewer_id: str, *, days: int = 30,
+    def run_snapshot(self, identity: Identity,
+                     run_id: str) -> dict[str, Any] | None:
+        found = self.run_for(identity, run_id)
+        if found is None:
+            return None
+        run, steps = found
+        return snapshot_payload(
+            run, steps, self.run_logs(run, steps), self.feedback(run),
+            self.gate_verdicts(steps))
+
+    def reporting_rows(self, identity: Identity, *, days: int = 30,
                        now: datetime | None = None) -> list[RepoAggregate]:
-        if not viewer_id:
+        if not identity or not identity.owner_id:
             return []
         current = now or datetime.now(timezone.utc)
         cutoff = current - timedelta(days=days)
         rows: dict[str, list[Run]] = {}
-        for run in self.store.list_runs(owner_id=viewer_id):
+        for run in self.store.list_runs(tenant_id=identity.tenant_id,
+                                        owner_id=identity.owner_id):
             try:
                 created = datetime.fromisoformat(run.created_at)
             except ValueError:
@@ -176,6 +204,35 @@ class ClusterViewData:
         return aggregates
 
 
+def snapshot_payload(run: Run, steps: Iterable[StepRecord],
+                     logs: Iterable[str], feedback: Iterable[str],
+                     gate_verdicts: dict[str, str] | None = None
+                     ) -> dict[str, Any]:
+    """The full SSE frame: state, timeline, gates, logs, sync-back, lease."""
+    commit_sha = (getattr(run, "commit_sha", None)
+                  or (run.overrides or {}).get("commit_sha"))
+    return {
+        "run_id": run.run_id,
+        "state": run.state.value,
+        "terminal": run.state in TERMINAL_STATES,
+        "timeline": [
+            {"step_name": step.step_name, "state": step.state.value,
+             "attempt": step.attempt, "exit_code": step.exit_code,
+             "started_at": step.started_at, "finished_at": step.finished_at,
+             "gate_verdict": step.gate_verdict}
+            for step in steps
+        ],
+        "gate_verdicts": dict(gate_verdicts or {}),
+        "logs": list(logs),
+        "feedback": list(feedback),
+        "re_adopted": bool(feedback),
+        "branch": run.branch,
+        "commit_sha": commit_sha,
+        "lease": {"held": run.worker_id is not None,
+                  "worker_id": run.worker_id},
+    }
+
+
 def _state_chip(state: RunState) -> str:
     return (f'<cds-tag type="{"green" if state is RunState.COMPLETED else "gray"}" '
             f'data-testid="state-chip">{_esc(state.value)}</cds-tag>')
@@ -197,6 +254,9 @@ def _page(title: str, body: str, viewer_id: str) -> str:
     scripts = "".join(
         f'<script type="module" src="/vendor/{name}.min.js"></script>'
         for name in CARBON_SCRIPTS)
+    local = "".join(
+        f'<script type="module" src="/assets/{name}"></script>'
+        for name in _LOCAL_SCRIPTS)
     return f"""<!doctype html>
 <html lang="en" data-theme="dark" class="cds-theme-zone-g100">
 <head>
@@ -205,11 +265,13 @@ def _page(title: str, body: str, viewer_id: str) -> str:
 <title>{_esc(title)}</title>
 <style>{_themes_css()}</style>
 {scripts}
+{local}
 </head>
 <body class="cds-theme-zone-g100">
 <header data-testid="viz-header">
 <span data-testid="viewer-identity">{_esc(viewer_id or "anonymous viewer")}</span>
 <a href="/reporting" data-testid="reporting-link">Reporting</a>
+<form method="post" action="/logout"><button type="submit" data-testid="logout-button">Sign out</button></form>
 <cds-button data-testid="theme-toggle" kind="ghost" size="sm">Theme</cds-button>
 </header>
 <main>{body}</main>
@@ -228,6 +290,21 @@ def _page(title: str, body: str, viewer_id: str) -> str:
 </script>
 </body>
 </html>"""
+
+
+def render_login(*, error: str = "") -> str:
+    message = (f'<p data-testid="login-error" role="alert">{_esc(error)}</p>'
+               if error else "")
+    body = f"""<section data-testid="login-panel">
+<h1>Sign in</h1>
+<form method="post" action="/login" data-testid="login-form">
+<cds-text-input data-testid="token-input" name="token" type="password"
+ label="Access token" required></cds-text-input>
+<button type="submit" data-testid="login-submit">Sign in</button>
+</form>
+{message}
+</section>"""
+    return _page("fabriek sign in", body, "")
 
 
 def render_run_card(run: Run) -> str:
@@ -260,11 +337,65 @@ def _step_row(step: StepRecord) -> str:
 </tr>"""
 
 
+def _live_script(run_id: str) -> str:
+    return f"""<script>
+(function () {{
+  var runId = {json.dumps(run_id)};
+  var source = new EventSource('/runs/' + encodeURIComponent(runId) + '/events');
+  function q(id) {{ return document.querySelector('[data-testid="' + id + '"]'); }}
+  function render(frame) {{
+    var chip = q('state-chip'); if (chip && frame.state) {{ chip.textContent = frame.state; }}
+    var body = q('step-body');
+    if (body && frame.timeline) {{
+      while (body.firstChild) {{ body.removeChild(body.firstChild); }}
+      frame.timeline.forEach(function (step) {{
+        var tr = document.createElement('tr');
+        tr.setAttribute('data-testid', 'step-row');
+        [step.step_name, step.state,
+         (step.exit_code === null || step.exit_code === undefined ? '-' : String(step.exit_code)),
+         (step.attempt ? 'attempt ' + step.attempt : '')].forEach(function (value) {{
+          var td = document.createElement('td');
+          td.textContent = value;
+          tr.appendChild(td);
+        }});
+        body.appendChild(tr);
+      }});
+    }}
+    var pre = document.querySelector('[data-testid="log-pane"] pre');
+    if (pre && frame.logs) {{ pre.textContent = frame.logs.join('\\n'); }}
+    var gateList = document.querySelector('[data-testid="gate-panel"] ul');
+    if (gateList && frame.gate_verdicts) {{
+      gateList.textContent = '';
+      Object.keys(frame.gate_verdicts).sort().forEach(function (name) {{
+        var li = document.createElement('li');
+        li.setAttribute('data-testid', 'gate-row');
+        li.textContent = name + ': ' + frame.gate_verdicts[name];
+        gateList.appendChild(li);
+      }});
+    }}
+    var lease = q('lease-state');
+    if (lease) {{ lease.textContent = (frame.lease && frame.lease.held) ? 'live' : 'idle'; }}
+    var branch = q('sync-branch');
+    if (branch) {{ branch.textContent = frame.branch || 'not pushed'; }}
+    var commit = q('sync-commit');
+    if (commit) {{ commit.textContent = frame.commit_sha || ''; }}
+  }}
+  source.onmessage = function (event) {{
+    var frame;
+    try {{ frame = JSON.parse(event.data); }} catch (err) {{ return; }}
+    render(frame);
+    if (frame.type === 'terminal') {{ source.close(); }}
+  }};
+}})();
+</script>"""
+
+
 def render_per_run(*, viewer_id: str, run: Run, steps: Iterable[StepRecord],
                    logs: Iterable[str] = (), feedback: Iterable[str] = (),
                    gate_verdicts: dict[str, str] | None = None,
                    lease_held: bool = False,
-                   re_adopted: bool = False) -> str:
+                   re_adopted: bool = False,
+                   commit_sha: str | None = None) -> str:
     rows = "".join(_step_row(step) for step in steps)
     log_text = "\n".join(logs)
     gates = "".join(
@@ -275,12 +406,14 @@ def render_per_run(*, viewer_id: str, run: Run, steps: Iterable[StepRecord],
     body = f"""<h1 data-testid="run-title">{_esc(run.run_id)}</h1>
 <p>{_state_chip(run.state)} <span data-testid="run-branch">{_esc(run.branch or 'not pushed')}</span></p>
 {'<p data-testid="re-adopt-notice">This run was re-adopted by another worker.</p>' if re_adopted else ''}
-<section data-testid="step-timeline"><table><tbody>{rows}</tbody></table></section>
+<section data-testid="step-timeline"><table><tbody data-testid="step-body">{rows}</tbody></table></section>
 <section data-testid="log-pane"><pre>{_esc(log_text)}</pre>
 <span data-testid="lease-state">{'live' if lease_held else 'idle'}</span></section>
 <section data-testid="gate-panel"><ul>{gates or '<li>No gates.</li>'}</ul></section>
-<section data-testid="sync-back-panel"><span data-testid="sync-branch">{_esc(run.branch or 'not pushed')}</span></section>
-<ul data-testid="feedback-list">{notes}</ul>"""
+<section data-testid="sync-back-panel"><span data-testid="sync-branch">{_esc(run.branch or 'not pushed')}</span>
+<span data-testid="sync-commit">{_esc(commit_sha or '')}</span></section>
+<ul data-testid="feedback-list">{notes}</ul>
+{_live_script(run.run_id)}"""
     return _page(f"fabriek run {run.run_id}", body, viewer_id)
 
 
@@ -324,8 +457,29 @@ def state_counts(runs: Iterable[Run]) -> dict[str, int]:
     return dict(Counter(run.state.value for run in runs))
 
 
-def _handler_class(store: RunStore) -> type[BaseHTTPRequestHandler]:
-    data = ClusterViewData(store)
+def _session_token(header: str | None) -> str:
+    if not header:
+        return ""
+    jar = SimpleCookie()
+    try:
+        jar.load(header)
+    except Exception:  # noqa: BLE001 - a malformed cookie is just no cookie
+        return ""
+    morsel = jar.get(SESSION_COOKIE)
+    return unquote(morsel.value) if morsel else ""
+
+
+def _fingerprint(snapshot: dict[str, Any]) -> str:
+    return json.dumps(snapshot, sort_keys=True)
+
+
+def _handler_class(store: RunStore | None, token_map: TokenMap, *,
+                   source: ViewSource | None = None,
+                   poll_interval: float = DEFAULT_POLL_INTERVAL,
+                   heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
+                   ) -> type[BaseHTTPRequestHandler]:
+    data = ClusterViewData(store) if store is not None else None
+    view_source: ViewSource = source if source is not None else data
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -333,16 +487,29 @@ def _handler_class(store: RunStore) -> type[BaseHTTPRequestHandler]:
         def log_message(self, *_args) -> None:
             pass
 
-        def _viewer(self, query: dict[str, list[str]]) -> str:
-            return viewer_from(headers=self.headers, query=query)
+        def _identity(self) -> Identity | None:
+            return token_map.identity_for_token(
+                _session_token(self.headers.get("Cookie")))
 
-        def _send(self, status: int, body: bytes,
-                  content_type: str) -> None:
+        def _send(self, status: int, body: bytes, content_type: str,
+                  headers: dict[str, str] | None = None) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
+
+        def _redirect(self, location: str) -> None:
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _unauthorized(self) -> None:
+            self._send(HTTPStatus.UNAUTHORIZED, _json({"error": "login required"}),
+                       "application/json")
 
         def _vendor_file(self, name: str) -> None:
             if not _VENDOR_NAME_RE.match(name) or "/" in name:
@@ -362,65 +529,197 @@ def _handler_class(store: RunStore) -> type[BaseHTTPRequestHandler]:
                     else "text/css")
             self._send(HTTPStatus.OK, body, mime)
 
+        def _local_asset(self, name: str) -> None:
+            if not _ASSET_NAME_RE.match(name) or "/" in name:
+                self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
+                return
+            try:
+                with open(os.path.join(_ASSET_DIR, name),
+                          encoding="ascii") as fh:
+                    body = fh.read().encode("ascii")
+            except OSError:
+                self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
+                return
+            self._send(HTTPStatus.OK, body, "text/javascript")
+
+        def _login_page(self, error: str = "") -> None:
+            self._send(HTTPStatus.OK if not error else HTTPStatus.UNAUTHORIZED,
+                       render_login(error=error).encode("utf-8"),
+                       "text/html; charset=utf-8")
+
+        def _login(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+            form = parse_qs(raw)
+            token = (form.get("token") or [""])[0]
+            identity = token_map.identity_for_token(token)
+            if identity is None:
+                self._login_page("Invalid access token.")
+                return
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/")
+            self.send_header(
+                "Set-Cookie",
+                f"{SESSION_COOKIE}={quote(token, safe='')}; HttpOnly; "
+                f"SameSite=Strict; Path=/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _logout(self) -> None:
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/login")
+            self.send_header(
+                "Set-Cookie",
+                f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; "
+                f"Max-Age=0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self) -> None:
             parsed = urlsplit(self.path)
             path = parsed.path.rstrip("/") or "/"
             query = parse_qs(parsed.query)
+            if path.startswith("/assets/"):
+                self._local_asset(path[len("/assets/"):])
+                return
             if path.startswith("/vendor/"):
                 self._vendor_file(path[len("/vendor/"):])
                 return
-            viewer = self._viewer(query)
+            if path == "/login":
+                self._login_page()
+                return
+            identity = self._identity()
+            is_stream = path.startswith("/runs/") and path.endswith("/events")
+            is_data = path in ("/runs/data", "/reporting/data") or is_stream
+            if identity is None:
+                if is_data:
+                    self._unauthorized()
+                else:
+                    self._redirect("/login")
+                return
             if path == "/":
-                runs = data.runs_for(viewer)
                 self._send(HTTPStatus.OK,
-                           render_landing(viewer, runs).encode("utf-8"),
+                           render_landing(identity.owner_id,
+                                          data.runs_for(identity)).encode("utf-8"),
                            "text/html; charset=utf-8")
                 return
             if path == "/runs/data":
-                runs = data.runs_for(viewer)
+                runs = data.runs_for(identity)
                 self._send(HTTPStatus.OK,
                            _json({"runs": state_counts(runs)}),
                            "application/json")
                 return
             if path == "/reporting":
                 days = _window(query)
-                rows = data.reporting_rows(viewer, days=days)
-                runs = data.runs_for(viewer)
+                rows = data.reporting_rows(identity, days=days)
+                runs = data.runs_for(identity)
                 by_repo: dict[str, list[Run]] = {}
                 for run in runs:
                     by_repo.setdefault(run.repo_url, []).append(run)
                 self._send(HTTPStatus.OK,
-                           render_reporting(viewer_id=viewer, aggregates=rows,
+                           render_reporting(viewer_id=identity.owner_id,
+                                            aggregates=rows,
                                             window_days=days,
                                             runs_by_repo=by_repo).encode("utf-8"),
                            "text/html; charset=utf-8")
                 return
             if path == "/reporting/data":
                 days = _window(query)
-                rows = data.reporting_rows(viewer, days=days)
+                rows = data.reporting_rows(identity, days=days)
                 self._send(HTTPStatus.OK,
                            _json({"aggregates": aggregate_payload(rows)}),
                            "application/json")
                 return
+            if is_stream:
+                run_id = path[len("/runs/"):-len("/events")]
+                self._stream(identity, run_id)
+                return
             if path.startswith("/runs/"):
                 run_id = path[len("/runs/"):]
-                found = data.run_for(viewer, run_id)
+                found = data.run_for(identity, run_id)
                 if found is None:
                     self._send(HTTPStatus.NOT_FOUND,
-                               b'{"error": "unknown run"}', "application/json")
+                               _json({"error": "unknown run"}),
+                               "application/json")
                     return
                 run, steps = found
                 feedback = data.feedback(run)
+                commit_sha = (getattr(run, "commit_sha", None)
+                              or (run.overrides or {}).get("commit_sha"))
                 self._send(HTTPStatus.OK, render_per_run(
-                    viewer_id=viewer, run=run, steps=steps,
+                    viewer_id=identity.owner_id, run=run, steps=steps,
                     logs=data.run_logs(run, steps),
                     feedback=feedback,
                     gate_verdicts=data.gate_verdicts(steps),
                     lease_held=run.worker_id is not None,
                     re_adopted=bool(feedback),
+                    commit_sha=commit_sha,
                 ).encode("utf-8"), "text/html; charset=utf-8")
                 return
-            self._send(HTTPStatus.NOT_FOUND, b'{"error": "not found"}',
+            self._send(HTTPStatus.NOT_FOUND, _json({"error": "not found"}),
+                       "application/json")
+
+        def _write_frame(self, event_type: str,
+                         payload: dict[str, Any]) -> None:
+            frame = dict(payload)
+            frame["type"] = event_type
+            self.wfile.write(
+                f"data: {json.dumps(frame)}\n\n".encode("utf-8"))
+            self.wfile.flush()
+
+        def _stream(self, identity: Identity, run_id: str) -> None:
+            snapshot = view_source.run_snapshot(identity, run_id)
+            if snapshot is None:
+                self._send(HTTPStatus.NOT_FOUND,
+                           _json({"error": "unknown run"}),
+                           "application/json")
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                self._write_frame("snapshot", snapshot)
+                last = _fingerprint(snapshot)
+                if snapshot.get("terminal"):
+                    self._write_frame("terminal", snapshot)
+                    return
+                next_heartbeat = time.monotonic() + heartbeat_interval
+                while True:
+                    time.sleep(poll_interval)
+                    current = view_source.run_snapshot(identity, run_id)
+                    if current is None:
+                        self._write_frame(
+                            "terminal",
+                            {"run_id": run_id, "state": None,
+                             "terminal": True})
+                        return
+                    fingerprint = _fingerprint(current)
+                    now = time.monotonic()
+                    if fingerprint != last:
+                        self._write_frame("change", current)
+                        last = fingerprint
+                        if current.get("terminal"):
+                            self._write_frame("terminal", current)
+                            return
+                    elif now >= next_heartbeat:
+                        self.wfile.write(b":hb\n\n")
+                        self.wfile.flush()
+                        next_heartbeat = now + heartbeat_interval
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+
+        def do_POST(self) -> None:
+            path = (urlsplit(self.path).path.rstrip("/") or "/")
+            if path == "/login":
+                self._login()
+                return
+            if path == "/logout":
+                self._logout()
+                return
+            self._send(HTTPStatus.NOT_FOUND, _json({"error": "not found"}),
                        "application/json")
 
     return Handler
@@ -439,17 +738,28 @@ class _ReuseSafeServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def serve_cluster_viz(store: RunStore, port: int = 0,
-                      host: str = "127.0.0.1"
+def serve_cluster_viz(store: RunStore | None, port: int = 0,
+                      host: str = "127.0.0.1", *,
+                      token_map: TokenMap | None = None,
+                      source: ViewSource | None = None,
+                      poll_interval: float = DEFAULT_POLL_INTERVAL,
+                      heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
                       ) -> tuple[_ReuseSafeServer, threading.Thread]:
-    httpd = _ReuseSafeServer((host, port), _handler_class(store))
+    tokens = (token_map if token_map is not None
+              else viewer_token_map_from_env())
+    httpd = _ReuseSafeServer(
+        (host, port),
+        _handler_class(store, tokens, source=source,
+                       poll_interval=poll_interval,
+                       heartbeat_interval=heartbeat_interval))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     return httpd, thread
 
 
 def serve_cluster_viz_at(path: str | Path, port: int = 8000,
-                         host: str = "127.0.0.1"
+                         host: str = "127.0.0.1", *,
+                         token_map: TokenMap | None = None
                          ) -> tuple[_ReuseSafeServer, threading.Thread]:
     store = RunStore(path, read_only=True)
-    return serve_cluster_viz(store, port, host=host)
+    return serve_cluster_viz(store, port, host=host, token_map=token_map)

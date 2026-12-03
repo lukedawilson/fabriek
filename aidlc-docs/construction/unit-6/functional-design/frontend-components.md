@@ -34,14 +34,17 @@ markup reuses the existing viz page shell and stylesheet conventions.
 ## PerRunView (live)
 
 - Purpose: live per-run view, built on the existing local runs_view page extended
-  to pull from the run store and pod logs instead of local state.
-- Data: run record + step states + streamed pod logs tagged with pod identity.
+  to pull from the run store. The static HTML is the first paint; a per-run SSE
+  feed keeps it live.
+- Data: run record + step states + stored step logs (a step's pod logs are stored
+  when the step ends; live pod-log tailing follows in the next plan) + lease state.
 - Components: PerRunView (page), StepTimeline (step states as timeline rows with
-  retry badges), LogPane (follows the active step pod's logs), GatePanel (test and
-  review gate verdicts, same presentation as local mode), SyncBackPanel (branch +
-  commit sha once pushed).
-- Live behaviour: refreshes while the run lease is held; shows the re-adopt notice
-  if the run was re-adopted after a worker failure.
+  retry badges), LogPane (stored step logs), GatePanel (test and review gate
+  verdicts, same presentation as local mode), SyncBackPanel (branch + commit sha
+  once pushed).
+- Live behaviour: the page opens `/runs/<id>/events`, applies the full snapshot,
+  then changed frames, and closes the stream on the terminal frame; it shows the
+  re-adopt notice if the run was re-adopted after a worker failure.
 
 ## ReportingView
 
@@ -56,14 +59,14 @@ markup reuses the existing viz page shell and stylesheet conventions.
 
 ## Viewer scoping seam
 
-- One data-access layer (`viz` query functions) takes viewer_id on every call and
-  filters on owner id; no view queries the run store without it (FD-6).
-- The header value is self-declared in the first slice (NFR-6.2); the seam is
-  where a future Entra ingress verification replaces the value, with no change
-  downstream.
+- One data-access layer takes the token-derived identity on every call and filters
+  on tenant id and owner id; no view queries the run store without it (FD-6).
+- Tokens are validated at `/login` and held in an HttpOnly SameSite=Strict cookie;
+  `/login` and `/vendor/*` are the only unauthenticated routes (NFR-6.2).
 
 ## Explicit non-goals for the first slice
 
-- No authentication UI, no login page (auth provider deferred, NFR-6.2).
+- No SSO/Entra integration and no per-user RBAC beyond the viewer, worker, and
+  retention roles (bearer tokens only, NFR-6.2).
 - No billing or tenant-management UI (deferred out of unit 6).
 - No scheduling/webhook UI (manual triggers only, FD-2).

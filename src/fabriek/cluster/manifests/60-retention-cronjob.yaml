@@ -24,6 +24,11 @@ spec:
                   value: "30"
                 - name: FABRIEK_CLUSTER_WORKSPACES
                   value: /var/lib/fabriek/cluster
+                - name: FABRIEK_API_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: fabriek-retention-token
+                      key: token
               volumeMounts:
                 - name: run-data
                   mountPath: /var/lib/fabriek

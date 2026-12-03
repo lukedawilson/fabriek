@@ -10,7 +10,7 @@ Stage: CONSTRUCTION - NFR Requirements. Date: 2026-11-30. Source: unit-6-require
 ## Baseline (carried from Requirements Analysis)
 
 - **NFR-6.1 Format and CLI compatibility**: pipeline.yaml format unchanged; CLI gains additive subcommands. Local Docker path must keep working behind the same Sandbox interface.
-- **NFR-6.2 Authentication**: first slice is network-isolation-only; the viewer-identity seam exists from day one; auth provider choice deferred to a later slice.
+- **NFR-6.2 Authentication**: a bearer token is required on every cluster API and viz route except `/health`; the token derives tenant, owner, role, and scope. A default-deny ingress NetworkPolicy isolates the control plane; access is port-forward only.
 - **NFR-6.3 Concurrency**: no quantified ceiling; per-run isolation is the scaling model (horizontal by namespace).
 - **NFR-6.4 Worker failure**: re-adopt-and-resume; leases with 10s heartbeat / 30s expiry; append-only run state transitions.
 - **NFR-6.5 Image supply chain**: same GHCR digest-pinned images; ACR mirror with verified digest parity (probes V13-V14); tag-only references rejected.

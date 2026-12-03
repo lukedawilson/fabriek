@@ -40,6 +40,8 @@ sandbox except the final env value.
        networking:
          apiServerAddress: "127.0.0.1"
          apiServerPort: 6443
+         # kindnet does not enforce NetworkPolicy; disable it and install Calico.
+         disableDefaultCNI: true
        nodes:
          - role: control-plane
            image: kindest/node:v1.36.4
@@ -52,6 +54,15 @@ sandbox except the final env value.
        EOF
 
        kind create cluster --name fabriek-dev --config /tmp/fabriek-kind.yaml
+
+2b. Install Calico so the per-run egress policies and the control-plane ingress
+   policy are actually enforced:
+
+       kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.29.0/manifests/calico.yaml
+       kubectl --context kind-fabriek-dev -n kube-system rollout status daemonset/calico-node --timeout=300s
+
+   Verify enforcement from a neutral namespace: a pod with unrestricted egress
+   in `default` must not reach `fabriek-submission-api.fabriek-system:8080`.
 
 3. Verify reachability FROM a container with TLS verification on (the same
    path the loop's sandboxes use; no -k):

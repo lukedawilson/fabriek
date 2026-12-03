@@ -13,29 +13,39 @@ import urllib.request
 import pytest
 
 from fabriek.cluster.api import serve_api
+from fabriek.cluster.auth import Identity, TokenMap
 from fabriek.cluster.run_store import RunState, RunStore
+
+VIEWER = Identity("viewer", "t", "o", "viewer")
+WORKER = Identity("worker", "t", "", "worker")
+RETENTION = Identity("retention", "t", "", "retention")
+TOKENS = TokenMap({identity.token: identity
+                   for identity in (VIEWER, WORKER, RETENTION)})
 
 
 @pytest.fixture()
 def server(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
-    httpd, thread = serve_api(store, 0)
+    httpd, thread = serve_api(store, 0, token_map=TOKENS)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     yield store, base
     httpd.shutdown()
     store.close()
 
 
-def _call(base, method, path, body=None):
+def _call(base, method, path, body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
+                                     headers=headers)
     with urllib.request.urlopen(request) as response:
         return response.status, json.loads(response.read().decode())
 
 
-def _post(base, path, body):
-    return _call(base, "POST", path, body)
+def _post(base, path, body, token=None):
+    return _call(base, "POST", path, body, token=token)
 
 
 def test_health(server):
@@ -45,21 +55,26 @@ def test_health(server):
 
 def test_submit_claim_and_complete(server):
     store, base = server
-    status, run = _post(base, "/runs", {
-        "tenant_id": "t", "owner_id": "o", "repo_url": "u", "git_ref": "main"})
+    status, run = _post(base, "/runs",
+                        {"repo_url": "u", "git_ref": "main"}, token=VIEWER.token)
     assert status == 201
+    assert (run["tenant_id"], run["owner_id"]) == ("t", "o")
     assert run["state"] == "SUBMITTED"
-    _, claimed = _post(base, "/runs/claim", {"worker_id": "w1"})
+    _, claimed = _post(base, "/runs/claim", {"worker_id": "w1"},
+                       token=WORKER.token)
     assert claimed["run"]["worker_id"] == "w1"
-    _, same = _post(base, "/runs/claim", {"worker_id": "w2"})
+    _, same = _post(base, "/runs/claim", {"worker_id": "w2"},
+                    token=WORKER.token)
     assert same["run"] is None
     _, updated = _post(base, f"/runs/{run['run_id']}/state",
-                       {"state": "RUNNING", "detail": "go"})
+                       {"state": "RUNNING", "detail": "go"}, token=WORKER.token)
     assert updated["state"] == "RUNNING"
     _, step = _post(base, f"/runs/{run['run_id']}/steps", {
-        "step_name": "test", "state": "PASSED", "exit_code": 0})
+        "step_name": "test", "state": "PASSED", "exit_code": 0},
+        token=WORKER.token)
     assert step["state"] == "PASSED"
-    _, detail = _call(base, "GET", f"/runs/{run['run_id']}")
+    _, detail = _call(base, "GET", f"/runs/{run['run_id']}",
+                      token=WORKER.token)
     assert detail["run"]["state"] == "RUNNING"
     assert [item["step_name"] for item in detail["steps"]] == ["test"]
     assert [event["state"] for event in detail["events"]] == [
@@ -67,52 +82,57 @@ def test_submit_claim_and_complete(server):
     assert store.get_run(run["run_id"]).worker_id == "w1"
 
 
-def test_submit_without_tenant_is_400(server):
+def test_submit_derives_identity_from_the_token(server):
     _, base = server
     with pytest.raises(urllib.error.HTTPError) as excinfo:
-        _post(base, "/runs", {"owner_id": "o", "repo_url": "u",
-                              "git_ref": "main"})
-    assert excinfo.value.code == 400
-    assert "tenant" in excinfo.value.read().decode()
+        _post(base, "/runs", {"repo_url": "u", "git_ref": "main",
+                              "tenant_id": "other"}, token=VIEWER.token)
+    assert excinfo.value.code == 403
+    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
+    assert run["tenant_id"] == "t"
+    assert run["owner_id"] == "o"
 
 
 def test_unknown_run_is_404(server):
     _, base = server
     with pytest.raises(urllib.error.HTTPError) as excinfo:
-        _call(base, "GET", "/runs/missing")
+        _call(base, "GET", "/runs/missing", token=WORKER.token)
     assert excinfo.value.code == 404
 
 
 def test_cancel_and_delete(server):
     store, base = server
-    _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                   "repo_url": "u", "git_ref": "main"})
-    _, cancelled = _post(base, f"/runs/{run['run_id']}/cancel", {})
+    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
+    _, cancelled = _post(base, f"/runs/{run['run_id']}/cancel", {},
+                         token=VIEWER.token)
     assert cancelled["state"] == "CANCELLED"
-    status, deleted = _call(base, "DELETE", f"/runs/{run['run_id']}")
+    status, deleted = _call(base, "DELETE", f"/runs/{run['run_id']}",
+                            token=RETENTION.token)
     assert (status, deleted) == (200, {"deleted": True})
     assert store.get_run(run["run_id"]) is None
 
 
-def test_owner_filter_on_list(server):
-    _, base = server
-    _post(base, "/runs", {"tenant_id": "t", "owner_id": "o1",
-                          "repo_url": "u", "git_ref": "main"})
-    _post(base, "/runs", {"tenant_id": "t", "owner_id": "o2",
-                          "repo_url": "u", "git_ref": "main"})
-    _, payload = _call(base, "GET", "/runs?owner_id=o1")
+def test_list_is_scoped_to_the_token(server):
+    store, base = server
+    store.submit_run(tenant_id="t", owner_id="o", repo_url="u", git_ref="main")
+    store.submit_run(tenant_id="t", owner_id="other", repo_url="u",
+                     git_ref="main")
+    _, payload = _call(base, "GET", "/runs", token=VIEWER.token)
     assert len(payload["runs"]) == 1
-    assert payload["runs"][0]["owner_id"] == "o1"
+    assert payload["runs"][0]["owner_id"] == "o"
 
 
 def test_autoscale_hook_sees_pending_depth(server):
     depths: list[int] = []
     store = server[0]
-    httpd, _thread = serve_api(store, 0, autoscale=depths.append)
+    httpd, _thread = serve_api(store, 0, autoscale=depths.append,
+                               token_map=TOKENS)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
-        _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                              "repo_url": "u", "git_ref": "main"})
+        _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+              token=VIEWER.token)
         assert depths[-1] == 1
     finally:
         httpd.shutdown()
@@ -120,20 +140,22 @@ def test_autoscale_hook_sees_pending_depth(server):
 
 def test_heartbeat_returns_conflict_for_wrong_worker(server):
     _, base = server
-    _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                   "repo_url": "u", "git_ref": "main"})
-    _post(base, "/runs/claim", {"worker_id": "w1"})
+    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
+    _post(base, "/runs/claim", {"worker_id": "w1"}, token=WORKER.token)
     with pytest.raises(urllib.error.HTTPError) as excinfo:
-        _post(base, f"/runs/{run['run_id']}/heartbeat", {"worker_id": "w2"})
+        _post(base, f"/runs/{run['run_id']}/heartbeat", {"worker_id": "w2"},
+              token=WORKER.token)
     assert excinfo.value.code == 409
 
 
 def test_state_machine_lists_only_known_states(server):
     _, base = server
-    _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
-                                   "repo_url": "u", "git_ref": "main"})
+    _, run = _post(base, "/runs", {"repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
     with pytest.raises(urllib.error.HTTPError) as excinfo:
-        _post(base, f"/runs/{run['run_id']}/state", {"state": "NOPE"})
+        _post(base, f"/runs/{run['run_id']}/state", {"state": "NOPE"},
+              token=WORKER.token)
     assert excinfo.value.code == 400
 
 
@@ -209,6 +231,8 @@ def test_startup_banner_is_flushed_and_readable_from_a_pipe(tmp_path):
     env["FABRIEK_RUN_STORE"] = str(tmp_path / "runs.sqlite")
     env["FABRIEK_API_PORT"] = "0"
     env["FABRIEK_BIND_HOST"] = "127.0.0.1"
+    env["FABRIEK_API_TOKENS"] = json.dumps(
+        {"probe-token": {"tenant_id": "t", "owner_id": "o"}})
     proc = subprocess.Popen(
         [sys.executable, "-m", "fabriek.cluster.api"],
         stdout=subprocess.PIPE,

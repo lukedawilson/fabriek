@@ -55,9 +55,9 @@ Enum: PENDING, POD_PENDING, POD_RUNNING, GATE_REVIEW, PASSED, FAILED, RETRYING.
 
 ## Viewer
 
-- viewer_id (opaque; equals owner_id on the runs being viewed). Every viz read
-  carries it (FD-6 header). No separate viewer table in the first slice; the value
-  is declared at the boundary and unverified until auth lands (NFR-6.2).
+- viewer identity derived from the bearer token: tenant_id, owner_id, role
+  (viewer, worker, retention), and scope (tenant or all). The viz holds it in an
+  HttpOnly SameSite=Strict cookie; there is no viewer table (NFR-6.2).
 
 ## SecretRef
 

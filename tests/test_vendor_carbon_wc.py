@@ -31,3 +31,15 @@ def test_manifest_records_pin_and_fetch_date():
     for entry in manifest["entries"]:
         assert f"{entry}.min.js" in manifest["files"]
     assert "themes.css" in manifest["files"]
+
+
+def test_text_input_shim_is_local_not_carbon():
+    import json
+    manifest = json.loads(
+        (ROOT / "src" / "fabriek" / "viz" / "vendor"
+         / "manifest.json").read_text(encoding="ascii"))
+    assert "text-input" not in manifest["entries"]
+    assert "text-input.min.js" not in manifest["files"]
+    shim = ROOT / "src" / "fabriek" / "viz" / "assets" / "text-input.js"
+    assert shim.is_file()
+    assert "cds-text-input" in shim.read_text(encoding="ascii")

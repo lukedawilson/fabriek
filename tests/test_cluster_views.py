@@ -1,19 +1,24 @@
-"""Central viz tests: viewer scoping, cards, and reporting (unit 6, step 7)."""
+"""Central viz tests: cookie auth, scoping, cards, reporting (plan 074)."""
 
 from __future__ import annotations
 
+import http.client
 import json
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 import pytest
 
+from fabriek.cluster.auth import Identity, TokenMap
 from fabriek.cluster.run_store import RunState, RunStore
 from fabriek.viz.cluster_views import (ClusterViewData, age, render_landing,
-                                       render_per_run, render_reporting,
-                                       serve_cluster_viz,
-                                       serve_cluster_viz_at, viewer_from)
+                                       render_login, render_per_run,
+                                       render_reporting, serve_cluster_viz,
+                                       serve_cluster_viz_at)
+
+OWNER_1 = Identity("token-o1", "t", "o1", "viewer")
+OWNER_2 = Identity("token-o2", "t", "o2", "viewer")
+TOKENS = TokenMap({OWNER_1.token: OWNER_1, OWNER_2.token: OWNER_2})
 
 
 @pytest.fixture()
@@ -24,35 +29,48 @@ def store(tmp_path):
 
 
 def _run(store, owner="o1", repo="https://example.test/a", **fields):
-    run = store.submit_run(tenant_id="t", owner_id=owner, repo_url=repo,
-                           git_ref="main", **fields)
-    return run
+    return store.submit_run(tenant_id="t", owner_id=owner, repo_url=repo,
+                            git_ref="main", **fields)
 
 
-def test_viewer_from_headers_and_query():
-    class Headers(dict):
-        def get(self, key, default=None):
-            return super().get(key.lower(), default)
+def _serve(store):
+    httpd, _thread = serve_cluster_viz(store, 0, token_map=TOKENS)
+    return httpd
 
-    headers = Headers({"x-fabriek-viewer": "alice"})
-    assert viewer_from(headers=headers) == "alice"
-    assert viewer_from(query={"viewer": ["bob"]}) == "bob"
-    assert viewer_from() == ""
+
+def _get(port, path, *, cookie=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    sent = dict(headers or {})
+    if cookie:
+        sent["Cookie"] = f"fabriek_session={cookie}"
+    try:
+        conn.request("GET", path, headers=sent)
+        response = conn.getresponse()
+        body = response.read()
+        return response.status, dict(response.getheaders()), body
+    finally:
+        conn.close()
 
 
 def test_runs_are_scoped_to_the_viewer(store):
     _run(store, owner="o1")
     _run(store, owner="o2")
     data = ClusterViewData(store)
-    assert [run.owner_id for run in data.runs_for("o1")] == ["o1"]
-    assert data.runs_for("") == []
+    assert [run.owner_id for run in data.runs_for(OWNER_1)] == ["o1"]
 
 
 def test_run_for_rejects_another_owner(store):
     run = _run(store, owner="o1")
     data = ClusterViewData(store)
-    assert data.run_for("o1", run.run_id) is not None
-    assert data.run_for("o2", run.run_id) is None
+    assert data.run_for(OWNER_1, run.run_id) is not None
+    assert data.run_for(OWNER_2, run.run_id) is None
+
+
+def test_run_for_rejects_another_tenant_with_the_same_owner(store):
+    run = store.submit_run(tenant_id="other", owner_id="o1",
+                           repo_url="u", git_ref="main")
+    data = ClusterViewData(store)
+    assert data.run_for(OWNER_1, run.run_id) is None
 
 
 def test_landing_renders_cards_and_submit_hint(store):
@@ -62,6 +80,14 @@ def test_landing_renders_cards_and_submit_hint(store):
     assert 'data-testid="submit-hint"' in html
     assert "--cluster" in html
     assert run.run_id in html
+
+
+def test_login_page_wires_the_vendored_text_input():
+    html = render_login()
+    assert 'data-testid="login-form"' in html
+    assert "<cds-text-input" in html
+    assert "/assets/text-input.js" in html
+    assert "HttpOnly" not in html
 
 
 def test_per_run_view_has_all_panels(store):
@@ -76,9 +102,19 @@ def test_per_run_view_has_all_panels(store):
                           re_adopted=True,
                           gate_verdicts={"test": "PASS"})
     for testid in ("step-timeline", "log-pane", "gate-panel",
-                   "sync-back-panel", "retry-badge", "re-adopt-notice"):
+                   "sync-back-panel", "retry-badge", "re-adopt-notice",
+                   "sync-commit"):
         assert f'data-testid="{testid}"' in html
     assert "line one" in html
+
+
+def test_per_run_page_wires_the_sse_feed(store):
+    run = _run(store, owner="o1")
+    html = render_per_run(viewer_id="o1", run=run, steps=[])
+    assert "EventSource(" in html
+    assert "'/runs/' + encodeURIComponent(runId) + '/events'" in html
+    assert run.run_id in html
+    assert "source.close()" in html
 
 
 def test_reporting_aggregates_per_repo(store):
@@ -88,7 +124,7 @@ def test_reporting_aggregates_per_repo(store):
     store.transition(first.run_id, RunState.COMPLETED)
     store.transition(second.run_id, RunState.FAILED)
     data = ClusterViewData(store)
-    rows = data.reporting_rows("o1", days=30, now=now)
+    rows = data.reporting_rows(OWNER_1, days=30, now=now)
     assert len(rows) == 1
     assert rows[0].repo == "https://example.test/a"
     assert rows[0].runs == 2
@@ -102,14 +138,14 @@ def test_reporting_window_filter(store):
                         (old.isoformat(), run.run_id))
     store._conn.commit()
     data = ClusterViewData(store)
-    assert data.reporting_rows("o1", days=7) == []
-    assert len(data.reporting_rows("o1", days=90)) == 1
+    assert data.reporting_rows(OWNER_1, days=7) == []
+    assert len(data.reporting_rows(OWNER_1, days=90)) == 1
 
 
 def test_reporting_html_has_filter_cards_and_drilldown(store):
     run = _run(store, owner="o1")
     data = ClusterViewData(store)
-    rows = data.reporting_rows("o1", days=30)
+    rows = data.reporting_rows(OWNER_1, days=30)
     html = render_reporting(viewer_id="o1", aggregates=rows,
                             runs_by_repo={run.repo_url: [run]})
     assert 'data-testid="time-window-filter"' in html
@@ -124,25 +160,63 @@ def test_age_formatting():
     assert age((now - timedelta(hours=3)).isoformat(), now=now) == "3h"
 
 
-def test_http_surface_scopes_by_header(store, tmp_path):
+def test_pages_redirect_without_a_cookie(store):
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        status, headers, _body = _get(port, "/")
+        assert status == 303
+        assert headers["Location"] == "/login"
+        status, headers, _body = _get(port, "/?viewer=o1")
+        assert status == 303
+        status, headers, _body = _get(
+            port, "/", headers={"X-Fabriek-Viewer": "o1"})
+        assert status == 303
+    finally:
+        httpd.shutdown()
+
+
+def test_json_routes_require_a_cookie(store):
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        assert _get(port, "/runs/data")[0] == 401
+        assert _get(port, "/reporting/data?viewer=o1")[0] == 401
+    finally:
+        httpd.shutdown()
+
+
+def test_login_and_vendor_render_unauthenticated(store):
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        status, _headers, body = _get(port, "/login")
+        assert status == 200
+        assert b"login-form" in body
+        status, _headers, body = _get(port, "/vendor/tag.min.js")
+        assert status == 200
+    finally:
+        httpd.shutdown()
+
+
+def test_http_surface_scopes_by_cookie(store):
     visible = _run(store, owner="o1")
     hidden = _run(store, owner="o2")
-    httpd, _thread = serve_cluster_viz(store, 0)
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd = _serve(store)
+    port = httpd.server_address[1]
     try:
-        request = urllib.request.Request(
-            base + "/", headers={"X-Fabriek-Viewer": "o1"})
-        with urllib.request.urlopen(request) as response:
-            html = response.read().decode()
+        status, _headers, body = _get(port, "/", cookie=OWNER_1.token)
+        html = body.decode()
+        assert status == 200
         assert visible.run_id in html
         assert hidden.run_id not in html
-        request = urllib.request.Request(
-            base + f"/runs/{hidden.run_id}", headers={"X-Fabriek-Viewer": "o1"})
-        with pytest.raises(urllib.error.HTTPError) as excinfo:
-            urllib.request.urlopen(request)
-        assert excinfo.value.code == 404
-        with urllib.request.urlopen(base + "/reporting/data?viewer=o1") as resp:
-            assert "aggregates" in json.loads(resp.read())
+        status, _headers, _body = _get(
+            port, f"/runs/{hidden.run_id}", cookie=OWNER_1.token)
+        assert status == 404
+        status, _headers, body = _get(
+            port, "/reporting/data", cookie=OWNER_1.token)
+        assert status == 200
+        assert "aggregates" in json.loads(body)
     finally:
         httpd.shutdown()
 
@@ -152,30 +226,32 @@ def test_cluster_page_loads_vendored_carbon(store):
     html = render_landing("o1", [run])
     assert "/vendor/ui-shell.min.js" in html
     assert "/vendor/data-table.min.js" in html
+    assert "/assets/text-input.js" in html
     assert "cds-theme-zone-g100" in html
     assert "--cds-" in html
     assert 'data-testid="theme-toggle"' in html
 
 
 def test_vendor_assets_are_served(store):
-    import urllib.request
-
-    httpd, _thread = serve_cluster_viz(store, 0)
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd = _serve(store)
+    port = httpd.server_address[1]
     try:
-        with urllib.request.urlopen(base + "/vendor/tag.min.js") as resp:
-            assert resp.status == 200
-            assert "javascript" in resp.headers.get("Content-Type", "")
-        with pytest.raises(urllib.error.HTTPError) as excinfo:
-            urllib.request.urlopen(base + "/vendor/../secret")
-        assert excinfo.value.code == 404
+        status, headers, _body = _get(port, "/vendor/tag.min.js")
+        assert status == 200
+        assert "javascript" in headers.get("Content-Type", "")
+        status, _headers, _body = _get(port, "/vendor/../secret")
+        assert status == 404
+        status, headers, body = _get(port, "/assets/text-input.js")
+        assert status == 200
+        assert "javascript" in headers.get("Content-Type", "")
+        assert b"cds-text-input" in body
+        status, _headers, _body = _get(port, "/assets/../secret")
+        assert status == 404
     finally:
         httpd.shutdown()
 
 
 def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path):
-    import urllib.request
-
     from fabriek.cluster.run_store import StepState
 
     log_file = tmp_path / "test.log"
@@ -192,15 +268,15 @@ def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path):
     store.claim_run("dead-worker")
     store.transition(run.run_id, RunState.RUNNING, "re-adopted; resuming")
 
-    httpd, _thread = serve_cluster_viz(store, 0)
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd = _serve(store)
+    port = httpd.server_address[1]
     try:
-        request = urllib.request.Request(
-            base + f"/runs/{run.run_id}", headers={"X-Fabriek-Viewer": "o1"})
-        with urllib.request.urlopen(request) as response:
-            html = response.read().decode()
+        status, _headers, body = _get(
+            port, f"/runs/{run.run_id}", cookie=OWNER_1.token)
     finally:
         httpd.shutdown()
+    html = body.decode()
+    assert status == 200
     assert "pytest says: 3 passed" in html
     assert "PASS" in html
     assert 'data-testid="re-adopt-notice"' in html
@@ -211,13 +287,13 @@ def test_serve_cluster_viz_at_opens_the_store_read_only(tmp_path):
     run = _run(store, owner="o1")
     store.close()
 
-    httpd, _thread = serve_cluster_viz_at(tmp_path / "runs.sqlite", 0)
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd, _thread = serve_cluster_viz_at(tmp_path / "runs.sqlite", 0,
+                                          token_map=TOKENS)
+    port = httpd.server_address[1]
     try:
-        request = urllib.request.Request(
-            base + "/", headers={"X-Fabriek-Viewer": "o1"})
-        with urllib.request.urlopen(request) as response:
-            assert run.run_id in response.read().decode()
+        status, _headers, body = _get(port, "/", cookie=OWNER_1.token)
+        assert status == 200
+        assert run.run_id in body.decode()
     finally:
         httpd.shutdown()
 
@@ -233,8 +309,24 @@ def test_run_logs_reads_the_run_audit_path_without_an_override(
         "state": "finished:Succeeded"}) + "\n", encoding="utf-8")
 
     data = ClusterViewData(store)
-    details = data.run_for("o1", run.run_id)
+    details = data.run_for(OWNER_1, run.run_id)
     run_record, steps = details
     lines = data.run_logs(run_record, steps)
 
     assert any("fabriek-dev-x" in line for line in lines)
+
+
+def test_login_post_round_trip_via_http(store):
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        body = urlencode({"token": OWNER_1.token})
+        conn.request("POST", "/login", body,
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        response.read()
+        assert response.status == 303
+        conn.close()
+    finally:
+        httpd.shutdown()

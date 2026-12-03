@@ -33,6 +33,11 @@ spec:
             # shared run-data volume, so the viz and retention see the same files.
             - name: FABRIEK_CLUSTER_WORKSPACES
               value: /var/lib/fabriek/cluster
+            - name: FABRIEK_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-worker-token
+                  key: token
           envFrom:
             - secretRef:
                 name: fabriek-tenant-secrets

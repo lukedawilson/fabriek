@@ -111,14 +111,13 @@ def pipeline_overrides(pipeline: Path, *,
 
 
 def build_submissions(entries: Iterable[Any], *, pipeline: Path,
-                      repo_url: str, git_ref: str, tenant_id: str,
-                      owner_id: str,
+                      repo_url: str, git_ref: str,
+                      tenant_id: str | None = None,
+                      owner_id: str | None = None,
                       pipeline_overrides: dict[str, Any] | None = None
                       ) -> list[Submission]:
-    if not tenant_id:
-        raise ValueError("cluster submission requires a tenant id")
-    if not owner_id:
-        raise ValueError("cluster submission requires an owner id")
+    """One submission per entry. Identity comes from the bearer token; an
+    explicit tenant/owner is optional but the API rejects a mismatch."""
     submissions: list[Submission] = []
     for entry in entries:
         overrides: dict[str, Any] = {
@@ -128,13 +127,15 @@ def build_submissions(entries: Iterable[Any], *, pipeline: Path,
         }
         overrides.update(pipeline_overrides or {})
         payload = {
-            "tenant_id": tenant_id,
-            "owner_id": owner_id,
             "repo_url": repo_url,
             "git_ref": git_ref,
             "pipeline_path": str(pipeline),
             "overrides": overrides,
         }
+        if tenant_id:
+            payload["tenant_id"] = tenant_id
+        if owner_id:
+            payload["owner_id"] = owner_id
         submissions.append(Submission(slug=entry.slug, label=entry.label,
                                       payload=payload))
     return submissions
