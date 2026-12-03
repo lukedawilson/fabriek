@@ -93,7 +93,7 @@ dev = [
 ]
 docs = [
     "mkdocs-material~=9.6",
-    "pymdown-extensions~=10.0",
+    "pymdown-extensions>=11.0.1,<12",
 ]
 
 [tool.setuptools.packages.find]

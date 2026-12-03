@@ -1,0 +1,14 @@
+# Temporary suppression for pre-existing workflow findings. Remove each file
+# from these lists once its actions are pinned and its permissions tightened.
+rules:
+  unpinned-uses:
+    ignore:
+      - ci.yml
+      - docs.yml
+      - publish-image.yml
+      - release.yml
+  excessive-permissions:
+    ignore:
+      - ci.yml
+      - docs.yml
+      - release.yml

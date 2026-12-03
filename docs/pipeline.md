@@ -334,8 +334,9 @@ The 036 lane boundary still applies: a path outside the active unit's
 the loop commit, so the loop's per-run appends (for example the AI-DLC audit
 log) sync back into the run worktree as uncommitted tooling-path drift. Inside
 the worktree, commit that drift (and any other tooling-path change the run
-produced), then merge the `loop/fanout/<slug>` branch by hand. Commit the
-drift before any re-run: a reused worktree with dirty tooling paths is refused.
+produced), then open the `loop/fanout/<slug>` branch as a pull request.
+Merges to `origin/main` are blocked; every change lands through review.
+Commit the drift before any re-run: a reused worktree with dirty tooling paths is refused.
 
 ## Dependency policy (locked by default)
 

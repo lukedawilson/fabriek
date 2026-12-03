@@ -23,6 +23,12 @@ fabriek fabriek/pipeline.yaml --dry-run   # run the shipped pipeline
 - Pre-publish tooling can point `FABRIEK_DEV_IMAGE` at a locally
   built dev image.
 
+## Branching and merges
+
+`origin/main` is protected. Every change lands through a pull request;
+direct pushes and direct merges to `origin/main` are blocked. Let CI pass
+and get the pull request reviewed before merging.
+
 ## Building the documentation site
 
 The manual lives in `docs/` and is built with MkDocs Material:

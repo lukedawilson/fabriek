@@ -67,8 +67,9 @@ Exit code is `0` on pipeline success, `1` otherwise.
   every child. Document paths are re-rooted into the worktree, so a plan is
   read from and stamped in the worktree's own copy; the main checkout is
   never read or written. The engine never merges or pushes: each branch is
-  merged by hand after the operator commits the worktree's tooling-path
-  drift. Running from inside a loop worktree (`loop/` branch) runs in place
+  opened as a pull request after the operator commits the worktree's
+  tooling-path drift. Merges to `origin/main` are blocked; every change
+  lands through review. Running from inside a loop worktree (`loop/` branch) runs in place
   instead of creating a nested worktree; resume a run there with
   `fabriek <pipeline> --resume <thread> <doc flags>`.
 - `fabriek claude-login` authenticates a Claude Pro or Max
