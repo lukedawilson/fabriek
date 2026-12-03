@@ -33,13 +33,15 @@ def server(tmp_path):
     store.close()
 
 
-def _call(base, method, path, body=None, token=None):
+def _call(base, method, path, body=None, headers=None,
+           token=None):
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"Content-Type": "application/json"}
+    merged_headers = {"Content-Type": "application/json"}
+    merged_headers.update(headers or {})
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        merged_headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(base + path, data=data, method=method,
-                                     headers=headers)
+                                     headers=merged_headers)
     with urllib.request.urlopen(request) as response:
         return response.status, json.loads(response.read().decode())
 
@@ -66,8 +68,10 @@ def test_submit_claim_and_complete(server):
     _, same = _post(base, "/runs/claim", {"worker_id": "w2"},
                     token=WORKER.token)
     assert same["run"] is None
-    _, updated = _post(base, f"/runs/{run['run_id']}/state",
-                       {"state": "RUNNING", "detail": "go"}, token=WORKER.token)
+    for state in ("CLONING", "PROVISIONING", "READY", "RUNNING"):
+        _, updated = _post(base, f"/runs/{run['run_id']}/state",
+                           {"state": state, "detail": "go"},
+                           token=WORKER.token)
     assert updated["state"] == "RUNNING"
     _, step = _post(base, f"/runs/{run['run_id']}/steps", {
         "step_name": "test", "state": "PASSED", "exit_code": 0},
@@ -78,7 +82,8 @@ def test_submit_claim_and_complete(server):
     assert detail["run"]["state"] == "RUNNING"
     assert [item["step_name"] for item in detail["steps"]] == ["test"]
     assert [event["state"] for event in detail["events"]] == [
-        "SUBMITTED", "SUBMITTED", "RUNNING"]
+        "SUBMITTED", "SUBMITTED", "CLONING", "PROVISIONING", "READY",
+        "RUNNING"]
     assert store.get_run(run["run_id"]).worker_id == "w1"
 
 
@@ -247,3 +252,97 @@ def test_startup_banner_is_flushed_and_readable_from_a_pipe(tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def test_invalid_run_ids_are_rejected(server):
+    _, base = server
+    for bad in ("..", "a/b", "/absolute", "x" * 52, "trailing-"):
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
+                                  "repo_url": "u", "git_ref": "main",
+                                  "run_id": bad}, token=VIEWER.token)
+        assert excinfo.value.code == 400, bad
+
+
+def test_a_valid_run_id_is_accepted(server):
+    _, base = server
+    status, run = _post(base, "/runs", {
+        "tenant_id": "t", "owner_id": "o", "repo_url": "u",
+        "git_ref": "main", "run_id": "unit-3"}, token=VIEWER.token)
+    assert status == 201
+    assert run["run_id"] == "unit-3"
+
+
+def test_clear_steps_removes_passed_rows(server):
+    store, base = server
+    _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
+                                   "repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
+    for name in ("dev", "test", "review"):
+        _post(base, f"/runs/{run['run_id']}/steps", {
+            "step_name": name, "state": "PASSED"}, token=WORKER.token)
+    status, payload = _call(
+        base, "DELETE", f"/runs/{run['run_id']}/steps",
+        {"step_names": ["test", "review"]}, token=WORKER.token)
+    assert (status, payload) == (200, {"cleared": 2})
+    remaining = [step["step_name"] for step in
+                 _call(base, "GET", f"/runs/{run['run_id']}/steps",
+                       token=WORKER.token)[1]["steps"]]
+    assert remaining == ["dev"]
+
+
+def test_a_stale_fencing_token_is_409(server):
+    import time
+
+    store, base = server
+    _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
+                                   "repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
+    _, claimed = _post(base, "/runs/claim", {"worker_id": "w1"},
+                       token=WORKER.token)
+    stale = claimed["run"]["fencing_token"]
+    # Re-adopt through the store to mint a new token.
+    store.claim_run("w2", now=time.time() + 100)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, f"/runs/{run['run_id']}/state",
+              {"state": "CLONING", "fencing_token": stale},
+              token=WORKER.token)
+    assert excinfo.value.code == 409
+
+
+def test_bearer_token_is_required_when_configured(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, _thread = serve_api(store, 0, token_map=TokenMap(
+        {"s3cret": Identity("s3cret", "t", "", "worker")}))
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        # /health is exempt so readiness probes work without a token.
+        assert _call(base, "GET", "/health") == (200, {"status": "ok"})
+        with pytest.raises(urllib.error.HTTPError) as missing:
+            _call(base, "GET", "/runs")
+        assert missing.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as invalid:
+            _call(base, "GET", "/runs",
+                  headers={"Authorization": "Bearer wrong"})
+        assert invalid.value.code == 401
+        status, payload = _call(base, "GET", "/runs",
+                                headers={"Authorization": "Bearer s3cret"})
+        assert status == 200
+        assert payload["runs"] == []
+    finally:
+        httpd.shutdown()
+        store.close()
+
+
+def test_post_steps_clear_removes_passed_rows(server):
+    _, base = server
+    _, run = _post(base, "/runs", {"tenant_id": "t", "owner_id": "o",
+                                   "repo_url": "u", "git_ref": "main"},
+                   token=VIEWER.token)
+    for name in ("dev", "test", "review"):
+        _post(base, f"/runs/{run['run_id']}/steps", {
+            "step_name": name, "state": "PASSED"}, token=WORKER.token)
+    status, payload = _post(
+        base, f"/runs/{run['run_id']}/steps/clear",
+        {"step_names": ["test", "review"]}, token=WORKER.token)
+    assert (status, payload) == (200, {"cleared": 2})

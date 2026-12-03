@@ -5,8 +5,19 @@ from __future__ import annotations
 import pytest
 
 from fabriek.cluster.run_store import (HEARTBEAT_INTERVAL, LEASE_EXPIRY,
-                                       RunState, RunStore, StepState,
-                                       StoreError)
+                                       RunState, RunStore, StaleLeaseError,
+                                       StepState, StoreError)
+
+
+def _drive(store, run_id, *states):
+    for state in states:
+        store.transition(run_id, state)
+
+
+def _complete(store, run_id):
+    _drive(store, run_id, RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING, RunState.SYNC_BACK,
+           RunState.COMMIT, RunState.COMPLETED)
 
 
 @pytest.fixture()
@@ -71,7 +82,8 @@ def test_transitions_are_append_only(store):
         store.transition(run.run_id, state)
     assert [event["state"] for event in store.events_for_run(run.run_id)] == [
         "SUBMITTED", "CLONING", "PROVISIONING", "READY", "RUNNING"]
-    store.transition(run.run_id, RunState.COMPLETED)
+    _drive(store, run.run_id, RunState.SYNC_BACK, RunState.COMMIT,
+           RunState.COMPLETED)
     assert store.get_run(run.run_id).completed_at is not None
 
 
@@ -106,7 +118,7 @@ def test_owner_scoping_and_pending_depth(store):
     assert store.pending_depth() == 2
     store.claim_run("worker-1")
     assert store.pending_depth() == 2
-    store.transition(first.run_id, RunState.COMPLETED)
+    _complete(store, first.run_id)
     assert store.pending_depth() == 1
 
 
@@ -146,7 +158,7 @@ def test_read_only_handle_never_writes(tmp_path):
     try:
         assert reader.get_run(run.run_id).run_id == run.run_id
         with pytest.raises(sqlite3.OperationalError):
-            reader.transition(run.run_id, RunState.COMPLETED)
+            reader.transition(run.run_id, RunState.CLONING)
     finally:
         reader.close()
 
@@ -156,3 +168,72 @@ def test_read_only_handle_does_not_create_a_missing_store(tmp_path):
 
     with pytest.raises(sqlite3.OperationalError):
         RunStore(tmp_path / "absent.sqlite", read_only=True)
+
+
+def test_terminal_states_are_immutable(store):
+    run = _submit(store)
+    _complete(store, run.run_id)
+    with pytest.raises(StoreError, match="cannot move"):
+        store.transition(run.run_id, RunState.RUNNING)
+
+
+def test_cancel_and_failure_still_transition(store):
+    first = _submit(store)
+    assert store.cancel_run(first.run_id).state is RunState.CANCELLED
+    second = _submit(store)
+    assert store.transition(second.run_id, RunState.FAILED).state is (
+        RunState.FAILED)
+
+
+def test_a_stale_fencing_token_raises(store):
+    run = _submit(store)
+    old = store.claim_run("worker-1", now=100.0)
+    assert old.fencing_token
+    new = store.claim_run("worker-2", now=100.0 + LEASE_EXPIRY + 1)
+    assert new.fencing_token != old.fencing_token
+    with pytest.raises(StaleLeaseError):
+        store.heartbeat(run.run_id, "worker-1",
+                        fencing_token=old.fencing_token, now=200.0)
+    with pytest.raises(StaleLeaseError):
+        store.transition(run.run_id, RunState.CLONING,
+                         fencing_token=old.fencing_token)
+    store.heartbeat(run.run_id, "worker-2",
+                    fencing_token=new.fencing_token, now=200.0)
+
+
+def test_a_v1_database_migrates_in_place(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "runs.sqlite"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+            owner_id TEXT NOT NULL, repo_url TEXT NOT NULL,
+            git_ref TEXT NOT NULL, pipeline_path TEXT, state TEXT NOT NULL,
+            branch TEXT, worker_id TEXT, lease_heartbeat REAL,
+            created_at TEXT NOT NULL, completed_at TEXT,
+            secret_refs TEXT NOT NULL DEFAULT '[]',
+            overrides TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE steps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+            step_name TEXT NOT NULL, attempt INTEGER NOT NULL,
+            state TEXT NOT NULL, pod_name TEXT, pod_namespace TEXT,
+            image_digest TEXT, started_at TEXT, finished_at TEXT,
+            exit_code INTEGER, log_ref TEXT, gate_verdict TEXT
+        );
+        CREATE TABLE events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+            state TEXT NOT NULL, at TEXT NOT NULL, detail TEXT
+        );
+        """)
+    conn.close()
+    store = RunStore(path)
+    try:
+        columns = {row["name"] for row in store._conn.execute(
+            "PRAGMA table_info(runs)").fetchall()}
+        assert {"fencing_token", "lease_epoch", "commit_sha"} <= columns
+    finally:
+        store.close()

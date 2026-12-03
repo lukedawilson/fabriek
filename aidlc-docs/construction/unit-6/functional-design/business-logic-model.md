@@ -59,22 +59,34 @@ flowchart TD
 1. **Submission**: the orchestrator submits one run per work entry; the request
    carries the entry context (its document path and resolved options) plus the
    consumer repo URL, a git ref, the owner id, secret refs (never values), and
-   optional pipeline overrides. The API writes a SUBMITTED run with tenant id
+   optional pipeline overrides. The ref is resolved to a commit SHA at
+   submission time, and the overrides carry `git_sha`, the git author identity,
+   the git/GitHub/Teams secret refs, `doc_paths`, `aidlc_unit`, and `subject`;
+   top-level payload fields are never the carrier. The API validates the run id
+   (1-51 DNS-1123 label characters) and writes a SUBMITTED run with tenant id
    attached.
-2. **Clone**: a worker claims the run (lease), clones the consumer repo at the ref
-   into a fresh clone volume (the local .git-blindness rule becomes a fresh-clone
-   volume in cluster mode), and discovers pipeline.yaml. The worker exports the
-   working tree into the run's workspace volume, the only volume step pods mount;
-   the clone volume holding .git stays control-plane side (the local
-   workspace-vs-export split).
+2. **Clone**: a worker claims the run (lease plus fencing token), clones the
+   consumer repo at the submitted SHA into a fresh clone under the run-data
+   volume and discovers pipeline.yaml. The worker exports the working tree into
+   the run's workspace volume, the only volume step pods mount; the clone
+   holding .git stays control-plane side (the local workspace-vs-export split).
+   A re-adoption keeps the existing workspace PVC and does not re-export the
+   clone over the run's edits.
 3. **Provision**: the worker asks the control plane for a sandbox namespace
    (namespace, NetworkPolicy, PVC, RBAC bindings), then runs the provision phase as
    an init-style setup pod; the venv lives on the per-run PVC.
 4. **Run**: for each step the worker renders the step pod spec (image digest,
-   mounts, requests/limits, securityContext) and the control plane creates the pod
-   in the sandbox namespace. The worker streams pod logs into the audit JSONL with
-   pod identity tags, applies the test/review gates exactly as local mode, and moves
-   to the next step.
+   mounts, requests/limits, securityContext) and creates the pod in the sandbox
+   namespace. Command steps whose command carries shell metacharacters run under
+   `sh -c` with the step timeout translated to the pod deadline, and Docker memory
+   quantities are translated (`4g` to `4Gi`). The worker streams the pod's output
+   into the run's log file while the pod runs, records the log reference, and
+   appends the final pod identity to the audit JSONL. `EngineStepRunner` persists
+   a `LoopState` (artifacts, step verdicts, verified state) in the run workspace
+   between steps, so artifacts and verdicts flow forward exactly as local mode.
+   Docs resolve against the clone (the AIDLC loader is rebuilt with
+   `docs_dir = <clone>/aidlc-docs`), and a step that names `llm:` builds its own
+   LLM profile. The test/review gates apply exactly as local mode.
 5. **Sync-back**: results land as a branch (FD-3: each fanout child run syncs back
    as its own branch, `loop/fanout/<slug>`). Sync-back is conflict-free by
    construction: plan 073 made the run worktree engine-owned and sync-back its only
@@ -96,10 +108,36 @@ flowchart TD
 
 ## Worker adoption and failure
 
-A worker claims a run with a lease (heartbeat). If a worker pod dies mid-run, the
-lease expires and another worker re-adopts the run and resumes from the last
-completed step (NFR-6.4). Step pods already finished keep their results; a step pod
-killed mid-flight is retried with the same idempotent step semantics as local mode.
+A worker claims a run with a lease (heartbeat) and receives a fencing token stored
+on the run. Every non-terminal heartbeat, step record, and transition presents the
+token, so a delayed worker from an expired lease cannot overwrite a newer owner;
+only the API cancel route is exempt. If a worker pod dies mid-run, the lease
+expires and another worker re-adopts the run and resumes from the last completed
+step (NFR-6.4). Step pods already finished keep their results; a step pod killed
+mid-flight is retried with the same idempotent step semantics as local mode. A
+retry resets the target step and every later step through
+`POST /runs/{id}/steps/clear`, which removes their PASSED rows and drops their
+artifacts from the persisted `LoopState`.
+
+## Secret resolution
+
+`SecretSpec` accepts `from: kubernetes`. The spec `name` (the step ref) remains the
+step environment variable, while the provider locator is `<secret-name>/<data-key>`;
+the locator is never used as an env-var name. The worker loads the run's pipeline
+config from its clone, maps each step ref to its `SecretSpec`, and resolves through
+the env/file/kubernetes providers at step execution. The resolved map is keyed by
+the spec name, and a missing value fails the step loudly. Tenant Secrets live in
+`fabriek-system`; the worker reads them through its namespaced `fabriek-secrets-read`
+Role, never a cluster-wide Secret grant.
+
+## Volume layout
+
+`fabriek-run-store` is a single-writer `ReadWriteOnce` claim mounted only by the
+submission API. `fabriek-run-data` is `ReadWriteMany` for the per-run clone,
+workspace export, audit JSONL, and logs: workers mount it read-write, the viz
+read-only, and retention read-write. The API never mounts run data. The PVC carries
+`__RUN_DATA_ACCESS_MODE__`; a kind smoke applies `ReadWriteOnce` on its single node,
+while production renders `ReadWriteMany` (Azure Files).
 
 ## Tenancy seam
 

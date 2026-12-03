@@ -1,21 +1,33 @@
 """Git operations the cluster worker performs control-plane side.
 
-Clone the consumer repo into the run worktree, land the step results on the
-run's ``loop/fanout/<slug>`` branch, and commit/push it with the tenant-scoped
-credential. Every failure is loud: the run fails, the already-pushed branch and
-commit are left intact (business rules, PR/report section).
+Clone the consumer repo at the submitted commit into the run worktree, land
+the step results on the run's ``loop/fanout/<slug>`` branch, and commit/push
+it with the tenant-scoped credential. Every failure is loud: the run fails,
+the already-pushed branch and commit are left intact (business rules,
+PR/report section). Credentials never appear in an error message, an SSH
+remote is refused rather than silently pushed unauthenticated, and the token
+is restored off the remote after the push.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 
 class GitError(RuntimeError):
     """A control-plane git operation failed."""
+
+
+_CREDENTIAL_URL = re.compile(r"(https?://)([^/@\s]+)@")
+
+
+def redact(text: str) -> str:
+    """Strip embedded credentials from any text that may be logged."""
+    return _CREDENTIAL_URL.sub(r"\1[REDACTED]@", text or "")
 
 
 def _run(argv: list[str], *, cwd: Path | None = None,
@@ -23,9 +35,9 @@ def _run(argv: list[str], *, cwd: Path | None = None,
     result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True,
                             text=True, check=False)
     if result.returncode != 0:
+        detail = redact(result.stderr.strip() or result.stdout.strip())
         raise GitError(
-            f"{' '.join(argv)} failed ({result.returncode}): "
-            f"{result.stderr.strip() or result.stdout.strip()}")
+            f"{redact(' '.join(argv))} failed ({result.returncode}): {detail}")
     return result.stdout
 
 
@@ -43,42 +55,115 @@ def run_audit_path(run_id: str) -> Path:
     return run_workspace_dir(run_id) / "audit.jsonl"
 
 
-def clone_workspace(run: dict[str, Any], root: Path) -> Path:
-    """Clone the consumer repo at the run's ref into a per-run worktree."""
+def commit_identity(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The configured git author/committer identity.
+
+    The submitter supplies it (CLI flags or ``FABRIEK_GIT_AUTHOR_*``); a
+    missing value fails loudly rather than producing a commit with an
+    identity the operator never chose.
+    """
+    source = os.environ if environ is None else environ
+    name = source.get("FABRIEK_GIT_AUTHOR_NAME")
+    email = source.get("FABRIEK_GIT_AUTHOR_EMAIL")
+    if not name or not email:
+        raise GitError(
+            "git author identity is not configured: set "
+            "FABRIEK_GIT_AUTHOR_NAME and FABRIEK_GIT_AUTHOR_EMAIL (or pass "
+            "--git-author-name/--git-author-email when submitting)")
+    return {
+        "GIT_AUTHOR_NAME": name,
+        "GIT_AUTHOR_EMAIL": email,
+        "GIT_COMMITTER_NAME": name,
+        "GIT_COMMITTER_EMAIL": email,
+    }
+
+
+def _commit_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(commit_identity(environ))
+    return env
+
+
+def clone_workspace(run: dict[str, Any], root: Path,
+                    *, token: str | None = None) -> Path:
+    """Clone the consumer repo at the submitted commit into a per-run worktree.
+
+    ``HEAD`` never reaches this function: the submitter resolves the base ref
+    to a commit sha. The clone authenticates over HTTPS with the tenant token
+    (an SSH remote is refused), then the clean URL is restored.
+    """
     repo_url = run.get("repo_url")
+    overrides = run.get("overrides") or {}
+    git_sha = overrides.get("git_sha") or run.get("git_sha")
     git_ref = run.get("git_ref") or "main"
     if not repo_url:
         raise GitError("the run carries no repo_url to clone")
     dest = Path(root) / str(run["run_id"]) / "repo"
+    clone_url = authenticated_url(str(repo_url), token)
     if (dest / ".git").is_dir():
         _run(["git", "fetch", "--all", "--prune"], cwd=dest)
-        _run(["git", "checkout", git_ref], cwd=dest)
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    _run(["git", "clone", "--branch", git_ref, repo_url, str(dest)])
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _run(["git", "clone", "--", clone_url, str(dest)])
+    target = git_sha or (None if git_ref in ("HEAD", None) else git_ref)
+    if target:
+        _run(["git", "checkout", "--detach", str(target)], cwd=dest)
+    if clone_url != repo_url:
+        _run(["git", "remote", "set-url", "origin", str(repo_url)], cwd=dest)
     return dest
 
 
-def ensure_branch(workspace: Path, branch: str) -> None:
-    """Create or reset the run's branch in the worktree (sync-back)."""
-    _run(["git", "checkout", "-B", branch], cwd=Path(workspace))
+def ensure_branch(workspace: Path, branch: str,
+                  base_sha: str | None = None) -> None:
+    """Start the run branch from ``origin/<branch>`` when it exists.
+
+    Otherwise create it at the base commit. This runs BEFORE the PVC workspace
+    is imported so the import lands on the right base, not on the clone's
+    default branch.
+    """
+    workspace = Path(workspace)
+    _run(["git", "fetch", "--all", "--prune"], cwd=workspace)
+    exists = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet",
+         f"refs/remotes/origin/{branch}"],
+        cwd=workspace, capture_output=True, text=True, check=False)
+    if exists.returncode == 0:
+        _run(["git", "checkout", "-B", branch, f"origin/{branch}"],
+             cwd=workspace)
+    elif base_sha:
+        _run(["git", "checkout", "-B", branch, base_sha], cwd=workspace)
+    else:
+        _run(["git", "checkout", "-B", branch], cwd=workspace)
 
 
-def commit_all(workspace: Path, message: str) -> str | None:
+def commit_all(workspace: Path, message: str,
+               environ: Mapping[str, str] | None = None) -> str | None:
     """Commit every change on the branch; returns the sha, or None if clean."""
     workspace = Path(workspace)
     _run(["git", "add", "-A"], cwd=workspace)
     status = _run(["git", "status", "--porcelain"], cwd=workspace)
     if not status.strip():
         return None
-    _run(["git", "commit", "-m", message], cwd=workspace)
+    _run(["git", "commit", "-m", message], cwd=workspace,
+         env=_commit_env(environ))
     return _run(["git", "rev-parse", "HEAD"], cwd=workspace).strip()
 
 
-def push_branch(workspace: Path, branch: str) -> None:
-    """Push the branch to origin; the tenant credential rides the remote URL."""
-    _run(["git", "push", "--set-upstream", "origin", branch],
-         cwd=Path(workspace))
+def push_branch(workspace: Path, branch: str, *,
+                token: str | None = None, repo_url: str | None = None) -> None:
+    """Push the branch, authenticating over HTTPS and restoring the clean URL."""
+    workspace = Path(workspace)
+    clean = repo_url or _run(
+        ["git", "remote", "get-url", "origin"], cwd=workspace).strip()
+    if token:
+        _run(["git", "remote", "set-url", "origin",
+              authenticated_url(clean, token)], cwd=workspace)
+    try:
+        _run(["git", "push", "--set-upstream", "origin", branch],
+             cwd=workspace)
+    finally:
+        if token:
+            _run(["git", "remote", "set-url", "origin", clean], cwd=workspace)
 
 
 def set_remote_url(workspace: Path, url: str) -> None:
@@ -87,9 +172,19 @@ def set_remote_url(workspace: Path, url: str) -> None:
 
 
 def authenticated_url(repo_url: str, token: str | None) -> str:
-    """Embed the tenant token in an https URL (never logged)."""
+    """Embed the tenant token in an https URL (never logged).
+
+    An SSH remote cannot carry the HTTPS token, so it is refused loudly: a
+    push that silently runs unauthenticated is worse than a failed run.
+    """
+    if repo_url.startswith("git@") or repo_url.startswith("ssh://"):
+        raise GitError(
+            f"SSH git remote {repo_url!r} is not supported in cluster mode: "
+            "use an https remote so the tenant token can authenticate")
     if not token:
         return repo_url
     if repo_url.startswith("https://"):
-        return repo_url.replace("https://", f"https://x-access-token:{token}@", 1)
-    return repo_url
+        return repo_url.replace(
+            "https://", f"https://x-access-token:{token}@", 1)
+    raise GitError(
+        f"cannot authenticate git remote {repo_url!r}: expected an https URL")

@@ -31,6 +31,10 @@ class StoreError(RuntimeError):
     """A run-store operation violated a business rule."""
 
 
+class StaleLeaseError(StoreError):
+    """A write presented a fencing token that no longer owns the run."""
+
+
 class RunState(str, Enum):
     SUBMITTED = "SUBMITTED"
     CLONING = "CLONING"
@@ -63,9 +67,60 @@ TERMINAL_STATES = {RunState.COMPLETED, RunState.FAILED, RunState.CANCELLED}
 CLAIMABLE_STATES = frozenset(
     state for state in RunState if state not in TERMINAL_STATES)
 
+# The lifecycle is a directed chain. CANCEL and FAIL are allowed from every
+# non-terminal state (the API cancel route and a worker failure transition);
+# same-state writes stay allowed because a re-adoption appends a resume event.
+_ALLOWED_TRANSITIONS: dict[RunState, frozenset[RunState]] = {
+    RunState.SUBMITTED: frozenset({RunState.CLONING}),
+    RunState.CLONING: frozenset({RunState.PROVISIONING}),
+    RunState.PROVISIONING: frozenset({RunState.READY}),
+    RunState.READY: frozenset({RunState.RUNNING}),
+    RunState.RUNNING: frozenset({RunState.SYNC_BACK}),
+    RunState.SYNC_BACK: frozenset({RunState.COMMIT}),
+    RunState.COMMIT: frozenset({RunState.PR_OPEN, RunState.COMPLETED}),
+    RunState.PR_OPEN: frozenset({RunState.PR_COMMENT, RunState.COMPLETED}),
+    RunState.PR_COMMENT: frozenset({RunState.COMPLETED}),
+}
+
+_RUN_ID_RE = __import__("re").compile(r"^(?=.{1,51}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
+RUN_ID_MAX_LENGTH = 51
+
+
+def validate_run_id(run_id: str) -> str:
+    """A run id is a DNS-1123 label after the ``fabriek-run-`` prefix.
+
+    The namespace ``fabriek-run-{id}`` is capped at 63 characters, so the id
+    itself is capped at 51; the dotted/traversal/absolute shapes are refused at
+    the API boundary before they reach a path or a namespace.
+    """
+    text = str(run_id or "")
+    if not _RUN_ID_RE.fullmatch(text):
+        raise StoreError(
+            f"invalid run id {text!r}: use 1-51 characters matching "
+            "^[a-z0-9]+(-[a-z0-9]+)*$")
+    return text
+
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _check_transition(current: RunState, target: RunState) -> None:
+    """Reject a move out of a terminal state or a backwards/skipped move.
+
+    Cancel and failure are legal from every non-terminal state; a same-state
+    write is legal because re-adoption appends a resume event.
+    """
+    if current == target:
+        return
+    if current in TERMINAL_STATES:
+        raise StoreError(
+            f"run is {current.value} and cannot move to {target.value}")
+    if target in (RunState.CANCELLED, RunState.FAILED):
+        return
+    if target not in _ALLOWED_TRANSITIONS.get(current, frozenset()):
+        raise StoreError(
+            f"illegal transition {current.value} -> {target.value}")
 
 
 def _parse_json(value: str | None, default: Any) -> Any:
@@ -90,6 +145,9 @@ class Run:
     completed_at: str | None
     secret_refs: tuple[str, ...] = ()
     overrides: dict[str, Any] = field(default_factory=dict)
+    fencing_token: str | None = None
+    lease_epoch: int = 0
+    commit_sha: str | None = None
 
     def lease_expired(self, now: float | None = None) -> bool:
         if self.lease_heartbeat is None:
@@ -120,7 +178,7 @@ class StepRecord:
 _RUN_COLUMNS = (
     "run_id, tenant_id, owner_id, repo_url, git_ref, pipeline_path, state, "
     "branch, worker_id, lease_heartbeat, created_at, completed_at, "
-    "secret_refs, overrides"
+    "secret_refs, overrides, fencing_token, lease_epoch, commit_sha"
 )
 
 
@@ -133,7 +191,10 @@ def _run_from_row(row: sqlite3.Row) -> Run:
         worker_id=row["worker_id"], lease_heartbeat=row["lease_heartbeat"],
         created_at=row["created_at"], completed_at=row["completed_at"],
         secret_refs=tuple(_parse_json(row["secret_refs"], [])),
-        overrides=_parse_json(row["overrides"], {}))
+        overrides=_parse_json(row["overrides"], {}),
+        fencing_token=row["fencing_token"],
+        lease_epoch=int(row["lease_epoch"] or 0),
+        commit_sha=row["commit_sha"])
 
 
 def _step_from_row(row: sqlite3.Row) -> StepRecord:
@@ -186,7 +247,10 @@ class RunStore:
                     created_at TEXT NOT NULL,
                     completed_at TEXT,
                     secret_refs TEXT NOT NULL DEFAULT '[]',
-                    overrides TEXT NOT NULL DEFAULT '{}'
+                    overrides TEXT NOT NULL DEFAULT '{}',
+                    fencing_token TEXT,
+                    lease_epoch INTEGER NOT NULL DEFAULT 0,
+                    commit_sha TEXT
                 );
                 CREATE TABLE IF NOT EXISTS steps (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -215,6 +279,7 @@ class RunStore:
                 """
             )
             self._migrate_steps_append_only()
+            self._migrate_run_columns()
 
     def _migrate_steps_append_only(self) -> None:
         """Upgrade a pre-append-only steps table in place.
@@ -257,6 +322,24 @@ class RunStore:
             """
         )
 
+    def _migrate_run_columns(self) -> None:
+        """Add the fencing/commit columns to an existing v1 database in place.
+
+        SQLite has no ``ADD COLUMN IF NOT EXISTS``, so read the table shape and
+        add only what is missing. This keeps an existing ``runs.sqlite`` from
+        failing with ``no such column`` after the upgrade.
+        """
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(runs)").fetchall()}
+        additions = {
+            "fencing_token": "TEXT",
+            "lease_epoch": "INTEGER NOT NULL DEFAULT 0",
+            "commit_sha": "TEXT",
+        }
+        for name, ddl in additions.items():
+            if name not in columns:
+                self._conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {ddl}")
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
@@ -279,7 +362,8 @@ class RunStore:
         with self._lock, self._conn:
             self._conn.execute(
                 f"INSERT INTO runs ({_RUN_COLUMNS}) VALUES "
-                "(?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL, ?, ?)",
+                "(?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL, ?, ?, "
+                "NULL, 0, NULL)",
                 (run_id, tenant_id, owner_id, repo_url, git_ref,
                  pipeline_path, RunState.SUBMITTED.value, created,
                  json.dumps(list(secret_refs)),
@@ -386,24 +470,44 @@ class RunStore:
                 run = _run_from_row(row)
                 if not run.claimable(current):
                     continue
+                token = uuid.uuid4().hex
                 self._conn.execute(
-                    "UPDATE runs SET worker_id = ?, lease_heartbeat = ? "
-                    "WHERE run_id = ?", (worker_id, current, run.run_id))
+                    "UPDATE runs SET worker_id = ?, lease_heartbeat = ?, "
+                    "fencing_token = ?, lease_epoch = lease_epoch + 1 "
+                    "WHERE run_id = ?",
+                    (worker_id, current, token, run.run_id))
                 self._append_event(run.run_id, run.state,
                                    f"claimed by {worker_id}")
                 return self.get_run(run.run_id)
         return None
 
     def heartbeat(self, run_id: str, worker_id: str, *,
+                  fencing_token: str | None = None,
                   now: float | None = None) -> bool:
         current = time.time() if now is None else now
         with self._lock, self._conn:
+            self._check_fencing(run_id, fencing_token)
             cursor = self._conn.execute(
                 "UPDATE runs SET lease_heartbeat = ? "
                 "WHERE run_id = ? AND worker_id = ? AND state NOT IN (?, ?, ?)",
                 (current, run_id, worker_id,
                  *(state.value for state in TERMINAL_STATES)))
             return cursor.rowcount == 1
+
+    def _check_fencing(self, run_id: str,
+                       fencing_token: str | None) -> None:
+        """A presented token must still own the run."""
+        if fencing_token is None:
+            return
+        row = self._conn.execute(
+            "SELECT fencing_token FROM runs WHERE run_id = ?",
+            (run_id,)).fetchone()
+        if row is None:
+            raise StoreError(f"unknown run: {run_id}")
+        if row["fencing_token"] != fencing_token:
+            raise StaleLeaseError(
+                f"run {run_id} is owned by a newer lease; this worker's "
+                "fencing token is stale")
 
     def release(self, run_id: str, worker_id: str) -> bool:
         with self._lock, self._conn:
@@ -415,11 +519,14 @@ class RunStore:
     # -- transitions ----------------------------------------------------
 
     def transition(self, run_id: str, state: RunState,
-                   detail: str | None = None) -> Run:
+                   detail: str | None = None,
+                   fencing_token: str | None = None) -> Run:
         with self._lock, self._conn:
             run = self.get_run(run_id)
             if run is None:
                 raise StoreError(f"unknown run: {run_id}")
+            self._check_fencing(run_id, fencing_token)
+            _check_transition(run.state, state)
             completed = _utcnow() if state in TERMINAL_STATES else None
             self._conn.execute(
                 "UPDATE runs SET state = ?, completed_at = ? WHERE run_id = ?",
@@ -432,6 +539,13 @@ class RunStore:
             self._conn.execute(
                 "UPDATE runs SET branch = ? WHERE run_id = ?",
                 (branch, run_id))
+        return self.get_run(run_id)
+
+    def set_commit_sha(self, run_id: str, commit_sha: str) -> Run:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE runs SET commit_sha = ? WHERE run_id = ?",
+                (commit_sha, run_id))
         return self.get_run(run_id)
 
     def cancel_run(self, run_id: str, detail: str = "cancelled") -> Run:
@@ -462,8 +576,10 @@ class RunStore:
                     finished_at: str | None = None,
                     exit_code: int | None = None,
                     log_ref: str | None = None,
-                    gate_verdict: str | None = None) -> StepRecord:
+                    gate_verdict: str | None = None,
+                    fencing_token: str | None = None) -> StepRecord:
         with self._lock, self._conn:
+            self._check_fencing(run_id, fencing_token)
             self._conn.execute(
                 "INSERT INTO steps (run_id, step_name, attempt, "
                 "state, pod_name, pod_namespace, image_digest, started_at, "
@@ -482,6 +598,23 @@ class RunStore:
                 "AND attempt = ? ORDER BY id DESC LIMIT 1",
                 (run_id, step_name, attempt)).fetchone()
         return _step_from_row(row) if row else None
+
+    def clear_steps(self, run_id: str, step_names: Iterable[str]) -> int:
+        """Retry reset: drop the named steps' recorded rows.
+
+        The API route calls this before a worker re-runs a retry target and
+        every later step, so the PASSED projection no longer reports them.
+        """
+        names = sorted(set(str(name) for name in step_names))
+        if not names:
+            return 0
+        placeholders = ",".join("?" * len(names))
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                f"DELETE FROM steps WHERE run_id = ? AND state = ? AND "
+                f"step_name IN ({placeholders})",
+                (run_id, StepState.PASSED.value, *names))
+            return cursor.rowcount
 
     def last_completed_step(self, run_id: str) -> str | None:
         """Resume point: the last PASSED step in step order, or None."""

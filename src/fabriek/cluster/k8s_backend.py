@@ -170,14 +170,35 @@ def container_security_context() -> dict[str, Any]:
     }
 
 
+_MEMORY_SUFFIX = {"k": "Ki", "m": "Mi", "g": "Gi", "t": "Ti"}
+
+
+def translate_memory_quantity(value: str) -> str:
+    """Translate a container-engine memory string (``4g``) to a K8s quantity.
+
+    Kubernetes does not accept the bare ``g``/``m`` suffixes; a value that
+    already carries a K8s binary suffix (``4Gi``) passes through.
+    """
+    text = str(value).strip()
+    if not text:
+        return text
+    if text[-2:].lower() in ("ki", "mi", "gi", "ti"):
+        return text
+    suffix = text[-1:].lower()
+    if suffix in _MEMORY_SUFFIX:
+        return f"{text[:-1]}{_MEMORY_SUFFIX[suffix]}"
+    return text
+
+
 def _resource_requirements(memory: str | None = None,
                            cpus: float | str | None = None
                            ) -> dict[str, Any]:
     requests: dict[str, str] = {}
     limits: dict[str, str] = {}
     if memory:
-        requests["memory"] = memory
-        limits["memory"] = memory
+        quantity = translate_memory_quantity(memory)
+        requests["memory"] = quantity
+        limits["memory"] = quantity
     if cpus is not None:
         cpu = str(cpus)
         requests["cpu"] = cpu
@@ -401,8 +422,8 @@ def build_worker_role(*, name: str, namespace: str, run_id: str,
     """Namespaced Role for the worker ServiceAccount (probe V8).
 
     Only the verbs a worker needs inside one sandbox namespace: create/watch/
-    delete pods, read pod logs, manage PVCs, ConfigMaps and Secrets. Nothing
-    cluster-scoped, no RBAC escalation (V9).
+    delete pods, read pod logs, exec for workspace transfer, manage PVCs,
+    ConfigMaps and Jobs. No Secrets and nothing cluster-scoped.
     """
     return {
         "apiVersion": "rbac.authorization.k8s.io/v1",
@@ -413,11 +434,13 @@ def build_worker_role(*, name: str, namespace: str, run_id: str,
             {
                 "apiGroups": [""],
                 "resources": ["pods", "persistentvolumeclaims",
-                              "configmaps", "secrets"],
+                              "configmaps"],
                 "verbs": ["create", "get", "list", "watch", "delete"],
             },
             {"apiGroups": [""], "resources": ["pods/log"],
              "verbs": ["get"]},
+            {"apiGroups": [""], "resources": ["pods/exec"],
+             "verbs": ["create"]},
             {"apiGroups": ["batch"], "resources": ["jobs"],
              "verbs": ["create", "get", "list", "watch", "delete"]},
         ],
@@ -688,21 +711,16 @@ class K8sBackendConfig:
 
 
 def worker_role_binding_manifest(config: K8sBackendConfig) -> dict[str, Any]:
-    """Bind the sandbox ServiceAccount plus the control-plane identity.
+    """Bind only the sandbox ServiceAccount into the per-run Role.
 
-    The step identity lives in the sandbox namespace; the control-plane SA
-    that creates the pods lives in the control-plane namespace. Both grants
-    stay namespaced (probe V9).
+    The worker identity (``fabriek-worker`` in ``fabriek-system``) provisions
+    the namespace through its ClusterRole, so it needs no per-run binding; the
+    API identity must never gain pods/exec or pod access here.
     """
     return build_worker_role_binding(
         name="fabriek-worker", namespace=config.namespace,
         run_id=config.run_id, service_account=config.service_account,
-        service_account_namespace=config.namespace,
-        extra_subjects=[{
-            "kind": "ServiceAccount",
-            "name": config.control_plane_service_account,
-            "namespace": config.control_plane_namespace,
-        }])
+        service_account_namespace=config.namespace)
 
 
 class K8sBackend(Sandbox):
@@ -724,6 +742,7 @@ class K8sBackend(Sandbox):
         self._logs: dict[str, str] = {}
         self._step_pods: dict[str, str] = {}
         self._step_log_refs: dict[str, str] = {}
+        self._running_steps: set[str] = set()
 
     @property
     def config(self) -> K8sBackendConfig:
@@ -786,10 +805,16 @@ class K8sBackend(Sandbox):
         role = build_worker_role(
             name="fabriek-worker", namespace=self._config.namespace,
             run_id=self._config.run_id)
+        # Replace unconditionally: a re-adopted namespace may still carry the
+        # old Role with the Secrets grant, and `create` alone never removes it.
         try:
-            rbac.read_namespaced_role("fabriek-worker", self._config.namespace)
-        except Exception:  # noqa: BLE001 - 404 class from the client
-            rbac.create_namespaced_role(self._config.namespace, role)
+            rbac.replace_namespaced_role("fabriek-worker",
+                                         self._config.namespace, role)
+        except Exception:  # noqa: BLE001 - absent role cannot be replaced
+            try:
+                rbac.create_namespaced_role(self._config.namespace, role)
+            except Exception:  # noqa: BLE001 - concurrent create is fine
+                pass
         binding = worker_role_binding_manifest(self._config)
         try:
             rbac.read_namespaced_role_binding(
@@ -823,11 +848,14 @@ class K8sBackend(Sandbox):
             cidrs=self._config.egress_cidrs,
             internal_ports=self._config.internal_ports)
         try:
-            networking.read_namespaced_network_policy(
-                manifest["metadata"]["name"], self._config.namespace)
-        except Exception:  # noqa: BLE001 - 404 class from the client
-            networking.create_namespaced_network_policy(
-                self._config.namespace, manifest)
+            networking.replace_namespaced_network_policy(
+                manifest["metadata"]["name"], self._config.namespace, manifest)
+        except Exception:  # noqa: BLE001 - absent policy cannot be replaced
+            try:
+                networking.create_namespaced_network_policy(
+                    self._config.namespace, manifest)
+            except Exception:  # noqa: BLE001 - concurrent create is fine
+                pass
         return manifest
 
     def _create_pod(self, manifest: dict[str, Any]) -> str:
@@ -1047,11 +1075,24 @@ class K8sBackend(Sandbox):
             service_account=self._config.service_account,
             memory=self._config.memory, cpus=self._config.cpus,
             env=request.env, mount_set=request.mount_set,
-            mount_path=str(request.cwd))
+            mount_path=str(request.cwd),
+            active_deadline_seconds=(int(request.timeout)
+                                     if request.timeout else None))
         started = time.monotonic()
-        name = self._create_pod(manifest)
-        self._step_pods[step_name] = name
-        phase = self._wait(name)
+        # Drop a previous attempt's cached result for a retried step so a log
+        # pump cannot emit stale content before this pod starts.
+        self._step_pods.pop(step_name, None)
+        self._logs.pop(step_name, None)
+        self._step_log_refs.pop(step_name, None)
+        # Mark the step running before pod creation so a log pump that starts
+        # first cannot observe an empty set and exit before the pod exists.
+        self._running_steps.add(step_name)
+        try:
+            name = self._create_pod(manifest)
+            self._step_pods[step_name] = name
+            phase = self._wait(name)
+        finally:
+            self._running_steps.discard(step_name)
         logs = self._pod_logs(name)
         self._logs[step_name] = logs
         log_ref = self._write_step_log(step_name, logs)
@@ -1068,9 +1109,38 @@ class K8sBackend(Sandbox):
     def run(self, request: SandboxExecutionRequest) -> SandboxExecutionResult:
         return self.run_step(request)
 
-    def stream_logs(self, step_name: str) -> Iterable[str]:
+    def stream_logs(self, step_name: str, *,
+                    wait_timeout: float = 5.0) -> Iterable[str]:
+        """Yield the step pod's log chunks while it runs, then the final log.
+
+        A tester/fake may return the already-collected log; the cluster path
+        tails ``read_namespaced_pod_log`` until the pod leaves the running set.
+        The pump starts before ``run_step`` in the worker, so wait (bounded)
+        for the step to appear rather than exiting on the first empty check.
+        """
+        seen = 0
+        emitted = False
+        deadline = time.monotonic() + max(0.0, wait_timeout)
+        while (step_name not in self._running_steps
+               and step_name not in self._step_pods):
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(min(self._config.poll_interval, 0.1))
+        while step_name in self._running_steps:
+            name = self._step_pods.get(step_name)
+            if name:
+                try:
+                    text = self._pod_logs(name)
+                except Exception:  # noqa: BLE001 - pod may not exist yet
+                    text = ""
+                if len(text) > seen:
+                    emitted = True
+                    yield text[seen:]
+                    seen = len(text)
+            time.sleep(min(self._config.poll_interval, 0.5))
         text = self._logs.get(step_name, "")
-        return text.splitlines()
+        if text and len(text) > seen and not emitted:
+            yield text[seen:]
 
     def pod_name_for(self, step_name: str) -> str | None:
         """The pod that ran ``step_name`` (None for non-pod steps)."""

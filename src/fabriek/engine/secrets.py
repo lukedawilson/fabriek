@@ -178,11 +178,22 @@ def _llm_secret_specs(cfg: PipelineConfig) -> dict[str, SecretSpec]:
     return specs
 
 
+def secret_env_name(ref: str, spec: SecretSpec) -> str:
+    """The step env name for a ref.
+
+    ``env``/``file`` use the spec ``key`` (the existing contract). The
+    ``kubernetes`` provider's ``key`` is a ``<secret>/<data-key>`` locator,
+    which is not a valid env name, so the ref name is the env name.
+    """
+    return ref if spec.from_ == "kubernetes" else spec.key
+
+
 def step_secret_env(cfg: PipelineConfig, step: StepConfig,
                     resolved: Mapping[str, str]) -> dict[str, str]:
     """The ``{env_name: value}`` mapping to inject for one step: only the refs
-    it declares, keyed by each ref's ``key`` (the env name the step reads)."""
-    return {cfg.secrets[ref].key: resolved[ref] for ref in step.secrets}
+    it declares, keyed by :func:`secret_env_name`."""
+    return {secret_env_name(ref, cfg.secrets[ref]): resolved[ref]
+            for ref in step.secrets}
 
 
 def redact_values(text: str, values: Iterable[str]) -> str:

@@ -71,8 +71,11 @@ def test_render_from_store(tmp_path):
                                git_ref="main")
         store.record_step(run_id=run.run_id, step_name="test",
                           state=StepState.PASSED, exit_code=0)
-        store.transition(run.run_id, __import__(
-            "fabriek.cluster.run_store", fromlist=["RunState"]).RunState.COMPLETED)
+        from fabriek.cluster.run_store import RunState
+        for state in (RunState.CLONING, RunState.PROVISIONING,
+                      RunState.READY, RunState.RUNNING, RunState.SYNC_BACK,
+                      RunState.COMMIT, RunState.COMPLETED):
+            store.transition(run.run_id, state)
         text = render_from_store(store, run.run_id)
         assert run.run_id in text
         assert "| test | PASSED | 0 | 0 |" in text

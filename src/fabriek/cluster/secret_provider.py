@@ -35,7 +35,7 @@ def decode_secret_data(data: Mapping[str, str] | None) -> dict[str, str]:
     decoded: dict[str, str] = {}
     for key, value in (data or {}).items():
         try:
-            decoded[key] = base64.b64decode(value).decode("utf-8")
+            decoded[key] = base64.b64decode(value, validate=True).decode("utf-8")
         except (ValueError, UnicodeDecodeError) as exc:
             raise SecretResolutionError(
                 f"kubernetes secret key {key!r} is not valid base64 UTF-8: "
@@ -110,6 +110,52 @@ class KubernetesSecretProvider:
             raise SecretResolutionError(
                 "kubernetes secret key(s) not found: " + ", ".join(missing))
         return values
+
+
+def resolve_step_secrets(
+        secret_specs: Mapping[str, Mapping[str, Any]],
+        refs: list[str] | tuple[str, ...], *,
+        kubernetes: "KubernetesSecretProvider | None" = None,
+        environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Resolve a step's refs through the pipeline's own ``SecretSpec`` entries.
+
+    The returned map is keyed by the step environment name: the ref name for
+    ``kubernetes`` (whose locator is ``<secret>/<key>`` and is never a valid
+    env name), the spec ``key`` for ``env``/``file``. A missing value is a
+    loud :class:`SecretResolutionError`, never an empty env var.
+    """
+    from fabriek.engine import secrets as seam
+
+    resolved: dict[str, str] = {}
+    for ref in refs:
+        spec = secret_specs.get(ref)
+        if spec is None:
+            raise SecretResolutionError(
+                f"step references undeclared secret ref {ref!r}")
+        provider_name = str(spec.get("from") or "")
+        locator = str(spec.get("key") or "")
+        if not provider_name or not locator:
+            raise SecretResolutionError(
+                f"secret ref {ref!r} has an incomplete SecretSpec")
+        if provider_name == "kubernetes":
+            if kubernetes is None:
+                raise SecretResolutionError(
+                    f"secret ref {ref!r} uses the kubernetes provider but no "
+                    "Kubernetes secret provider is configured")
+            value = kubernetes.resolve([locator])[locator]
+            env_name = ref
+        elif provider_name == "env":
+            value = seam.EnvProvider(environ).resolve([locator])[locator]
+            env_name = locator
+        elif provider_name == "file":
+            value = seam.FileProvider().resolve(
+                [locator], {locator: spec.get("json_key")})[locator]
+            env_name = locator
+        else:
+            raise SecretResolutionError(
+                f"secret ref {ref!r}: unknown provider {provider_name!r}")
+        resolved[env_name] = value
+    return resolved
 
 
 def register_cluster_provider(namespace: str, *, client: Any | None = None,

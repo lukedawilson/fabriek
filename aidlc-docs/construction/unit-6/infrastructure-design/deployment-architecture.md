@@ -28,13 +28,15 @@ Control-plane namespace (`fabriek-system`):
 
 | Component | Kind | Notes |
 | --- | --- | --- |
-| submission-api | Deployment + Service | stdlib ThreadingHTTPServer; owns SQLite; patches worker replicas (ID-7) |
-| run-store | PVC 5Gi + SQLite file | default storage class (ID-4); API is the only writer |
-| workers | Deployment (min 1, cap 30 via API-driven autoscaling) | drives the existing engine loop with K8sBackend (ID-7) |
-| viz | Deployment + Service | central landing page + per-run views + reporting; internal-only (ID-5) |
-| retention | CronJob | idempotent per-run cleanup (ID-9) |
+| submission-api | Deployment + Service | stdlib ThreadingHTTPServer; owns SQLite; patches worker replicas (ID-7); runs as `fabriek-control-plane` |
+| run-store | PVC 5Gi `ReadWriteOnce` + SQLite file | mounted only by the API (ID-4); the API is the only writer |
+| run-data | PVC `ReadWriteMany` | clones, workspace exports, audit JSONL, and logs; workers rw, viz ro, retention rw |
+| workers | Deployment (min 1, cap 30 via API-driven autoscaling) | drives the existing engine loop with K8sBackend (ID-7); runs as `fabriek-worker` |
+| viz | Deployment + Service | central landing page + per-run views + reporting; internal-only (ID-5); default SA with token off, reads through the API and run-data ro |
+| retention | CronJob | idempotent per-run cleanup (ID-9); runs as `fabriek-retention` with its API token |
 | control-plane ingress | NetworkPolicy | default-deny ingress + same-namespace allow (plan 074) |
-| worker-sa + role | ServiceAccount + Role | namespaced grants only; written into each sandbox namespace by the control plane (ID-3) |
+| identity split | ServiceAccounts + Roles | `fabriek-worker` (provisioning ClusterRole, no cluster-wide Secrets), `fabriek-secrets-read` (namespaced Secret get/list for the worker), `fabriek-control-plane` (deployments and deployments/scale), `fabriek-retention` (namespaces get/delete) (ID-3) |
+| sandbox role | Role + RoleBinding | pods/jobs/PVCs/configmaps/logs/exec, NO Secrets; written into each sandbox namespace by the worker and replaced on every provision (ID-3) |
 
 Per-run sandbox namespace (created at run time by the control plane):
 
@@ -47,8 +49,15 @@ Per-run sandbox namespace (created at run time by the control plane):
 
 ## Bootstrap order
 
+0. Fresh-install cutover on an existing cluster: delete `runs.sqlite` (with its
+   `-wal`/`-shm` files) and `/var/lib/fabriek/cluster` from the old claim before
+   the first apply. The volume split and the v1 store schema are not migrated in
+   place; the probe cluster carries no production data.
 1. Create `fabriek-system` namespace (manifest).
-2. Apply RBAC: control-plane ServiceAccount + its cluster-scoped Role (namespaces + RBAC objects only).
+2. Apply RBAC: the `fabriek-worker`, `fabriek-control-plane`, and
+   `fabriek-retention` ServiceAccounts; the worker provisioning ClusterRole; the
+   `fabriek-secrets-read` Role; the API autoscale Role; the retention namespace
+   ClusterRole and bindings.
 3. Create the four token Secrets, one `kubectl create secret generic` per Secret:
    `fabriek-viewer-tokens` (key `tokens`, mounted as `FABRIEK_API_TOKENS` in the API and the viz),
    `fabriek-system-tokens` (key `tokens`, mounted as `FABRIEK_SYSTEM_TOKENS` in the API only),
@@ -62,9 +71,17 @@ Per-run sandbox namespace (created at run time by the control plane):
    their single-token Secrets.
    No control-plane container starts without its Secret; a missing one fails loudly
    as `CreateContainerConfigError`.
-4. Apply API Deployment + 5Gi PVC; workers Deployment (replicas 1); viz Deployment; retention CronJob.
+4. Apply the 5Gi `ReadWriteOnce` store PVC (API only) and the `ReadWriteMany`
+   run-data PVC; the API Deployment; the workers Deployment (replicas 1); the viz
+   Deployment; the retention CronJob. `fabriek cluster apply` is create-or-replace,
+   so re-applying is safe; a PVC is create-only and a requested size change fails
+   loud with the delete instruction.
 5. Attach ACR: `az aks update --attach-acr` (or equivalent for the employer ACR) (provenance: V14).
-6. Store secrets: LLM API key, per-tenant git PAT (ID-8).
+6. Store secrets: LLM API key, per-tenant git/GitHub/Teams refs (ID-8).
+7. For kind, apply with `--run-data-access-mode ReadWriteOnce` (local-path is
+   `ReadWriteOnce` on one node); production renders `ReadWriteMany`. If the
+   employer AKS has no `ReadWriteMany` Azure Files class, the fallback is a
+   single-node control plane recorded as a deviation.
 
 ## Deploy runbook (per release)
 
@@ -82,6 +99,8 @@ Per-run sandbox namespace (created at run time by the control plane):
 - Workers: API-driven, min 1, cap 30, step up on pending-run depth, step down on idle (design; INFRA-Q7).
 - Employer node pool: cluster autoscaler, 4 vCPU/16GB-class nodes (design; INFRA-Q2). Concurrency target 20-30 runs; per-run isolation means step pods are the horizontal unit.
 - Storage growth: one ~50Gi PVC per run; retention cron reclaims (ID-9).
+- Control-plane volumes: the store claim is fixed at 5Gi and single-writer; the
+  run-data claim grows with retained runs and is reclaimed through retention.
 
 ## Rollback
 

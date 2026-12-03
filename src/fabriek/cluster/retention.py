@@ -64,9 +64,11 @@ def _expired_among(runs: list[dict[str, Any]], *, days: int,
 
 
 def apply_retention_via_api(
-        base_url: str, *, token: str, days: int,
-        now: datetime | None = None,
-        cleanup: Callable[[dict[str, Any]], None] | None = None) -> list[str]:
+
+        base_url: str, *, days: int, now: datetime | None = None,
+        cleanup: Callable[[dict[str, Any]], None] | None = None,
+        token: str | None = None) -> list[str]:
+
     """Delete expired runs through the submission API (the only writer).
 
     ``cleanup`` removes each run's cluster resources (namespace, PVC, workspace,
@@ -107,14 +109,16 @@ def _main() -> int:
         from .auth import TokenConfigError, api_token_from_env
         from .workers import cleanup_run_resources
 
-        try:
-            token = args.api_token or api_token_from_env()
-        except TokenConfigError as exc:
-            # API mode requires a token; direct-store mode does not.
-            raise SystemExit(str(exc)) from exc
+
+        token = os.environ.get("FABRIEK_API_TOKEN")
+        if not token:
+            raise SystemExit(
+                "FABRIEK_API_TOKEN is not set: retention talks to the "
+                "submission API with its dedicated ServiceAccount token")
         removed = apply_retention_via_api(
-            args.api_url, token=token, days=args.days,
-            cleanup=cleanup_run_resources)
+            args.api_url, days=args.days, cleanup=cleanup_run_resources,
+            token=token)
+
     elif args.store:
         removed = apply_retention(RunStore(args.store), days=args.days)
     else:

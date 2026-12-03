@@ -291,8 +291,11 @@ def test_rbac_manifests_are_namespaced_and_scoped():
     role = build_worker_role(name="fabriek-worker", namespace="ns",
                              run_id="r1")
     resources = {res for rule in role["rules"] for res in rule["resources"]}
-    assert {"pods", "persistentvolumeclaims", "configmaps", "secrets",
-            "pods/log"} <= resources
+    assert {"pods", "persistentvolumeclaims", "configmaps", "jobs",
+            "pods/log", "pods/exec"} <= resources
+    # The sandbox Role never reads Secrets: tenant values resolve in the
+    # worker, not in the step pod.
+    assert "secrets" not in resources
     assert "ClusterRole" not in json.dumps(role)
     for rule in role["rules"]:
         assert rule["verbs"]
@@ -422,17 +425,19 @@ def test_step_logs_and_audit_are_written_to_the_run_path(tmp_path):
     assert '"step": "dev"' in text
 
 
-def test_ensure_rbac_binds_the_sandbox_and_control_plane_identities():
+def test_ensure_rbac_binds_only_the_sandbox_identity():
     from fabriek.cluster.k8s_backend import worker_role_binding_manifest
 
     config = K8sBackendConfig(
         namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
         run_id="run-1", tenant_id="t", owner_id="o")
     binding = worker_role_binding_manifest(config)
-    by_name = {subject["name"]: subject for subject in binding["subjects"]}
+    subjects = {(subject["name"], subject["namespace"])
+                for subject in binding["subjects"]}
 
-    assert by_name["fabriek-worker"]["namespace"] == "run-ns"
-    assert by_name["fabriek-control-plane"]["namespace"] == "fabriek-system"
+    # The API identity must never gain pods/exec in a sandbox namespace; the
+    # worker identity provisions through its ClusterRole alone.
+    assert subjects == {("fabriek-worker", "run-ns")}
     assert binding["roleRef"]["kind"] == "Role"
 
 
@@ -451,3 +456,179 @@ def test_decode_pod_log_unwraps_a_bytes_repr_string():
 def test_decode_pod_log_passes_plain_text_through():
     from fabriek.cluster.k8s_backend import decode_pod_log
     assert decode_pod_log("already text\n") == "already text\n"
+
+
+def test_a_metacharacter_command_runs_under_a_shell():
+    from fabriek.cluster.workers import StepSpec, step_request
+
+    spec = StepSpec(name="test", command="pytest tests && echo done",
+                    shell=True)
+    request = step_request(spec, "r1")
+    assert request.argv == ["sh", "-c", "pytest tests && echo done"]
+
+
+def test_the_step_timeout_reaches_the_pod_deadline():
+    from fabriek.cluster.workers import StepSpec, step_request
+
+    spec = StepSpec(name="test", command="true", shell=True, timeout=600.0)
+    request = step_request(spec, "r1")
+    assert request.timeout == 600.0
+    pod = _pod(command=request.argv,
+               active_deadline_seconds=int(request.timeout))
+    assert pod["spec"]["activeDeadlineSeconds"] == 600
+
+
+def test_docker_memory_suffixes_become_kubernetes_quantities():
+    from fabriek.cluster.k8s_backend import translate_memory_quantity
+
+    assert translate_memory_quantity("4g") == "4Gi"
+    assert translate_memory_quantity("512m") == "512Mi"
+    assert translate_memory_quantity("4Gi") == "4Gi"
+    assert _pod(memory="4g")["spec"]["containers"][0]["resources"][
+        "limits"]["memory"] == "4Gi"
+
+
+class _FakeNetworking:
+    def __init__(self, *, replace_fails=False):
+        self.replace_fails = replace_fails
+        self.replaced: list[dict] = []
+        self.created: list[dict] = []
+
+    def replace_namespaced_network_policy(self, name, namespace, manifest):
+        self.replaced.append(manifest)
+        if self.replace_fails:
+            raise RuntimeError("404 not found")
+
+    def create_namespaced_network_policy(self, namespace, manifest):
+        self.created.append(manifest)
+
+
+def _backend_with_networking(fake):
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)
+    return K8sBackend(config, client=fake)
+
+
+def test_network_policy_is_replaced_when_it_already_exists():
+    fake = _FakeNetworking()
+    backend = _backend_with_networking(fake)
+    backend.ensure_network_policy()
+    assert fake.replaced and not fake.created
+    assert fake.replaced[0]["metadata"]["namespace"] == "run-ns"
+
+
+def test_network_policy_falls_back_to_create_when_replace_fails():
+    fake = _FakeNetworking(replace_fails=True)
+    backend = _backend_with_networking(fake)
+    backend.ensure_network_policy()
+    assert fake.created and len(fake.created) == 1
+
+
+def test_workspace_transfer_uses_pods_exec(monkeypatch, tmp_path):
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)
+    backend = K8sBackend(config)
+    backend._pods = type("Pods", (), {"connect_get_namespaced_pod_exec": None})()
+    calls: list[dict] = []
+
+    class _Response:
+        def is_open(self):
+            return False
+
+        def close(self):
+            pass
+
+    def fake_stream(func, name, namespace, **kwargs):
+        calls.append({"func": func, "name": name, "namespace": namespace,
+                      "kwargs": kwargs})
+        return _Response()
+
+    monkeypatch.setattr("kubernetes.stream.stream", fake_stream)
+    backend._exec("pod-sync", ["/bin/sh", "-c", "true"])
+    assert calls and calls[0]["name"] == "pod-sync"
+    assert calls[0]["kwargs"]["command"] == ["/bin/sh", "-c", "true"]
+    assert calls[0]["func"] == backend._pods.connect_get_namespaced_pod_exec
+
+
+def test_export_and_import_round_trip_through_exec(monkeypatch, tmp_path):
+    import base64
+
+    from fabriek.cluster.k8s_backend import workspace_archive
+
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)
+    backend = K8sBackend(config, client=object())
+    backend._transfer_pod = lambda: "pod-sync"
+    backend._delete_pod = lambda name: None
+    commands: list[list[str]] = []
+    archive = base64.b64encode(workspace_archive(tmp_path))
+
+    def fake_exec(name, command, *, stdin=None, sentinel=None):
+        commands.append(list(command))
+        return archive if "tar -c" in " ".join(command) else b""
+
+    backend._exec = fake_exec
+    backend.export_workspace(tmp_path)
+    backend.import_workspace(tmp_path)
+    assert any("tar -x" in " ".join(command) for command in commands)
+    assert any("tar -c" in " ".join(command) for command in commands)
+
+
+def test_stream_logs_yields_chunks_while_the_pod_runs():
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)
+    backend = K8sBackend(config, client=object())
+    backend._step_pods["dev"] = "pod-dev"
+    backend._pod_logs = lambda name: "first chunk\n"
+
+    class _RunningTwice:
+        def __init__(self):
+            self.seen = 0
+
+        def __contains__(self, item):
+            self.seen += 1
+            return self.seen <= 2
+
+    backend._running_steps = _RunningTwice()
+    assert list(backend.stream_logs("dev")) == ["first chunk\n"]
+
+
+def test_stream_logs_waits_for_a_late_started_step():
+    import threading
+    import time
+
+    config = K8sBackendConfig(
+        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
+        run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)
+    backend = K8sBackend(config, client=object())
+    tail_calls: list[str] = []
+
+    def tail(name: str) -> str:
+        tail_calls.append(name)
+        return "chunk\n"
+
+    backend._pod_logs = tail
+    backend._logs["dev"] = "chunk\n"
+    running: set[str] = set()
+    backend._running_steps = running
+
+    def start_late() -> None:
+        time.sleep(0.05)
+        backend._step_pods["dev"] = "pod-dev"
+        running.add("dev")
+        time.sleep(0.1)
+        running.discard("dev")
+
+    thread = threading.Thread(target=start_late, daemon=True)
+    thread.start()
+    try:
+        assert list(backend.stream_logs("dev", wait_timeout=2.0)) == [
+            "chunk\n"]
+    finally:
+        thread.join(timeout=1.0)
+    # The pump tailed the pod while it was running, not just the final buffer.
+    assert tail_calls and set(tail_calls) == {"pod-dev"}

@@ -49,6 +49,8 @@ spec:
                 name: fabriek-tenant-secrets
                 optional: true
           volumeMounts:
+            # The run store is the API's single-writer RWO claim and is
+            # mounted nowhere else.
             - name: run-store
               mountPath: /var/lib/fabriek
       volumes:

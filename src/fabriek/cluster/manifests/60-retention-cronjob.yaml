@@ -9,7 +9,9 @@ spec:
     spec:
       template:
         spec:
-          serviceAccountName: fabriek-control-plane
+          # Retention deletes sandbox namespaces from its own identity and
+          # speaks to the API with its automounted token.
+          serviceAccountName: fabriek-retention
           restartPolicy: OnFailure
           containers:
             - name: retention
@@ -29,10 +31,11 @@ spec:
                     secretKeyRef:
                       name: fabriek-retention-token
                       key: token
+
               volumeMounts:
                 - name: run-data
                   mountPath: /var/lib/fabriek
           volumes:
             - name: run-data
               persistentVolumeClaim:
-                claimName: fabriek-run-store
+                claimName: fabriek-run-data

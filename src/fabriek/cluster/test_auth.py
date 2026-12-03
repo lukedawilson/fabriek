@@ -16,11 +16,15 @@ import sys
 import time
 from typing import Any
 
+# Mirrors the sandbox Role the worker writes (build_worker_role): pods, jobs,
+# PVCs, ConfigMaps, logs, and exec for workspace transfer. No Secrets.
 ROLE_RULES = [
-    {"apiGroups": [""], "resources": ["pods", "pods/log", "persistentvolumeclaims",
-                                      "configmaps", "secrets"],
+    {"apiGroups": [""],
+     "resources": ["pods", "persistentvolumeclaims", "configmaps"],
      "verbs": ["create", "get", "list", "watch", "delete"]},
-    {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"],
+    {"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]},
+    {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
+    {"apiGroups": ["batch"], "resources": ["jobs"],
      "verbs": ["create", "get", "list", "watch", "delete"]},
 ]
 

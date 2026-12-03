@@ -1,0 +1,15 @@
+# Shared run data: the per-run clone, workspace export, audit JSONL, and logs.
+# Workers mount it read-write, the viz read-only, and retention read-write so
+# it can delete a run's directory before the store row. It is separate from
+# the single-writer run store. Production renders ReadWriteMany (Azure Files);
+# the kind smoke applies ReadWriteOnce on its single node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fabriek-run-data
+  namespace: fabriek-system
+spec:
+  accessModes: ["__RUN_DATA_ACCESS_MODE__"]
+  resources:
+    requests:
+      storage: 20Gi

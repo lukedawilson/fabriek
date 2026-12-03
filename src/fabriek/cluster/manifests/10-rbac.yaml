@@ -10,50 +10,92 @@ metadata:
   name: fabriek-worker
   namespace: fabriek-system
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-retention
+  namespace: fabriek-system
+---
+# The worker is the only workload identity that provisions sandbox
+# namespaces. It carries every verb the sandbox Role it writes needs (a Role
+# cannot grant more than its creator holds) and NO Secrets grant.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: fabriek-control-plane
+  name: fabriek-worker
 rules:
-  # The control plane is the only cluster-scoped actor: it creates per-run
-  # namespaces and writes the namespaced Role/RoleBinding for the worker SA.
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["create", "get"]
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["create", "get", "list", "watch", "delete"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["roles", "rolebindings"]
+    verbs: ["create", "get", "list", "update"]
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims", "configmaps"]
     verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  # The backend rewrites the run NetworkPolicy per step; update and patch are
+  # required (create alone leaves the old allowlist in place).
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["create", "get", "list", "watch", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: fabriek-control-plane
+  name: fabriek-worker
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: fabriek-control-plane
+  name: fabriek-worker
 subjects:
   - kind: ServiceAccount
-    name: fabriek-control-plane
+    name: fabriek-worker
     namespace: fabriek-system
-# The worker ServiceAccount holds NO cluster-scoped grants: the control plane
-# is the only cluster-scoped actor (infra design ID-3, probe V9). Sandbox
-# provisioning runs under fabriek-control-plane; the worker identity only ever
-# receives the namespaced Role written into each sandbox namespace.
 ---
-# Scoped to fabriek-system: the submission API patches the worker Deployment
-# replica count on pending-run depth (infra ID-7). No cluster-wide grant is
-# needed, so this stays a namespaced Role.
+# Tenant Secrets live in fabriek-system; only the worker reads them, and only
+# through its ServiceAccount. This is not a cluster-wide grant.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: fabriek-worker-autoscale
+  name: fabriek-secrets-read
+  namespace: fabriek-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-secrets-read
+  namespace: fabriek-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-secrets-read
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system
+---
+# The submission API patches the worker Deployment replica count on
+# pending-run depth (infra ID-7). Deployments and their scale subresource only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-api-autoscale
   namespace: fabriek-system
 rules:
   - apiGroups: ["apps"]
@@ -63,13 +105,37 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: fabriek-worker-autoscale
+  name: fabriek-api-autoscale
   namespace: fabriek-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: fabriek-worker-autoscale
+  name: fabriek-api-autoscale
 subjects:
   - kind: ServiceAccount
     name: fabriek-control-plane
+    namespace: fabriek-system
+---
+# Retention deletes expired runs' sandbox namespaces. Its API token is
+# automounted; it reads and deletes store rows through the submission API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fabriek-retention
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fabriek-retention
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fabriek-retention
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-retention
     namespace: fabriek-system

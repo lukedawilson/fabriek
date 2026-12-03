@@ -1,6 +1,6 @@
 # Plan 075: Cluster execution blockers
 
-**Status:** READY
+> **Status: COMPLETED**
 
 **Goal:** Make a cluster run actually execute a consumer pipeline end to end. Fix the secret path, the RBAC grants, run-id validation, deploy idempotency, git clone/commit behaviour, step-runner fidelity, state and lease correctness, and the shared-volume layout that currently blocks multi-node workers.
 

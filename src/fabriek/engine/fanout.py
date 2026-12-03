@@ -1134,10 +1134,26 @@ def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
         raise FanoutUsageError("cluster mode requires --api-token (or "
                                "FABRIEK_API_TOKEN)")
     repo_url = args.repo_url or repo_url_from(repo_root)
+    author_name = args.git_author_name or os.environ.get(
+        "FABRIEK_GIT_AUTHOR_NAME")
+    author_email = args.git_author_email or os.environ.get(
+        "FABRIEK_GIT_AUTHOR_EMAIL")
+    git_token_ref = args.git_token_ref or os.environ.get(
+        "FABRIEK_GIT_TOKEN_REF")
+    github_token_ref = args.github_token_ref or os.environ.get(
+        "FABRIEK_GITHUB_TOKEN_REF")
+    teams_webhook_ref = args.teams_webhook_ref or os.environ.get(
+        "FABRIEK_TEAMS_WEBHOOK_REF")
     submissions = build_submissions(
         entries, pipeline=pipeline, repo_url=repo_url,
-        git_ref=args.base_ref, tenant_id=tenant, owner_id=owner,
-        pipeline_overrides=pipeline_overrides(pipeline, repo_root=repo_root))
+        git_ref=_resolve_branch(repo_root, args.base_ref),
+        git_sha=_resolve_commit(repo_root, args.base_ref),
+        git_author_name=author_name, git_author_email=author_email,
+        tenant_id=tenant, owner_id=owner,
+        git_token_ref=git_token_ref, github_token_ref=github_token_ref,
+        teams_webhook_ref=teams_webhook_ref,
+        pipeline_overrides=pipeline_overrides(pipeline, repo_root=repo_root),
+        repo_root=repo_root)
     runs = submit_all(ApiClient(api_url, token=api_token), submissions)
     for submission, run in zip(submissions, runs):
         print(f"{submission.slug}: submitted {run['run_id']}")
@@ -1191,6 +1207,21 @@ def _fanout_parser() -> argparse.ArgumentParser:
                         help="tenant id for submitted runs (cluster mode)")
     parser.add_argument("--owner", default=None,
                         help="owner id for submitted runs (cluster mode)")
+    parser.add_argument("--git-author-name", default=None,
+                        help="commit author name (cluster mode; default "
+                             "FABRIEK_GIT_AUTHOR_NAME)")
+    parser.add_argument("--git-author-email", default=None,
+                        help="commit author email (cluster mode; default "
+                             "FABRIEK_GIT_AUTHOR_EMAIL)")
+    parser.add_argument("--git-token-ref", default=None,
+                        help="secret ref holding the git HTTPS token "
+                             "(cluster mode)")
+    parser.add_argument("--github-token-ref", default=None,
+                        help="secret ref holding the GitHub API token "
+                             "(cluster mode)")
+    parser.add_argument("--teams-webhook-ref", default=None,
+                        help="secret ref holding the Teams webhook "
+                             "(cluster mode)")
     return parser
 
 
@@ -1241,6 +1272,24 @@ def _refuse_non_capable(registry: Registry, loader: DocumentLoader,
         raise FanoutUsageError(
             f"document loader {loader.name!r} does not support fanout "
             f"(option {found})")
+
+
+def _resolve_branch(repo_root: Path, base_ref: str) -> str:
+    """The PR base branch: ``HEAD`` resolves to the checked-out branch.
+
+    ``HEAD`` is never a valid PR base, so it is resolved at submission time;
+    a detached checkout has no branch and fails loudly rather than sending
+    ``HEAD`` to the worker.
+    """
+    if base_ref != "HEAD":
+        return base_ref
+    result = _git("rev-parse", "--abbrev-ref", "HEAD", cwd=repo_root)
+    branch = result.stdout.strip()
+    if result.returncode != 0 or not branch or branch == "HEAD":
+        raise FanoutUsageError(
+            f"cannot resolve HEAD to a branch in {repo_root}; pass --base-ref "
+            "explicitly for a detached checkout")
+    return branch
 
 
 def _resolve_commit(repo_root: Path, base_ref: str) -> str:

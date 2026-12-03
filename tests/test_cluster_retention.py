@@ -29,7 +29,10 @@ def server(tmp_path):
 def _completed(store, *, age_days=0):
     run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
                            git_ref="main")
-    store.transition(run.run_id, RunState.COMPLETED)
+    for state in (RunState.CLONING, RunState.PROVISIONING, RunState.READY,
+                  RunState.RUNNING, RunState.SYNC_BACK, RunState.COMMIT,
+                  RunState.COMPLETED):
+        store.transition(run.run_id, state)
     when = (datetime.now(timezone.utc) - timedelta(days=age_days)).isoformat()
     with store._lock, store._conn:
         store._conn.execute(
@@ -116,3 +119,27 @@ def test_api_retention_sends_the_token(server):
     _completed(store, age_days=45)
     with pytest.raises(ApiClientError):
         apply_retention_via_api(base, token="wrong", days=30)
+
+def test_cleanup_runs_before_the_store_row_is_deleted(server):
+    store, base = server
+    old = _completed(store, age_days=45)
+
+    def cleanup(run):
+        assert store.get_run(run["run_id"]) is not None
+
+    removed = apply_retention_via_api(base, days=30, cleanup=cleanup,
+                             token=RETENTION.token)
+    assert removed == [old.run_id]
+    assert store.get_run(old.run_id) is None
+
+
+def test_deployed_retention_requires_its_api_token(monkeypatch):
+    import sys
+
+    from fabriek.cluster.retention import _main
+
+    monkeypatch.setenv("FABRIEK_API_URL", "http://api")
+    monkeypatch.delenv("FABRIEK_API_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", ["retention"])
+    with pytest.raises(SystemExit, match="FABRIEK_API_TOKEN"):
+        _main()

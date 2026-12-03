@@ -28,6 +28,11 @@ def store(tmp_path):
     store.close()
 
 
+def _drive(store, run_id, *states):
+    for state in states:
+        store.transition(run_id, state)
+
+
 def _run(store, owner="o1", repo="https://example.test/a", **fields):
     return store.submit_run(tenant_id="t", owner_id=owner, repo_url=repo,
                             git_ref="main", **fields)
@@ -121,7 +126,9 @@ def test_reporting_aggregates_per_repo(store):
     now = datetime(2026, 1, 10, tzinfo=timezone.utc)
     first = _run(store, owner="o1", repo="https://example.test/a")
     second = _run(store, owner="o1", repo="https://example.test/a")
-    store.transition(first.run_id, RunState.COMPLETED)
+    _drive(store, first.run_id, RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING, RunState.SYNC_BACK,
+           RunState.COMMIT, RunState.COMPLETED)
     store.transition(second.run_id, RunState.FAILED)
     data = ClusterViewData(store)
     rows = data.reporting_rows(OWNER_1, days=30, now=now)
@@ -264,7 +271,8 @@ def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path):
     store.record_step(run_id=run.run_id, step_name="test",
                       state=StepState.PASSED, gate_verdict="PASS",
                       log_ref=str(log_file))
-    store.transition(run.run_id, RunState.RUNNING)
+    _drive(store, run.run_id, RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING)
     store.claim_run("dead-worker")
     store.transition(run.run_id, RunState.RUNNING, "re-adopted; resuming")
 
@@ -330,3 +338,44 @@ def test_login_post_round_trip_via_http(store):
         conn.close()
     finally:
         httpd.shutdown()
+
+def test_views_read_through_the_api_client(tmp_path, monkeypatch):
+    import json
+
+    from fabriek.cluster.api import serve_api
+    from fabriek.cluster.api_client import RunApiStore
+    from fabriek.cluster.run_store import StepState
+    from fabriek.cluster.workers import ApiClient
+
+    monkeypatch.setenv("FABRIEK_API_TOKENS", json.dumps(
+        {"view-tok": {"tenant_id": "t", "owner_id": "o1"}}))
+    real = RunStore(tmp_path / "runs.sqlite")
+    run = _run(real, owner="o1")
+    real.record_step(run_id=run.run_id, step_name="test",
+                     state=StepState.PASSED, gate_verdict="PASS")
+    httpd, _thread = serve_api(real, 0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        data = ClusterViewData(
+            RunApiStore(ApiClient(base, token="view-tok")))
+        assert [item.run_id for item in data.runs_for(OWNER_1)] == [run.run_id]
+        fetched = data.run_for(OWNER_1, run.run_id)
+        assert fetched is not None
+        fetched_run, steps = fetched
+        assert fetched_run.owner_id == "o1"
+        assert [step.step_name for step in steps] == ["test"]
+    finally:
+        httpd.shutdown()
+        real.close()
+
+
+def test_a_terminal_run_is_not_shown_as_leased(store):
+    from fabriek.viz.cluster_views import lease_held
+
+    run = _run(store, owner="o1")
+    store.claim_run("worker")
+    assert lease_held(store.get_run(run.run_id)) is True
+    _drive(store, run.run_id, RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING, RunState.SYNC_BACK,
+           RunState.COMMIT, RunState.COMPLETED)
+    assert lease_held(store.get_run(run.run_id)) is False

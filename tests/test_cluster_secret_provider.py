@@ -11,6 +11,7 @@ import pytest
 
 from fabriek.cluster.secret_provider import (KubernetesSecretProvider,
                                              decode_secret_data,
+                                             resolve_step_secrets,
                                              secret_manifest)
 from fabriek.engine.secrets import PROVIDERS, SecretResolutionError
 
@@ -99,3 +100,59 @@ def test_register_cluster_provider_behind_the_seam():
     assert registry["kubernetes"] is provider
     with pytest.raises(ValueError):
         register_cluster_provider("ns", client=object(), registry=registry)
+
+
+class _FakeSecretClient:
+    def read_namespaced_secret(self, name, namespace):
+        if name != "tenant" or namespace != "fabriek-system":
+            raise RuntimeError("404 not found")
+        encoded = base64.b64encode(b"value-123").decode("ascii")
+        return type("Secret", (), {"data": {"token": encoded}})()
+
+
+def _provider():
+    return KubernetesSecretProvider("fabriek-system",
+                                    client=_FakeSecretClient())
+
+
+def test_the_locator_never_becomes_the_step_env_name():
+    resolved = resolve_step_secrets(
+        {"tenant-token": {"from": "kubernetes", "key": "tenant/token"}},
+        ["tenant-token"], kubernetes=_provider())
+    assert resolved == {"tenant-token": "value-123"}
+    assert "tenant/token" not in resolved
+
+
+def test_a_bare_kubernetes_ref_fails_with_a_locator_error():
+    with pytest.raises(SecretResolutionError, match="<secret>/<key>"):
+        resolve_step_secrets(
+            {"token": {"from": "kubernetes", "key": "token"}},
+            ["token"], kubernetes=_provider())
+
+
+def test_a_missing_key_fails_loudly():
+    with pytest.raises(SecretResolutionError, match="not found"):
+        _provider().resolve(["tenant/missing"])
+
+
+def test_an_env_ref_is_keyed_by_the_spec_key():
+    resolved = resolve_step_secrets(
+        {"svc-token": {"from": "env", "key": "HOST_TOKEN"}},
+        ["svc-token"], environ={"HOST_TOKEN": "abc"})
+    assert resolved == {"HOST_TOKEN": "abc"}
+
+
+def test_the_sandbox_role_grants_no_secrets_and_allows_exec():
+    from fabriek.cluster.test_auth import ROLE_RULES
+
+    resources = {res for rule in ROLE_RULES for res in rule["resources"]}
+    assert "secrets" not in resources
+    assert "pods/exec" in resources
+
+
+def test_secret_spec_accepts_the_kubernetes_provider():
+    from fabriek.core.config import SecretSpec
+
+    spec = SecretSpec(**{"from": "kubernetes", "key": "tenant/token"})
+    assert spec.from_ == "kubernetes"
+    assert spec.key == "tenant/token"

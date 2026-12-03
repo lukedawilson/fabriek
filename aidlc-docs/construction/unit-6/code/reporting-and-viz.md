@@ -1,7 +1,7 @@
 # Unit 6 code: reporting and central viz
 
 Files: `src/fabriek/cluster/report.py`, `github_client.py`, `notify.py`,
-`src/fabriek/viz/cluster_views.py`, tests `test_report.py`,
+`api_client.py`, `src/fabriek/viz/cluster_views.py`, tests `test_report.py`,
 `test_github_client.py`, `test_notify.py`, `test_cluster_views.py`.
 
 - `render_report` is pure markdown from the run record, step verdicts, QA
@@ -18,6 +18,10 @@ Files: `src/fabriek/cluster/report.py`, `github_client.py`, `notify.py`,
 - The HTTP surface authenticates a `fabriek_session` HttpOnly SameSite=Strict
   cookie set by `/login`; `/login` and `/vendor/*` are unauthenticated. No
   header or query parameter declares a viewer.
+- The deployed viz swaps the source, not the transport: `RunApiStore` over the
+  token-aware `ApiClient` exposes the same read surface as a local `RunStore`,
+  so the API (and 074's owner/tenant checks) is the read path. Logs and audit
+  JSONL come from the read-only run-data mount.
 - Landing, per-run (timeline, log pane, gate panel, sync-back panel,
   re-adopt notice), and reporting (window filter, repo cards, drill-down)
   views carry `data-testid` hooks and reuse the Carbon conventions.

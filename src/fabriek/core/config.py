@@ -16,7 +16,7 @@ from pydantic import (BaseModel, ConfigDict, Field, field_validator,
 from fabriek.core.paths import _has_wildcards, path_excluded, relative_parts
 
 TERMINALS = frozenset({"success", "failure"})
-KNOWN_SECRET_PROVIDERS = frozenset({"env", "file"})
+KNOWN_SECRET_PROVIDERS = frozenset({"env", "file", "kubernetes"})
 MOUNT_MODES = frozenset({"rw", "ro"})
 # Companion names are the stable step-reference and container path key.
 COMPANION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -186,11 +186,12 @@ def route_target(route: RouteTarget | None) -> str | None:
 
 class SecretSpec(BaseModel):
     """One ``secrets:`` ref - the locator only, never a value. ``from`` names
-    the provider (``env`` or ``file``); ``key`` is that provider's locator (for
-    ``env``, the host environment variable to read and the step env name to
-    inject; for ``file``, the JSON file path). ``json_key`` selects a key
-    inside the JSON file and is file-provider-only. Unknown keys fail at load
-    (extra="forbid")."""
+    the provider (``env``, ``file``, or ``kubernetes``); ``key`` is that
+    provider's locator (for ``env``, the host environment variable and the
+    step env name; for ``file``, the JSON file path; for ``kubernetes``, the
+    ``<secret-name>/<data-key>`` locator, while the ref name becomes the step
+    env name). ``json_key`` selects a key inside the JSON file and is
+    file-provider-only. Unknown keys fail at load (extra="forbid")."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 

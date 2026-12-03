@@ -62,6 +62,10 @@ class StepSpec:
     mounts: tuple[dict[str, str], ...] = ()
     egress: dict[str, Any] | None = None
     action: str | None = None
+    command: str | None = None
+    shell: bool = False
+    timeout: float | None = None
+    on_unverifiable: str | None = None
 
 
 _SUCCESS = "success"
@@ -107,7 +111,11 @@ def step_specs_from_overrides(overrides: dict[str, Any]) -> list[StepSpec]:
                       if isinstance(verdicts, dict) else None),
             mounts=mounts,
             egress=(dict(egress) if isinstance(egress, dict) else None),
-            action=(str(entry["action"]) if entry.get("action") else None)))
+            action=(str(entry["action"]) if entry.get("action") else None),
+            command=(str(entry["command"]) if entry.get("command") else None),
+            shell=bool(entry.get("shell")),
+            timeout=(float(entry["timeout"]) if entry.get("timeout") else None),
+            on_unverifiable=entry.get("on_unverifiable")))
     return specs
 
 
@@ -139,11 +147,18 @@ def _egress_policy_from_spec(spec: StepSpec):
 def step_request(spec: StepSpec, run_id: str, *,
                  env: dict[str, str] | None = None
                  ) -> SandboxExecutionRequest:
-    if not spec.argv:
-        raise ValueError(f"step {spec.name!r} has no command")
+    if spec.shell:
+        if not spec.command:
+            raise ValueError(f"step {spec.name!r} has no command")
+        argv = ["sh", "-c", spec.command]
+    else:
+        if not spec.argv:
+            raise ValueError(f"step {spec.name!r} has no command")
+        argv = list(spec.argv)
     return SandboxExecutionRequest(
-        argv=list(spec.argv), cwd=spec.cwd,
+        argv=argv, cwd=spec.cwd,
         env=dict(env if env is not None else (spec.env or {})),
+        timeout=spec.timeout,
         step=spec.name, pipeline=run_id,
         mount_set=_mount_set_from_spec(spec),
         egress_policy=_egress_policy_from_spec(spec))
@@ -152,11 +167,13 @@ def step_request(spec: StepSpec, run_id: str, *,
 class ApiClient:
     """Thin JSON client for the submission API (real HTTP, stdlib only)."""
 
-    def __init__(self, base_url: str, *, token: str | None = None,
-                 timeout: float = 30.0):
+    def __init__(self, base_url: str, *, timeout: float = 30.0,
+                 token: str | None = None):
+
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.token = token
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -170,6 +187,7 @@ class ApiClient:
         request = urllib.request.Request(
             self.base_url + path, data=data, method=method,
             headers=self._headers())
+
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as resp:
                 payload = resp.read()
@@ -190,22 +208,36 @@ class ApiClient:
     def get_run(self, run_id: str) -> dict[str, Any]:
         return self._request("GET", f"/runs/{run_id}")
 
-    def heartbeat(self, run_id: str, worker_id: str) -> bool:
+    def heartbeat(self, run_id: str, worker_id: str, *,
+                  fencing_token: str | None = None) -> bool:
         payload = self._request("POST", f"/runs/{run_id}/heartbeat",
-                                {"worker_id": worker_id})
+                                {"worker_id": worker_id,
+                                 "fencing_token": fencing_token})
         return bool(payload.get("ok"))
 
     def transition(self, run_id: str, state: RunState,
-                   detail: str | None = None) -> dict[str, Any]:
+                   detail: str | None = None, *,
+                   fencing_token: str | None = None) -> dict[str, Any]:
         return self._request("POST", f"/runs/{run_id}/state",
-                             {"state": state.value, "detail": detail})
+                             {"state": state.value, "detail": detail,
+                              "fencing_token": fencing_token})
 
     def record_step(self, run_id: str, **fields: Any) -> dict[str, Any]:
         return self._request("POST", f"/runs/{run_id}/steps", fields)
 
+    def clear_steps(self, run_id: str, step_names: Iterable[str]) -> int:
+        payload = self._request(
+            "POST", f"/runs/{run_id}/steps/clear",
+            {"step_names": list(step_names)})
+        return int((payload or {}).get("cleared") or 0)
+
     def set_branch(self, run_id: str, branch: str) -> dict[str, Any]:
         return self._request("POST", f"/runs/{run_id}/branch",
                              {"branch": branch})
+
+    def set_commit_sha(self, run_id: str, commit_sha: str) -> dict[str, Any]:
+        return self._request("POST", f"/runs/{run_id}/commit_sha",
+                             {"commit_sha": commit_sha})
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/runs/{run_id}/cancel", {})
@@ -256,6 +288,16 @@ class Worker:
         self.step_runner = step_runner
         self.poll_interval = poll_interval
         self.heartbeat_interval = heartbeat_interval
+        self._fencing_token: str | None = None
+        self._runner_cache: dict[str, Any] = {}
+        self._runner_resets: dict[str, list[str]] = {}
+
+    def _fencing(self) -> str | None:
+        return self._fencing_token
+
+    def _record_step(self, run_id: str, **fields: Any) -> dict[str, Any]:
+        return self.client.record_step(
+            run_id, fencing_token=self._fencing(), **fields)
 
     def run_once(self) -> dict[str, Any] | None:
         run = self.client.claim(self.worker_id)
@@ -274,6 +316,7 @@ class Worker:
         run_id = run["run_id"]
         detail = self.client.get_run(run_id)
         record = detail.get("run") or run
+        self._fencing_token = record.get("fencing_token")
         current = record.get("state")
         if current in {state.value for state in _TERMINAL}:
             return record
@@ -296,17 +339,20 @@ class Worker:
                 # re-adopted in SYNC_BACK/COMMIT/PR_* must not replay CLONING.
                 if current in self._PRE_RUN_STATES:
                     self._advance_to_running(run_id, current, re_adopted)
-                    self._run_steps(run, specs)
-                    self.client.transition(run_id, RunState.SYNC_BACK, "sync-back")
+                    self._run_steps(run, specs, re_adopted=re_adopted)
+                    self.client.transition(run_id, RunState.SYNC_BACK, "sync-back",
+                                       fencing_token=self._fencing())
                     branch = self._sync_back(run, branch)
                     self.client.set_branch(run_id, branch)
-                    self.client.transition(run_id, RunState.COMMIT, "commit")
+                    self.client.transition(run_id, RunState.COMMIT, "commit",
+                                           fencing_token=self._fencing())
                     self._commit(run, branch)
                 elif current == RunState.SYNC_BACK.value:
                     branch = self._sync_back(run, branch)
                     self.client.set_branch(run_id, branch)
                     self.client.transition(run_id, RunState.COMMIT,
-                                           "re-adopted; committing")
+                                           "re-adopted; committing",
+                                           fencing_token=self._fencing())
                     self._commit(run, branch)
                 elif current == RunState.COMMIT.value:
                     if not branch:
@@ -321,15 +367,20 @@ class Worker:
                     raise StepExecutionError(
                         f"cannot resume run {run_id} from state {current}")
                 if self.github_factory is not None:
-                    if current not in self._POST_COMMIT_STATES:
-                        self.client.transition(run_id, RunState.PR_OPEN,
-                                               "pr-open")
-                    self._publish(run, branch)
-                    if current != RunState.PR_COMMENT.value:
-                        self.client.transition(run_id, RunState.PR_COMMENT,
-                                               "pr-comment")
+                    github_client = self.github_factory(run)
+                    if github_client is not None:
+                        if current not in self._POST_COMMIT_STATES:
+                            self.client.transition(
+                                run_id, RunState.PR_OPEN, "pr-open",
+                                fencing_token=self._fencing())
+                        self._publish(run, branch, client=github_client)
+                        if current != RunState.PR_COMMENT.value:
+                            self.client.transition(
+                                run_id, RunState.PR_COMMENT, "pr-comment",
+                                fencing_token=self._fencing())
                 completed = self.client.transition(run_id, RunState.COMPLETED,
-                                                   "completed")
+                                                   "completed",
+                                                   fencing_token=self._fencing())
                 # Notify from the completed record so the card carries the final
                 # outcome, repo, and branch rather than the claimed snapshot
                 # (FR-6.13). Delivery failure never changes the outcome.
@@ -338,8 +389,17 @@ class Worker:
                 return completed
         except Exception as exc:  # noqa: BLE001 - the run fails loud
             self._notify(run, "run_failed", outcome=RunState.FAILED.value)
-            return self.client.transition(
-                run_id, RunState.FAILED, f"{type(exc).__name__}: {exc}")
+            try:
+                return self.client.transition(
+                    run_id, RunState.FAILED, f"{type(exc).__name__}: {exc}",
+                    fencing_token=self._fencing())
+            except ApiClientError as stale:
+                if "409" not in str(stale):
+                    raise
+                logger.warning(
+                    "run %s was re-adopted; stale worker %s does not mark it "
+                    "FAILED", run_id, self.worker_id)
+                return self.client.get_run(run_id).get("run") or record
 
     @contextmanager
     def _lease_keeper(self, run_id: str):
@@ -354,7 +414,9 @@ class Worker:
         def beat() -> None:
             while not stop.wait(self.heartbeat_interval):
                 try:
-                    self.client.heartbeat(run_id, self.worker_id)
+                    self.client.heartbeat(
+                        run_id, self.worker_id,
+                        fencing_token=self._fencing())
                 except Exception as exc:  # noqa: BLE001 - lease logic decides
                     logger.warning("heartbeat failed for run %s: %s",
                                    run_id, exc)
@@ -381,17 +443,20 @@ class Worker:
             if state is RunState.RUNNING:
                 detail = ("re-adopted; resuming" if re_adopted
                           else "steps started")
-                self.client.transition(run_id, state, detail)
+                self.client.transition(run_id, state, detail,
+                                       fencing_token=self._fencing())
                 continue
-            self.client.transition(run_id, state, state.value.lower())
+            self.client.transition(run_id, state, state.value.lower(),
+                                   fencing_token=self._fencing())
         if re_adopted and current == RunState.RUNNING.value:
             # Re-adopted mid-run: record the resume note without re-running the
             # completed lifecycle states (the event stream stays append-only).
             self.client.transition(run_id, RunState.RUNNING,
-                                   "re-adopted; resuming")
+                                   "re-adopted; resuming",
+                                   fencing_token=self._fencing())
 
-    def _run_steps(self, run: dict[str, Any],
-                   specs: list[StepSpec]) -> None:
+    def _run_steps(self, run: dict[str, Any], specs: list[StepSpec],
+                   *, re_adopted: bool = False) -> None:
         run_id = run["run_id"]
         detail = self.client.get_run(run_id)
         passed = {step["step_name"] for step in detail.get("steps", [])
@@ -400,10 +465,11 @@ class Worker:
         # phase, not as a step pod; record it as satisfied here.
         for spec in specs:
             if spec.action == "commit" and spec.name not in passed:
-                self.client.record_step(run_id, step_name=spec.name,
-                                        state=StepState.PASSED.value,
-                                        attempt=0)
+                self._record_step(run_id, step_name=spec.name,
+                                  state=StepState.PASSED.value, attempt=0)
                 passed.add(spec.name)
+        if re_adopted:
+            self._reset_readopted(run_id, specs, passed)
         if not any(spec.name not in passed for spec in specs):
             return
         if self.backend_factory is None:
@@ -420,7 +486,10 @@ class Worker:
                         if self.secret_provider_factory is not None else None)
             workspace = (self.workspace_factory(run)
                          if self.workspace_factory is not None else None)
-            self._export_workspace(backend, workspace)
+            # Re-adoption keeps the existing PVC: re-exporting the clone would
+            # overwrite the step edits already written by the dead worker.
+            if not re_adopted:
+                self._export_workspace(backend, workspace)
             self._execute_graph(run, specs, backend, provider, passed,
                                 workspace)
             self._import_workspace(backend, workspace)
@@ -431,7 +500,9 @@ class Worker:
                        backend: Sandbox, provider: Any,
                        passed: set[str], workspace: Any = None) -> None:
         run_id = run["run_id"]
-        max_attempts = int((run.get("overrides") or {}).get("max_attempts") or 1)
+        overrides = run.get("overrides") or {}
+        secret_specs = overrides.get("secrets") or {}
+        max_attempts = int(overrides.get("max_attempts") or 1)
         index_of = {spec.name: index for index, spec in enumerate(specs)}
         attempts: dict[str, int] = {}
         budget = sum(max_attempts for _ in specs) + len(specs) + 10
@@ -449,24 +520,29 @@ class Worker:
             if spec.setup:
                 backend.provision(spec.setup)
             attempt = attempts.get(spec.name, 0)
-            self.client.heartbeat(run_id, self.worker_id)
-            self.client.record_step(run_id, step_name=spec.name,
-                                    state=StepState.POD_PENDING.value,
-                                    attempt=attempt)
-            self.client.record_step(run_id, step_name=spec.name,
-                                    state=StepState.POD_RUNNING.value,
-                                    attempt=attempt)
-            env = self._step_env(spec, provider)
-            result = self._execute(backend, spec, run, workspace, env)
+            self.client.heartbeat(run_id, self.worker_id,
+                                  fencing_token=self._fencing())
+            log_path = self._run_log_path(run_id, spec.name)
+            self._record_step(run_id, step_name=spec.name,
+                              state=StepState.POD_PENDING.value,
+                              attempt=attempt)
+            self._record_step(run_id, step_name=spec.name,
+                              state=StepState.POD_RUNNING.value,
+                              attempt=attempt,
+                              log_ref=str(log_path))
+            env = self._step_env(spec, provider, secret_specs)
+            result = self._execute(backend, spec, run, workspace, env,
+                                   log_path)
             pod_name, log_ref = self._step_identity(backend, spec.name)
+            log_ref = log_ref or str(log_path)
             if spec.verdicts:
-                self.client.record_step(
+                self._record_step(
                     run_id, step_name=spec.name,
                     state=StepState.GATE_REVIEW.value, attempt=attempt)
                 self._notify(run, "gate_waiting_review",
                              outcome=RunState.RUNNING.value)
-            ok, gate = self._evaluate(spec, result)
-            self.client.record_step(
+            ok, gate, decision = self._evaluate(spec, result)
+            self._record_step(
                 run_id, step_name=spec.name,
                 state=(StepState.PASSED.value if ok
                        else StepState.FAILED.value),
@@ -475,12 +551,16 @@ class Worker:
             if ok:
                 passed.add(spec.name)
                 attempts.pop(spec.name, None)
-                index = self._next_index(specs, index_of, index, spec.on_pass)
+                target = spec.on_pass
+                if decision == "unverifiable" and spec.on_unverifiable:
+                    target = spec.on_unverifiable
+                index = self._next_index(specs, index_of, index, target)
                 continue
             target = spec.on_fail
             if spec.retry and target and attempt + 1 < max_attempts:
                 attempts[spec.name] = attempt + 1
                 if target in index_of:
+                    self._reset_retry(run_id, specs, index_of, target, passed)
                     index = index_of[target]
                     continue
                 raise StepExecutionError(
@@ -488,6 +568,56 @@ class Worker:
                     f"{target!r}")
             raise StepExecutionError(
                 f"step {spec.name!r} failed (exit {result.exit_code})")
+
+    def _reset_readopted(self, run_id: str, specs: list[StepSpec],
+                         passed: set[str]) -> None:
+        """Apply the retry reset to a re-adopted run before resuming.
+
+        A dead worker can leave PASSED rows for steps after the one that was
+        in flight; clearing the first non-passed step and everything later
+        makes the resumed worker re-run exactly that suffix.
+        """
+        index = next((position for position, spec in enumerate(specs)
+                      if spec.name not in passed), None)
+        if index is None:
+            return
+        names = [spec.name for spec in specs[index:]
+                 if spec.action != "commit"]
+        if not names:
+            return
+        self.client.clear_steps(run_id, names)
+        passed.difference_update(names)
+        runner = self._runner_cache.get(run_id)
+        reset = getattr(runner, "reset_steps", None)
+        if callable(reset):
+            reset(names)
+        else:
+            # The runner is created lazily after the reset; drop its persisted
+            # LoopState artifacts when it is built.
+            self._runner_resets[run_id] = names
+
+    def _reset_retry(self, run_id: str, specs: list[StepSpec],
+                     index_of: dict[str, int], target: str,
+                     passed: set[str]) -> None:
+        """Retry reset: the target and every later PASSED step re-run.
+
+        The store rows are cleared through the API (the worker holds no
+        store), the in-memory passed set is pruned, and the persisted
+        ``LoopState`` drops the same artifacts.
+        """
+        names = [spec.name for spec in specs[index_of[target]:]]
+        self.client.clear_steps(run_id, names)
+        passed.difference_update(names)
+        runner = self._runner_cache.get(run_id)
+        reset = getattr(runner, "reset_steps", None)
+        if callable(reset):
+            reset(names)
+
+    @staticmethod
+    def _run_log_path(run_id: str, step_name: str) -> Path:
+        from .git_ops import run_workspace_dir
+
+        return run_workspace_dir(run_id) / "logs" / f"{step_name}.log"
 
     @staticmethod
     def _step_identity(backend: Sandbox, step_name: str
@@ -523,20 +653,25 @@ class Worker:
         if callable(hook) and workspace is not None:
             hook(workspace)
 
-    def _step_env(self, spec: StepSpec, provider: Any) -> dict[str, str]:
+    def _step_env(self, spec: StepSpec, provider: Any,
+                  secret_specs: dict[str, Any] | None = None) -> dict[str, str]:
         env = dict(spec.env or {})
-        if spec.secrets and provider is not None:
-            resolved = provider.resolve(list(spec.secrets))
-            for key, value in resolved.items():
-                env[key] = value
+        if spec.secrets:
+            from .secret_provider import resolve_step_secrets
+
+            env.update(resolve_step_secrets(
+                secret_specs or {}, list(spec.secrets),
+                kubernetes=provider))
         return env
 
     def _execute(self, backend: Sandbox, spec: StepSpec,
                  run: dict[str, Any], workspace: Any,
-                 env: dict[str, str]) -> Any:
+                 env: dict[str, str], log_path: Path | None = None) -> Any:
         run_id = run["run_id"]
-        if spec.kind == "command" and spec.argv:
-            return backend.run_step(step_request(spec, run_id, env=env))
+        if spec.kind == "command" and (spec.argv or spec.command):
+            return self._run_command(
+                step_request(spec, run_id, env=env), backend, spec.name,
+                log_path)
         if spec.action == "commit":
             # The fixed commit point runs control-plane side after sync-back;
             # the pipeline's commit step itself must not run in the worker.
@@ -545,28 +680,115 @@ class Worker:
             return EngineStepResult(exit_code=0, stdout="")
         if self.step_runner is not None:
             return self.step_runner(spec, run_id, env)
-        from .step_runner import EngineStepRunner
-
-        runner = EngineStepRunner.for_run(run, backend=backend,
-                                          workspace=workspace)
+        runner = self._engine_runner(run, backend, workspace)
         return runner.run_step(spec, env)
 
+    def _run_command(self, request: Any, backend: Sandbox, step_name: str,
+                     log_path: Path | None) -> Any:
+        """Run a command step, streaming pod output into the run log file.
+
+        The pod's verdict still comes from the terminal result; the file is a
+        growing record the viz/SSE feed reads while the step runs.
+        """
+        stop = threading.Event()
+        streamed: list[str] = []
+
+        def pump() -> None:
+            try:
+                for chunk in backend.stream_logs(step_name):
+                    text = chunk if str(chunk).endswith("\n") else f"{chunk}\n"
+                    streamed.append(text)
+                    if log_path is not None:
+                        log_path.parent.mkdir(parents=True, exist_ok=True)
+                        with log_path.open("a", encoding="utf-8") as handle:
+                            handle.write(text)
+                    if stop.is_set():
+                        break
+            except Exception as exc:  # noqa: BLE001 - logging never fails a run
+                logger.warning("log stream failed for %s: %s", step_name, exc)
+
+        thread = threading.Thread(target=pump,
+                                  name=f"log-{step_name}", daemon=True)
+        thread.start()
+        try:
+            result = backend.run_step(request)
+        finally:
+            stop.set()
+            thread.join(timeout=2.0)
+        if log_path is not None and not "".join(streamed):
+            text = getattr(result, "stdout", "") or ""
+            if text:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                log_path.write_text(text, encoding="utf-8")
+        return result
+
+    def _engine_runner(self, run: dict[str, Any], backend: Sandbox,
+                       workspace: Any) -> Any:
+        run_id = run["run_id"]
+        cached = self._runner_cache.get(run_id)
+        if cached is not None:
+            return cached
+        from .step_runner import EngineStepRunner
+
+        runner = EngineStepRunner.for_run(
+            run, backend=backend, workspace=workspace,
+            secrets=self._resolved_runner_secrets(run))
+        self._runner_cache[run_id] = runner
+        pending = self._runner_resets.pop(run_id, None)
+        if pending:
+            runner.reset_steps(pending)
+        return runner
+
     @staticmethod
-    def _evaluate(spec: StepSpec, result: Any) -> tuple[bool, str | None]:
+    def _resolved_runner_secrets(run: dict[str, Any]) -> dict[str, str]:
+        """Resolve every declared secret through the pipeline's own specs.
+
+        Env/file providers resolve here; the kubernetes provider is registered
+        by the worker process so the seam resolves it too. The map is keyed by
+        step env name, which is what the stage nodes inject.
+        """
+        overrides = run.get("overrides") or {}
+        specs = overrides.get("secrets") or {}
+        if not specs:
+            return {}
+        from .secret_provider import (KubernetesSecretProvider,
+                                      resolve_step_secrets)
+
+        provider = None
+        if any(spec.get("from") == "kubernetes" for spec in specs.values()):
+            provider = KubernetesSecretProvider(tenant_namespace_from_env())
+        resolved: dict[str, str] = {}
+        for ref in specs:
+            # ``resolve_step_secrets`` keys by step env name; the stage nodes
+            # index ``Runtime.secrets`` by ref name, so re-key here.
+            values = resolve_step_secrets(specs, [ref], kubernetes=provider)
+            if not values:
+                from fabriek.engine.secrets import SecretResolutionError
+                raise SecretResolutionError(
+                    f"secret ref {ref!r} resolved to no value")
+            resolved[ref] = next(iter(values.values()))
+        return resolved
+
+    @staticmethod
+    def _evaluate(spec: StepSpec, result: Any) -> tuple[bool, str | None, str]:
         if getattr(result, "engine_decided", False):
-            return bool(result.gate_ok), result.gate_verdict
+            decision = (getattr(result, "decision", None)
+                        or ("pass" if result.gate_ok else "fail"))
+            return bool(result.gate_ok), result.gate_verdict, decision
         if not result.succeeded:
-            return False, None
+            return False, None, "fail"
         if not spec.verdicts:
-            return True, spec.gate_verdict
+            return True, spec.gate_verdict, "pass"
         from fabriek.core.verdict import Verdict
 
-        mapping = {text: decision for decision, text in spec.verdicts.items()}
+        mapping = {text: decision
+                   for decision, text in spec.verdicts.items()}
         parsed = Verdict.from_text(result.stdout or "", mapping)
         if not parsed.is_ok():
-            return False, None
+            return False, None, "fail"
         decision = parsed.unwrap().value
-        return decision == "pass", spec.verdicts.get(decision)
+        passed = decision in ("pass", "unverifiable")
+        return passed, spec.verdicts.get(decision), decision
 
     # -- post-run: sync-back, commit, PR/report, notifications ----------
 
@@ -581,12 +803,17 @@ class Worker:
     def _commit(self, run: dict[str, Any], branch: str) -> None:
         if self.committer is None:
             return
-        self.committer(run, branch)
+        result = self.committer(run, branch)
+        commit_sha = result if isinstance(result, str) else None
+        if commit_sha:
+            self.client.set_commit_sha(run["run_id"], commit_sha)
 
-    def _publish(self, run: dict[str, Any], branch: str) -> None:
-        if self.github_factory is None:
-            return
-        client = self.github_factory(run)
+    def _publish(self, run: dict[str, Any], branch: str, *,
+                 client: Any = None) -> None:
+        if client is None:
+            if self.github_factory is None:
+                return
+            client = self.github_factory(run)
         if client is None:
             return
         from .github_client import post_report
@@ -704,32 +931,58 @@ def _backend_from_run(run: dict[str, Any]) -> Sandbox:
     return K8sBackend(config)
 
 
+def tenant_namespace_from_env() -> str:
+    """Tenant Secrets live in the shared fabriek-system namespace."""
+    return os.environ.get("FABRIEK_TENANT_NAMESPACE", "fabriek-system")
+
+
 def _secret_provider_from_run(run: dict[str, Any]) -> Any:
     from .secret_provider import KubernetesSecretProvider
 
-    namespace = run.get("sandbox_namespace") or f"fabriek-run-{run['run_id']}"
-    return KubernetesSecretProvider(namespace)
+    return KubernetesSecretProvider(tenant_namespace_from_env())
 
 
 def _resolve_secret(run: dict[str, Any], ref_key: str) -> str:
     """Resolve one per-tenant secret ref at worker runtime (FR-6.10).
 
-    Values never ride on the run record or the pipeline config; the ref is
-    named in the run overrides and resolved through the SecretSpec seam.
+    The CLI flag names either a pipeline ``secrets:`` ref (resolved through its
+    declared env/file/kubernetes provider) or, for back-compat, a direct
+    ``<secret>/<key>`` locator. Values never ride on the run record.
     """
-    locator = (run.get("overrides") or {}).get(ref_key)
-    if not locator:
+    overrides = run.get("overrides") or {}
+    value = overrides.get(ref_key)
+    if not value:
         raise StepExecutionError(
             f"{ref_key} is not configured for run {run.get('run_id')}: cluster "
             "mode resolves it through the secret seam, never an env value")
+    specs = overrides.get("secrets") or {}
+    spec = specs.get(str(value))
+    if isinstance(spec, dict):
+        from .secret_provider import resolve_step_secrets
+
+        provider = (_secret_provider_from_run(run)
+                    if spec.get("from") == "kubernetes" else None)
+        resolved = resolve_step_secrets(specs, [str(value)],
+                                        kubernetes=provider)
+        if not resolved:
+            raise StepExecutionError(
+                f"{ref_key} ref {value!r} resolved to no value for run "
+                f"{run.get('run_id')}")
+        return next(iter(resolved.values()))
     provider = _secret_provider_from_run(run)
-    return provider.resolve([str(locator)])[str(locator)]
+    return provider.resolve([str(value)])[str(value)]
 
 
 def _github_from_run(run: dict[str, Any]) -> Any:
     from .github_client import GitHubClient
 
-    return GitHubClient(_resolve_secret(run, "github_token_ref"))
+    ref_key = "github_token_ref"
+    if not (run.get("overrides") or {}).get(ref_key):
+        logger.warning(
+            "run %s has no %s: the PR path is skipped (the commit and branch "
+            "remain the record)", run.get("run_id"), ref_key)
+        return None
+    return GitHubClient(_resolve_secret(run, ref_key))
 
 
 def _notifier_from_run(run: dict[str, Any]) -> Any:
@@ -749,13 +1002,14 @@ _WORKSPACES: dict[str, Path] = {}
 
 def _workspace_from_run(run: dict[str, Any]) -> Path:
     """Clone the consumer repo once per run, control-plane side."""
-    from .git_ops import clone_workspace
-
-    from .git_ops import cluster_workspaces_root
+    from .git_ops import clone_workspace, cluster_workspaces_root
 
     run_id = run["run_id"]
     if run_id not in _WORKSPACES:
-        _WORKSPACES[run_id] = clone_workspace(run, cluster_workspaces_root())
+        token = (_resolve_secret(run, "git_token_ref")
+                 if (run.get("overrides") or {}).get("git_token_ref") else None)
+        _WORKSPACES[run_id] = clone_workspace(
+            run, cluster_workspaces_root(), token=token)
     return _WORKSPACES[run_id]
 
 
@@ -763,28 +1017,37 @@ def _sync_back_from_run(run: dict[str, Any], branch: str) -> None:
     from .git_ops import ensure_branch
 
     workspace = _workspace_from_run(run)
+    base_sha = (run.get("overrides") or {}).get("git_sha")
+    # Checkout/creation runs BEFORE the import: importing first and then
+    # switching branch would discard or overwrite the run's edits.
+    ensure_branch(workspace, branch, base_sha=base_sha)
     backend = _backend_from_run(run)
     try:
         backend.import_workspace(workspace)
     finally:
         backend.close()
-    ensure_branch(workspace, branch)
 
 
-def _commit_from_run(run: dict[str, Any], branch: str) -> None:
+def _commit_from_run(run: dict[str, Any], branch: str) -> str | None:
     """Commit and push the branch with the tenant-scoped credential."""
-    from .git_ops import (authenticated_url, commit_all, push_branch,
-                          set_remote_url)
+    from .git_ops import commit_all, push_branch
 
+    overrides = run.get("overrides") or {}
     workspace = _workspace_from_run(run)
     ref_key = "git_token_ref"
     token = (_resolve_secret(run, ref_key)
-             if (run.get("overrides") or {}).get(ref_key) else None)
-    if token:
-        set_remote_url(workspace, authenticated_url(
-            str(run["repo_url"]), token))
-    commit_all(workspace, _commit_message(run))
-    push_branch(workspace, branch)
+             if overrides.get(ref_key) else None)
+    sha = commit_all(
+        workspace, _commit_message(run),
+        environ={"FABRIEK_GIT_AUTHOR_NAME":
+                 str(overrides.get("git_author_name") or ""),
+                 "FABRIEK_GIT_AUTHOR_EMAIL":
+                 str(overrides.get("git_author_email") or "")})
+    if sha is None:
+        return None
+    push_branch(workspace, branch, token=token,
+                repo_url=str(run.get("repo_url") or ""))
+    return sha
 
 
 def _commit_message(run: dict[str, Any]) -> str:
@@ -806,6 +1069,9 @@ def cleanup_run_resources(run: dict[str, Any], *,
 
     from .git_ops import run_workspace_dir
 
+    # The run directory lives on the retention run-data mount; remove it
+    # before the namespace and before the API deletes the store row.
+    shutil.rmtree(run_workspace_dir(run["run_id"]), ignore_errors=True)
     factory = backend_factory or _backend_from_run
     backend = factory(run)
     try:
@@ -814,7 +1080,6 @@ def cleanup_run_resources(run: dict[str, Any], *,
             delete()
     finally:
         backend.destroy()
-        shutil.rmtree(run_workspace_dir(run["run_id"]), ignore_errors=True)
 
 
 def api_client_from_env(environ: dict[str, str] | None = None) -> ApiClient:
@@ -832,6 +1097,12 @@ def _main() -> int:
     base_url = os.environ.get("FABRIEK_API_URL")
     if not base_url:
         raise SystemExit("FABRIEK_API_URL is not set")
+    from fabriek.engine import secrets as secret_seam
+
+    from .secret_provider import register_cluster_provider
+
+    if "kubernetes" not in secret_seam.PROVIDERS:
+        register_cluster_provider(tenant_namespace_from_env())
     worker_id = os.environ.get("FABRIEK_WORKER_ID", "worker-1")
     Worker(api_client_from_env(), worker_id=worker_id,
            backend_factory=_backend_from_run,

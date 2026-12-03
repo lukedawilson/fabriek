@@ -13,7 +13,10 @@ spec:
       labels:
         app: fabriek-viz
     spec:
-      serviceAccountName: fabriek-control-plane
+      # The viz reads through the submission API and needs no Kubernetes
+      # credentials at all: the default ServiceAccount with no token mounted.
+      serviceAccountName: default
+      automountServiceAccountToken: false
       containers:
         - name: viz
           image: __ENGINE_IMAGE__
@@ -21,12 +24,14 @@ spec:
           ports:
             - containerPort: 8000
           env:
-            - name: FABRIEK_RUN_STORE
-              value: /var/lib/fabriek/runs.sqlite
+            - name: FABRIEK_API_URL
+              value: http://fabriek-submission-api:8080
             - name: FABRIEK_VIZ_PORT
               value: "8000"
             - name: FABRIEK_BIND_HOST
               value: "0.0.0.0"
+            # Logs and audit JSONL come from the shared run-data volume,
+            # read-only.
             - name: FABRIEK_CLUSTER_WORKSPACES
               value: /var/lib/fabriek/cluster
             # The viz keeps the viewer map only; system tokens never land here.
@@ -36,15 +41,13 @@ spec:
                   name: fabriek-viewer-tokens
                   key: tokens
           volumeMounts:
-            # Mounted read-write only because SQLite WAL readers need the
-            # shared-memory file; the viz opens the store read-only and never
-            # writes (the submission API is the only writer).
-            - name: run-store
+            - name: run-data
               mountPath: /var/lib/fabriek
+              readOnly: true
       volumes:
-        - name: run-store
+        - name: run-data
           persistentVolumeClaim:
-            claimName: fabriek-run-store
+            claimName: fabriek-run-data
 ---
 apiVersion: v1
 kind: Service

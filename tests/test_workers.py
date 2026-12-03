@@ -34,6 +34,16 @@ def _run(store, *, steps=(), **extra):
         overrides=overrides)
 
 
+def _drive(store, run_id, *states):
+    for state in states:
+        store.transition(run_id, state)
+
+
+def _to_running(store, run_id):
+    _drive(store, run_id, RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING)
+
+
 def test_zero_step_run_fails_loud_instead_of_false_success(api):
     store, client = api
     run = _run(store)
@@ -120,7 +130,9 @@ def test_secret_refs_are_resolved_into_step_env(api, fake_sandbox):
     store, client = api
     fake_sandbox.script(lambda _r: (0, "", False))
     run = _run(store, steps=[{"name": "deploy", "argv": ["true"],
-                              "secrets": ["tenant/token"]}])
+                              "secrets": ["tenant-token"]}],
+               secrets={"tenant-token": {"from": "kubernetes",
+                                         "key": "tenant/token"}})
     resolved: dict[str, list[str]] = {}
 
     class Provider:
@@ -132,8 +144,9 @@ def test_secret_refs_are_resolved_into_step_env(api, fake_sandbox):
                     backend_factory=lambda _run: fake_sandbox,
                     secret_provider_factory=lambda _run: Provider())
     assert worker.run_once()["state"] == "COMPLETED"
+    # The locator is never the env name; the ref name is.
     assert resolved["keys"] == ["tenant/token"]
-    assert fake_sandbox.requests[-1].env["tenant/token"] == "s3cret"
+    assert fake_sandbox.requests[-1].env["tenant-token"] == "s3cret"
 
 
 def test_commit_runs_only_after_gates_and_pr_and_notify_fire(api, fake_sandbox):
@@ -183,7 +196,7 @@ def test_inflight_states_are_claimable_for_readoption(api):
                   RunState.COMMIT, RunState.PR_OPEN, RunState.PR_COMMENT):
         assert state in CLAIMABLE_STATES
     run = _run(store, steps=[{"name": "dev", "argv": ["true"]}])
-    store.transition(run.run_id, RunState.RUNNING)
+    _to_running(store, run.run_id)
     store.claim_run("dead-worker", now=0.0)
     readopted = store.claim_run("worker-2", now=10_000.0)
     assert readopted.run_id == run.run_id
@@ -195,7 +208,7 @@ def test_readoption_notes_and_resumes_from_the_last_passed_step(api, fake_sandbo
     fake_sandbox.script(lambda _r: (0, "", False))
     run = _run(store, steps=[{"name": "dev", "argv": ["true"]},
                              {"name": "test", "argv": ["true"]}])
-    store.transition(run.run_id, RunState.RUNNING)
+    _to_running(store, run.run_id)
     store.claim_run("dead-worker", now=0.0)
     store.record_step(run_id=run.run_id, step_name="dev",
                       state=StepState.PASSED)
@@ -306,7 +319,8 @@ def test_readoption_from_sync_back_never_replays_cloning(api):
     run = _run(store, steps=[{"name": "dev", "argv": ["true"]}], slug="s")
     store.record_step(run_id=run.run_id, step_name="dev",
                       state=StepState.PASSED)
-    store.transition(run.run_id, RunState.SYNC_BACK)
+    _drive(store, run.run_id, RunState.CLONING, RunState.PROVISIONING,
+           RunState.READY, RunState.RUNNING, RunState.SYNC_BACK)
     store.set_branch(run.run_id, "loop/fanout/s")
     store.claim_run("dead-worker", now=0.0)
     worker = Worker(client, worker_id="worker-2")
@@ -396,9 +410,10 @@ def test_heartbeat_fires_while_a_long_step_runs(api, fake_sandbox):
     beats: list[float] = []
 
     class CountingClient(ApiClient):
-        def heartbeat(self, run_id, worker_id):
+        def heartbeat(self, run_id, worker_id, *, fencing_token=None):
             beats.append(time.monotonic())
-            return super().heartbeat(run_id, worker_id)
+            return super().heartbeat(run_id, worker_id,
+                                     fencing_token=fencing_token)
 
     def slow_step(_request):
         time.sleep(0.35)
@@ -616,3 +631,254 @@ def test_default_report_includes_pod_audit_from_the_run_path(tmp_path,
 
     assert "### Pod audit" in body
     assert "fabriek-dev-x" in body
+
+
+def test_unverifiable_follows_on_unverifiable_route(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "VERDICT: UNKNOWN", False))
+    run = _run(store, steps=[
+        {"name": "qa", "argv": ["true"],
+         "verdicts": {"pass": "OK", "fail": "BAD",
+                      "unverifiable": "UNKNOWN"},
+         "on_unverifiable": "cleanup", "on_pass": "success"},
+        {"name": "cleanup", "argv": ["true"], "on_pass": "success"},
+    ])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert [request.step for request in fake_sandbox.requests] == [
+        "qa", "cleanup"]
+
+
+def test_retry_reset_clears_passed_rows(api):
+    store, client = api
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]},
+                             {"name": "test", "argv": ["true"]}],
+               max_attempts=3)
+    for name in ("dev", "test"):
+        store.record_step(run_id=run.run_id, step_name=name,
+                          state=StepState.PASSED)
+    worker = Worker(client, worker_id="w1")
+    worker._reset_retry(
+        run.run_id,
+        [StepSpec(name="dev"), StepSpec(name="test")],
+        {"dev": 0, "test": 1}, "dev", {"dev", "test"})
+    states = {(step.step_name, step.state)
+              for step in store.steps_for_run(run.run_id)}
+    assert states == set()
+
+
+def test_readoption_keeps_the_pvc_and_does_not_re_export(api, fake_sandbox):
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    calls = {"export": 0, "import": 0}
+
+    class TrackingSandbox(type(fake_sandbox)):
+        def export_workspace(self, workspace):
+            calls["export"] += 1
+
+        def import_workspace(self, workspace):
+            calls["import"] += 1
+
+    backend = TrackingSandbox()
+    backend.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]},
+                             {"name": "test", "argv": ["true"]}])
+    _to_running(store, run.run_id)
+    store.claim_run("dead-worker", now=0.0)
+    store.record_step(run_id=run.run_id, step_name="dev",
+                      state=StepState.PASSED)
+    worker = Worker(client, worker_id="worker-2",
+                    backend_factory=lambda _run: backend,
+                    workspace_factory=lambda _run: "/tmp/clone")
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert calls["export"] == 0
+    assert calls["import"] == 1
+
+
+def test_pod_output_reaches_the_run_log_while_the_step_runs(
+        api, tmp_path, monkeypatch):
+    store, client = api
+    monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path / "data"))
+
+    class StreamingSandbox:
+        def provision(self, *_a, **_k):
+            return None
+
+        def stream_logs(self, step_name):
+            yield "starting\n"
+            yield "working\n"
+
+        def run_step(self, request):
+            import time
+            time.sleep(0.05)
+            from fabriek.engine.isolation import SandboxExecutionResult
+            return SandboxExecutionResult(
+                exit_code=0, stdout="done\n", stderr="",
+                duration_seconds=0.01, backend="fake")
+
+        def destroy(self):
+            return None
+
+    backend = StreamingSandbox()
+    run = _run(store, steps=[{"name": "build", "argv": ["true"]}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: backend)
+    assert worker.run_once()["state"] == "COMPLETED"
+    log = (tmp_path / "data" / run.run_id / "logs" / "build.log")
+    assert log.is_file()
+    assert "starting" in log.read_text()
+    assert "working" in log.read_text()
+    step = store.step(run.run_id, "build")
+    assert step.log_ref == str(log)
+
+
+def test_docs_and_invocation_reach_the_step_runner(api, fake_sandbox):
+    store, client = api
+    seen: dict[str, Any] = {}
+
+    class Provider:
+        def resolve(self, keys, selectors=None):
+            return {"tenant/token": "s3cret"}
+
+    def runner(spec, run_id, env):
+        seen["spec"] = spec
+        seen["env"] = env
+        from fabriek.cluster.step_runner import EngineStepResult
+        return EngineStepResult(exit_code=0, stdout="", stderr="")
+
+    run = _run(
+        store,
+        steps=[{"name": "dev", "kind": "agent", "secrets": ["tenant-token"]}],
+        invocation=["--aidlc-unit", "unit-3"],
+        aidlc_unit="unit-3", doc_paths=["plan.md"], subject="unit 3",
+        secrets={"tenant-token": {"from": "kubernetes",
+                                  "key": "tenant/token"}})
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    secret_provider_factory=lambda _run: Provider(),
+                    step_runner=runner)
+    result = worker.run_once()
+    assert result["state"] == "COMPLETED", store.events_for_run(run.run_id)[-1]
+    assert seen["spec"].name == "dev"
+    assert seen["env"] == {"tenant-token": "s3cret"}
+    record = store.get_run(run.run_id)
+    assert record.overrides["subject"] == "unit 3"
+    assert record.overrides["aidlc_unit"] == "unit-3"
+
+
+def test_a_run_without_a_github_ref_completes(api, fake_sandbox):
+    """The PR path is optional: a run with no github_token_ref must not fail
+    after committing (the factory returns None and PR states are skipped)."""
+    from fabriek.cluster.workers import _github_from_run
+
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{"name": "dev", "argv": ["true"]}], slug="s")
+    worker = Worker(
+        client, worker_id="w1",
+        backend_factory=lambda _run: fake_sandbox,
+        committer=lambda _run, _branch: "c0ffee",
+        github_factory=_github_from_run)
+    assert worker.run_once()["state"] == "COMPLETED"
+    states = [event["state"] for event in store.events_for_run(run.run_id)]
+    assert "PR_OPEN" not in states and "PR_COMMENT" not in states
+    assert store.get_run(run.run_id).commit_sha == "c0ffee"
+
+
+def test_runner_secrets_are_keyed_by_ref_name(monkeypatch):
+    """The stage nodes index Runtime.secrets by ref name; the worker must not
+    hand them an env-name-keyed map (ref != key otherwise KeyErrors)."""
+    from fabriek.cluster.workers import Worker
+
+    monkeypatch.setenv("KINDIE_CLIENT_SECRET", "v")
+    run = {"run_id": "r", "overrides": {"secrets": {
+        "kinde-client-secret": {"from": "env",
+                                "key": "KINDIE_CLIENT_SECRET"}}}}
+    assert Worker._resolved_runner_secrets(run) == {
+        "kinde-client-secret": "v"}
+
+
+def test_engine_unverifiable_is_not_a_failure():
+    from fabriek.cluster.step_runner import EngineStepResult
+
+    spec = StepSpec(name="qa", verdicts={"pass": "OK", "fail": "BAD",
+                                         "unverifiable": "UNK"})
+    result = EngineStepResult(exit_code=0, stdout="", stderr="", gate_ok=True,
+                              gate_verdict="UNK", decision="unverifiable")
+    ok, gate, decision = Worker._evaluate(spec, result)
+    assert ok is True
+    assert gate == "UNK"
+    assert decision == "unverifiable"
+
+
+def test_readoption_resets_the_failed_step_and_later_passes(api, fake_sandbox):
+    """Re-adoption applies the retry reset before resuming: the first
+    non-passed step and every later PASSED row re-run."""
+    store, client = api
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[
+        {"name": "dev", "argv": ["true"], "on_pass": "test"},
+        {"name": "test", "argv": ["true"], "on_pass": "review"},
+        {"name": "review", "argv": ["true"], "on_pass": "success"}])
+    _to_running(store, run.run_id)
+    store.claim_run("dead-worker", now=0.0)
+    store.record_step(run_id=run.run_id, step_name="dev",
+                      state=StepState.PASSED)
+    store.record_step(run_id=run.run_id, step_name="test",
+                      state=StepState.FAILED)
+    store.record_step(run_id=run.run_id, step_name="review",
+                      state=StepState.PASSED)
+    worker = Worker(client, worker_id="worker-2",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert [request.step for request in fake_sandbox.requests] == [
+        "test", "review"]
+    # The persisted LoopState reset is queued for the lazily built runner.
+    assert worker._runner_resets.get(run.run_id) == ["test", "review"]
+
+
+def test_a_token_ref_resolves_through_the_pipeline_secret_spec(monkeypatch):
+    from fabriek.cluster.workers import _resolve_secret
+
+    monkeypatch.setenv("GIT_TOKEN", "tok")
+    run = {"run_id": "r", "overrides": {
+        "git_token_ref": "git-token",
+        "secrets": {"git-token": {"from": "env", "key": "GIT_TOKEN"}}}}
+    assert _resolve_secret(run, "git_token_ref") == "tok"
+
+
+def test_agent_step_injects_a_ref_keyed_secret(tmp_path, monkeypatch):
+    """An agent step's secret env resolves by ref name even when the provider
+    key differs (the local stage nodes index Runtime.secrets by ref)."""
+    from fabriek.core.config import load_config
+    from fabriek.engine.secrets import step_secret_env
+
+    pipeline = tmp_path / "pipeline.yaml"
+    pipeline.write_text("""\
+name: secret-loop
+agents_dir: sdk_agents
+deps_policy: open
+llm:
+  model: openai/test
+  base_url: https://example.test
+  api_key_env: TEST_KEY
+secrets:
+  kinde-client-secret:
+    from: env
+    key: KINDIE_CLIENT_SECRET
+steps:
+  - name: dev
+    agent: dev
+    secrets: [kinde-client-secret]
+    on_pass: success
+""")
+    monkeypatch.setenv("KINDIE_CLIENT_SECRET", "v")
+    cfg = load_config(pipeline)
+    resolved = Worker._resolved_runner_secrets({"run_id": "r", "overrides": {
+        "secrets": {"kinde-client-secret": {"from": "env",
+                                            "key": "KINDIE_CLIENT_SECRET"}}}})
+    # Env/file refs inject under the spec key (existing contract); the point
+    # is that the ref-keyed map still answers the by-ref lookup.
+    assert step_secret_env(cfg, cfg.steps[0], resolved) == {
+        "KINDIE_CLIENT_SECRET": "v"}

@@ -17,8 +17,8 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from .auth import Identity, TokenMap, load_token_map
-from .run_store import (Run, RunState, RunStore, StepRecord, StepState,
-                        StoreError)
+from .run_store import (Run, RunState, RunStore, StaleLeaseError, StepRecord,
+                        StepState, StoreError, validate_run_id)
 
 MAX_BODY_BYTES = 1_000_000
 
@@ -39,6 +39,8 @@ def run_payload(run: Run) -> dict[str, Any]:
         "completed_at": run.completed_at,
         "secret_refs": list(run.secret_refs),
         "overrides": run.overrides,
+        "commit_sha": run.commit_sha,
+        "fencing_token": run.fencing_token,
     }
 
 
@@ -68,7 +70,10 @@ class SubmissionApi:
         self.autoscale = autoscale or (lambda _depth: None)
 
     def submit(self, body: dict[str, Any]) -> dict[str, Any]:
+        run_id = body.get("run_id")
         try:
+            if run_id is not None:
+                run_id = validate_run_id(str(run_id))
             run = self.store.submit_run(
                 tenant_id=str(body.get("tenant_id") or ""),
                 owner_id=str(body.get("owner_id") or ""),
@@ -77,7 +82,7 @@ class SubmissionApi:
                 pipeline_path=body.get("pipeline_path"),
                 secret_refs=body.get("secret_refs") or (),
                 overrides=body.get("overrides") or {},
-                run_id=body.get("run_id"))
+                run_id=run_id)
         except (StoreError, ValueError) as exc:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         self.autoscale(self.store.pending_depth())
@@ -90,15 +95,17 @@ class SubmissionApi:
         run = self.store.claim_run(worker_id, tenant_id=tenant_id)
         return run_payload(run) if run else None
 
-    def transition(self, run_id: str, state: str,
-                   detail: str | None) -> dict[str, Any]:
+    def transition(self, run_id: str, state: str, detail: str | None,
+                   fencing_token: str | None = None) -> dict[str, Any]:
         try:
             parsed = RunState(state)
         except ValueError as exc:
             raise ApiError(HTTPStatus.BAD_REQUEST,
                            f"unknown run state: {state}") from exc
         try:
-            run = self.store.transition(run_id, parsed, detail)
+            run = self.store.transition(run_id, parsed, detail, fencing_token)
+        except StaleLeaseError as exc:
+            raise ApiError(HTTPStatus.CONFLICT, str(exc)) from exc
         except StoreError as exc:
             raise ApiError(HTTPStatus.NOT_FOUND, str(exc)) from exc
         self.autoscale(self.store.pending_depth())
@@ -123,7 +130,10 @@ class SubmissionApi:
                 finished_at=body.get("finished_at"),
                 exit_code=body.get("exit_code"),
                 log_ref=body.get("log_ref"),
-                gate_verdict=body.get("gate_verdict"))
+                gate_verdict=body.get("gate_verdict"),
+                fencing_token=body.get("fencing_token"))
+        except StaleLeaseError as exc:
+            raise ApiError(HTTPStatus.CONFLICT, str(exc)) from exc
         except (ValueError, TypeError) as exc:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         return step_payload(step)
@@ -277,6 +287,7 @@ def _handler_class(api: SubmissionApi,
             if len(parts) >= 2 and parts[0] == "runs":
                 run_id = parts[1]
                 suffix = parts[2] if len(parts) > 2 else None
+                action = parts[3] if len(parts) > 3 else None
                 if method == "DELETE" and suffix is None:
                     self._delete(identity, run_id)
                     return
@@ -285,10 +296,25 @@ def _handler_class(api: SubmissionApi,
                     self._require_view(identity, current)
                     self._send(HTTPStatus.OK, self._detail(api, run_id))
                     return
-                if suffix == "steps" and method == "POST":
+                if suffix == "steps" and method == "POST" and action is None:
                     self._require_worker_on(identity, current)
                     self._send(HTTPStatus.CREATED,
                                api.record_step(run_id, self._body()))
+                    return
+                if (suffix == "steps" and method == "POST"
+                        and action == "clear"):
+                    self._require_worker_on(identity, current)
+                    names = [str(name) for name in
+                             (self._body().get("step_names") or ())]
+                    removed = api.store.clear_steps(run_id, names)
+                    self._send(HTTPStatus.OK, {"cleared": removed})
+                    return
+                if suffix == "steps" and method == "DELETE":
+                    self._require_worker_on(identity, current)
+                    names = [str(name) for name in
+                             (self._body().get("step_names") or ())]
+                    removed = api.store.clear_steps(run_id, names)
+                    self._send(HTTPStatus.OK, {"cleared": removed})
                     return
                 if suffix == "steps" and method == "GET":
                     self._require_role(identity, "worker")
@@ -301,8 +327,14 @@ def _handler_class(api: SubmissionApi,
                     return
                 if suffix == "heartbeat" and method == "POST":
                     self._require_worker_on(identity, current)
-                    worker_id = str(self._body().get("worker_id") or "")
-                    ok = api.store.heartbeat(run_id, worker_id)
+                    body = self._body()
+                    worker_id = str(body.get("worker_id") or "")
+                    try:
+                        ok = api.store.heartbeat(
+                            run_id, worker_id,
+                            fencing_token=body.get("fencing_token"))
+                    except StaleLeaseError as exc:
+                        raise ApiError(HTTPStatus.CONFLICT, str(exc)) from exc
                     self._send(HTTPStatus.OK if ok else HTTPStatus.CONFLICT,
                                {"ok": ok})
                     return
@@ -311,7 +343,13 @@ def _handler_class(api: SubmissionApi,
                     body = self._body()
                     self._send(HTTPStatus.OK, api.transition(
                         run_id, str(body.get("state") or ""),
-                        body.get("detail")))
+                        body.get("detail"), body.get("fencing_token")))
+                    return
+                if suffix == "commit_sha" and method == "POST":
+                    self._require_worker_on(identity, current)
+                    commit_sha = str(self._body().get("commit_sha") or "")
+                    self._send(HTTPStatus.OK, run_payload(
+                        api.store.set_commit_sha(run_id, commit_sha)))
                     return
                 if suffix == "cancel" and method == "POST":
                     if not identity.may_cancel(tenant_id=current.tenant_id,

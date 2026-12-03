@@ -31,9 +31,9 @@ from pathlib import Path
 from typing import Any, Iterable, Protocol
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from fabriek.cluster.auth import Identity, TokenMap, viewer_token_map_from_env
 from fabriek.cluster.run_store import (TERMINAL_STATES, Run, RunState,
-                                       RunStore, StepRecord)
+                                      RunStore, StepRecord)
+
 from fabriek.viz.server import (_VENDOR_DIR, _VENDOR_NAME_RE, _vendor_files)
 
 CARBON_SCRIPTS = ("ui-shell", "notification", "tile", "tag", "button",
@@ -63,6 +63,11 @@ def _esc(value: Any) -> str:
     text = "" if value is None else str(value)
     return (text.replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def lease_held(run: Run) -> bool:
+    """A run is leased only while a worker holds it and it is non-terminal."""
+    return run.worker_id is not None and run.state not in TERMINAL_STATES
 
 
 def age(created_at: str, *, now: datetime | None = None) -> str:
@@ -651,7 +656,7 @@ def _handler_class(store: RunStore | None, token_map: TokenMap, *,
                     logs=data.run_logs(run, steps),
                     feedback=feedback,
                     gate_verdicts=data.gate_verdicts(steps),
-                    lease_held=run.worker_id is not None,
+                    lease_held=lease_held(run),
                     re_adopted=bool(feedback),
                     commit_sha=commit_sha,
                 ).encode("utf-8"), "text/html; charset=utf-8")

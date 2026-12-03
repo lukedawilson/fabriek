@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from fabriek.cluster.cli import run_cluster
-from fabriek.cluster.deploy import (ManifestError, apply_manifests,
+from fabriek.cluster.deploy import (ManifestError, _is_conflict,
+                                    _replace_existing, apply_manifests,
                                     load_manifests, manifest_files,
                                     validate_manifests)
 from fabriek.cluster.test_auth import (build_kubeconfig, encode_kubeconfig,
@@ -133,7 +135,9 @@ def test_control_plane_deployments_carry_runtime_env():
     assert worker_env["FABRIEK_API_URL"].startswith("http://fabriek-submission")
     viz_env = env_of("Deployment", "fabriek-viz")
     assert viz_env["FABRIEK_BIND_HOST"] == "0.0.0.0"
-    assert viz_env["FABRIEK_RUN_STORE"].endswith("runs.sqlite")
+    # The viz reads through the submission API, never the store file.
+    assert viz_env["FABRIEK_API_URL"].startswith("http://fabriek-submission")
+    assert "FABRIEK_RUN_STORE" not in viz_env
 
 
 def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
@@ -154,34 +158,66 @@ def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
     assert images == {ENGINE_IMAGE}
 
 
-def test_worker_service_account_holds_no_cluster_scoped_grants():
+def test_worker_identity_is_bound_and_cluster_roles_grant_no_secrets():
     documents = load_manifests(engine_image=ENGINE_IMAGE)
     bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"]
     subjects = {(s["kind"], s["name"], s["namespace"])
                 for binding in bindings for s in binding["subjects"]}
-    # The worker Deployment runs under the control-plane identity, the only
-    # cluster-scoped actor (ID-3, probe V9). The worker identity carries no
-    # cluster-scoped grant at all; its pod/PVC access is namespaced.
-    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") not in subjects
+    # The worker is the only cluster-scoped workload identity (ID-3): it
+    # provisions per-run namespaces and creates the sandbox Role. The API is
+    # namespaced; the viz has no token.
+    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") in subjects
     assert ("ServiceAccount", "fabriek-control-plane",
-            "fabriek-system") in subjects
+            "fabriek-system") not in subjects
     by_name = {(d.get("kind"), d.get("metadata", {}).get("name")): d
                for d in documents}
     worker_spec = by_name[("Deployment", "fabriek-workers")]["spec"][
         "template"]["spec"]
-    assert worker_spec["serviceAccountName"] == "fabriek-control-plane"
+    assert worker_spec["serviceAccountName"] == "fabriek-worker"
     cluster_roles = {d["metadata"]["name"]: d for d in documents
                      if d.get("kind") == "ClusterRole"}
     assert cluster_roles
     for binding in bindings:
         assert binding["roleRef"]["name"] in cluster_roles
-    # The cluster-scoped role never grants secrets: pod/secret access stays
-    # namespaced through the per-run Role (probe V9).
+    # Cluster-wide Secrets access stays absent: the worker reads tenant
+    # Secrets through the namespaced fabriek-system Role instead.
     granted = {resource
                for role in cluster_roles.values()
                for rule in role.get("rules", [])
                for resource in rule.get("resources", [])}
     assert "secrets" not in granted
+
+
+def test_tenant_secrets_read_role_binds_the_worker():
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    roles = {(d.get("kind"), d.get("metadata", {}).get("namespace"),
+              d.get("metadata", {}).get("name")): d for d in documents}
+    role = roles[("Role", "fabriek-system", "fabriek-secrets-read")]
+    resources = {res for rule in role["rules"] for res in rule["resources"]}
+    assert "secrets" in resources
+    bindings = [d for d in documents if d.get("kind") == "RoleBinding"
+                and d["metadata"].get("namespace") == "fabriek-system"
+                and d["metadata"]["name"] == "fabriek-secrets-read"]
+    assert bindings
+    subjects = {(s["kind"], s["name"], s["namespace"])
+                for binding in bindings for s in binding["subjects"]}
+    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") in subjects
+
+
+def test_retention_identity_is_bound_for_namespace_cleanup():
+    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"
+                and d["metadata"]["name"] == "fabriek-retention"]
+    assert bindings
+    subjects = {(s["kind"], s["name"], s["namespace"])
+                for binding in bindings for s in binding["subjects"]}
+    assert ("ServiceAccount", "fabriek-retention", "fabriek-system") in subjects
+    cluster_roles = {d["metadata"]["name"]: d for d in documents
+                     if d.get("kind") == "ClusterRole"}
+    grants = [rule for rule in cluster_roles["fabriek-retention"]["rules"]
+              if "namespaces" in rule.get("resources", [])]
+    assert grants
+    assert {"get", "delete"} <= set(grants[0]["verbs"])
 
 
 def test_retention_cronjob_deletes_through_the_api():
@@ -203,7 +239,7 @@ def test_retention_cronjob_deletes_through_the_api():
                  if item["name"] == "run-data")
     assert mount["mountPath"] == "/var/lib/fabriek"
     assert pod["volumes"][0]["persistentVolumeClaim"]["claimName"] == \
-        "fabriek-run-store"
+        "fabriek-run-data"
 
 
 def test_worker_deployment_shares_the_run_data_volume():
@@ -221,15 +257,20 @@ def test_worker_deployment_shares_the_run_data_volume():
     assert mount["mountPath"] == "/var/lib/fabriek"
 
 
-def test_viz_deployment_mounts_the_run_store():
+def test_viz_deployment_mounts_run_data_read_only():
     documents = load_manifests(engine_image=ENGINE_IMAGE)
     viz = next(d for d in documents
                if d.get("kind") == "Deployment"
                and d["metadata"]["name"] == "fabriek-viz")
-    container = viz["spec"]["template"]["spec"]["containers"][0]
+    pod = viz["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    assert pod["serviceAccountName"] == "default"
+    assert pod["automountServiceAccountToken"] is False
+    assert all(item["name"] != "run-store" for item in container["volumeMounts"])
     mount = next(item for item in container["volumeMounts"]
-                 if item["name"] == "run-store")
+                 if item["name"] == "run-data")
     assert mount["mountPath"] == "/var/lib/fabriek"
+    assert mount.get("readOnly") is True
     env = {entry["name"]: entry.get("value")
            for entry in container.get("env", [])}
     assert env["FABRIEK_CLUSTER_WORKSPACES"] == "/var/lib/fabriek/cluster"
@@ -253,13 +294,17 @@ def test_submission_api_deployment_wires_the_worker_autoscaler():
     assert env.get("FABRIEK_WORKER_NAMESPACE") == "fabriek-system"
 
 
-def test_worker_autoscale_rbac_is_a_namespaced_role():
+def test_worker_autoscale_rbac_is_a_namespaced_api_role():
     docs = load_manifests(engine_image=ENGINE_IMAGE)
     role = next(doc for doc in docs if doc.get("kind") == "Role"
-                and doc["metadata"]["name"] == "fabriek-worker-autoscale")
+                and doc["metadata"]["name"] == "fabriek-api-autoscale")
     assert role["metadata"]["namespace"] == "fabriek-system"
     assert any("deployments/scale" in rule["resources"]
                for rule in role["rules"])
+    binding = next(doc for doc in docs if doc.get("kind") == "RoleBinding"
+                   and doc["metadata"]["name"] == "fabriek-api-autoscale")
+    subjects = {(s["kind"], s["name"]) for s in binding["subjects"]}
+    assert ("ServiceAccount", "fabriek-control-plane") in subjects
 
 
 def test_bundled_manifests_require_an_engine_image_override():
@@ -361,3 +406,93 @@ def test_generated_html_carries_no_viewer_query(tmp_path):
         store.close()
     assert "?viewer=" not in html
     assert "X-Fabriek-Viewer" not in html
+
+class _FakeApi:
+    """Records replace calls against an in-memory existing object."""
+
+    def __init__(self, existing):
+        self.existing = existing
+        self.replaced: list[dict] = []
+
+    def read_namespaced_service(self, name, namespace):
+        return self.existing
+
+    def replace_namespaced_service(self, name, namespace, doc):
+        self.replaced.append(doc)
+        return doc
+
+    def read_namespaced_persistent_volume_claim(self, name, namespace):
+        return self.existing
+
+    def replace_namespaced_persistent_volume_claim(self, name, namespace, doc):
+        self.replaced.append(doc)
+        return doc
+
+
+class _FakeClient:
+    def __init__(self, api):
+        self._api = api
+
+    def CoreV1Api(self):
+        return self._api
+
+    def RbacAuthorizationV1Api(self):
+        return self._api
+
+    def NetworkingV1Api(self):
+        return self._api
+
+    def AppsV1Api(self):
+        return self._api
+
+    def BatchV1Api(self):
+        return self._api
+
+
+def _existing_service():
+    return SimpleNamespace(
+        metadata=SimpleNamespace(resource_version="42"),
+        spec=SimpleNamespace(cluster_ip="10.0.0.7",
+                             cluster_ips=["10.0.0.7"],
+                             ip_families=["IPv4"]))
+
+
+def test_replace_existing_service_keeps_immutable_fields():
+    api = _FakeApi(_existing_service())
+    doc = {"apiVersion": "v1", "kind": "Service",
+           "metadata": {"name": "svc", "namespace": "fabriek-system"},
+           "spec": {"type": "ClusterIP", "ports": [{"port": 80}]}}
+    _replace_existing(api, _FakeClient(api), doc)
+    assert api.replaced
+    sent = api.replaced[0]
+    assert sent["metadata"]["resourceVersion"] == "42"
+    assert sent["spec"]["clusterIP"] == "10.0.0.7"
+    assert sent["spec"]["clusterIPs"] == ["10.0.0.7"]
+
+
+def test_replace_existing_pvc_is_create_only_and_rejects_a_size_change():
+    existing = SimpleNamespace(
+        metadata=SimpleNamespace(resource_version="7"),
+        spec=SimpleNamespace(resources=SimpleNamespace(
+            requests={"storage": "5Gi"})))
+    api = _FakeApi(existing)
+    doc = {"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+           "metadata": {"name": "fabriek-run-store",
+                        "namespace": "fabriek-system"},
+           "spec": {"resources": {"requests": {"storage": "9Gi"}}}}
+    with pytest.raises(ManifestError, match="Delete the claim"):
+        _replace_existing(api, _FakeClient(api), doc)
+    assert api.replaced == []
+
+
+def test_a_second_apply_detects_the_already_exists_conflict():
+    class _Conflict(Exception):
+        def __init__(self):
+            super().__init__("exists")
+            self.api_exceptions = [SimpleNamespace(status=409)]
+
+    assert _is_conflict(_Conflict())
+    assert not _is_conflict(SimpleNamespace(api_exceptions=[],
+                                            status=None))
+    assert not _is_conflict(SimpleNamespace(api_exceptions=[],
+                                            status=403))

@@ -13,11 +13,11 @@ spec:
       labels:
         app: fabriek-worker
     spec:
-      # The worker process provisions per-run namespaces and creates step
-      # pods, so it runs under the control-plane identity (the only
-      # cluster-scoped actor). Pod grants inside a sandbox namespace come from
-      # the namespaced Role written there; the worker SA itself carries none.
-      serviceAccountName: fabriek-control-plane
+      # The worker provisions per-run namespaces and creates step pods, so it
+      # runs as the fabriek-worker identity. Its ClusterRole carries every
+      # verb the sandbox Role needs; the fabriek-system secrets-read Role is
+      # the only Secret access, and it is namespaced.
+      serviceAccountName: fabriek-worker
       containers:
         - name: worker
           image: __ENGINE_IMAGE__
@@ -48,4 +48,4 @@ spec:
       volumes:
         - name: run-data
           persistentVolumeClaim:
-            claimName: fabriek-run-store
+            claimName: fabriek-run-data
