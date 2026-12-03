@@ -146,6 +146,9 @@ rules below) is the authoritative styling (R30, R60).
 | `.field` | Filter field label | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.filters` | Filters panel | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.filters-row` | Filter controls row inside the panel | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.repo-field` | Repo filter fieldset | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.window-field` | Stats window preset fieldset | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.fanout-chip` | Active fanout filter chip | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.hdr-link` | Header navigation link | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.metric-basis` | Metric basis caption | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.metric-card` | One metric card | Component-class behaviour (status/layout skin); justified in the viz register |

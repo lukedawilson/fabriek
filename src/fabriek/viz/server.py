@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from fabriek.core.config import PipelineConfig, Route, route_target
 
 from . import runs_view
-from .page import PAGE, RUNS_PAGE
+from .page import PAGE, RUNS_PAGE, STATS_PAGE
 
 STATE_WHITELIST = ("attempt", "step_verdicts", "outcome", "failed")
 
@@ -406,6 +406,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                    edges: Iterable[dict] | None = None,
                    provider: str | None = None,
                    runs_page: str | None = RUNS_PAGE,
+                   stats_page: str | None = STATS_PAGE,
                    history: bool = False,
                    runs_root: str | None = None,
                    audit_dir: str | None = None) -> type[BaseHTTPRequestHandler]:
@@ -419,6 +420,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_flow = list(flow or ())
         viz_edges = list(edges or ())
         viz_runs_page = runs_page
+        viz_stats_page = stats_page
         viz_history = history
         viz_runs_root = runs_root
         viz_audit_dir = audit_dir
@@ -440,6 +442,10 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                 self._runs_page()
             elif path == "/history/data":
                 self._runs_list()
+            elif path == "/stats":
+                self._stats_page()
+            elif path == "/stats/data":
+                self._stats_data()
             elif path.startswith("/history/") and path.endswith("/data"):
                 run_id = unquote(path[len("/history/"):-len("/data")])
                 if not _RUN_ID_RE.match(run_id):
@@ -492,19 +498,46 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                 page = page.replace(RUNS_BACK_MARKER, RUNS_BACK_LINK)
             self._send(200, "text/html; charset=utf-8", page)
 
-        def _runs_list(self) -> None:
+        def _stats_page(self) -> None:
+            if self.viz_stats_page is None:
+                self.send_error(404)
+                return
+            self._send(200, "text/html; charset=utf-8", self.viz_stats_page)
+
+        def _query_filters(self):
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
             since = (query.get("since") or [None])[0]
             until = (query.get("until") or [None])[0]
             status = query.get("status") or []
-            filters, error = runs_view.parse_filters(since, until, status)
+            repo = query.get("repo") or []
+            fanout = (query.get("fanout") or [None])[0]
+            q = (query.get("q") or [None])[0]
+            return runs_view.parse_filters(
+                since, until, status, repo=repo, fanout=fanout, q=q)
+
+        def _runs_list(self) -> None:
+            filters, error = self._query_filters()
             if error is not None:
                 self._json(400, {"error": error})
                 return
             self._json(200, runs_view.list_payload(
                 filters["since"], filters["until"], filters["statuses"],
                 runs_root=self.viz_runs_root,
-                audit_dir=self.viz_audit_dir))
+                audit_dir=self.viz_audit_dir,
+                repos=filters["repos"], fanout=filters["fanout"],
+                q=filters["q"]))
+
+        def _stats_data(self) -> None:
+            filters, error = self._query_filters()
+            if error is not None:
+                self._json(400, {"error": error})
+                return
+            self._json(200, runs_view.stats_payload(
+                filters["since"], filters["until"],
+                runs_root=self.viz_runs_root,
+                audit_dir=self.viz_audit_dir,
+                repos=filters["repos"], fanout=filters["fanout"],
+                q=filters["q"]))
 
         def _runs_detail(self, run_id: str) -> None:
             payload = runs_view.detail_payload(

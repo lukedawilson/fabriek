@@ -20,7 +20,7 @@ from .claude_auth import login as claude_login
 from .copilot_auth import (TOKEN_PATH, CopilotAuthError, list_copilot_models,
                            login, read_token)
 from .containers import containers_report
-from .fanout import OUTCOME_PREFIX, TOKEN_ENV
+from .fanout import OUTCOME_PREFIX, PARENT_TOKEN_ENV, TOKEN_ENV
 from .isolation import isolation_state_dir, reap_orphaned_containers
 from .loaders import mark_plan_completed
 from .registry import Registry, default_registry, load_extensions
@@ -43,6 +43,7 @@ commands:
   containers       Inspect engine sandbox containers and networks.
   copilot-login    Run the GitHub device flow and store the Copilot OAuth token.
   copilot-models   List the Copilot models available to this token's tier.
+  fanout           Fan out across local sibling repos from a manifest.
   report           Serve the run-history browser view (--markdown for text).
   run-status       Report the latest fabriek run.
   init             Write fabriek pipeline and agent files.
@@ -452,9 +453,12 @@ def build_parser(cfg_path) -> argparse.ArgumentParser:
 
 
 def _runs_in_place() -> bool:
-    """A child invocation (token env set) or a cwd inside a loop worktree runs
-    the single-run path in place; every other invocation orchestrates
-    worktrees."""
+    """A single-run child (token env set) or a cwd inside a loop worktree runs
+    in place. A repo child carrying the parent token always orchestrates,
+    even on a loop branch, because a manifest may legitimately name such a
+    repo."""
+    if PARENT_TOKEN_ENV in os.environ:
+        return False
     if TOKEN_ENV in os.environ:
         return True
     from .fanout import in_loop_worktree
@@ -480,6 +484,9 @@ def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
         return _run_copilot_login(argv[1:])
     if argv and argv[0] == "copilot-models":
         return _run_copilot_models(argv[1:])
+    if argv and argv[0] == "fanout":
+        from .repo_fanout import run_repo_fanout
+        return run_repo_fanout(argv[1:])
     if argv and argv[0] == "report":
         return _run_report(argv[1:])
     if argv and argv[0] == "run-status":

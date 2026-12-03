@@ -3,7 +3,8 @@
 
   var charts = [];
   var mode = "list";
-  var state = { payload: null, runId: null };
+  var state = { payload: null, runId: null, selectedRepos: [], fanout: null };
+  var repoBoxes = [];
 
   function el(id) { return document.getElementById(id); }
 
@@ -528,9 +529,16 @@
     var statuses = [];
     var boxes = document.querySelectorAll("cds-checkbox");
     for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
       if (boxes[i].checked) { statuses.push(boxes[i].getAttribute("value")); }
     }
     if (statuses.length) { params.set("status", statuses.join(",")); }
+    var q = el("q") && el("q").value;
+    if (q) { params.set("q", q); }
+    for (var r = 0; r < state.selectedRepos.length; r++) {
+      params.append("repo", state.selectedRepos[r]);
+    }
+    if (state.fanout) { params.set("fanout", state.fanout); }
     return params;
   }
 
@@ -539,11 +547,112 @@
     var until = params.get("until") || "";
     if (el("since")) { el("since").value = since; }
     if (el("until")) { el("until").value = until; }
+    if (el("q")) { el("q").value = params.get("q") || ""; }
+    state.selectedRepos = params.getAll("repo");
+    state.fanout = params.get("fanout");
+    updateFanoutChip();
     var selected = (params.get("status") || "").split(",");
     var boxes = document.querySelectorAll("cds-checkbox");
     for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
       boxes[i].checked = selected.indexOf(boxes[i].getAttribute("value")) !== -1;
     }
+  }
+
+  function renderActiveFilters(payload) {
+    var labels = {};
+    (payload.repo_options || []).forEach(function (option) {
+      labels[option.id] = option.repo;
+    });
+    var parts = [];
+    state.selectedRepos.forEach(function (id) {
+      parts.push("repo=" + (labels[id] || id));
+    });
+    var statuses = [];
+    var boxes = document.querySelectorAll("cds-checkbox");
+    for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
+      if (boxes[i].checked) { statuses.push(boxes[i].getAttribute("value")); }
+    }
+    if (statuses.length) { parts.push("status=" + statuses.join(",")); }
+    if (state.fanout) { parts.push("fanout=" + state.fanout); }
+    setText("active-filters", parts.length ? "active: " + parts.join(", ") : "");
+  }
+
+  function updateFanoutChip() {
+    var chip = el("fanout-chip");
+    setText("fanout-id", state.fanout || "");
+    show(chip, Boolean(state.fanout));
+  }
+
+  function updateStatsLink(params) {
+    var link = el("stats-link");
+    if (!link || !link.setAttribute) { return; }
+    var carried = new URLSearchParams();
+    params.getAll("repo").forEach(function (id) { carried.append("repo", id); });
+    ["fanout", "since", "until"].forEach(function (key) {
+      var value = params.get(key);
+      if (value) { carried.set(key, value); }
+    });
+    var query = carried.toString();
+    link.setAttribute("href", "/stats" + (query ? "?" + query : ""));
+  }
+
+  function fmtAge(record) {
+    if (!record.ts_start) { return ""; }
+    var start = new Date(record.ts_start);
+    if (isNaN(start.getTime())) { return ""; }
+    var end = record.status === "running" || !record.ts_end
+      ? new Date() : new Date(record.ts_end);
+    var seconds = Math.max((end.getTime() - start.getTime()) / 1000, 0);
+    if (seconds < 60) { return "<1m"; }
+    if (seconds < 3600) { return Math.floor(seconds / 60) + "m"; }
+    if (seconds < 86400) { return Math.floor(seconds / 3600) + "h"; }
+    return Math.floor(seconds / 86400) + "d";
+  }
+
+  function repoOptions(payload) {
+    var container = el("repo-options");
+    if (!container) { return; }
+    repoBoxes = [];
+    var options = payload.repo_options || [];
+    var html = options.map(function (option) {
+      var id = option.id;
+      var checked = state.selectedRepos.indexOf(id) !== -1 ? " checked" : "";
+      return '<cds-checkbox name="repo" value="' + esc(id) + '"'
+        + checked + ">" + esc(option.repo) + "</cds-checkbox>";
+    }).join("");
+    container.innerHTML = html;
+    var boxes = container.querySelectorAll
+      ? container.querySelectorAll("cds-checkbox") : [];
+    for (var i = 0; i < boxes.length; i++) {
+      repoBoxes.push(boxes[i]);
+      boxes[i].addEventListener("cds-checkbox-changed", function (event) {
+        var target = (event && event.target) || this;
+        var id = target.getAttribute ? target.getAttribute("value") : null;
+        if (id === null) { return; }
+        var index = state.selectedRepos.indexOf(id);
+        if (target.checked && index === -1) { state.selectedRepos.push(id); }
+        if (!target.checked && index !== -1) { state.selectedRepos.splice(index, 1); }
+        loadList();
+      });
+    }
+  }
+
+  function setColumnVisibility(rows) {
+    var cols = {
+      repo: rows.some(function (r) { return r.repo; }),
+      source: rows.some(function (r) { return r.source; }),
+      branch: rows.some(function (r) { return r.branch; }),
+      step: rows.some(function (r) { return r.step; }),
+      age: rows.some(function (r) { return r.ts_start; })
+    };
+    Object.keys(cols).forEach(function (name) {
+      var headers = document.querySelectorAll
+        ? document.querySelectorAll("cds-table-header-cell.col-" + name) : [];
+      for (var i = 0; i < headers.length; i++) { headers[i].hidden = !cols[name]; }
+    });
+    return cols;
   }
 
   function verdictSummary(summary) {
@@ -561,15 +670,28 @@
     if (!body) { return; }
     var rows = payload.records || [];
     setText("run-count", rows.length + " record" + (rows.length === 1 ? "" : "s"));
+    var cols = setColumnVisibility(rows);
+    repoOptions(payload);
+    renderActiveFilters(payload);
     if (!rows.length) {
       body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
         + "No runs match these filters.</cds-table-cell></cds-table-row>";
       renderAggregate(payload);
       return;
     }
+    function maybe(name, value, cls) {
+      var open = "<cds-table-cell" + (cols[name] ? "" : " hidden")
+        + (cls ? ' class="' + cls + '"' : "") + ">";
+      return open + (value || "") + "</cds-table-cell>";
+    }
     body.innerHTML = rows.map(function (record) {
-      var href = "/history/" + encodeURIComponent(record.thread_id);
+      var href = "/history/" + encodeURIComponent(record.run_id);
       return "<cds-table-row>"
+        + maybe("repo", esc(record.repo))
+        + maybe("source", esc(record.source), "mono")
+        + maybe("branch", esc(record.branch), "mono")
+        + maybe("step", esc(record.step), "mono")
+        + maybe("age", esc(fmtAge(record)), "mono num")
         + "<cds-table-cell>" + statusBadge(record.status) + "</cds-table-cell>"
         + '<cds-table-cell><a href="' + href + '">' + esc(record.subject || "(no subject)")
         + "</a></cds-table-cell>"
@@ -585,6 +707,7 @@
 
   function loadList() {
     var params = filtersFromInputs();
+    updateStatsLink(params);
     var query = params.toString();
     try {
       history.replaceState(null, "", query ? "?" + query : location.pathname);
@@ -893,8 +1016,19 @@
     if (field) { field.addEventListener("change", autoApply); }
     field = el("until");
     if (field) { field.addEventListener("change", autoApply); }
+    field = el("q");
+    if (field) { field.addEventListener("change", autoApply); }
+    var clear = el("fanout-clear");
+    if (clear) {
+      clear.addEventListener("click", function () {
+        state.fanout = null;
+        updateFanoutChip();
+        loadList();
+      });
+    }
     var boxes = document.querySelectorAll("cds-checkbox");
     for (var i = 0; i < boxes.length; i++) {
+      if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
       boxes[i].addEventListener("cds-checkbox-changed", autoApply);
     }
     var reset = el("reset");
@@ -902,8 +1036,15 @@
       reset.addEventListener("click", function () {
         if (el("since")) { el("since").value = ""; }
         if (el("until")) { el("until").value = ""; }
+        if (el("q")) { el("q").value = ""; }
+        state.selectedRepos = [];
+        state.fanout = null;
+        updateFanoutChip();
         var boxes = document.querySelectorAll("cds-checkbox");
-        for (var i = 0; i < boxes.length; i++) { boxes[i].checked = false; }
+        for (var i = 0; i < boxes.length; i++) {
+          if (repoBoxes.indexOf(boxes[i]) !== -1) { continue; }
+          boxes[i].checked = false;
+        }
         loadList();
       });
     }

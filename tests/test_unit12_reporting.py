@@ -367,3 +367,118 @@ class TestReportServer:
     def test_markdown_only_options_require_markdown(self, capsys):
         assert main(["report", "--since", "2026-01-01"]) == 2
         assert "--markdown" in capsys.readouterr().err
+
+
+def _fanout_record(thread_id, *, status="success",
+                   ts_start="2026-12-03T12:00:00+00:00",
+                   ts_end="2026-12-03T12:10:00+00:00",
+                   fanout_id="", repo="", repo_id="", branch="", slug=""):
+    final = {}
+    if fanout_id:
+        final["fanout_id"] = fanout_id
+    if repo:
+        final["fanout_repo"] = repo
+    if repo_id:
+        final["fanout_repo_id"] = repo_id
+    if branch:
+        final["fanout_branch"] = branch
+    if slug:
+        final["fanout_slug"] = slug
+    return RunRecord(
+        thread_id=thread_id, run_id=thread_id, dir=Path("/runs") / thread_id,
+        subject=thread_id, ts_start=ts_start, ts_end=ts_end, status=status,
+        attempts=[], final=final)
+
+
+class TestRunMetadata:
+    def test_old_checkpoint_returns_blank_fields(self):
+        record = _fanout_record("old")
+        assert (record.fanout_id, record.fanout_repo, record.fanout_repo_id,
+                record.fanout_branch, record.fanout_slug) == ("",) * 5
+
+    def test_new_checkpoint_round_trips_all_five_fields(self):
+        record = _fanout_record(
+            "new", fanout_id="20261203T120000Z-1", repo="api",
+            repo_id="/repos/api", branch="loop/fanout/a", slug="a")
+        assert record.fanout_id == "20261203T120000Z-1"
+        assert record.fanout_repo == "api"
+        assert record.fanout_repo_id == "/repos/api"
+        assert record.fanout_branch == "loop/fanout/a"
+        assert record.fanout_slug == "a"
+
+
+class TestRepoStats:
+    def _records(self):
+        return [
+            _fanout_record("a1", status="success", repo="api",
+                           repo_id="/repos/api", slug="a",
+                           ts_start="2026-12-01T10:00:00+00:00",
+                           ts_end="2026-12-01T10:10:00+00:00"),
+            _fanout_record("a2", status="failed", repo="api",
+                           repo_id="/repos/api", slug="b",
+                           ts_start="2026-12-01T11:00:00+00:00",
+                           ts_end="2026-12-01T11:05:00+00:00"),
+            _fanout_record("a3", status="interrupted", repo="api",
+                           repo_id="/repos/api", slug="c",
+                           ts_start="2026-12-02T09:00:00+00:00",
+                           ts_end="2026-12-02T09:01:00+00:00"),
+            _fanout_record("w1", status="running", repo="web",
+                           repo_id="/repos/web", slug="d",
+                           ts_start="2026-12-02T12:00:00+00:00",
+                           ts_end="2026-12-02T12:02:00+00:00"),
+            _fanout_record("u1", status="unreadable",
+                           ts_start="2026-12-03T12:00:00+00:00",
+                           ts_end="2026-12-03T12:00:00+00:00"),
+        ]
+
+    def test_counts_and_rates_over_all_records(self):
+        from fabriek.reporting.metrics import repo_stats
+        stats = repo_stats(self._records())
+        api = next(row for row in stats["repos"]
+                   if row["repo_id"] == "/repos/api")
+        assert api["runs"] == 3
+        assert api["counts"] == {
+            "success": 1, "failed": 1, "interrupted": 1,
+            "running": 0, "unreadable": 0}
+        assert api["rates"]["success"] == round(100 / 3, 1)
+        assert api["rates"]["failed"] == round(100 / 3, 1)
+
+    def test_wall_time_and_daily_buckets(self):
+        from fabriek.reporting.metrics import repo_stats
+        api = next(row for row in repo_stats(self._records())["repos"]
+                   if row["repo_id"] == "/repos/api")
+        assert api["wall_time_seconds"] == 960.0
+        assert api["runs_per_day"] == {"2026-12-01": 2, "2026-12-02": 1}
+
+    def test_unattributed_group_reconciles_totals(self):
+        from fabriek.reporting.metrics import repo_stats
+        stats = repo_stats(self._records())
+        unattributed = next(row for row in stats["repos"]
+                            if row["repo_id"] == "")
+        assert unattributed["repo"] == "(unattributed)"
+        assert unattributed["runs"] == 1
+        assert stats["unattributed_runs"] == 1
+        assert stats["total_runs"] == 5
+
+    def test_grouping_follows_repo_id_across_alias_rename(self):
+        from fabriek.reporting.metrics import repo_stats
+        records = [
+            _fanout_record("old", repo="api-old", repo_id="/repos/api",
+                           ts_start="2026-12-01T10:00:00+00:00"),
+            _fanout_record("new", repo="api-new", repo_id="/repos/api",
+                           ts_start="2026-12-02T10:00:00+00:00"),
+        ]
+        stats = repo_stats(records)
+        assert len(stats["repos"]) == 1
+        assert stats["repos"][0]["runs"] == 2
+        assert stats["repos"][0]["repo"] == "api-new"
+
+    def test_equal_aliases_with_different_paths_stay_separate(self):
+        from fabriek.reporting.metrics import repo_stats
+        records = [
+            _fanout_record("one", repo="api", repo_id="/repos/one"),
+            _fanout_record("two", repo="api", repo_id="/repos/two"),
+        ]
+        stats = repo_stats(records)
+        assert {row["repo_id"] for row in stats["repos"]} == {
+            "/repos/one", "/repos/two"}

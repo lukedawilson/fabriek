@@ -165,3 +165,323 @@ def test_apply_and_refresh_are_gone(boot_runs_js):
         "runs.js must not reference the removed Apply button")
     assert not boot_runs_js["queriedRefresh"], (
         "runs.js must not reference the removed Refresh button")
+
+
+DRIVER_COMPOSE = r"""
+"use strict";
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[2], "utf8");
+
+function makeEl(id) {
+  return {
+    id: id, value: "", checked: false, hidden: false, listeners: {}, _attrs: {},
+    setAttribute: function (k, v) { this._attrs[k] = v; },
+    getAttribute: function (k) { return (k in this._attrs) ? this._attrs[k] : null; },
+    removeAttribute: function () {},
+    addEventListener: function (type, fn) {
+      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+    },
+    fire: function (type, event) {
+      (this.listeners[type] || []).forEach(function (fn) {
+        fn(event || { preventDefault: function () {} });
+      });
+    }
+  };
+}
+
+const els = {};
+const statusBoxes = [makeEl("status-failed"), makeEl("status-success")];
+statusBoxes[0]._attrs.value = "failed";
+statusBoxes[1]._attrs.value = "success";
+
+const fetchCalls = [];
+const sandbox = {
+  window: {
+    matchMedia: () => undefined,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener: () => {}
+  },
+  document: {
+    readyState: "complete",
+    hidden: false,
+    addEventListener: () => {},
+    getElementById: (id) => {
+      if (!(id in els)) { els[id] = makeEl(id); }
+      return els[id];
+    },
+    querySelectorAll: (sel) => {
+      if (sel === "cds-checkbox") { return statusBoxes; }
+      return [];
+    },
+    documentElement: { setAttribute: () => {} }
+  },
+  location: {
+    pathname: "/history",
+    search: "?repo=%2Frepos%2Fapi&repo=%2Frepos%2Fweb&fanout=fid&q=unit&status=failed"
+  },
+  history: { replaceState: () => {} },
+  fetch: (url) => { fetchCalls.push(url); return new Promise(() => {}); },
+  URLSearchParams
+};
+vm.runInNewContext(source, sandbox);
+
+const bootUrl = fetchCalls[0];
+const bootCount = fetchCalls.length;
+
+els.q.value = "auth";
+els.q.fire("change");
+const afterSearch = fetchCalls[fetchCalls.length - 1];
+
+els["fanout-clear"].fire("click");
+const afterClear = fetchCalls[fetchCalls.length - 1];
+
+els.reset.fire("click");
+const afterReset = fetchCalls[fetchCalls.length - 1];
+
+process.stdout.write(JSON.stringify({
+  bootUrl: bootUrl,
+  bootCount: bootCount,
+  afterSearch: afterSearch,
+  afterClear: afterClear,
+  afterReset: afterReset
+}));
+"""
+
+
+@pytest.fixture
+def boot_compose(tmp_path):
+    driver = tmp_path / "compose.js"
+    driver.write_text(DRIVER_COMPOSE, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(driver), str(RUNS_JS)],
+        capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"node driver failed: {proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+def _query(url):
+    return url.split("?", 1)[1] if "?" in url else ""
+
+
+def test_deep_linked_repo_and_fanout_and_search_compose(boot_compose):
+    query = _query(boot_compose["bootUrl"])
+    assert "repo=%2Frepos%2Fapi" in query
+    assert "repo=%2Frepos%2Fweb" in query
+    assert "fanout=fid" in query
+    assert "q=unit" in query
+    assert "status=failed" in query
+
+
+def test_search_change_reloads_with_new_value(boot_compose):
+    assert "q=auth" in _query(boot_compose["afterSearch"])
+
+
+def test_fanout_clear_drops_only_the_fanout_filter(boot_compose):
+    query = _query(boot_compose["afterClear"])
+    assert "fanout=" not in query
+    assert "repo=" in query
+
+
+def test_reset_clears_every_new_filter(boot_compose):
+    assert boot_compose["afterReset"] == "/history/data"
+
+
+def test_repo_checkboxes_use_ids_but_display_aliases():
+    js = RUNS_JS.read_text(encoding="utf-8")
+    assert 'value="\' + esc(id) + \'"' in js
+    assert "option.repo" in js
+
+
+DRIVER_STATS_HREF = r"""
+"use strict";
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[2], "utf8");
+
+function makeEl(id) {
+  return {
+    id: id, value: "", checked: false, hidden: false, listeners: {}, _attrs: {},
+    setAttribute: function (k, v) { this._attrs[k] = v; },
+    getAttribute: function (k) { return (k in this._attrs) ? this._attrs[k] : null; },
+    removeAttribute: function () {},
+    addEventListener: function (type, fn) {
+      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+    },
+    fire: function (type, event) {
+      (this.listeners[type] || []).forEach(function (fn) {
+        fn(event || { preventDefault: function () {} });
+      });
+    }
+  };
+}
+
+const els = {};
+const statusBoxes = [makeEl("status-failed"), makeEl("status-success")];
+statusBoxes[0]._attrs.value = "failed";
+statusBoxes[1]._attrs.value = "success";
+
+const sandbox = {
+  window: {
+    matchMedia: () => undefined,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener: () => {}
+  },
+  document: {
+    readyState: "complete",
+    hidden: false,
+    addEventListener: () => {},
+    getElementById: (id) => {
+      if (!(id in els)) { els[id] = makeEl(id); }
+      return els[id];
+    },
+    querySelectorAll: (sel) => {
+      if (sel === "cds-checkbox") { return statusBoxes; }
+      return [];
+    },
+    documentElement: { setAttribute: () => {} }
+  },
+  location: {
+    pathname: "/history",
+    search: "?repo=%2Frepos%2Fapi&repo=%2Frepos%2Fweb&fanout=fid&q=unit&status=failed"
+  },
+  history: { replaceState: () => {} },
+  fetch: () => new Promise(() => {}),
+  URLSearchParams
+};
+vm.runInNewContext(source, sandbox);
+
+const statsLink = els["stats-link"];
+process.stdout.write(JSON.stringify({
+  hasLink: Boolean(statsLink),
+  href: statsLink ? statsLink._attrs.href : null
+}));
+"""
+
+
+@pytest.fixture
+def boot_stats_href(tmp_path):
+    driver = tmp_path / "stats_href.js"
+    driver.write_text(DRIVER_STATS_HREF, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(driver), str(RUNS_JS)],
+        capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"node driver failed: {proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+def test_stats_header_link_carries_repo_and_fanout(boot_stats_href):
+    assert boot_stats_href["hasLink"]
+    href = boot_stats_href["href"]
+    assert href.startswith("/stats?")
+    query = _query(href)
+    assert "repo=%2Frepos%2Fapi" in query
+    assert "repo=%2Frepos%2Fweb" in query
+    assert "fanout=fid" in query
+    assert "status=" not in query
+    assert "q=" not in query
+
+
+DRIVER_STATS_PAGE = r"""
+"use strict";
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[2], "utf8");
+
+function makeEl(id) {
+  return {
+    id: id, value: "", checked: false, hidden: false, listeners: {}, _attrs: {},
+    innerHTML: "",
+    setAttribute: function (k, v) { this._attrs[k] = v; },
+    getAttribute: function (k) { return (k in this._attrs) ? this._attrs[k] : null; },
+    removeAttribute: function () {},
+    addEventListener: function (type, fn) {
+      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+    },
+    fire: function (type, event) {
+      (this.listeners[type] || []).forEach(function (fn) {
+        fn(event || { preventDefault: function () {} });
+      });
+    }
+  };
+}
+
+const els = {};
+const windowRadios = ["7", "30", "90", "custom"].map(function (value) {
+  const radio = makeEl("win-" + value);
+  radio.value = value;
+  return radio;
+});
+const payload = {
+  notice: "",
+  repo_options: [{ id: "/repos/api", repo: "api" }],
+  stats: { repos: [
+    { repo: "api", repo_id: "/repos/api", runs: 2,
+      counts: { success: 1, failed: 1, interrupted: 0, running: 0, unreadable: 0 },
+      rates: { success: 50, failed: 50, interrupted: 0, running: 0, unreadable: 0 },
+      wall_time_seconds: 100, runs_per_day: { "2026-12-03": 2 } },
+    { repo: "(unattributed)", repo_id: "", runs: 1,
+      counts: { success: 1, failed: 0, interrupted: 0, running: 0, unreadable: 0 },
+      rates: { success: 100, failed: 0, interrupted: 0, running: 0, unreadable: 0 },
+      wall_time_seconds: 5, runs_per_day: { "2026-12-02": 1 } }
+  ] }
+};
+const sandbox = {
+  window: {
+    matchMedia: () => undefined,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener: () => {}
+  },
+  document: {
+    readyState: "complete",
+    hidden: false,
+    addEventListener: () => {},
+    getElementById: (id) => {
+      if (!(id in els)) { els[id] = makeEl(id); }
+      return els[id];
+    },
+    querySelectorAll: (sel) => {
+      if (String(sel).indexOf("window") !== -1) { return windowRadios; }
+      return [];
+    },
+    documentElement: { setAttribute: () => {} }
+  },
+  location: {
+    pathname: "/stats",
+    search: "?repo=%2Frepos%2Fapi&fanout=fid&window=custom&since=2026-12-01&until=2026-12-04"
+  },
+  history: { replaceState: () => {} },
+  fetch: () => Promise.resolve({
+    ok: true, json: () => Promise.resolve(payload)
+  }),
+  URLSearchParams
+};
+vm.runInNewContext(source, sandbox);
+setTimeout(function () {
+  process.stdout.write(JSON.stringify({
+    body: els["stats-body"] ? els["stats-body"].innerHTML : ""
+  }));
+}, 0);
+"""
+
+
+@pytest.fixture
+def boot_stats_page(tmp_path):
+    driver = tmp_path / "stats_page.js"
+    driver.write_text(DRIVER_STATS_PAGE, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(driver), str(ROOT / "src" / "fabriek" / "viz"
+                                     / "assets" / "stats.js")],
+        capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"node driver failed: {proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+def test_stats_rows_drill_down_by_repo_id_and_window(boot_stats_page):
+    body = boot_stats_page["body"]
+    assert 'href="/history?' in body
+    assert "repo=%2Frepos%2Fapi" in body
+    assert "repo=%28unattributed%29" in body
+    assert "since=2026-12-01" in body
+    assert "until=2026-12-04" in body
+    assert "fanout=fid" in body

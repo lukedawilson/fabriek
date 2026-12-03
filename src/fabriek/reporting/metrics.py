@@ -591,3 +591,57 @@ def apply_filters(
                 continue
         result.append(record)
     return result
+
+
+def repo_stats(run_records: list[RunRecord]) -> dict:
+    """Pure per-repo aggregation keyed by the stable repo id.
+
+    Grouping follows ``fanout_repo_id`` (the resolved repo-root path); the
+    display label is the newest record's ``fanout_repo``. Records with no
+    metadata form one ``(unattributed)`` group with an empty id so totals
+    reconcile with the run list.
+    """
+    groups: dict[str, list[RunRecord]] = {}
+    for record in run_records:
+        groups.setdefault(record.fanout_repo_id, []).append(record)
+
+    rows: list[dict] = []
+    for repo_id, group in groups.items():
+        newest = max(group, key=lambda r: (r.ts_start or "", r.thread_id))
+        label = newest.fanout_repo or "(unattributed)"
+        total = len(group)
+        counts = {status: sum(1 for r in group if r.status == status)
+                  for status in STATUS_VALUES}
+        rates = {
+            status: (round(counts[status] * 100.0 / total, 1)
+                     if total else None)
+            for status in STATUS_VALUES
+        }
+        wall = 0.0
+        per_day: dict[str, int] = {}
+        for record in group:
+            start = record.ts_start_dt
+            end = parse_ts(record.ts_end)
+            if start is not None and end is not None:
+                wall += max((end - start).total_seconds(), 0.0)
+            if start is not None:
+                day = start.date().isoformat()
+                per_day[day] = per_day.get(day, 0) + 1
+        rows.append({
+            "repo_id": repo_id,
+            "repo": label,
+            "runs": total,
+            "counts": counts,
+            "rates": rates,
+            "wall_time_seconds": round(wall, 2),
+            "runs_per_day": dict(sorted(per_day.items())),
+        })
+
+    rows.sort(key=lambda row: (row["repo_id"] == "", row["repo"],
+                               row["repo_id"]))
+    return {
+        "repos": rows,
+        "total_runs": len(run_records),
+        "unattributed_runs": sum(
+            len(group) for repo_id, group in groups.items() if not repo_id),
+    }

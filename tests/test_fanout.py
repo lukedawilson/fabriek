@@ -793,3 +793,204 @@ class TestRunFanoutCompanions:
         err = capsys.readouterr().err
         assert "platform" in err
         assert "does not exist" in err
+
+
+class TestWorktreePrefix:
+    def test_default_name_is_unchanged(self):
+        from fabriek.engine.fanout import worktree_name
+        assert worktree_name("unit-7") == "fanout-unit-7"
+
+    def test_prefixed_name_uses_at_separator(self):
+        from fabriek.engine.fanout import worktree_name
+        assert worktree_name("unit-7", "api") == "fanout-api@unit-7"
+
+    def test_composed_paths_cannot_collide(self, repo, tmp_path):
+        from fabriek.engine.fanout import worktree_name
+        first = worktree_name("unit-7", "api")
+        second = worktree_name("7", "api-unit")
+        assert first != second
+
+    def test_plan_prefix_keeps_branch_and_depth(self, repo, tmp_path):
+        pipeline = repo / "fabriek" / "pipeline.yaml"
+        plan = plan_fanout(
+            _two_entries(repo), pipeline=pipeline, repo_root=repo,
+            base_ref="HEAD", worktree_root=tmp_path / "wt",
+            shared_flags=(), worktree_prefix="api")
+        first = plan.entries[0]
+        assert first.worktree == tmp_path / "wt" / "fanout-api@a"
+        assert first.branch == "loop/fanout/a"
+        assert first.worktree.parent == plan.worktree_root
+
+
+class TestManifestRunsTranslation:
+    def _registry(self):
+        registry = _registry_with(PlanDocumentLoader())
+        registry.add_document_loader(TestNonCapableLoaders._HalfLoader())
+        return registry
+
+    def test_loader_owned_option_becomes_raw_argv(self):
+        from fabriek.engine.fanout import translate_manifest_runs
+        flags = translate_manifest_runs(
+            self._registry(), '[{"plan":"docs/a.md"}]')
+        assert flags == ("--plan", "docs/a.md")
+
+    def test_unknown_and_orchestration_keys_rejected(self):
+        from fabriek.engine.fanout import translate_manifest_runs
+        for key in ("base-ref", "worktree-root", "max-attempts", "nope"):
+            with pytest.raises(FanoutUsageError, match="unknown run option"):
+                translate_manifest_runs(
+                    self._registry(), '[{"%s":"x"}]' % key)
+
+    def test_malformed_json_and_shapes_rejected(self):
+        from fabriek.engine.fanout import translate_manifest_runs
+        for raw in ("not json", '{"plan":"a"}', '[{"plan":1}]',
+                    '[{"plan":"a","x":"b"}]', '[{}]'):
+            with pytest.raises(FanoutUsageError):
+                translate_manifest_runs(self._registry(), raw)
+
+    def test_known_non_capable_option_still_refused_by_raw_argv(self):
+        from fabriek.engine.fanout import translate_manifest_runs
+        registry = self._registry()
+        flags = translate_manifest_runs(registry, '[{"half-doc":"x"}]')
+        with pytest.raises(FanoutUsageError, match="does not support fanout"):
+            build_fanout_parser(registry, flags)
+
+
+class TestContainment:
+    def test_absolute_path_inside_repo_is_allowed(self, repo):
+        from fabriek.engine.fanout import validate_entry_containment
+        entries = [FanoutEntry("a", "plan a",
+                               ("--plan", str((repo / "plan-a.md").resolve())))]
+        validate_entry_containment(entries, repo)
+
+    def test_absolute_path_outside_repo_is_usage_error(self, repo, tmp_path):
+        from fabriek.engine.fanout import validate_entry_containment
+        outside = tmp_path / "elsewhere.md"
+        outside.write_text("# outside")
+        entries = [FanoutEntry("a", "plan a", ("--plan", str(outside)))]
+
+        with pytest.raises(FanoutUsageError, match="outside the repo"):
+            validate_entry_containment(entries, repo)
+
+    def test_non_path_values_are_unaffected(self, repo):
+        from fabriek.engine.fanout import validate_entry_containment
+        validate_entry_containment(
+            [FanoutEntry("a", "unit a", ("--aidlc-unit", "unit-7"))], repo)
+
+
+class TestBranchPreflight:
+    def test_legacy_path_names_move_and_remove(self, repo, tmp_path):
+        from fabriek.engine.fanout import create_worktree, worktree_conflict
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        legacy = repo.parent / "fanout-a"
+        assert create_worktree(repo, legacy, "loop/fanout/a", base) is None
+
+        message = worktree_conflict(repo, tmp_path / "wt" / "fanout-api@a",
+                                    "loop/fanout/a")
+        assert message is not None
+        assert f"git worktree move {legacy}" in message
+        assert f"git worktree remove {legacy}" in message
+
+    def test_repo_root_checkout_names_switch_or_remove(self, repo):
+        from fabriek.engine.fanout import worktree_conflict
+        _git(repo, "checkout", "-q", "-b", "loop/fanout/root")
+        message = worktree_conflict(repo, repo.parent / "fanout-x@root",
+                                    "loop/fanout/root")
+        assert message is not None
+        assert "switch that checkout" in message
+        assert f"git worktree remove {repo}" in message
+
+    def test_arbitrary_worktree_checkout_is_named(self, repo, tmp_path):
+        from fabriek.engine.fanout import create_worktree, worktree_conflict
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        held = tmp_path / "held"
+        assert create_worktree(repo, held, "loop/fanout/held", base) is None
+        message = worktree_conflict(repo, tmp_path / "wt" / "fanout-api@held",
+                                    "loop/fanout/held")
+        assert message is not None
+        assert str(held) in message
+
+    def test_no_conflict_when_branch_is_free_or_target_exists(self, repo,
+                                                              tmp_path):
+        from fabriek.engine.fanout import create_worktree, worktree_conflict
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        assert worktree_conflict(repo, tmp_path / "wt" / "fanout-a",
+                                 "loop/fanout/a") is None
+        target = tmp_path / "wt" / "fanout-a"
+        assert create_worktree(repo, target, "loop/fanout/a", base) is None
+        assert worktree_conflict(repo, target, "loop/fanout/a") is None
+
+    def test_dry_run_plan_conflict_is_usage_error(self, repo, tmp_path):
+        from fabriek.engine.fanout import check_plan_conflicts
+        base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        create_worktree(repo, repo.parent / "fanout-a", "loop/fanout/a", base)
+        pipeline = repo / "fabriek" / "pipeline.yaml"
+        plan = plan_fanout(_two_entries(repo), pipeline=pipeline,
+                           repo_root=repo, base_ref="HEAD",
+                           worktree_root=tmp_path / "wt", shared_flags=())
+        with pytest.raises(FanoutUsageError, match="already checked out"):
+            check_plan_conflicts(plan)
+
+
+class TestChildEnvMetadata:
+    def test_metadata_forwarded_and_orchestration_scrubbed(self, monkeypatch):
+        from fabriek.engine.fanout import (
+            FANOUT_ID_ENV, FANOUT_REPO_ENV, FANOUT_REPO_ID_ENV, PARENT_TOKEN_ENV,
+            RUNS_ENV, _child_env,
+        )
+        monkeypatch.setenv(FANOUT_ID_ENV, "id-1")
+        monkeypatch.setenv(FANOUT_REPO_ENV, "api")
+        monkeypatch.setenv(FANOUT_REPO_ID_ENV, "/repos/api")
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "parent")
+        monkeypatch.setenv(RUNS_ENV, '[{"plan":"a.md"}]')
+
+        env = _child_env("run-token", branch="loop/fanout/a", slug="a")
+
+        assert env["FABRIEK_FANOUT_BRANCH"] == "loop/fanout/a"
+        assert env["FABRIEK_FANOUT_SLUG"] == "a"
+        assert env[FANOUT_ID_ENV] == "id-1"
+        assert env[TOKEN_ENV] == "run-token"
+        assert PARENT_TOKEN_ENV not in env
+        assert RUNS_ENV not in env
+
+
+class TestRepoProtocolEmission:
+    def _rows(self):
+        return [FanoutStatus("a", "loop/fanout/a", Path("/repo/wt"), None,
+                             "PASSED", "start", "finish")]
+
+    def test_parent_token_emits_entry_and_outcome(self, monkeypatch, capsys):
+        from fabriek.engine.fanout import _emit_repo_protocol, PARENT_TOKEN_ENV
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "ptok")
+        _emit_repo_protocol(self._rows(), Path("/repo"), {"a": "plan a.md"})
+        out = capsys.readouterr().out.splitlines()
+        assert out[0].startswith("FABRIEK_FANOUT_ENTRY:")
+        payload = __import__("json").loads(out[0].split(":", 1)[1])
+        assert payload["slug"] == "a"
+        assert payload["label"] == "plan a.md"
+        assert payload["outcome"] == "PASSED"
+        assert out[1] == "FABRIEK_FANOUT_REPO_OUTCOME:ptok:SUCCESS"
+
+    def test_no_parent_token_emits_nothing(self, monkeypatch, capsys):
+        from fabriek.engine.fanout import _emit_repo_protocol
+        monkeypatch.delenv("FABRIEK_FANOUT_PARENT_TOKEN", raising=False)
+        _emit_repo_protocol(self._rows(), Path("/repo"))
+        assert capsys.readouterr().out == ""
+
+
+class TestParentTokenOverride:
+    def test_parent_token_orchestrates_even_on_loop_branch(self, repo,
+                                                          monkeypatch):
+        from fabriek.engine.cli import _runs_in_place
+        _git(repo, "checkout", "-q", "-b", "loop/fanout/x")
+        monkeypatch.chdir(repo)
+        monkeypatch.delenv("FABRIEK_FANOUT_TOKEN", raising=False)
+        monkeypatch.setenv("FABRIEK_FANOUT_PARENT_TOKEN", "ptok")
+        assert _runs_in_place() is False
+
+    def test_run_token_still_runs_in_place(self, repo, monkeypatch):
+        from fabriek.engine.cli import _runs_in_place
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "tok")
+        monkeypatch.delenv("FABRIEK_FANOUT_PARENT_TOKEN", raising=False)
+        assert _runs_in_place() is True

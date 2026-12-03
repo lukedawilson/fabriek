@@ -8,11 +8,12 @@ steer the retry cycle, and a SQLite checkpointer makes runs crash-resumable
 from __future__ import annotations
 
 import operator
+import os
 import time
 import uuid
 import webbrowser
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -91,6 +92,12 @@ class LoopState(TypedDict):
     thread_id: str
     brief_hashes: Annotated[dict[str, str], _merge_artifacts]  # step name -> input hash (033)
     brief_retries: Annotated[dict[str, int], _merge_counts]  # step name -> coverage retries used (041)
+    # Cross-repo fanout metadata (informational only; absent on old runs).
+    fanout_id: NotRequired[str]
+    fanout_repo: NotRequired[str]
+    fanout_repo_id: NotRequired[str]
+    fanout_branch: NotRequired[str]
+    fanout_slug: NotRequired[str]
 
 
 def build_graph(runtime: Runtime, checkpointer=None):
@@ -299,6 +306,11 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             "thread_id": thread_id,
             "brief_hashes": {},
             "brief_retries": {},
+            "fanout_id": os.environ.get("FABRIEK_FANOUT_ID", ""),
+            "fanout_repo": os.environ.get("FABRIEK_FANOUT_REPO", ""),
+            "fanout_repo_id": os.environ.get("FABRIEK_FANOUT_REPO_ID", ""),
+            "fanout_branch": os.environ.get("FABRIEK_FANOUT_BRANCH", ""),
+            "fanout_slug": os.environ.get("FABRIEK_FANOUT_SLUG", ""),
         }
     bus = viz_bus
     with SqliteSaver.from_conn_string(db) as saver:

@@ -79,6 +79,85 @@ Exit code is `0` on pipeline success, `1` otherwise.
   subscription (device flow); `copilot-models` lists the models the token's
   tier can use. See [LLM providers](llm-providers.md).
 
+## Cross-repo fanout
+
+`fabriek fanout <manifest>` runs independent pipelines across locally
+checked-out sibling repositories and presents every result in one flat,
+filterable run list. The manifest path is always explicit; there is no
+default filename and no sibling discovery.
+
+```yaml
+repos:
+  api:
+    path: ../api
+    pipeline: fabriek/pipeline.yaml
+    runs:
+      - plan: planning-docs/042-auth.md
+      - aidlc-unit: unit-7
+  web:
+    path: ../web
+```
+
+- **Manifest.** Only `repos` is allowed at the top level. Repo keys are
+  display names and worktree prefixes; `path` is required, resolves relative
+  to the manifest with strict `${VAR}` and `~` expansion, and must be a git
+  worktree root. `pipeline` is repo-relative (default
+  `fabriek/pipeline.yaml`) and must stay inside the repo and be tracked in
+  the base commit. `runs` is optional: absent means the repo resolves its own
+  default source; `runs: []` is rejected rather than silently meaning the
+  default. Each item is a one-key mapping whose key is a document-loader flag
+  without `--` and whose value is a scalar string; unknown keys and
+  orchestration options such as `base-ref` are usage errors.
+- **Nested execution.** The parent spawns one stock `python -m fabriek` per
+  repo with that repo as its working directory, so each repo loads its own
+  extensions and resolves its own sources. A repo child carrying the parent
+  token orchestrates even when its checkout is on a `loop/` branch; the
+  single-run token still means run in place. Repo-level loader validation,
+  document containment, pipeline tracking, and worktree conflicts fail
+  before that repo creates a worktree, and one repo failing does not cancel
+  the others.
+- **Worktree names.** A cross-repo child names worktrees
+  `fanout-<repo>@<slug>` beside each repo (branches stay
+  `loop/fanout/<slug>`). `@` cannot occur in either normalized slug, so
+  `api` + `unit-7` and `api-unit` + `7` cannot collide. Single-repo runs keep
+  `fanout-<slug>`.
+- **Branch conflicts.** If an entry branch is already checked out at the
+  legacy unprefixed `fanout-<slug>` path, the error names
+  `git worktree move <legacy> <prefixed>` and the
+  `git worktree remove <legacy>` alternative. If it is checked out at the
+  repo root or any other worktree, the error names that path and instructs
+  you to switch it to another branch or remove it. The engine never switches,
+  moves, or removes an existing checkout itself. Dry-run reports a usage
+  error; execution marks only that entry `SKIPPED` while other ready entries
+  proceed.
+- **Output and exit codes.** Child output is prefixed `[<repo>]`; the final
+  table is flat in manifest order then entry order and carries repo, source,
+  branch, state, age, and the live viz URL. Exit `0` only when every entry
+  passes, `1` for any failed/aborted entry or repo orchestrator failure, and
+  `2` for manifest or invocation usage errors before execution. One ctrl+c
+  terminates every repo child. Nothing pushes, merges, or rebases.
+- **Dry-run.** `--dry-run` starts no history server and no worktrees; it runs
+  each repo child sequentially with `--dry-run`, prefixes its output with the
+  repo name, validates loader-owned flags and document containment, and
+  prints the real per-entry plan. It exits `0` when every plan is valid and
+  `2` when any repo reports a usage error.
+- **Runs and Stats.** Unless `--no-viz` is set, the parent starts the history
+  server before spawning children and prints a Runs URL pre-filtered by the
+  fanout id (`/history?fanout=<id>`) and a Stats URL (`/stats?fanout=<id>`).
+  The Runs page adds repeatable `repo` (an exact `fanout_repo_id`, with the
+  reserved `(unattributed)` value; values are not comma-split), exact
+  `fanout`, and `q` search filters. Groups compose with AND. Repo checkboxes
+  use the resolved repo-root path as their value and the newest manifest
+  alias only as a label, so renaming a manifest key does not split a repo's
+  history and reusing an alias for another path does not merge two repos.
+  The Stats page aggregates by that same repo id and its drill-down links
+  carry it back to `/history`.
+- **External state dirs.** Central Runs and Stats discovery keeps reading
+  direct children of the default global runs root. A pipeline with an
+  explicit `state_dir` outside that root still runs, appears in the CLI
+  table, and keeps its own live viz, but its history record is not merged
+  into the central Runs or Stats pages.
+
 ## Onboarding commands
 
 `fabriek init` scaffolds the onboarding surface for a repo, and

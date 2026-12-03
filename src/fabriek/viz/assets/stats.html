@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-theme="dark" class="cds-theme-zone-g100">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fabriek stats</title>
+<link rel="stylesheet" href="vendor/themes.css">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="/vendor/ui-shell.min.js"></script>
+<script type="module" src="/vendor/checkbox.min.js"></script>
+<script type="module" src="/vendor/button.min.js"></script>
+<script type="module" src="/vendor/data-table.min.js"></script>
+</head>
+<body>
+<a class="skip" href="#stats-main">Skip to stats</a>
+<cds-header class="hdr" aria-label="fabriek stats">
+  <cds-header-name><span class="mark" aria-hidden="true"></span>fabriek stats</cds-header-name>
+  <nav class="hdr-right" aria-label="Stats actions">
+    <a class="hdr-link" href="/history">Runs</a>
+    <a class="hdr-link" href="/history">History</a>
+    <cds-header-global-action id="theme-toggle"
+            data-testid="theme-toggle" aria-label="Switch to light theme">
+      <span id="theme-icon" class="ic" aria-hidden="true">
+        <svg class="ic-sun" viewBox="0 0 16 16" width="16" height="16" fill="none">
+          <circle cx="8" cy="8" r="3.33" fill="currentColor"/>
+          <path stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+                d="M8 .67v2M8 13.33v2M.67 8h2M13.33 8h2M2.81 2.81l.95.95M12.24 12.24l.95.95M13.19 2.81l-.95.95M3.76 12.24l-.95.95"/>
+        </svg>
+        <svg class="ic-moon" viewBox="0 0 16 16" width="16" height="16">
+          <path d="M14 8.53A6 6 0 1 1 7.47 2 4.67 4.67 0 0 0 14 8.53Z" fill="currentColor"/>
+        </svg>
+      </span>
+    </cds-header-global-action>
+  </nav>
+</cds-header>
+<main class="runs-shell" id="stats-main">
+  <form id="filters" class="filters" autocomplete="off">
+    <div class="panel-h"><span>Filters</span></div>
+    <div class="filters-row">
+      <fieldset class="field repo-field" id="repo-field">
+        <legend>Repo</legend>
+        <span id="repo-options"></span>
+      </fieldset>
+      <fieldset class="field window-field" id="window-field">
+        <legend>Window</legend>
+        <label><input type="radio" name="window" value="7"> 7 d</label>
+        <label><input type="radio" name="window" value="30" checked> 30 d</label>
+        <label><input type="radio" name="window" value="90"> 90 d</label>
+        <label><input type="radio" name="window" value="custom"> custom</label>
+      </fieldset>
+      <label class="field">From
+        <input id="since" type="date" name="since"></label>
+      <label class="field">To
+        <input id="until" type="date" name="until"></label>
+      <span id="fanout-chip" class="fanout-chip" hidden>Fanout
+        <span id="fanout-id" class="mono"></span>
+        <cds-button id="fanout-clear" kind="ghost" size="sm">Clear</cds-button>
+      </span>
+      <cds-button id="reset" kind="tertiary" size="sm">Reset</cds-button>
+    </div>
+  </form>
+  <div id="stats-notice" class="notice" role="status" aria-live="polite"></div>
+  <section class="panel" aria-label="Per-repo stats">
+    <div class="panel-h"><span>Per-repo stats</span>
+      <span id="repo-count" class="legend mono"></span></div>
+    <div class="table-wrap">
+      <cds-table class="runs-table stats-table" size="sm">
+        <cds-table-head>
+          <cds-table-header-row>
+            <cds-table-header-cell>Repo</cds-table-header-cell>
+            <cds-table-header-cell>Runs</cds-table-header-cell>
+            <cds-table-header-cell>Success</cds-table-header-cell>
+            <cds-table-header-cell>Failed</cds-table-header-cell>
+            <cds-table-header-cell>Interrupted</cds-table-header-cell>
+            <cds-table-header-cell>Running</cds-table-header-cell>
+            <cds-table-header-cell>Unreadable</cds-table-header-cell>
+            <cds-table-header-cell>Rate</cds-table-header-cell>
+            <cds-table-header-cell>Wall time</cds-table-header-cell>
+            <cds-table-header-cell>View</cds-table-header-cell>
+          </cds-table-header-row>
+        </cds-table-head>
+        <cds-table-body id="stats-body"></cds-table-body>
+      </cds-table>
+    </div>
+  </section>
+  <section class="panel" aria-label="Runs over time">
+    <div class="panel-h"><span>Runs over time</span>
+      <span class="legend mono">ECharts</span></div>
+    <div class="chart-grid">
+      <div class="chart-slot wide"><div class="chart-title">Runs per day</div>
+        <div id="chart-runs" class="chart"></div></div>
+    </div>
+  </section>
+</main>
+<script src="echarts.min.js"></script>
+<script src="stats.js"></script>
+</body>
+</html>

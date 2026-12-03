@@ -86,3 +86,46 @@ def test_theme_sheet_inlines_before_skin(build_tool, tmp_path):
     theme_at = page.index("cds-theme-zone-g100")
     skin_at = page.index("body { color: red; }")
     assert theme_at < skin_at, "theme sheet must inline before the skin"
+
+
+def _scaffold_stats(build_tool, tmp_path):
+    _scaffold(build_tool, tmp_path)
+    assets = build_tool.ASSETS
+    (assets / "stats.html").write_text(
+        '<link rel="stylesheet" href="vendor/themes.css">'
+        '<link rel="stylesheet" href="styles.css">'
+        '<script src="echarts.min.js"></script>'
+        '<script src="stats.js"></script>'
+        '<main id="stats-main">fabriek stats</main>')
+    (assets / "stats.js").write_text("// stats body\n")
+    build_tool.STATS_HTML = assets / "stats.html"
+    build_tool.STATS_JS = assets / "stats.js"
+    build_tool.ECHARTS_JS = (
+        ROOT / "src" / "fabriek" / "viz" / "assets" / "echarts.min.js")
+
+
+def test_stats_assets_are_inlined(build_tool, tmp_path):
+    _scaffold_stats(build_tool, tmp_path)
+    assert build_tool.main([]) == 0
+    page = (tmp_path / "page.py").read_text()
+    assert "STATS_PAGE = " in page
+    assert "fabriek stats" in page
+    assert "// stats body" in page
+
+
+def test_hand_edit_to_generated_stats_output_fails_check(build_tool,
+                                                        tmp_path):
+    _scaffold_stats(build_tool, tmp_path)
+    assert build_tool.main([]) == 0
+    assert build_tool.main(["--check"]) == 0
+    page_path = tmp_path / "page.py"
+    page_path.write_text(page_path.read_text() + "\n# hand edit\n")
+    assert build_tool.main(["--check"]) == 1
+
+
+def test_real_stats_page_is_generated_and_ascii():
+    from fabriek.viz.page import STATS_PAGE
+    assert STATS_PAGE
+    assert "fabriek stats" in STATS_PAGE
+    assert 'id="stats-body"' in STATS_PAGE
+    assert STATS_PAGE.isascii()

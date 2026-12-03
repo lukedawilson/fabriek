@@ -201,6 +201,30 @@ class RunRecord:
     def attempt_count(self) -> int:
         return len(self.attempts)
 
+    def _final_text(self, key: str) -> str:
+        value = self.final.get(key) if isinstance(self.final, dict) else None
+        return str(value) if value else ""
+
+    @property
+    def fanout_id(self) -> str:
+        return self._final_text("fanout_id")
+
+    @property
+    def fanout_repo(self) -> str:
+        return self._final_text("fanout_repo")
+
+    @property
+    def fanout_repo_id(self) -> str:
+        return self._final_text("fanout_repo_id")
+
+    @property
+    def fanout_branch(self) -> str:
+        return self._final_text("fanout_branch")
+
+    @property
+    def fanout_slug(self) -> str:
+        return self._final_text("fanout_slug")
+
     def attempt_verdicts(self, number: int) -> list[StepVerdict]:
         for attempt in self.attempts:
             if attempt.number == number:

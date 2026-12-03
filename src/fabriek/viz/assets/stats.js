@@ -1,0 +1,334 @@
+(function () {
+  "use strict";
+
+  var chart = null;
+  var state = { payload: null, selected: [], fanout: null };
+
+  function el(id) { return document.getElementById(id); }
+
+  function esc(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function setText(id, value) {
+    var node = el(id);
+    if (node) { node.textContent = value === null || value === undefined ? "" : value; }
+  }
+
+  function show(node, visible) {
+    if (node) { node.hidden = !visible; }
+  }
+
+  /* Theme ------------------------------------------------------------- */
+  function applyTheme(theme) {
+    if (document.documentElement.setAttribute) {
+      document.documentElement.setAttribute("data-theme", theme);
+      document.documentElement.setAttribute("class",
+        theme === "dark" ? "cds-theme-zone-g100" : "cds-theme-zone-white");
+    }
+    var btn = el("theme-toggle");
+    if (btn) {
+      btn.setAttribute("aria-label", theme === "dark"
+        ? "Switch to light theme" : "Switch to dark theme");
+    }
+  }
+
+  function initialTheme() {
+    try {
+      var stored = window.localStorage && window.localStorage.getItem("adl-theme");
+      if (stored === "dark" || stored === "light") { return stored; }
+    } catch (err) { /* session-only */ }
+    try {
+      if (window.matchMedia
+          && window.matchMedia("(prefers-color-scheme: light)").matches) {
+        return "light";
+      }
+    } catch (err) { /* default dark */ }
+    return "dark";
+  }
+
+  var theme = initialTheme();
+  applyTheme(theme);
+
+  function token(name) {
+    return getComputedStyle(document.documentElement)
+      .getPropertyValue(name).trim();
+  }
+
+  function num(value) {
+    return (value === null || value === undefined) ? "--" : String(value);
+  }
+
+  function pct(value) {
+    return (value === null || value === undefined) ? "--" : value + "%";
+  }
+
+  /* Window ------------------------------------------------------------ */
+  function windowPreset() {
+    var radios = document.querySelectorAll('#window-field input[name="window"]');
+    for (var i = 0; i < radios.length; i++) {
+      if (radios[i].checked) { return radios[i].value; }
+    }
+    return "30";
+  }
+
+  function isoDate(date) {
+    return date.toISOString().slice(0, 10);
+  }
+
+  function windowRange() {
+    var preset = windowPreset();
+    if (preset === "custom") {
+      return {
+        since: (el("since") && el("since").value) || "",
+        until: (el("until") && el("until").value) || ""
+      };
+    }
+    var days = parseInt(preset, 10) || 30;
+    var until = new Date();
+    until.setUTCDate(until.getUTCDate() + 1);
+    var since = new Date();
+    since.setUTCDate(since.getUTCDate() - days);
+    return { since: isoDate(since), until: isoDate(until) };
+  }
+
+  function setWindowFromParams(params) {
+    var since = params.get("since") || "";
+    var until = params.get("until") || "";
+    if (el("since")) { el("since").value = since; }
+    if (el("until")) { el("until").value = until; }
+    var preset = params.get("window") || (since || until ? "custom" : "30");
+    var radios = document.querySelectorAll('#window-field input[name="window"]');
+    for (var i = 0; i < radios.length; i++) {
+      radios[i].checked = (radios[i].value === preset);
+    }
+  }
+
+  /* Filters ----------------------------------------------------------- */
+  function filtersFromInputs() {
+    var params = new URLSearchParams();
+    var range = windowRange();
+    if (range.since) { params.set("since", range.since); }
+    if (range.until) { params.set("until", range.until); }
+    for (var i = 0; i < state.selected.length; i++) {
+      params.append("repo", state.selected[i]);
+    }
+    if (state.fanout) { params.set("fanout", state.fanout); }
+    return params;
+  }
+
+  function repoOptions() {
+    var container = el("repo-options");
+    if (!container) { return; }
+    var repos = (state.payload && state.payload.repo_options) || [];
+    var html = repos.map(function (row) {
+      var id = row.id;
+      var checked = state.selected.indexOf(id) !== -1 ? " checked" : "";
+      return '<cds-checkbox name="repo" value="' + esc(id) + '"'
+        + checked + ">" + esc(row.repo) + "</cds-checkbox>";
+    }).join("");
+    container.innerHTML = html;
+    var boxes = container.querySelectorAll
+      ? container.querySelectorAll("cds-checkbox") : [];
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].addEventListener("cds-checkbox-changed", function (event) {
+        var target = (event && event.target) || this;
+        var id = target.getAttribute ? target.getAttribute("value") : null;
+        if (id === null) { return; }
+        var index = state.selected.indexOf(id);
+        if (target.checked && index === -1) { state.selected.push(id); }
+        if (!target.checked && index !== -1) { state.selected.splice(index, 1); }
+        load();
+      });
+    }
+  }
+
+  function fanoutChip() {
+    var chip = el("fanout-chip");
+    setText("fanout-id", state.fanout || "");
+    show(chip, Boolean(state.fanout));
+  }
+
+  /* Table ------------------------------------------------------------- */
+  function viewHref(row) {
+    var query = new URLSearchParams();
+    var range = windowRange();
+    query.set("repo", row.repo_id || "(unattributed)");
+    if (range.since) { query.set("since", range.since); }
+    if (range.until) { query.set("until", range.until); }
+    if (state.fanout) { query.set("fanout", state.fanout); }
+    return "/history?" + query.toString();
+  }
+
+  function renderTable(payload) {
+    var body = el("stats-body");
+    if (!body) { return; }
+    var rows = (payload.stats && payload.stats.repos) || [];
+    setText("repo-count", rows.length + " repo" + (rows.length === 1 ? "" : "s"));
+    if (!rows.length) {
+      body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
+        + "No repos match these filters.</cds-table-cell></cds-table-row>";
+      return;
+    }
+    body.innerHTML = rows.map(function (row) {
+      var counts = row.counts || {};
+      var rates = row.rates || {};
+      return "<cds-table-row>"
+        + "<cds-table-cell>" + esc(row.repo) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(row.runs) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(counts.success) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(counts.failed) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(counts.interrupted) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(counts.running) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(counts.unreadable) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + pct(rates.success) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + num(row.wall_time_seconds) + "s</cds-table-cell>"
+        + '<cds-table-cell><a href="' + esc(viewHref(row)) + '">view</a></cds-table-cell>'
+        + "</cds-table-row>";
+    }).join("");
+  }
+
+  /* Chart ------------------------------------------------------------- */
+  function renderChart(payload) {
+    var mount = el("chart-runs");
+    if (!mount || typeof echarts === "undefined") { return; }
+    var rows = (payload.stats && payload.stats.repos) || [];
+    var days = {};
+    rows.forEach(function (row) {
+      Object.keys(row.runs_per_day || {}).forEach(function (day) {
+        days[day] = true;
+      });
+    });
+    var dates = Object.keys(days).sort();
+    var colors = {
+      text: token("--cds-text-primary") || "#EEF1F3",
+      line: token("--cds-border-subtle-01") || "#2E353B"
+    };
+    var series = rows.map(function (row) {
+      return {
+        name: row.repo,
+        type: "line",
+        smooth: false,
+        data: dates.map(function (day) {
+          return (row.runs_per_day || {})[day] || 0;
+        })
+      };
+    });
+    if (!chart) { chart = echarts.init(mount, null, { renderer: "svg" }); }
+    chart.setOption({
+      backgroundColor: "transparent",
+      textStyle: { color: colors.text },
+      tooltip: { trigger: "axis" },
+      legend: { textStyle: { color: colors.text } },
+      grid: { left: 40, right: 20, top: 40, bottom: 30 },
+      xAxis: {
+        type: "category", data: dates,
+        axisLine: { lineStyle: { color: colors.line } },
+        axisLabel: { color: colors.text }
+      },
+      yAxis: {
+        type: "value",
+        axisLine: { lineStyle: { color: colors.line } },
+        axisLabel: { color: colors.text },
+        splitLine: { lineStyle: { color: colors.line } }
+      },
+      series: series
+    }, true);
+  }
+
+  /* Load -------------------------------------------------------------- */
+  function load() {
+    var params = filtersFromInputs();
+    var query = params.toString();
+    try {
+      history.replaceState(null, "", query ? "?" + query : location.pathname);
+    } catch (err) { /* history API optional */ }
+    fetch("/stats/data" + (query ? "?" + query : ""))
+      .then(function (response) {
+        return response.json().then(function (payload) {
+          return { ok: response.ok, payload: payload };
+        });
+      })
+      .then(function (result) {
+        if (!result.ok) {
+          setText("stats-notice", result.payload.error || "request failed");
+          return;
+        }
+        setText("stats-notice", result.payload.notice || "");
+        state.payload = result.payload;
+        renderTable(result.payload);
+        renderChart(result.payload);
+        repoOptions();
+      })
+      .catch(function () { setText("stats-notice", "failed to load stats"); });
+  }
+
+  function init() {
+    var params = new URLSearchParams(location.search);
+    state.selected = params.getAll("repo");
+    state.fanout = params.get("fanout");
+    setWindowFromParams(params);
+    fanoutChip();
+
+    var form = el("filters");
+    if (form) {
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+      });
+    }
+    var autoApply = function () { load(); };
+    var radios = document.querySelectorAll('#window-field input[name="window"]');
+    for (var i = 0; i < radios.length; i++) {
+      radios[i].addEventListener("change", autoApply);
+    }
+    var field = el("since");
+    if (field) { field.addEventListener("change", autoApply); }
+    field = el("until");
+    if (field) { field.addEventListener("change", autoApply); }
+    var clear = el("fanout-clear");
+    if (clear) {
+      clear.addEventListener("click", function () {
+        state.fanout = null;
+        fanoutChip();
+        load();
+      });
+    }
+    var reset = el("reset");
+    if (reset) {
+      reset.addEventListener("click", function () {
+        state.selected = [];
+        state.fanout = null;
+        if (el("since")) { el("since").value = ""; }
+        if (el("until")) { el("until").value = ""; }
+        var repoBoxes = el("repo-options")
+          ? el("repo-options").querySelectorAll("cds-checkbox") : [];
+        for (var j = 0; j < repoBoxes.length; j++) { repoBoxes[j].checked = false; }
+        fanoutChip();
+        load();
+      });
+    }
+    var themeButton = el("theme-toggle");
+    if (themeButton) {
+      themeButton.addEventListener("click", function () {
+        theme = theme === "dark" ? "light" : "dark";
+        applyTheme(theme);
+        try { window.localStorage.setItem("adl-theme", theme); }
+        catch (err) { /* session-only */ }
+        if (chart) { chart.dispose(); chart = null; }
+        if (state.payload) { renderChart(state.payload); }
+      });
+    }
+    window.addEventListener("resize", function () {
+      if (chart) { chart.resize(); }
+    });
+    load();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

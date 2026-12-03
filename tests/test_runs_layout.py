@@ -90,3 +90,55 @@ def test_status_checkboxes_stack_on_mobile():
     assert (".filters-row { flex-wrap: wrap; } "
             ".status-field label { display: flex; }") in css, (
         "status labels may only stack vertically inside the 800px media query")
+
+
+NEW_COLUMNS = ["Repo", "Source", "Branch", "Step", "Age"]
+EXISTING_COLUMNS = ["Status", "Subject", "Thread", "Started", "Attempts",
+                    "Verdicts", "Run dir"]
+
+
+def test_new_columns_render_before_existing_columns():
+    html = _read("runs.html")
+    positions = [html.index(">" + name + "</cds-table-header-cell>")
+                 for name in NEW_COLUMNS + EXISTING_COLUMNS]
+    assert positions == sorted(positions), (
+        "new metadata columns must sit left of the retained existing columns")
+    for name in EXISTING_COLUMNS:
+        assert ">" + name + "</cds-table-header-cell>" in html
+
+
+def test_stats_link_and_repo_filter_and_search_render():
+    html = _read("runs.html")
+    assert '<a class="hdr-link" id="stats-link" href="/stats">Stats</a>' in html
+    assert 'id="repo-options"' in html
+    assert 'id="q"' in html and 'type="search"' in html
+    assert 'id="fanout-chip"' in html and "Clear" in html
+
+
+def test_all_five_status_filters_are_exposed():
+    html = _read("runs.html")
+    for status in ("success", "failed", "interrupted", "running",
+                   "unreadable"):
+        assert 'value="' + status + '"' in html
+
+
+def test_rows_link_to_the_existing_detail_view():
+    js = _read("runs.js")
+    # The detail route resolves a run directory name, not a thread id.
+    assert '"/history/" + encodeURIComponent(record.run_id)' in js
+    assert 'encodeURIComponent(record.thread_id)' not in js
+
+
+def test_new_columns_hide_when_empty():
+    js = _read("runs.js")
+    assert "setColumnVisibility" in js
+    for name in ("repo", "source", "branch", "step", "age"):
+        assert '"' + name + '"' in js
+
+
+def test_stats_page_uses_existing_shell_and_chart_grid():
+    html = _read("stats.html")
+    assert 'class="runs-shell"' in html
+    assert 'class="chart-grid"' in html
+    assert 'id="stats-body"' in html
+    assert "echarts.min.js" in html
