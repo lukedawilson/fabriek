@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A live fanout landing page at `/fanout/<id>`: one row per repo or source with its branch, state, age, a Live link to the child graph, and a History link into the filtered run list. The fanout terminal prints the Fanout URL first and opens it in the default browser; the page polls until the run finishes, and the History and Stats pages carry a Fanout link back while it is live.
 - Companion repositories: a pipeline can declare named sibling checkouts under `companions:` and let agent, command, and sandbox-action steps opt in. Each is mounted read-only at `/companions/<name>` and is never synced back; `--dry-run` resolves and prints them as a preflight.
 - A command step marked `rerun_on_resume: true` re-runs first on `--resume` when it sits before the resumed step, so a resumed run rebuilds gitignored build output (for example a virtualenv) before re-entering the interrupted or hard-failed step.
 
