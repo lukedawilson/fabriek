@@ -153,6 +153,13 @@ def test_filesystem_scan_covers_vulnerabilities_misconfig_and_secrets() -> None:
     assert as_text(inputs.get("version")) == "v0.77.0"
 
 
+def test_trivy_telemetry_is_disabled() -> None:
+    workflow = load_workflow()
+    env = workflow.get("env")
+    assert isinstance(env, dict), "workflow must declare a top-level env"
+    assert as_text(env.get("TRIVY_DISABLE_TELEMETRY")) == "true"
+
+
 def test_sbom_is_cyclonedx_and_uploaded() -> None:
     workflow = load_workflow()
     job = jobs(workflow)["trivy-fs"]
@@ -161,6 +168,9 @@ def test_sbom_is_cyclonedx_and_uploaded() -> None:
     inputs = with_inputs(sbom_steps[0])
     assert as_text(inputs.get("output")) == "fabriek.cdx.json"
     assert as_text(inputs.get("exit-code")) == "0"
+    assert as_text(sbom_steps[0].get("if")) == "always()", (
+        "the SBOM must still be generated when the scan gate fails"
+    )
 
     uploads = [s for s in steps(job) if "upload-artifact" in str(s.get("uses", ""))]
     assert len(uploads) == 1, "expected one SBOM upload step"
@@ -168,6 +178,9 @@ def test_sbom_is_cyclonedx_and_uploaded() -> None:
     assert as_text(upload_inputs.get("name")) == "fabriek-sbom"
     assert as_text(upload_inputs.get("path")) == "fabriek.cdx.json"
     assert as_text(upload_inputs.get("if-no-files-found")) == "error"
+    assert as_text(uploads[0].get("if")) == "always()", (
+        "the SBOM artifact must still upload when the scan gate fails"
+    )
 
 
 def test_container_scan_builds_every_dockerfile() -> None:
@@ -199,9 +212,17 @@ def test_codeql_scans_python_with_security_extended() -> None:
     assert as_text(inputs.get("queries")) == "security-extended"
 
 
-def test_gitleaks_scans_full_history_with_pinned_version() -> None:
+def test_gitleaks_scans_event_range_with_pinned_version() -> None:
+    """Push and pull request runs scan the event's commit range; the weekly
+    schedule and workflow_dispatch runs scan all history (no log range)."""
     workflow = load_workflow()
     job = jobs(workflow)["gitleaks"]
+    permissions = job.get("permissions")
+    assert isinstance(permissions, dict), "gitleaks must declare job permissions"
+    assert as_text(permissions.get("contents")) == "read"
+    assert as_text(permissions.get("pull-requests")) == "read", (
+        "the action lists pull request commits even when comments are disabled"
+    )
     action = step_by_uses(job, "gitleaks/gitleaks-action@")
     env = action.get("env")
     assert isinstance(env, dict), "gitleaks step must declare env"
