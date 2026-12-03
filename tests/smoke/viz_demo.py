@@ -12,6 +12,8 @@ run_finished banner.
 Usage:
     .venv-sandbox/bin/python tests/smoke/viz_demo.py [--port 8321] [--scenario success|failure]
                                  [--no-browser] [--flood N]
+    .venv-sandbox/bin/python tests/smoke/viz_demo.py --fanout [--port 8321]
+                                 [--no-browser]
 
 --flood N makes the attempt-1 dev node publish N console lines while it
 "runs", so the sidebar's tailing can be eyeballed: the stage panel should
@@ -20,18 +22,29 @@ stay pinned to the bottom as lines stream in, and past 500 lines a
 stay visible. N must exceed ~13 to overflow the 240px panel and 500 to hit
 the eviction path (600 is a good default).
 
-The process exits when the scripted run finishes. No agents run, no LLM
-calls, no checkpoints - the events are fabricated here; only viz.py's
+--fanout serves the flat history and stats pages over a temporary runs root
+seeded from the committed unit-12 fixture databases, with fanout metadata
+stamped across three example repos. It exercises the same rendering code a
+real cross-repo run produces, without starting a pipeline. The process stays
+up until ctrl+c so the filters and drill-down can be explored.
+
+The live-graph process exits when the scripted run finishes. No agents run,
+no LLM calls, no checkpoints - the events are fabricated here; only viz.py's
 server/page code is exercised.
 """
 
 from __future__ import annotations
 
 import argparse
+import shutil
+import sqlite3
 import sys
+import tempfile
 import time
 import webbrowser
 from pathlib import Path
+
+import msgpack
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
@@ -40,12 +53,130 @@ if str(SRC_DIR) not in sys.path:
 
 from fabriek import viz  # noqa: E402 - src/ inserted first
 from fabriek.core.config import load_config  # noqa: E402
+from fabriek.reporting.sources import CHECKPOINT_DB  # noqa: E402
 
 EXAMPLE = REPO_ROOT / "fabriek" / "pipeline.yaml"
 SUBJECT = "plan demo.md"
+FIXTURE_RUNS = REPO_ROOT / "tests" / "fixtures" / "unit12" / "runs"
+FANOUT_ID = "demo-fanout"
+
+# One row group per example repo. The corrupt fixture (222222222222) is left
+# untouched so the flat table still shows one unattributed, unreadable run.
+FANOUT_REPOS = {
+    "abcdef123456": ("fabriek", "/demo/repos/fabriek",
+                     "loop/fanout/unit-7", "unit-7"),
+    "111111111111": ("fabriek", "/demo/repos/fabriek",
+                     "loop/fanout/plan-042", "plan-042"),
+    "333333333333": ("web-console", "/demo/repos/web-console",
+                     "loop/fanout/unit-3", "unit-3"),
+    "444444444444": ("schema-service", "/demo/repos/schema-service",
+                     "loop/fanout/plan-019", "plan-019"),
+}
 
 NODE_GAP = 1.0    # between nodes - the pace a watcher sees
 EVENT_GAP = 0.35  # between the started/state/finished bursts of one node
+
+
+def _stamp_checkpoints(db_path: Path, metadata: dict) -> None:
+    """Merge fanout metadata into every decodable fixture checkpoint.
+
+    The fixtures are real LangGraph checkpoint stores, so the metadata lives
+    in the same ``channel_values`` mapping the engine writes it to. Undecodable
+    blobs are left exactly as they are, preserving the unreadable fixture.
+    """
+    conn = sqlite3.connect(str(db_path))
+    try:
+        rows = conn.execute(
+            "SELECT rowid, checkpoint FROM checkpoints").fetchall()
+        for rowid, blob in rows:
+            try:
+                payload = msgpack.unpackb(blob, raw=False)
+            except Exception:  # noqa: BLE001 - corrupt fixtures stay corrupt
+                continue
+            if not isinstance(payload, dict):
+                continue
+            values = payload.get("channel_values")
+            if not isinstance(values, dict):
+                values = {}
+            values.update(metadata)
+            payload["channel_values"] = values
+            conn.execute(
+                "UPDATE checkpoints SET checkpoint = ? WHERE rowid = ?",
+                (msgpack.packb(payload, use_bin_type=True), rowid))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def seed_fanout_runs(destination: Path, *,
+                     fixture_runs: Path = FIXTURE_RUNS,
+                     fanout_id: str = FANOUT_ID) -> Path:
+    """Copy the committed fixture runs and stamp them as one fanout group.
+
+    Returns the temporary runs root. The source fixtures are never modified.
+    """
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in sorted(Path(fixture_runs).iterdir()):
+        if source.is_dir():
+            shutil.copytree(source, destination / source.name,
+                            dirs_exist_ok=True)
+    for run_id, (repo, repo_id, branch, slug) in FANOUT_REPOS.items():
+        db_path = destination / run_id / CHECKPOINT_DB
+        if not db_path.is_file():
+            continue
+        _stamp_checkpoints(db_path, {
+            "fanout_id": fanout_id,
+            "fanout_repo": repo,
+            "fanout_repo_id": repo_id,
+            "fanout_branch": branch,
+            "fanout_slug": slug,
+        })
+    return destination
+
+
+def fanout_urls(port: int) -> tuple[str, str]:
+    base = f"http://127.0.0.1:{port}"
+    query = f"fanout={FANOUT_ID}"
+    return f"{base}/history?{query}", f"{base}/stats?{query}"
+
+
+def port_warning(requested: int, bound: int) -> str | None:
+    if requested == bound:
+        return None
+    return (f"Port {requested} is already in use; serving on {bound} instead.")
+
+
+def run_fanout_demo(port: int, no_browser: bool) -> int:
+    """Serve the history and stats pages over seeded fixture runs until ctrl+c."""
+    with tempfile.TemporaryDirectory(prefix="fabriek-fanout-demo-") as tmp:
+        runs_root = seed_fanout_runs(Path(tmp) / "runs")
+        try:
+            httpd, _thread = viz.serve_history(
+                port, runs_root=str(runs_root))
+        except OSError as exc:
+            print(f"{exc}\nPick another port with --port.", file=sys.stderr)
+            return 1
+        bound_port = httpd.server_address[1]
+        warning = port_warning(port, bound_port)
+        if warning:
+            print(warning, file=sys.stderr, flush=True)
+        history_url, stats_url = fanout_urls(bound_port)
+        print(f"Fanout history: {history_url}", flush=True)
+        print(f"Fanout stats:   {stats_url}", flush=True)
+        print("Press ctrl+c to exit.", flush=True)
+        if not no_browser:
+            webbrowser.open(history_url)
+            webbrowser.open(stats_url)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+    return 0
 
 
 def real_topology() -> dict:
@@ -215,14 +346,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8321,
                         help="port for the demo server (default: 8321)")
+    parser.add_argument("--fanout", action="store_true",
+                        help="serve the flat history and stats pages over "
+                             "seeded fixture runs instead of the live graph "
+                             "demo; stays up until ctrl+c")
     parser.add_argument("--scenario", choices=["success", "failure"],
-                        default="success")
+                        default="success",
+                        help="live graph scenario (ignored with --fanout)")
     parser.add_argument("--no-browser", action="store_true",
                         help="print the URL but don't open a browser tab")
     parser.add_argument("--flood", type=int, default=0, metavar="N",
                         help="publish N console lines for the attempt-1 dev "
-                             "node (0 = off; 600 exercises tailing/eviction)")
+                             "node (ignored with --fanout; 600 exercises "
+                             "tailing/eviction)")
     args = parser.parse_args()
+
+    if args.fanout:
+        return run_fanout_demo(args.port, args.no_browser)
 
     bus = viz.VizBus()
     topology = real_topology()

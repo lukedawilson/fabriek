@@ -567,12 +567,12 @@ def _run_repo_fanout(argv: list[str]) -> int:
         repos, base_ref=args.base_ref, worktree_root=worktree_root,
         shared_flags=shared, fanout_id=fanout_id)
     rows = flat_rows(runs)
-    print()
-    print(render_table(rows), end="")
-    print()
-    print(render_summary(runs, exit_code))
+    print(flush=True)
+    print(render_table(rows), end="", flush=True)
+    print(flush=True)
+    print(render_summary(runs, exit_code), flush=True)
     if not interrupted and history is not None and not args.no_viz:
-        print("Fanout finished: press ctrl+c to exit")
+        print("Fanout finished: press ctrl+c to exit", flush=True)
         try:
             _wait_for_interrupt()
         except KeyboardInterrupt:

@@ -588,6 +588,22 @@ def _make_sigterm_handler(states: Sequence[_ChildState]):
     return handler
 
 
+def _should_keep_alive(rows: Sequence[FanoutStatus], *, no_viz: bool,
+                       interrupted: bool, has_children: bool) -> bool:
+    """Only a live viz URL keeps the parent alive after the run table.
+
+    A failed entry has no viz server, so waiting for ctrl+c would strand the
+    process with nothing to look at. This is the same keep-alive condition the
+    successful path relies on, narrowed to the rows that actually serve.
+    """
+    return bool(
+        has_children
+        and not no_viz
+        and not interrupted
+        and any(row.viz_url for row in rows)
+    )
+
+
 def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
              err: TextIO | None = None) -> int:
     out = out or sys.stdout
@@ -670,7 +686,8 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
                         {item.entry.slug: item.entry.label
                          for item in plan.entries})
     print(render_table(rows, plan.repo_root), file=out, end="", flush=True)
-    if states and not no_viz and not interrupted:
+    if _should_keep_alive(rows, no_viz=no_viz, interrupted=interrupted,
+                          has_children=bool(states)):
         print("Fanout finished: press ctrl+c to exit", file=out, flush=True)
         try:
             _wait_for_interrupt()

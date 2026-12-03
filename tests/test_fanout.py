@@ -14,12 +14,12 @@ import pytest
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
     OUTCOME_PREFIX, TOKEN_ENV, FanoutEntry, FanoutStatus, FanoutUsageError,
-    _ChildState, _child_env, _pump, _shared_flags, aggregate_exit_code,
-    build_fanout_parser, classify_outcome, collect_fanout_entries,
-    consume_stream, create_worktree, default_slug, extract_viz_url,
-    in_loop_worktree, match_outcome_line, plan_fanout, render_plan,
-    render_table, resolve_default_entries, resolve_repo_root, run_fanout,
-    validate_entries,
+    _ChildState, _child_env, _pump, _shared_flags, _should_keep_alive,
+    aggregate_exit_code, build_fanout_parser, classify_outcome,
+    collect_fanout_entries, consume_stream, create_worktree, default_slug,
+    extract_viz_url, in_loop_worktree, match_outcome_line, plan_fanout,
+    render_plan, render_table, resolve_default_entries, resolve_repo_root,
+    run_fanout, validate_entries,
 )
 from fabriek.engine.loaders import PlanDocumentLoader
 from fabriek.engine.registry import Registry
@@ -434,6 +434,31 @@ class TestTable:
         for outcome in ("SKIPPED", "ABORTED", "FAILED"):
             row = FanoutStatus("x", "loop/fanout/x", Path("/x"), None, outcome)
             assert aggregate_exit_code([row]) == 1
+
+
+class TestKeepAlive:
+    def _row(self, viz_url):
+        return FanoutStatus("demo", "loop/fanout/demo", Path("/repo/demo"),
+                            viz_url, "PASSED" if viz_url else "FAILED")
+
+    def test_live_viz_holds_the_process(self):
+        assert _should_keep_alive(
+            [self._row("http://127.0.0.1:9001")],
+            no_viz=False, interrupted=False, has_children=True)
+
+    def test_failed_rows_without_viz_do_not_hold_the_process(self):
+        assert not _should_keep_alive(
+            [self._row(None)],
+            no_viz=False, interrupted=False, has_children=True)
+
+    def test_no_viz_interrupt_and_no_children_do_not_hold(self):
+        live = [self._row("http://127.0.0.1:9001")]
+        assert not _should_keep_alive(
+            live, no_viz=True, interrupted=False, has_children=True)
+        assert not _should_keep_alive(
+            live, no_viz=False, interrupted=True, has_children=True)
+        assert not _should_keep_alive(
+            live, no_viz=False, interrupted=False, has_children=False)
 
 
 class TestStreamMatchers:
