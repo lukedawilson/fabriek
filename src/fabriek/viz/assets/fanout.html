@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" data-theme="dark" class="cds-theme-zone-g100">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fabriek fanout</title>
+<link rel="stylesheet" href="vendor/themes.css">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="/vendor/ui-shell.min.js"></script>
+<script type="module" src="/vendor/data-table.min.js"></script>
+</head>
+<body>
+<a class="skip" href="#fanout-main">Skip to fanout</a>
+<cds-header class="hdr" aria-label="fabriek fanout">
+  <cds-header-name><span class="mark" aria-hidden="true"></span>fabriek fanout</cds-header-name>
+  <nav class="hdr-right" aria-label="Fanout actions">
+    <a class="hdr-link" id="fanout-link" href="/fanout" aria-current="page">Fanout</a>
+    <a class="hdr-link" id="history-link" href="/history">History</a>
+    <a class="hdr-link" id="stats-link" href="/stats">Stats</a>
+    <cds-header-global-action id="theme-toggle"
+            data-testid="theme-toggle" aria-label="Switch to light theme">
+      <span id="theme-icon" class="ic" aria-hidden="true">
+        <svg class="ic-sun" viewBox="0 0 16 16" width="16" height="16" fill="none">
+          <circle cx="8" cy="8" r="3.33" fill="currentColor"/>
+          <path stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+                d="M8 .67v2M8 13.33v2M.67 8h2M13.33 8h2M2.81 2.81l.95.95M12.24 12.24l.95.95M13.19 2.81l-.95.95M3.76 12.24l-.95.95"/>
+        </svg>
+        <svg class="ic-moon" viewBox="0 0 16 16" width="16" height="16">
+          <path d="M14 8.53A6 6 0 1 1 7.47 2 4.67 4.67 0 0 0 14 8.53Z" fill="currentColor"/>
+        </svg>
+      </span>
+    </cds-header-global-action>
+  </nav>
+</cds-header>
+<main class="runs-shell" id="fanout-root">
+  <section id="fanout-main" aria-label="Live fanout">
+    <section class="panel aggregate" aria-label="Fanout summary">
+      <div class="panel-h"><span id="fanout-heading">Fanout</span>
+        <span id="fanout-state" class="badge status-running">starting</span></div>
+      <div class="aggregate-body">
+        <div class="metric-grid">
+          <div class="metric-card"><div class="metric-name">Repos</div>
+            <div class="metric-value" id="summary-repos">-</div></div>
+          <div class="metric-card"><div class="metric-name">Runs</div>
+            <div class="metric-value" id="summary-runs">-</div></div>
+          <div class="metric-card"><div class="metric-name">Passed</div>
+            <div class="metric-value" id="summary-passed">-</div></div>
+          <div class="metric-card"><div class="metric-name">Failed</div>
+            <div class="metric-value" id="summary-failed">-</div></div>
+        </div>
+      </div>
+    </section>
+    <div id="fanout-notice" class="notice" role="status" aria-live="polite"></div>
+    <section class="panel" aria-label="Fanout entries">
+      <div class="panel-h"><span>Live entries</span>
+        <span id="fanout-count" class="mono"></span></div>
+      <div class="table-wrap">
+        <cds-table class="runs-table" size="sm">
+          <cds-table-head>
+            <cds-table-header-row>
+              <cds-table-header-cell>Repo</cds-table-header-cell>
+              <cds-table-header-cell>Source</cds-table-header-cell>
+              <cds-table-header-cell>Branch</cds-table-header-cell>
+              <cds-table-header-cell>State</cds-table-header-cell>
+              <cds-table-header-cell>Age</cds-table-header-cell>
+              <cds-table-header-cell>Live</cds-table-header-cell>
+              <cds-table-header-cell>History</cds-table-header-cell>
+            </cds-table-header-row>
+          </cds-table-head>
+          <cds-table-body id="fanout-body"></cds-table-body>
+        </cds-table>
+      </div>
+    </section>
+    <p class="empty">Press ctrl+c in the terminal to stop the fanout and its live servers.</p>
+  </section>
+</main>
+<script src="fanout.js"></script>
+</body>
+</html>

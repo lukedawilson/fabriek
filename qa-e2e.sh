@@ -5,8 +5,8 @@
 # Builds two sibling git repositories under a temporary workspace, each with
 # a tiny mechanical pipeline (no LLM), commits them, writes a fanout manifest,
 # and runs the real `fabriek fanout` parent against both. Each repo's child
-# creates its own worktree and live graph page; the parent serves flat history
-# and stats for the whole fanout.
+# creates its own worktree and live graph page; the parent serves a live fanout
+# landing page plus flat history and stats for the whole fanout.
 #
 # The demo deliberately uses command steps only, so it needs Docker but no
 # API key. Ctrl+c stops the parent; the temporary workspace is removed unless

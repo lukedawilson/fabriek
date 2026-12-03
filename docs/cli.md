@@ -141,9 +141,19 @@ repos:
   repo name, validates loader-owned flags and document containment, and
   prints the real per-entry plan. It exits `0` when every plan is valid and
   `2` when any repo reports a usage error.
-- **Runs and Stats.** Unless `--no-viz` is set, the parent starts the history
-  server before spawning children and prints a Runs URL pre-filtered by the
-  fanout id (`/history?fanout=<id>`) and a Stats URL (`/stats?fanout=<id>`).
+- **Fanout page, Runs, and Stats.** Unless `--no-viz` is set, the parent
+  starts the history server before spawning children and prints a Fanout URL
+  first (`/fanout/<id>`), then a Runs URL pre-filtered by the fanout id
+  (`/history?fanout=<id>`) and a Stats URL (`/stats?fanout=<id>`). The
+  Fanout URL is opened in the default browser on a background thread so a
+  blocking console browser cannot delay child spawn; if the browser cannot
+  be opened, the terminal keeps the URL and prints a notice. The fanout page
+  is the live landing view: one row per repo or source with its branch,
+  state, age, a Live link to that entry's child graph, and a History link
+  into the filtered run list. It polls once a second and stops when the run
+  finishes, then stays reachable until the parent exits. Opening the server
+  root redirects to it, and `fabriek report` never serves it because a
+  static report has no in-flight progress to poll.
   The Runs page adds repeatable `repo` (an exact `fanout_repo_id`, with the
   reserved `(unattributed)` value; values are not comma-split), exact
   `fanout`, and `q` search filters. Groups compose with AND. Repo checkboxes
@@ -151,12 +161,20 @@ repos:
   alias only as a label, so renaming a manifest key does not split a repo's
   history and reusing an alias for another path does not merge two repos.
   The Stats page aggregates by that same repo id and its drill-down links
-  carry it back to `/history`.
+  carry it back to `/history`. While a fanout is live, both pages show a
+  `Fanout` header link back to the landing page.
+  The per-row History link adds `q=<source>`; `q` is a case-insensitive
+  substring match over repo, source, branch, and subject, so the per-row
+  link is a best-effort source filter rather than an exact one.
+  Entry child graph pages do not auto-open during a cross-repo fanout; the
+  Live column is the way in, so one tab per entry cannot steal focus from
+  the landing page. A normal single-repo fanout keeps its auto-open.
 - **External state dirs.** Central Runs and Stats discovery keeps reading
   direct children of the default global runs root. A pipeline with an
   explicit `state_dir` outside that root still runs, appears in the CLI
-  table, and keeps its own live viz, but its history record is not merged
-  into the central Runs or Stats pages.
+  table, keeps its own live viz, and appears on the fanout page with its
+  live rows and child links, but its history record is not merged into the
+  central Runs or Stats pages.
 
 ## Onboarding commands
 

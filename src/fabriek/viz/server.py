@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from fabriek.core.config import PipelineConfig, Route, route_target
 
 from . import runs_view
-from .page import PAGE, RUNS_PAGE, STATS_PAGE
+from .page import FANOUT_PAGE, PAGE, RUNS_PAGE, STATS_PAGE
 
 STATE_WHITELIST = ("attempt", "step_verdicts", "outcome", "failed")
 
@@ -54,6 +54,12 @@ def _vendor_files() -> dict:
 # server leaves the comment in place, so no navbar button appears there.
 RUNS_BACK_MARKER = "<!--runs-back-->"
 RUNS_BACK_LINK = '<a class="hdr-link" href="/">Current run</a>'
+
+# The history and stats pages carry the same placeholder: a live fanout
+# parent replaces it with a link back to the fanout landing page; a plain
+# report server leaves the inert comment in place.
+FANOUT_BACK_MARKER = "<!--fanout-back-->"
+FANOUT_BACK_LINK = '<a class="hdr-link" href="/fanout/{id}">Fanout</a>'
 
 
 @dataclass(frozen=True)
@@ -409,7 +415,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                    stats_page: str | None = STATS_PAGE,
                    history: bool = False,
                    runs_root: str | None = None,
-                   audit_dir: str | None = None) -> type[BaseHTTPRequestHandler]:
+                   audit_dir: str | None = None,
+                   fanout=None) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         viz_bus = bus
@@ -424,6 +431,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_history = history
         viz_runs_root = runs_root
         viz_audit_dir = audit_dir
+        viz_fanout = fanout
 
         def log_message(self, *_args) -> None:  # keep test output quiet
             pass
@@ -438,6 +446,10 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             path = urlsplit(self.path).path
             if path.startswith("/vendor/"):
                 self._vendor_file(path[len("/vendor/"):])
+            elif path == "/fanout":
+                self._fanout_root()
+            elif path.startswith("/fanout/"):
+                self._fanout_path(path)
             elif path == "/history":
                 self._runs_page()
             elif path == "/history/data":
@@ -454,6 +466,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                     self._runs_detail(run_id)
             elif path.startswith("/history/") and path != "/history/":
                 self._runs_page()
+            elif path == "/" and self.viz_fanout is not None:
+                self._fanout_root()
             elif path == "/" and self.viz_history:
                 self._runs_page()
             elif path == "/" and not self.viz_history:
@@ -489,6 +503,38 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         def do_OPTIONS(self) -> None:
             self._method_not_allowed()
 
+        def _fanout_root(self) -> None:
+            if self.viz_fanout is None:
+                self.send_error(404)
+                return
+            self._redirect(f"/fanout/{self.viz_fanout.fanout_id}")
+
+        def _fanout_path(self, path: str) -> None:
+            if self.viz_fanout is None:
+                self.send_error(404)
+                return
+            base = f"/fanout/{self.viz_fanout.fanout_id}"
+            normalized = path.rstrip("/") or "/"
+            if normalized == base:
+                self._send(200, "text/html; charset=utf-8", FANOUT_PAGE)
+            elif normalized == base + "/data":
+                self._json(200, self.viz_fanout.snapshot())
+            else:
+                self.send_error(404)
+
+        def _redirect(self, location: str) -> None:
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _fanout_back(self, page: str) -> str:
+            if self.viz_fanout is None:
+                return page
+            return page.replace(
+                FANOUT_BACK_MARKER,
+                FANOUT_BACK_LINK.format(id=self.viz_fanout.fanout_id))
+
         def _runs_page(self) -> None:
             if self.viz_runs_page is None:
                 self.send_error(404)
@@ -496,13 +542,15 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             page = self.viz_runs_page
             if not self.viz_history:
                 page = page.replace(RUNS_BACK_MARKER, RUNS_BACK_LINK)
-            self._send(200, "text/html; charset=utf-8", page)
+            self._send(200, "text/html; charset=utf-8",
+                       self._fanout_back(page))
 
         def _stats_page(self) -> None:
             if self.viz_stats_page is None:
                 self.send_error(404)
                 return
-            self._send(200, "text/html; charset=utf-8", self.viz_stats_page)
+            self._send(200, "text/html; charset=utf-8",
+                       self._fanout_back(self.viz_stats_page))
 
         def _query_filters(self):
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
@@ -657,7 +705,7 @@ def serve_viz(bus: VizBus, topology_mermaid: str, subject: str,
 
 
 def serve_history(port: int, runs_root: str | None = None,
-                  audit_dir: str | None = None
+                  audit_dir: str | None = None, fanout=None
                   ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Serve the historical runs view with no pipeline topology (BR-17).
 
@@ -666,5 +714,5 @@ def serve_history(port: int, runs_root: str | None = None,
     """
     handler = _handler_class(VizBus(), "", "", [], runs_page=RUNS_PAGE,
                              history=True, runs_root=runs_root,
-                             audit_dir=audit_dir)
+                             audit_dir=audit_dir, fanout=fanout)
     return _bind_server(handler, port)

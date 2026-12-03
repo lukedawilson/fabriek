@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +54,8 @@ PARENT_TOKEN_ENV = "FABRIEK_FANOUT_PARENT_TOKEN"
 RUNS_ENV = "FABRIEK_FANOUT_RUNS"
 OUTCOME_PREFIX = "FABRIEK_FANOUT_OUTCOME:"
 ENTRY_PREFIX = "FABRIEK_FANOUT_ENTRY:"
+PLANNED_PREFIX = "FABRIEK_FANOUT_PLANNED:"
+ENTRY_STARTED_PREFIX = "FABRIEK_FANOUT_ENTRY_STARTED:"
 REPO_OUTCOME_PREFIX = "FABRIEK_FANOUT_REPO_OUTCOME:"
 FANOUT_ID_ENV = "FABRIEK_FANOUT_ID"
 FANOUT_REPO_ENV = "FABRIEK_FANOUT_REPO"
@@ -523,7 +525,9 @@ class StreamResult:
 
 
 def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
-                   token: str) -> StreamResult:
+                   token: str,
+                   on_viz_url: Callable[[str], None] | None = None,
+                   ) -> StreamResult:
     """Prefix each child line into the parent's stdout and capture the URL and
     token-protocol outcome. A SUCCESS line for this run's token stops the read:
     the child is idle at its keep-alive, so waiting for EOF would block
@@ -534,7 +538,10 @@ def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
         print(f"[{slug}] {line}", file=out, flush=True)
         url = extract_viz_url(line)
         if url is not None:
+            first = result.viz_url is None
             result.viz_url = url
+            if first and on_viz_url is not None:
+                on_viz_url(url)
         status = match_outcome_line(line, token)
         if status == "FAILURE":
             result.failed = True
@@ -556,10 +563,25 @@ class _ChildState:
     done: threading.Event = field(default_factory=threading.Event)
 
 
+def _emit_entry_started(slug: str, viz_url: str) -> None:
+    """Report a child viz URL to the cross-repo parent as a structured line.
+
+    Only a repo child that carries the parent token emits the line; a plain
+    single-repo fanout stays on the human "Live graph viz:" line.
+    """
+    if not os.environ.get(PARENT_TOKEN_ENV):
+        return
+    print(ENTRY_STARTED_PREFIX + json.dumps(
+        {"slug": slug, "viz_url": viz_url},
+        separators=(",", ":"), ensure_ascii=True), flush=True)
+
+
 def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
           state: _ChildState, token: str) -> None:
     try:
-        result = consume_stream(proc.stdout, slug, out, token)
+        result = consume_stream(
+            proc.stdout, slug, out, token,
+            on_viz_url=lambda url: _emit_entry_started(slug, url))
         state.viz_url = result.viz_url
         state.finished = result.finished
         state.failed = result.failed
@@ -625,6 +647,7 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
     skipped: dict[str, FanoutStatus] = {}
     created: list[FanoutPlanEntry] = []
     started_at: dict[str, str] = {}
+    _emit_planned_protocol(plan)
     for item in plan.entries:
         slug = item.entry.slug
         started_at[slug] = _utc_now()
@@ -716,6 +739,25 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _emit_planned_protocol(plan: FanoutPlan) -> None:
+    """Announce the planned entries before any worktree is created.
+
+    The cross-repo parent uses these lines to fill its live landing page with
+    a row and branch within the first seconds of a run. A plan emitted here
+    carries no worktree: the row is intended, not yet materialized.
+    """
+    if not os.environ.get(PARENT_TOKEN_ENV):
+        return
+    for item in plan.entries:
+        print(PLANNED_PREFIX + json.dumps(
+            {
+                "slug": item.entry.slug,
+                "label": item.entry.label,
+                "branch": item.branch,
+            },
+            separators=(",", ":"), ensure_ascii=True), flush=True)
 
 
 def _emit_repo_protocol(rows: Sequence[FanoutStatus], repo_root: Path,

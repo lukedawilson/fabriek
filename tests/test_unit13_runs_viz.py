@@ -21,7 +21,7 @@ import pytest
 
 from fabriek.viz import VizBus, serve_history, serve_viz
 from fabriek.viz import runs_view
-from fabriek.viz.page import PAGE, RUNS_PAGE
+from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "unit12"
@@ -555,3 +555,81 @@ class TestRenameAndAliasReuse:
         labels = {option["id"]: option["repo"] for option in options}
         assert labels["/repos/one"] == "api (/repos/one)"
         assert labels["/repos/two"] == "api (/repos/two)"
+
+
+class _FakeProgress:
+    fanout_id = "20261203T163341Z-82300"
+
+    def snapshot(self):
+        return {
+            "fanout_id": self.fanout_id,
+            "state": "running",
+            "started_at": "2026-12-03T16:33:41+00:00",
+            "finished_at": "",
+            "interrupted": False,
+            "summary": {"repos": 1, "runs": 0, "passed": 0, "failed": 0,
+                        "elapsed_seconds": 3},
+            "rows": [{"repo": "api", "source": "(resolving)", "branch": "",
+                      "state": "starting", "age": "<1m", "live": ""}],
+        }
+
+
+@pytest.fixture
+def fanout_server():
+    httpd, thread = serve_history(0, fanout=_FakeProgress())
+    yield httpd.server_address[1]
+    httpd.shutdown()
+    thread.join(timeout=5)
+
+
+class TestFanoutRoutes:
+    def test_root_and_fanout_redirect_to_landing_page(self, fanout_server):
+        progress = _FakeProgress()
+        for path in ("/", "/fanout"):
+            status, headers, body = _request(fanout_server, path)
+            assert status == 302
+            assert headers["Location"] == (
+                f"/fanout/{progress.fanout_id}")
+
+    def test_landing_page_and_data(self, fanout_server):
+        progress = _FakeProgress()
+        base = f"/fanout/{progress.fanout_id}"
+        status, _headers, body = _request(fanout_server, base)
+        assert status == 200
+        assert body.decode("utf-8") == FANOUT_PAGE
+        assert 'id="fanout-root"' in body.decode("utf-8")
+        status, payload = _json(fanout_server, base + "/data")
+        assert status == 200
+        assert payload == progress.snapshot()
+
+    def test_wrong_id_is_404(self, fanout_server):
+        progress = _FakeProgress()
+        assert _request(
+            fanout_server, "/fanout/other-id")[0] == 404
+        assert _request(
+            fanout_server, "/fanout/other-id/data")[0] == 404
+
+    def test_plain_server_has_no_fanout_route(self, history_server):
+        status, _headers, body = _request(history_server, "/")
+        assert status == 200
+        assert body.decode("utf-8") == RUNS_PAGE
+        assert "<!--fanout-back-->" in body.decode("utf-8")
+        assert _request(history_server, "/fanout")[0] == 404
+        assert _request(history_server, "/fanout/any-id")[0] == 404
+        assert _request(history_server, "/fanout/any-id/data")[0] == 404
+
+    def test_history_and_stats_carry_back_link_with_progress(
+            self, fanout_server):
+        progress = _FakeProgress()
+        link = f'<a class="hdr-link" href="/fanout/{progress.fanout_id}">Fanout</a>'
+        for path in ("/history", "/stats"):
+            status, _headers, body = _request(fanout_server, path)
+            assert status == 200
+            assert link in body.decode("utf-8")
+            assert "<!--fanout-back-->" not in body.decode("utf-8")
+
+    def test_history_stays_unchanged_without_progress(self, history_server):
+        status, _headers, body = _request(history_server, "/history")
+        assert status == 200
+        assert "<!--fanout-back-->" in body.decode("utf-8")
+        assert "/fanout/" not in body.decode("utf-8")

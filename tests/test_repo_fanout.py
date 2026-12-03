@@ -8,11 +8,14 @@ require a pipeline execution.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -20,6 +23,9 @@ import pytest
 
 from fabriek.engine import repo_fanout
 from fabriek.engine.repo_fanout import (
+    RUNNING,
+    STARTING,
+    FanoutProgress,
     RepoFanoutUsageError,
     RepoEntry,
     RepoRun,
@@ -35,10 +41,14 @@ from fabriek.engine.repo_fanout import (
     run_repo_fanout,
     _dry_run,
     _parse_entry_line,
+    _parse_entry_started_line,
+    _parse_planned_line,
     _parse_repo_outcome,
+    _pump_repo,
 )
 from fabriek.engine.fanout import (
-    ENTRY_PREFIX, PARENT_TOKEN_ENV, REPO_OUTCOME_PREFIX, RUNS_ENV, TOKEN_ENV,
+    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, PARENT_TOKEN_ENV, PLANNED_PREFIX,
+    REPO_OUTCOME_PREFIX, RUNS_ENV, SKIPPED, TOKEN_ENV,
     PASSED, FAILED, ABORTED,
 )
 
@@ -499,3 +509,534 @@ class TestExecuteLiveness:
             assert runs[0].outcome == "SUCCESS"
         finally:
             repo_fanout._terminate(procs)
+
+
+def _resolved(name: str) -> ResolvedRepo:
+    return ResolvedRepo(name=name, prefix=name, path=Path("/" + name),
+                        pipeline="fabriek/pipeline.yaml")
+
+
+def _progress(*names: str) -> FanoutProgress:
+    return FanoutProgress("20261203T163341Z-82300",
+                          [_resolved(name) for name in names])
+
+
+class TestFanoutProgressRows:
+    def test_initial_snapshot_has_placeholders_in_manifest_order(self):
+        progress = _progress("api", "web")
+        snapshot = progress.snapshot()
+        assert snapshot["state"] == "starting"
+        assert snapshot["fanout_id"] == "20261203T163341Z-82300"
+        assert [row["repo"] for row in snapshot["rows"]] == ["api", "web"]
+        assert [row["source"] for row in snapshot["rows"]] == [
+            "(resolving)", "(resolving)"]
+        assert all(row["state"] == "starting" for row in snapshot["rows"])
+        assert snapshot["summary"]["repos"] == 2
+        assert snapshot["summary"]["runs"] == 0
+        assert [run.repo.name for run in progress.runs] == ["api", "web"]
+
+    def test_repo_started_moves_top_state_only(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        snapshot = progress.snapshot()
+        assert snapshot["state"] == "running"
+        assert snapshot["rows"][0]["state"] == "starting"
+
+    def test_planned_line_replaces_placeholder(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "demo", "label": "plan demo.md",
+            "branch": "loop/fanout/demo"})
+        snapshot = progress.snapshot()
+        assert len(snapshot["rows"]) == 1
+        row = snapshot["rows"][0]
+        assert row["source"] == "demo"
+        assert row["branch"] == "loop/fanout/demo"
+        assert row["state"] == "starting"
+        assert row["age"] != "-"
+        assert snapshot["summary"]["runs"] == 1
+        assert snapshot["summary"]["passed"] == 0
+        # Planned rows stay out of the final CLI entry store.
+        assert progress.runs[0].entries == []
+
+    def test_final_line_updates_the_planned_row_once(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "demo", "label": "plan demo.md",
+            "branch": "loop/fanout/demo"})
+        progress.entry_started("api", {
+            "slug": "demo", "viz_url": "http://127.0.0.1:50201"})
+        progress.entry_final("api", {
+            "slug": "demo", "label": "plan demo.md",
+            "branch": "loop/fanout/demo", "worktree": "w",
+            "viz_url": "http://127.0.0.1:50201", "outcome": PASSED,
+            "started_at": "2026-12-03T12:00:00+00:00",
+            "finished_at": "2026-12-03T12:01:00+00:00"})
+        snapshot = progress.snapshot()
+        assert len(snapshot["rows"]) == 1
+        row = snapshot["rows"][0]
+        assert row["state"] == "passed"
+        assert row["live"] == "http://127.0.0.1:50201"
+        assert snapshot["summary"]["runs"] == 1
+        assert snapshot["summary"]["passed"] == 1
+        assert snapshot["summary"]["failed"] == 0
+
+    def test_second_planned_line_appends_in_emission_order(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "unit-7", "label": "unit unit-7",
+            "branch": "loop/fanout/unit-7"})
+        progress.entry_planned("api", {
+            "slug": "plan-b", "label": "plan b",
+            "branch": "loop/fanout/plan-b"})
+        rows = progress.snapshot()["rows"]
+        assert [row["source"] for row in rows] == ["unit-7", "plan-b"]
+        assert progress.snapshot()["summary"]["runs"] == 2
+
+    def test_failed_repo_without_entries_reports_one_orchestrator_row(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        progress.repo_outcome("api", "FAILURE")
+        snapshot = progress.snapshot()
+        assert len(snapshot["rows"]) == 1
+        row = snapshot["rows"][0]
+        assert row["source"] == "(orchestrator)"
+        assert row["state"] == "failed"
+        assert snapshot["summary"]["failed"] == 1
+        assert snapshot["summary"]["runs"] == 1
+
+    def test_successful_repo_without_entries_has_no_failed_row(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        progress.repo_outcome("api", "SUCCESS")
+        snapshot = progress.snapshot()
+        assert [row["source"] for row in snapshot["rows"]] == ["(resolving)"]
+        assert snapshot["summary"]["failed"] == 0
+        assert snapshot["summary"]["runs"] == 0
+
+    def test_successful_repo_aborts_unresolved_planned_rows(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        progress.repo_outcome("api", "SUCCESS")
+        rows = progress.snapshot()["rows"]
+        assert [row["source"] for row in rows] == ["a"]
+        assert rows[0]["state"] == "aborted"
+
+    def test_crash_after_planning_keeps_flat_rows_orchestrator(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        progress.repo_outcome("api", "FAILURE")
+        # Planned rows never enter the final CLI entry store, so flat_rows
+        # still synthesizes the orchestrator failure row for the crash.
+        run = progress.runs[0]
+        run.outcome = "FAILURE"
+        assert run.entries == []
+        cli_rows = flat_rows([run])
+        assert len(cli_rows) == 1
+        assert cli_rows[0]["source"] == "(orchestrator)"
+        assert cli_rows[0]["state"] == FAILED
+        snapshot = progress.snapshot()["rows"]
+        assert [row["source"] for row in snapshot] == ["a"]
+        assert snapshot[0]["state"] == "aborted"
+
+    def test_failed_repo_after_planning_aborts_unresolved_rows(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        progress.entry_planned("api", {
+            "slug": "b", "label": "b", "branch": "b"})
+        progress.entry_final("api", {
+            "slug": "a", "branch": "b", "viz_url": "",
+            "outcome": PASSED, "started_at": "", "finished_at": ""})
+        progress.repo_outcome("api", "FAILURE")
+        rows = {row["source"]: row for row in progress.snapshot()["rows"]}
+        assert rows["a"]["state"] == "passed"
+        assert rows["b"]["state"] == "aborted"
+        assert progress.snapshot()["summary"]["failed"] == 1
+
+    def test_entry_started_promotes_row_and_stores_url(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        assert progress.entry_started("api", {
+            "slug": "a", "viz_url": "http://127.0.0.1:9"}) is True
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == "running"
+        assert row["live"] == "http://127.0.0.1:9"
+        assert row["age"] != "-"
+
+    def test_unknown_entry_started_is_ignored(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        assert progress.entry_started("api", {
+            "slug": "ghost", "viz_url": "http://x"}) is False
+        assert progress.snapshot()["rows"][0]["live"] == ""
+
+    def test_final_without_planned_replaces_placeholder(self):
+        progress = _progress("api")
+        progress.entry_final("api", {
+            "slug": "a", "branch": "b", "viz_url": "http://x",
+            "outcome": SKIPPED, "started_at": "", "finished_at": ""})
+        rows = progress.snapshot()["rows"]
+        assert len(rows) == 1
+        assert rows[0]["source"] == "a"
+        assert rows[0]["state"] == "skipped"
+        assert rows[0]["live"] == "http://x"
+
+    def test_finish_sets_terminal_state_and_elapsed(self):
+        progress = _progress("api")
+        progress.finish(1, True)
+        snapshot = progress.snapshot()
+        assert snapshot["state"] == "finished"
+        assert snapshot["finished_at"]
+        assert snapshot["interrupted"] is True
+        assert snapshot["summary"]["elapsed_seconds"] >= 0
+
+    def test_engine_states_lowercase_for_display(self):
+        progress = _progress("api")
+        assert progress.snapshot()["rows"][0]["state"] == STARTING.lower()
+        progress.entry_planned("api", {"slug": "a", "label": "a",
+                                       "branch": "b"})
+        progress.entry_started("api", {"slug": "a", "viz_url": "http://x"})
+        assert progress.snapshot()["rows"][0]["state"] == RUNNING.lower()
+
+    def test_concurrent_mutators_and_snapshot_do_not_raise(self):
+        progress = _progress("api", "web")
+        errors: list[BaseException] = []
+
+        def mutate():
+            try:
+                for index in range(50):
+                    progress.repo_started("api")
+                    progress.entry_planned("api", {
+                        "slug": f"e{index}", "label": "l", "branch": "b"})
+                    progress.entry_started("api", {
+                        "slug": f"e{index}", "viz_url": "http://x"})
+                    progress.entry_final("api", {
+                        "slug": f"e{index}", "branch": "b",
+                        "viz_url": "http://x", "outcome": PASSED,
+                        "started_at": "", "finished_at": ""})
+            except BaseException as exc:  # pragma: no cover - failure path
+                errors.append(exc)
+
+        workers = [threading.Thread(target=mutate) for _ in range(3)]
+        for worker in workers:
+            worker.start()
+        snapshots = []
+        while any(worker.is_alive() for worker in workers):
+            snapshots.append(progress.snapshot())
+        for worker in workers:
+            worker.join(timeout=5)
+        snapshots.append(progress.snapshot())
+        assert not errors
+        assert snapshots
+        last = snapshots[-1]
+        repos = {row["repo"] for row in last["rows"]}
+        assert repos == {"api", "web"}
+        assert any(row["source"] == "(resolving)" for row in last["rows"])
+
+
+class TestProgressProtocolParsing:
+    def test_planned_line_accepts_object_only(self):
+        payload = {"slug": "a", "label": "l", "branch": "b"}
+        assert _parse_planned_line(
+            PLANNED_PREFIX + json.dumps(payload)) == payload
+        assert _parse_planned_line(PLANNED_PREFIX + "not json") is None
+        assert _parse_planned_line(PLANNED_PREFIX + "[]") is None
+        assert _parse_planned_line(ENTRY_PREFIX + json.dumps(payload)) is None
+
+    def test_entry_started_line_accepts_object_only(self):
+        payload = {"slug": "a", "viz_url": "http://x"}
+        assert _parse_entry_started_line(
+            ENTRY_STARTED_PREFIX + json.dumps(payload)) == payload
+        assert _parse_entry_started_line(ENTRY_STARTED_PREFIX + "oops") is None
+        assert _parse_entry_started_line(ENTRY_STARTED_PREFIX + "3") is None
+        assert _parse_entry_started_line(
+            PLANNED_PREFIX + json.dumps(payload)) is None
+
+
+class _FakeProc:
+    def __init__(self, lines):
+        self._lines = list(lines)
+
+    @property
+    def stdout(self):
+        return iter(self._lines)
+
+    def poll(self):
+        return 0
+
+
+class TestPumpProgress:
+    def _run(self, name="api"):
+        return RepoRun(repo=_resolved(name), token="tok")
+
+    def test_pump_reports_planned_started_and_final(self):
+        run = self._run()
+        progress = _progress("api")
+        entry = {"slug": "a", "label": "plan a", "branch": "loop/fanout/a",
+                 "worktree": "w", "viz_url": "http://127.0.0.1:9",
+                 "outcome": PASSED, "started_at": "s", "finished_at": "f"}
+        proc = _FakeProc([
+            PLANNED_PREFIX + json.dumps(
+                {"slug": "a", "label": "plan a",
+                 "branch": "loop/fanout/a"}),
+            ENTRY_STARTED_PREFIX + json.dumps(
+                {"slug": "a", "viz_url": "http://127.0.0.1:9"}),
+            ENTRY_PREFIX + json.dumps(entry),
+            f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
+        ])
+        _pump_repo(proc, run, io.StringIO(), progress)
+        assert [e.slug for e in run.entries] == ["a"]
+        assert run.entries[0].worktree == "w"
+        assert run.outcome == "SUCCESS"
+        snapshot = progress.snapshot()
+        assert len(snapshot["rows"]) == 1
+        assert snapshot["rows"][0]["state"] == "passed"
+        assert snapshot["rows"][0]["live"] == "http://127.0.0.1:9"
+        assert snapshot["summary"]["passed"] == 1
+
+    def test_pump_ignores_unknown_entry_started_with_notice(self):
+        run = self._run()
+        progress = _progress("api")
+        out = io.StringIO()
+        proc = _FakeProc([
+            ENTRY_STARTED_PREFIX + json.dumps(
+                {"slug": "ghost", "viz_url": "http://x"}),
+            f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
+        ])
+        _pump_repo(proc, run, out, progress)
+        assert run.outcome == "SUCCESS"
+        assert "unknown" in out.getvalue()
+        snapshot = progress.snapshot()
+        assert snapshot["rows"][0]["source"] == "(resolving)"
+        assert snapshot["summary"]["failed"] == 0
+
+    def test_pump_final_without_planned_appends_cli_entry(self):
+        run = self._run()
+        progress = _progress("api")
+        entry = {"slug": "a", "label": "plan a", "branch": "b",
+                 "worktree": "w", "viz_url": "", "outcome": PASSED,
+                 "started_at": "s", "finished_at": "f"}
+        proc = _FakeProc([
+            ENTRY_PREFIX + json.dumps(entry),
+            f"{REPO_OUTCOME_PREFIX}tok:SUCCESS",
+        ])
+        _pump_repo(proc, run, io.StringIO(), progress)
+        assert [e.slug for e in run.entries] == ["a"]
+        rows = progress.snapshot()["rows"]
+        assert len(rows) == 1
+        assert rows[0]["source"] == "a"
+        assert rows[0]["state"] == "passed"
+
+
+class TestProgressExecution:
+    def test_execute_reports_spawn_and_outcome_to_progress(self, tmp_path,
+                                                           monkeypatch):
+        repo = _resolved("api")
+        repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                            pipeline="fabriek/pipeline.yaml")
+        progress = FanoutProgress("fid", [repo])
+        script = (
+            "import json, os\n"
+            "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+            "print('FABRIEK_FANOUT_PLANNED:' + json.dumps("
+            "{'slug': 'a', 'label': 'a', 'branch': 'b'}), flush=True)\n"
+            "entry = {'slug': 'a', 'label': 'a', 'branch': 'b', "
+            "'worktree': 'w', 'viz_url': '', 'outcome': 'PASSED', "
+            "'started_at': 's', 'finished_at': 'f'}\n"
+            "print('FABRIEK_FANOUT_ENTRY:' + json.dumps(entry), flush=True)\n"
+            "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
+            "flush=True)\n")
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *args, **kwargs: [sys.executable, "-c", script])
+
+        runs, code, procs, interrupted = execute_repos(
+            [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+            fanout_id="fid", progress=progress)
+        try:
+            assert code == 0
+            assert runs[0].token
+            snapshot = progress.snapshot()
+            assert snapshot["state"] == "running"
+            assert snapshot["rows"][0]["source"] == "a"
+            assert snapshot["rows"][0]["state"] == "passed"
+        finally:
+            repo_fanout._terminate(procs)
+
+    def test_spawn_failure_reports_orchestrator_row(self, monkeypatch):
+        progress = _progress("api")
+
+        def boom(*args, **kwargs):
+            raise OSError("no such executable")
+
+        monkeypatch.setattr(repo_fanout.subprocess, "Popen", boom)
+        execute_repos([_resolved("api")], base_ref="HEAD",
+                      worktree_root=None, shared_flags=(), fanout_id="fid",
+                      progress=progress)
+        snapshot = progress.snapshot()
+        assert snapshot["rows"][0]["source"] == "(orchestrator)"
+        assert snapshot["rows"][0]["state"] == "failed"
+
+
+class TestRunProgressWiring:
+    def _manifest(self, root):
+        return _write_manifest(root, """\
+repos:
+  api:
+    path: api
+""")
+
+    def _script(self):
+        return (
+            "import json, os\n"
+            "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+            "print('FABRIEK_FANOUT_PLANNED:' + json.dumps("
+            "{'slug': 'a', 'label': 'plan a', 'branch': 'loop/fanout/a'}), "
+            "flush=True)\n"
+            "entry = {'slug': 'a', 'label': 'plan a', "
+            "'branch': 'loop/fanout/a', 'worktree': 'w', "
+            "'viz_url': 'http://127.0.0.1:9', 'outcome': 'PASSED', "
+            "'started_at': 's', 'finished_at': 'f'}\n"
+            "print('FABRIEK_FANOUT_ENTRY:' + json.dumps(entry), flush=True)\n"
+            "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
+            "flush=True)\n")
+
+    def test_prints_fanout_before_runs_and_stats_and_opens_it(
+            self, siblings, monkeypatch, capsys):
+        root, _api, _web = siblings
+        manifest = self._manifest(root)
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *args, **kwargs: [sys.executable, "-c", self._script()])
+        monkeypatch.setattr(repo_fanout, "_wait_for_interrupt", lambda: None)
+        opened = []
+        monkeypatch.setattr(repo_fanout, "_start_fanout_browser",
+                            opened.append)
+
+        code = repo_fanout._run_repo_fanout(
+            [str(manifest), "--viz-port", "0"])
+        assert code == 0
+        out = capsys.readouterr().out
+        links = [line for line in out.splitlines()
+                 if line.startswith(("Fanout:", "Runs:", "Stats:"))]
+        assert [line.split(":")[0] for line in links] == [
+            "Fanout", "Runs", "Stats"]
+        fanout_url = links[0].split("Fanout: ", 1)[1]
+        assert fanout_url.endswith("/fanout/" + fanout_url.rsplit("/", 1)[1])
+        assert opened == [fanout_url]
+
+    def test_no_viz_prints_no_fanout_url(self, siblings, monkeypatch,
+                                         capsys):
+        root, _api, _web = siblings
+        manifest = self._manifest(root)
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *args, **kwargs: [sys.executable, "-c", self._script()])
+        opened = []
+        monkeypatch.setattr(repo_fanout, "_start_fanout_browser",
+                            opened.append)
+
+        code = repo_fanout._run_repo_fanout(
+            [str(manifest), "--no-viz"])
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "Fanout:" not in out
+        assert opened == []
+
+    def test_dry_run_prints_no_fanout_url(self, siblings, monkeypatch,
+                                          capsys):
+        root, _api, _web = siblings
+        manifest = self._manifest(root)
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *args, **kwargs: [
+                sys.executable, "-c", "print('plan')"])
+        opened = []
+        monkeypatch.setattr(repo_fanout, "_start_fanout_browser",
+                            opened.append)
+
+        code = repo_fanout._run_repo_fanout([str(manifest), "--dry-run"])
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "Fanout:" not in out
+        assert opened == []
+
+    def test_blocking_opener_runs_after_serve_and_does_not_delay_execute(
+            self, siblings, monkeypatch, capsys):
+        root, _api, _web = siblings
+        manifest = self._manifest(root)
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *args, **kwargs: [sys.executable, "-c", self._script()])
+        monkeypatch.setattr(repo_fanout, "_wait_for_interrupt", lambda: None)
+
+        order = []
+        exec_entered = threading.Event()
+        open_done = threading.Event()
+
+        def blocking_open(url):
+            order.append("open-start")
+            exec_entered.wait(timeout=5)
+            order.append("open-end")
+            open_done.set()
+
+        real_history = repo_fanout._start_history
+        real_execute = repo_fanout.execute_repos
+
+        def spy_history(args, progress=None):
+            order.append("serve")
+            return real_history(args, progress)
+
+        def spy_execute(*args, **kwargs):
+            order.append("execute-start")
+            exec_entered.set()
+            return real_execute(*args, **kwargs)
+
+        monkeypatch.setattr(repo_fanout, "_open_fanout_page", blocking_open)
+        monkeypatch.setattr(repo_fanout, "_start_history", spy_history)
+        monkeypatch.setattr(repo_fanout, "execute_repos", spy_execute)
+
+        code = repo_fanout._run_repo_fanout(
+            [str(manifest), "--viz-port", "0"])
+        assert code == 0
+        assert open_done.wait(timeout=5)
+        assert order.index("serve") < order.index("open-start")
+        assert order.index("execute-start") < order.index("open-end")
+
+
+class TestOpenFanoutPage:
+    def test_false_return_prints_notice(self, monkeypatch, capsys):
+        monkeypatch.setattr("webbrowser.open", lambda url: False)
+        repo_fanout._open_fanout_page("http://127.0.0.1:9/fanout/x")
+        assert "http://127.0.0.1:9/fanout/x" in capsys.readouterr().out
+
+    def test_exception_prints_notice(self, monkeypatch, capsys):
+        def boom(url):
+            raise RuntimeError("no display")
+
+        monkeypatch.setattr("webbrowser.open", boom)
+        repo_fanout._open_fanout_page("http://127.0.0.1:9/fanout/x")
+        assert "http://127.0.0.1:9/fanout/x" in capsys.readouterr().out
+
+    def test_start_fanout_browser_uses_daemon_thread(self, monkeypatch):
+        started = threading.Event()
+        release = threading.Event()
+
+        def blocking_open(url):
+            started.set()
+            release.wait(timeout=5)
+
+        monkeypatch.setattr(repo_fanout, "_open_fanout_page", blocking_open)
+        thread = repo_fanout._start_fanout_browser("http://x/fanout/y")
+        try:
+            assert thread.daemon is True
+            assert started.wait(timeout=5)
+        finally:
+            release.set()
+            thread.join(timeout=5)
+        assert not thread.is_alive()

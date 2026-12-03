@@ -4,6 +4,7 @@ are exercised over a real pipe, and worktree creation is a real `git worktree
 add` against a temp repo."""
 
 import io
+import json
 import os
 import signal
 import subprocess
@@ -15,9 +16,11 @@ import pytest
 from fabriek.engine import fanout as fanout_module
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
-    OUTCOME_PREFIX, TOKEN_ENV, FanoutEntry, FanoutPlan, FanoutPlanEntry,
+    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, OUTCOME_PREFIX, PARENT_TOKEN_ENV,
+    PLANNED_PREFIX, TOKEN_ENV, FanoutEntry, FanoutPlan, FanoutPlanEntry,
     FanoutStatus, FanoutUsageError, _ChildState, _child_env, _execute, _pump,
-    _shared_flags, _should_keep_alive, aggregate_exit_code, build_fanout_parser,
+    _emit_planned_protocol, _emit_repo_protocol, _shared_flags,
+    _should_keep_alive, aggregate_exit_code, build_fanout_parser,
     classify_outcome, collect_fanout_entries, consume_stream, create_worktree,
     default_slug, extract_viz_url, in_loop_worktree, match_outcome_line,
     plan_fanout, render_plan, render_table, resolve_default_entries,
@@ -1105,3 +1108,158 @@ class TestParentTokenOverride:
         monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "tok")
         monkeypatch.delenv("FABRIEK_FANOUT_PARENT_TOKEN", raising=False)
         assert _runs_in_place() is True
+
+
+def _protocol_plan(repo, tmp_path):
+    entries = []
+    for slug in ("a", "b"):
+        entry = FanoutEntry(slug, "plan " + slug, ())
+        entries.append(FanoutPlanEntry(
+            entry=entry, branch=f"loop/fanout/{slug}",
+            worktree=tmp_path / "wt" / slug,
+            pipeline=repo / "fabriek" / "pipeline.yaml",
+            argv=(sys.executable, "-c", "pass")))
+    return FanoutPlan(repo_root=repo, base_ref="HEAD",
+                      base_commit="0" * 40,
+                      worktree_root=tmp_path / "wt", entries=tuple(entries))
+
+
+class _LineProc:
+    def __init__(self, lines):
+        self.stdout = iter(lines)
+
+    def wait(self, timeout=None):
+        return 0
+
+
+class TestPlannedProtocol:
+    def test_emits_one_line_per_planned_entry(self, repo, tmp_path,
+                                              monkeypatch, capsys):
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "tok")
+        _emit_planned_protocol(_protocol_plan(repo, tmp_path))
+        lines = capsys.readouterr().out.splitlines()
+        assert len(lines) == 2
+        payload = json.loads(lines[0][len(PLANNED_PREFIX):])
+        assert payload == {"slug": "a", "label": "plan a",
+                           "branch": "loop/fanout/a"}
+        assert "worktree" not in payload
+
+    def test_writes_nothing_without_parent_token(self, repo, tmp_path,
+                                                 monkeypatch, capsys):
+        monkeypatch.delenv(PARENT_TOKEN_ENV, raising=False)
+        _emit_planned_protocol(_protocol_plan(repo, tmp_path))
+        assert capsys.readouterr().out == ""
+
+    def test_planned_lines_are_emitted_before_worktree_creation(
+            self, repo, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "tok")
+        plan = _protocol_plan(repo, tmp_path)
+        observed = []
+
+        def fake_create(*args, **kwargs):
+            observed.append(capsys.readouterr().out)
+            return None
+
+        class FakeProc:
+            def poll(self):
+                return 0
+
+        class ImmediateThread:
+            def __init__(self, target, args, daemon=None):
+                self.target = target
+                self.args = args
+
+            def start(self):
+                self.target(*self.args)
+
+        def fake_pump(proc, slug, out, state, token):
+            state.outcome = "PASSED"
+            state.done.set()
+
+        monkeypatch.setattr(fanout_module, "create_worktree", fake_create)
+        monkeypatch.setattr(fanout_module.subprocess, "Popen",
+                            lambda *a, **k: FakeProc())
+        monkeypatch.setattr(fanout_module, "_pump", fake_pump)
+        monkeypatch.setattr(fanout_module.threading, "Thread",
+                            ImmediateThread)
+
+        assert _execute(plan, no_viz=True) == 0
+        assert observed
+        assert PLANNED_PREFIX in observed[0]
+        assert observed[0].index(PLANNED_PREFIX) < observed[0].index(
+            "loop/fanout/a")
+
+
+class TestEntryStartedProtocol:
+    def test_consume_stream_fires_callback_once(self):
+        token = "tok"
+        lines = [
+            "Live graph viz: http://127.0.0.1:9001\n",
+            "Live graph viz: http://127.0.0.1:9002\n",
+            f"{OUTCOME_PREFIX}{token}:SUCCESS\n",
+        ]
+        seen = []
+        result = consume_stream(lines, "s", io.StringIO(), token,
+                                on_viz_url=seen.append)
+        assert seen == ["http://127.0.0.1:9001"]
+        assert result.viz_url == "http://127.0.0.1:9002"
+
+    def test_pump_emits_entry_started_only_with_parent_token(
+            self, monkeypatch, capsys):
+        child = subprocess.Popen(
+            [sys.executable, "-c",
+             "print('Live graph viz: http://127.0.0.1:9009', flush=True)"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace")
+        state = _ChildState(proc=child)
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "tok")
+        _pump(child, "slugx", io.StringIO(), state, "tok")
+        out = capsys.readouterr().out
+        assert ENTRY_STARTED_PREFIX in out
+        payload = json.loads(out.split(ENTRY_STARTED_PREFIX, 1)[1].strip())
+        assert payload == {"slug": "slugx",
+                           "viz_url": "http://127.0.0.1:9009"}
+
+        monkeypatch.delenv(PARENT_TOKEN_ENV, raising=False)
+        child = subprocess.Popen(
+            [sys.executable, "-c",
+             "print('Live graph viz: http://127.0.0.1:9010', flush=True)"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace")
+        state = _ChildState(proc=child)
+        _pump(child, "slugy", io.StringIO(), state, "tok")
+        assert ENTRY_STARTED_PREFIX not in capsys.readouterr().out
+
+    def test_protocol_order_is_planned_started_final_outcome(
+            self, monkeypatch, capsys):
+        token = "tok"
+        monkeypatch.setenv(PARENT_TOKEN_ENV, token)
+        entry = {"slug": "a", "label": "plan a", "branch": "loop/fanout/a",
+                 "worktree": "w", "viz_url": "http://127.0.0.1:9",
+                 "outcome": "PASSED", "started_at": "s",
+                 "finished_at": "f"}
+        proc = _LineProc([
+            PLANNED_PREFIX + json.dumps(
+                {"slug": "a", "label": "plan a",
+                 "branch": "loop/fanout/a"}),
+            "Live graph viz: http://127.0.0.1:9",
+            ENTRY_PREFIX + json.dumps(entry),
+            f"{OUTCOME_PREFIX}{token}:SUCCESS",
+        ])
+        state = _ChildState(proc=proc)
+        _pump(proc, "slug", sys.stdout, state, token)
+        out = capsys.readouterr().out
+        assert (out.index(PLANNED_PREFIX)
+                < out.index(ENTRY_STARTED_PREFIX)
+                < out.index(ENTRY_PREFIX)
+                < out.index(f"{OUTCOME_PREFIX}{token}"))
+
+    def test_final_entry_line_keeps_worktree(self, monkeypatch, capsys):
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "tok")
+        rows = [FanoutStatus("a", "loop/fanout/a", Path("/wt"), None,
+                             "PASSED", "s", "f")]
+        _emit_repo_protocol(rows, Path("/repo"))
+        out = capsys.readouterr().out
+        payload = json.loads(out.split(ENTRY_PREFIX, 1)[1].splitlines()[0])
+        assert payload["worktree"]
+        assert payload["slug"] == "a"

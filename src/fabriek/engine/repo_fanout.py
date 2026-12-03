@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import uuid
+import webbrowser
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,19 +33,25 @@ from .companions import CompanionError, expand_env
 from .fanout import (
     ABORTED,
     ENTRY_PREFIX,
+    ENTRY_STARTED_PREFIX,
     FANOUT_ID_ENV,
     FANOUT_REPO_ENV,
     FANOUT_REPO_ID_ENV,
     FAILED,
     PARENT_TOKEN_ENV,
     PASSED,
+    PLANNED_PREFIX,
     REPO_OUTCOME_PREFIX,
     RUNS_ENV,
+    SKIPPED,
     TOKEN_ENV,
     default_slug,
 )
 
 SIGTERM_GRACE_SECONDS = 10.0
+
+STARTING = "STARTING"
+RUNNING = "RUNNING"
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -148,6 +155,184 @@ class RepoRun:
     returncode: int | None = None
     started_at: str = ""
     finished_at: str = ""
+
+@dataclass
+class _ProgressRow:
+    repo: str
+    source: str
+    branch: str = ""
+    state: str = STARTING
+    started_at: str = ""
+    finished_at: str = ""
+    live: str = ""
+
+
+class FanoutProgress:
+    """Thread-safe live state behind the fanout landing page.
+
+    The parent's ``_pump_repo`` threads report planned, started, and final
+    entries here; the HTTP server reads ``snapshot`` from its own thread. This
+    object owns the pending-row store and is its only writer, so a poll never
+    reads a list the pump is mutating. ``flat_rows`` stays the final CLI table
+    builder; planned rows live only here.
+    """
+
+    def __init__(self, fanout_id: str, repos: list[ResolvedRepo]) -> None:
+        self.fanout_id = fanout_id
+        self.runs = [RepoRun(repo=repo, token="") for repo in repos]
+        self._lock = threading.Lock()
+        now = _utc_now()
+        self._created_at = now
+        self._started_at = now
+        self._finished_at = ""
+        self._state = "starting"
+        self._interrupted = False
+        self._exit_code: int | None = None
+        self._outcomes: dict[str, str] = {}
+        self._rows: dict[str, list[_ProgressRow]] = {}
+        for run in self.runs:
+            self._rows[run.repo.name] = [
+                _ProgressRow(repo=run.repo.name, source="(resolving)",
+                             state=STARTING, started_at=now)]
+
+    def repo_started(self, repo: str) -> None:
+        with self._lock:
+            self._state = "running"
+            for run in self.runs:
+                if run.repo.name == repo and not run.started_at:
+                    run.started_at = _utc_now()
+
+    def entry_planned(self, repo: str, payload: dict[str, str]) -> None:
+        with self._lock:
+            rows = self._rows.setdefault(repo, [])
+            row = _ProgressRow(
+                repo=repo,
+                source=str(payload.get("slug", "")),
+                branch=str(payload.get("branch", "")),
+                state=STARTING,
+                started_at=_utc_now(),
+            )
+            if not self._replace_placeholder(rows, row):
+                rows.append(row)
+
+    def entry_started(self, repo: str, payload: dict[str, str]) -> bool:
+        with self._lock:
+            slug = str(payload.get("slug", ""))
+            for row in self._rows.get(repo, []):
+                if row.source == slug:
+                    row.state = RUNNING
+                    row.live = str(payload.get("viz_url", ""))
+                    if not row.started_at:
+                        row.started_at = _utc_now()
+                    return True
+            return False
+
+    def entry_final(self, repo: str, payload: dict[str, str]) -> None:
+        with self._lock:
+            rows = self._rows.setdefault(repo, [])
+            slug = str(payload.get("slug", ""))
+            outcome = str(payload.get("outcome", "") or ABORTED)
+            for row in rows:
+                if row.source == slug:
+                    row.state = outcome
+                    row.branch = str(payload.get("branch", "")) or row.branch
+                    row.live = str(payload.get("viz_url", "")) or row.live
+                    row.finished_at = (
+                        str(payload.get("finished_at", "")) or _utc_now())
+                    if not row.started_at:
+                        row.started_at = (
+                            str(payload.get("started_at", "")) or _utc_now())
+                    return
+            row = _ProgressRow(
+                repo=repo,
+                source=slug,
+                branch=str(payload.get("branch", "")),
+                state=outcome,
+                started_at=str(payload.get("started_at", "")) or _utc_now(),
+                finished_at=(str(payload.get("finished_at", ""))
+                             or _utc_now()),
+                live=str(payload.get("viz_url", "")),
+            )
+            if not self._replace_placeholder(rows, row):
+                rows.append(row)
+
+    def repo_outcome(self, repo: str, outcome: str) -> None:
+        with self._lock:
+            if repo in self._outcomes:
+                return
+            self._outcomes[repo] = outcome
+            rows = self._rows.setdefault(repo, [])
+            placeholder_start = rows[0].started_at if rows else self._created_at
+            now = _utc_now()
+            for row in rows:
+                if (row.source != "(resolving)"
+                        and row.state in (STARTING, RUNNING)):
+                    row.state = ABORTED
+                    if not row.finished_at:
+                        row.finished_at = now
+            if outcome == "SUCCESS":
+                return
+            if not any(r.source != "(resolving)" for r in rows):
+                self._rows[repo] = [_ProgressRow(
+                    repo=repo, source="(orchestrator)", state=FAILED,
+                    started_at=placeholder_start, finished_at=now)]
+
+    def finish(self, exit_code: int, interrupted: bool) -> None:
+        with self._lock:
+            self._state = "finished"
+            self._finished_at = _utc_now()
+            self._interrupted = bool(interrupted)
+            self._exit_code = exit_code
+
+    def snapshot(self) -> dict[str, object]:
+        with self._lock:
+            now = _utc_now()
+            rows_out: list[dict[str, str]] = []
+            runs_count = passed = failed = 0
+            for run in self.runs:
+                for row in self._rows.get(run.repo.name, []):
+                    if row.source != "(resolving)":
+                        runs_count += 1
+                        if row.state == PASSED:
+                            passed += 1
+                        elif row.state in (FAILED, ABORTED, SKIPPED):
+                            failed += 1
+                    rows_out.append({
+                        "repo": row.repo,
+                        "source": row.source,
+                        "branch": row.branch,
+                        "state": row.state.lower(),
+                        "age": _format_age(row.started_at, row.finished_at),
+                        "live": row.live,
+                    })
+            start = _parse_iso(self._started_at)
+            end = (_parse_iso(self._finished_at) or _parse_iso(now))
+            elapsed = 0
+            if start is not None and end is not None:
+                elapsed = int(max((end - start).total_seconds(), 0.0))
+            return {
+                "fanout_id": self.fanout_id,
+                "state": self._state,
+                "started_at": self._started_at,
+                "finished_at": self._finished_at,
+                "interrupted": self._interrupted,
+                "summary": {
+                    "repos": len(self.runs),
+                    "runs": runs_count,
+                    "passed": passed,
+                    "failed": failed,
+                    "elapsed_seconds": elapsed,
+                },
+                "rows": rows_out,
+            }
+
+    @staticmethod
+    def _replace_placeholder(rows: list[_ProgressRow],
+                             row: _ProgressRow) -> bool:
+        if len(rows) == 1 and rows[0].source == "(resolving)":
+            rows[0] = row
+            return True
+        return False
 
 
 def _git(*args: str, cwd: Path) -> subprocess.CompletedProcess:
@@ -278,6 +463,26 @@ def _parse_entry_line(line: str) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _parse_planned_line(line: str) -> dict | None:
+    if not line.startswith(PLANNED_PREFIX):
+        return None
+    try:
+        payload = json.loads(line[len(PLANNED_PREFIX):])
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _parse_entry_started_line(line: str) -> dict | None:
+    if not line.startswith(ENTRY_STARTED_PREFIX):
+        return None
+    try:
+        payload = json.loads(line[len(ENTRY_STARTED_PREFIX):])
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def _parse_repo_outcome(line: str, token: str) -> str | None:
     prefix = f"{REPO_OUTCOME_PREFIX}{token}:"
     if line.startswith(prefix):
@@ -287,11 +492,26 @@ def _parse_repo_outcome(line: str, token: str) -> str | None:
     return None
 
 
-def _pump_repo(proc: subprocess.Popen, run: RepoRun, out: TextIO) -> None:
+def _pump_repo(proc: subprocess.Popen, run: RepoRun, out: TextIO,
+               progress: FanoutProgress | None = None) -> None:
     try:
         for raw in proc.stdout:
             line = raw.rstrip("\n")
             print(f"[{run.repo.name}] {line}", file=out, flush=True)
+            planned = _parse_planned_line(line)
+            if planned is not None:
+                if progress is not None:
+                    progress.entry_planned(run.repo.name, planned)
+                continue
+            started = _parse_entry_started_line(line)
+            if started is not None:
+                if progress is not None and not progress.entry_started(
+                        run.repo.name, started):
+                    slug = started.get("slug", "")
+                    print(f"[{run.repo.name}] protocol: entry-started for "
+                          f"unknown entry {slug!r} ignored", file=out,
+                          flush=True)
+                continue
             entry = _parse_entry_line(line)
             if entry is not None:
                 run.entries.append(RepoEntry(
@@ -305,10 +525,14 @@ def _pump_repo(proc: subprocess.Popen, run: RepoRun, out: TextIO) -> None:
                     started_at=str(entry.get("started_at", "")),
                     finished_at=str(entry.get("finished_at", "")),
                 ))
+                if progress is not None:
+                    progress.entry_final(run.repo.name, entry)
                 continue
             status = _parse_repo_outcome(line, run.token)
             if status is not None:
                 run.outcome = status
+                if progress is not None:
+                    progress.repo_outcome(run.repo.name, status)
                 # The repo child keeps serving its run viz servers after its
                 # outcome; the final machine line is the completion signal,
                 # so the parent must not wait for EOF.
@@ -354,12 +578,18 @@ def _make_sigterm_handler(procs: list[subprocess.Popen]):
 def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                   worktree_root: Path | None,
                   shared_flags: tuple[str, ...], fanout_id: str,
-                  out: TextIO | None = None
+                  out: TextIO | None = None,
+                  progress: FanoutProgress | None = None,
                   ) -> tuple[list[RepoRun], int, list[subprocess.Popen], bool]:
     """Spawn every repo child concurrently and consume its machine lines."""
     out = out or sys.stdout
-    runs = [RepoRun(repo=repo, token=uuid.uuid4().hex)
-            for repo in repos]
+    if progress is not None:
+        runs = progress.runs
+        for run in runs:
+            run.token = uuid.uuid4().hex
+    else:
+        runs = [RepoRun(repo=repo, token=uuid.uuid4().hex)
+                for repo in repos]
     procs: list[subprocess.Popen] = []
     threads: list[threading.Thread] = []
     previous = signal.signal(signal.SIGTERM,
@@ -382,10 +612,15 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                       flush=True)
                 run.outcome = "FAILURE"
                 run.finished_at = _utc_now()
+                if progress is not None:
+                    progress.repo_outcome(run.repo.name, "FAILURE")
                 continue
             procs.append(proc)
-            thread = threading.Thread(target=_pump_repo, args=(proc, run, out),
-                                      daemon=True)
+            if progress is not None:
+                progress.repo_started(run.repo.name)
+            thread = threading.Thread(
+                target=_pump_repo, args=(proc, run, out, progress),
+                daemon=True)
             threads.append(thread)
             thread.start()
 
@@ -403,6 +638,8 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
         for run in runs:
             if run.outcome is None:
                 run.outcome = "FAILURE"
+                if progress is not None:
+                    progress.repo_outcome(run.repo.name, "FAILURE")
             rows.append(run)
         return rows, _aggregate_repo_exit(rows), procs, interrupted
     except BaseException:
@@ -565,11 +802,34 @@ def _shared_flags(args: argparse.Namespace) -> tuple[str, ...]:
     return fanout_shared_flags(args)
 
 
-def _start_history(args: argparse.Namespace) -> tuple | None:
+def _start_history(args: argparse.Namespace,
+                   progress: FanoutProgress | None = None) -> tuple | None:
     if args.no_viz or args.dry_run:
         return None
     from fabriek.viz import serve_history
-    return serve_history(args.viz_port)
+    return serve_history(args.viz_port, fanout=progress)
+
+
+def _start_fanout_browser(url: str) -> threading.Thread:
+    """Open the landing page off the main thread.
+
+    A console browser that blocks must not delay child spawn, so the opener
+    runs on a daemon thread and its outcome never affects the run.
+    """
+    thread = threading.Thread(target=_open_fanout_page, args=(url,),
+                              daemon=True)
+    thread.start()
+    return thread
+
+
+def _open_fanout_page(url: str) -> None:
+    try:
+        opened = webbrowser.open(url)
+    except Exception:
+        opened = False
+    if not opened:
+        print(f"Could not open the fanout page automatically; open {url}",
+              flush=True)
 
 
 def run_repo_fanout(argv: list[str]) -> int:
@@ -606,21 +866,26 @@ def _run_repo_fanout(argv: list[str]) -> int:
                         out=sys.stdout, err=sys.stderr)
 
     fanout_id = new_fanout_id()
+    progress = FanoutProgress(fanout_id, repos)
     procs: list[subprocess.Popen] = []
     history = None
     previous = signal.signal(signal.SIGTERM,
                              _make_sigterm_handler(procs))
     try:
-        history = _start_history(args)
+        history = _start_history(args, progress)
         if history is not None:
             httpd, _thread = history
             port = httpd.server_address[1]
+            fanout_url = f"http://127.0.0.1:{port}/fanout/{fanout_id}"
+            print(f"Fanout: {fanout_url}")
             print(f"Runs: http://127.0.0.1:{port}/history?fanout={fanout_id}")
             print(f"Stats: http://127.0.0.1:{port}/stats?fanout={fanout_id}")
+            _start_fanout_browser(fanout_url)
 
         runs, exit_code, children, interrupted = execute_repos(
             repos, base_ref=args.base_ref, worktree_root=worktree_root,
-            shared_flags=shared, fanout_id=fanout_id)
+            shared_flags=shared, fanout_id=fanout_id, progress=progress)
+        progress.finish(exit_code, interrupted)
         procs.extend(children)
         rows = flat_rows(runs)
         print(flush=True)

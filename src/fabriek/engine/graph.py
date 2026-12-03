@@ -24,6 +24,7 @@ from .agents import validate_agent_contracts
 from .companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
+from .fanout import FANOUT_ID_ENV
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
 from .isolation import isolation_state_dir, startup_sandbox
@@ -412,7 +413,8 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 print(f"viz port {args.viz_port} busy - serving on {url}",
                       flush=True)
             print(f"Live graph viz: {url}", flush=True)
-            webbrowser.open(url)
+            if not os.environ.get(FANOUT_ID_ENV):
+                webbrowser.open(url)
 
         if bus is not None:
             start_state = (initial if initial is not None and not resume
