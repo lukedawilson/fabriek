@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Release-cut script for /publish - the only place release files get edited.
 
-Bumps `pyproject.toml` [project].version (the single source of truth),
-updates CHANGELOG.md, commits all pending changes, tags v<version>, and
-pushes the current branch plus the tag. The v* tag push triggers
-.github/workflows/release.yml (test suite → PyPI trusted publishing →
-GitHub Release), so pushing the tag is the publish action itself.
+Bumps `pyproject.toml` [project].version (the single source of truth) and
+updates CHANGELOG.md. The prepare flow (`--prepare`) creates a
+`release/v<version>` branch, commits only those two files, pushes the
+branch, and opens a pull request; merging that pull request triggers
+.github/workflows/release.yml, which tags the merge commit and publishes to
+PyPI. The legacy direct flow (without `--prepare`) tags immediately and
+pushes the current branch plus the tag.
 
 Invariants (enforced here, not by convention):
 - tag == pyproject version == changelog heading (the release workflow
@@ -21,6 +23,8 @@ Invariants (enforced here, not by convention):
   refusal checks, so the pre-cut gate fails before anything is written
 - the rendered release notes are shown and must be confirmed before
   anything is written, committed, or tagged; pass --yes to skip the prompt
+- prepare runs only from the base branch and only commits the two release
+  files, so uncommitted work can never ride into the release commit
 - any failure leaves the repository unchanged and exits non-zero, loudly
 """
 
@@ -297,6 +301,51 @@ def changelog_source(
     return "none"
 
 
+def branch_exists(root: Path, branch: str) -> bool:
+    """True when the branch exists locally or on origin. A missing origin is
+    a loud failure, not a silent 'does not exist'."""
+    local = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if local.returncode == 0:
+        return True
+    remote = subprocess.run(
+        ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if remote.returncode != 0:
+        raise PublishError(
+            f"cannot query origin for {branch}: "
+            f"{remote.stderr.strip() or 'git ls-remote failed'}"
+        )
+    return bool(remote.stdout.strip())
+
+
+def create_pull_request(
+    root: Path, base: str, head: str, tag: str, notes: str
+) -> str:
+    """Open the release pull request and return its URL. The branch is
+    already pushed; a gh failure is reported with that fact, never hidden."""
+    body = (
+        f"{notes.rstrip()}\n\n"
+        f"Merging this pull request triggers release.yml, which tags {tag} "
+        "and publishes to PyPI.\n"
+    )
+    proc = subprocess.run(
+        ["gh", "pr", "create", "--base", base, "--head", head,
+         "--title", f"release: {tag}", "--body", body],
+        cwd=root, capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise PublishError(
+            f"{head} is pushed but `gh pr create` failed: "
+            f"{proc.stderr.strip() or 'gh exited non-zero'}. "
+            f"Open the pull request manually against {base}."
+        )
+    return proc.stdout.strip()
+
+
 def main(argv: list[str] | None = None) -> int:
     # The release-cut report prints the → arrow (and friends); cp1252
     # consoles (Windows CI) cannot encode it - pin UTF-8 explicitly instead
@@ -328,11 +377,23 @@ def main(argv: list[str] | None = None) -> int:
                         help="exclude uncommitted work from the release "
                              "commit (commit only the files publish.py "
                              "writes: pyproject.toml and CHANGELOG.md)")
+    parser.add_argument("--prepare", action="store_true",
+                        help="create a release/v<version> branch and pull "
+                             "request; the merge tags and publishes")
+    parser.add_argument("--no-pr", action="store_true",
+                        help="with --prepare, push the branch but skip "
+                             "`gh pr create`")
+    parser.add_argument("--base", default="main",
+                        help="base branch for --prepare (default: main)")
     parser.add_argument("--cwd", type=Path,
                         help="repository root (default: current directory)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the plan without changing anything")
     args = parser.parse_args(argv)
+    if args.no_pr and not args.prepare:
+        parser.error("--no-pr requires --prepare")
+    if args.prepare and args.no_add:
+        parser.error("--no-add is only valid in the direct flow (no --prepare)")
 
     try:
         root = repo_root(args.cwd)
@@ -368,6 +429,19 @@ def main(argv: list[str] | None = None) -> int:
         if branch == "HEAD":
             raise PublishError("HEAD is detached; check out a branch first")
         dirty = dirty_note(root)
+        release_branch = f"release/{tag}"
+        if args.prepare:
+            if branch != args.base:
+                raise PublishError(
+                    f"--prepare must run from {args.base}, not {branch}; "
+                    "the release pull request must be built from the base "
+                    "branch"
+                )
+            if branch_exists(root, release_branch):
+                raise PublishError(
+                    f"branch {release_branch} already exists locally or on "
+                    "origin; delete it or cut a different version"
+                )
 
         if args.dry_run:
             # The dry run is the pre-cut gate AND the notes preview: render
@@ -381,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Target version:  {target} (tag {tag})")
             print(f"Changelog entry: {source}")
             if dirty:
-                if args.no_add:
+                if args.prepare or args.no_add:
                     print("Uncommitted files (excluded from the release "
                           f"commit): {dirty}")
                 else:
@@ -389,23 +463,58 @@ def main(argv: list[str] | None = None) -> int:
                           f"commit): {dirty}")
             print("Release notes to be written:")
             print(extract_section(new_changelog, str(target), date))
-            print(f"Commit:          release: {tag}")
-            print(f"Push:            origin {branch}, origin {tag}")
+            if args.prepare:
+                print(f"Branch:          {release_branch} (from {args.base})")
+                print(f"Commit:          release: {tag}")
+                print(f"Push:            origin {release_branch}")
+                if args.no_pr:
+                    print("PR:              skipped (--no-pr)")
+                else:
+                    print(f"PR:              gh pr create --base {args.base} "
+                          f"--head {release_branch}")
+            else:
+                print(f"Commit:          release: {tag}")
+                print(f"Push:            origin {branch}, origin {tag}")
             print("(dry run - nothing changed)")
             return 0
 
         new_changelog = render_changelog(
             old_changelog, str(target), date, args.description, bullets)
+        section = extract_section(new_changelog, str(target), date)
         print("Release notes to be written:")
-        print(extract_section(new_changelog, str(target), date))
+        print(section)
         if dirty:
-            if args.no_add:
+            if args.prepare:
+                print("Uncommitted files will NOT be included in the "
+                      f"release commit: {dirty}")
+            elif args.no_add:
                 print("Uncommitted files will NOT be included in the "
                       f"release commit (--no-add): {dirty}")
             else:
                 print("Uncommitted files will be included in the release "
                       f"commit: {dirty}")
         confirm_release(args.yes)
+
+        if args.prepare:
+            git(root, "switch", "-c", release_branch)
+            (pyproject).write_text(
+                bump_pyproject_text(pyproject.read_text(), str(target)))
+            changelog_path.write_text(new_changelog)
+            git(root, "add", "--", str(pyproject.name), str(changelog_path.name))
+            git(root, "commit", "-m", f"release: {tag}")
+            git(root, "push", "-u", "origin",
+                f"HEAD:refs/heads/{release_branch}")
+            print(f"Prepared {tag} on {release_branch}.")
+            if args.no_pr:
+                print(f"Branch pushed. Open a pull request against "
+                      f"{args.base}.")
+            else:
+                url = create_pull_request(
+                    root, args.base, release_branch, tag, section)
+                print(f"Pull request: {url}")
+                print(f"Merging it triggers release.yml: tag {tag}, then "
+                      "PyPI and the GitHub Release.")
+            return 0
 
         (pyproject).write_text(
             bump_pyproject_text(pyproject.read_text(), str(target)))

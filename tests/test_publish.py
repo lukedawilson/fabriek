@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PUBLISH = REPO_ROOT / "tools" / "publish.py"
@@ -514,6 +515,71 @@ class TestNoAdd:
         assert "excluded from the release commit" in proc.stdout
 
 
+class TestPrepare:
+    def test_prepare_creates_release_branch_without_tag(self, tmp_path):
+        repo, bare = make_repo(tmp_path)
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        assert read_version(repo) == "0.2.1"
+        assert "## [0.2.1]" in read_changelog(repo)
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "release/v0.2.1"
+        assert last_subject(repo) == "release: v0.2.1"
+        assert tags(repo) == []
+        refs = _git(repo, "ls-remote", str(bare)).stdout
+        assert "refs/heads/release/v0.2.1" in refs
+        assert "refs/tags/v0.2.1" not in refs
+        assert "release/v0.2.1" in proc.stdout
+
+    def test_prepare_never_sweeps_uncommitted_files(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "wip.txt").write_text("wip\n")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode == 0, proc.stderr
+        committed = set(_git(repo, "show", "--pretty=format:", "--name-only",
+                             "HEAD").stdout.split())
+        assert committed == {"CHANGELOG.md", "pyproject.toml"}
+        assert "wip.txt" in _git(repo, "status", "--porcelain").stdout
+
+    def test_prepare_refuses_off_base_branch(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "switch", "-c", "feature")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "main" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+
+    def test_prepare_refuses_existing_release_branch(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "branch", "release/v0.2.1")
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr")
+        assert proc.returncode != 0
+        assert "release/v0.2.1" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+
+    def test_prepare_dry_run_changes_nothing(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        before_pyproject = (repo / "pyproject.toml").read_text()
+        before_changelog = (repo / "CHANGELOG.md").read_text()
+        proc = run_publish(repo, "--minor", "--prepare", "--dry-run")
+        assert proc.returncode == 0, proc.stderr
+        assert "release/v0.3.0" in proc.stdout
+        assert (repo / "pyproject.toml").read_text() == before_pyproject
+        assert (repo / "CHANGELOG.md").read_text() == before_changelog
+        assert _git(repo, "rev-parse", "--abbrev-ref",
+                    "HEAD").stdout.strip() == "main"
+        assert tags(repo) == []
+
+    def test_prepare_rejects_no_add(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(repo, "--patch", "--prepare", "--no-pr", "--no-add")
+        assert proc.returncode != 0
+        assert "--no-add" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+
+
 class TestArgs:
     def test_no_selector_fails(self, tmp_path):
         repo, _ = make_repo(tmp_path)
@@ -548,3 +614,42 @@ class TestPublishCommandFile:
                     "a publish.py shell block without --dry-run would cut "
                     "a release before the user is asked: %r" % line
                 )
+
+    def test_real_publish_uses_prepare(self):
+        text = self.COMMAND_FILE.read_text()
+        assert "tools/publish.py $ARGUMENTS --prepare --yes" in text, (
+            "the real publish must prepare a release PR; the tag and PyPI "
+            "publish happen after the PR merges"
+        )
+
+
+class TestReleaseWorkflow:
+    """release.yml is the post-merge publisher: it must tag the merged
+    commit and publish that version, never publish a feature branch."""
+
+    WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
+
+    def _triggers(self) -> dict:
+        loaded = yaml.safe_load(self.WORKFLOW.read_text())
+        return loaded["on"] if "on" in loaded else loaded[True]
+
+    def test_triggers_on_main_and_tags(self):
+        triggers = self._triggers()
+        assert triggers["push"]["branches"] == ["main"]
+        assert triggers["push"]["tags"] == ["v*"]
+        assert "workflow_dispatch" in triggers
+
+    def test_tags_the_resolved_version(self):
+        text = self.WORKFLOW.read_text()
+        assert "needs.resolve.outputs.tag" in text
+        assert 'git tag -a "${TAG}"' in text
+        assert "tag_name: ${{ needs.resolve.outputs.tag }}" in text
+        assert "GITHUB_REF_NAME" not in text
+
+    def test_skips_versions_that_are_already_tagged(self):
+        text = self.WORKFLOW.read_text()
+        assert "should_release" in text
+        assert "ls-remote --tags" in text
+        assert '"merge-base"' in text
+        assert '"--is-ancestor"' in text
+        assert "already_published" in text

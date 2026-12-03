@@ -2,17 +2,93 @@ name: release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish even when the version is already tagged"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
-  artifact-metadata: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      should_release: ${{ steps.version.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve the version to release
+        id: version
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          tag = f"v{version}"
+          event = os.environ["GITHUB_EVENT_NAME"]
+          ref_type = os.environ["GITHUB_REF_TYPE"]
+          force = os.environ.get("FORCE", "false") == "true"
+
+          local = subprocess.run(
+              ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"],
+              capture_output=True,
+          )
+          remote = subprocess.run(
+              ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"],
+              capture_output=True, text=True,
+          )
+          tagged = local.returncode == 0 or bool(remote.stdout.strip())
+
+          on_main = True
+          if event == "push" and ref_type == "tag":
+              subprocess.run(
+                  ["git", "fetch", "--no-tags", "origin", "main"],
+                  check=True,
+              )
+              on_main = subprocess.run(
+                  ["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"],
+                  capture_output=True,
+              ).returncode == 0
+
+          if event == "push" and ref_type == "tag":
+              should_release = on_main
+          elif force:
+              should_release = True
+          else:
+              should_release = not tagged
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"version={version}\n")
+              fh.write(f"tag={tag}\n")
+              fh.write(f"should_release={'true' if should_release else 'false'}\n")
+
+          print(
+              f"version={version} tag={tag} event={event} "
+              f"ref_type={ref_type} tagged={tagged} on_main={on_main} "
+              f"should_release={should_release}"
+          )
+          PY
+
   test:
+    needs: resolve
+    if: needs.resolve.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,23 +99,44 @@ jobs:
       - run: pytest tests/ -q
 
   release:
-    needs: test
+    needs: [resolve, test]
+    if: needs.resolve.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     environment: pypi
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Create and push the release tag
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
+            echo "Tag ${TAG} already exists; reusing it."
+          else
+            git tag -a "${TAG}" -m "release ${TAG}"
+            git push origin "${TAG}"
+          fi
       - run: pip install build
       - run: python -m build
       - name: Skip if version already published
         id: check-published
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          if curl -fsS "https://pypi.org/pypi/fabriek/${version}/json" >/dev/null 2>&1; then
+          if curl -fsS "https://pypi.org/pypi/fabriek/${VERSION}/json" >/dev/null 2>&1; then
             echo "already_published=true" >> "$GITHUB_OUTPUT"
-            echo "Version ${version} is already on PyPI; skipping publish and release."
+            echo "Version ${VERSION} is already on PyPI; skipping publish and release."
           else
             echo "already_published=false" >> "$GITHUB_OUTPUT"
           fi
@@ -54,9 +151,10 @@ jobs:
         with:
           attestations: true
       - name: Extract changelog section
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk -v ver="$version" '
+          awk -v ver="$VERSION" '
             BEGIN { target = "## [" ver "]" }
             found && substr($0, 1, 4) == "## [" { exit }
             found { print }
@@ -66,5 +164,6 @@ jobs:
         if: steps.check-published.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.resolve.outputs.tag }}
           body_path: release-notes.md
           files: dist/*

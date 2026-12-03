@@ -1,5 +1,5 @@
 ---
-description: Cut and publish an fabriek release - bump version, update changelog, commit, tag, push; the v* tag push triggers release.yml (tests -> PyPI -> GitHub Release). Usage: /publish [--major|--minor|--patch|<version>] [--description "text"]
+description: Prepare a release pull request - bump version, update changelog, push release/vX.Y.Z, open a PR; merging it triggers release.yml (tests -> tag -> PyPI -> GitHub Release). Usage: /publish [--major|--minor|--patch|<version>] [--description "text"]
 ---
 
 MANDATE: if the release includes any change that requires consumer
@@ -19,39 +19,45 @@ line "- Security and stability fixes." Always pass the notes to publish.py
 with --description; NEVER rely on its git-inferred bullets, which include
 internal commits.
 
-!`.venv/bin/python tools/publish.py $ARGUMENTS --dry-run --description "TBD"`
+!`.venv/bin/python tools/publish.py $ARGUMENTS --prepare --dry-run --description "TBD"`
 
 The dry run output above shows the planned version, the rendered release
-notes publish.py would write, and any uncommitted files; it also applies the
-consumer-adoption gate. Do NOT cut the release yet. Run the flow below:
+notes publish.py would write, the release branch, and any uncommitted files.
+It also applies the consumer-adoption gate. The prepare flow refuses to run
+from any branch other than `main`; if the dry run reports a different branch,
+stop and ask the user to switch to `main`. Do NOT prepare the release yet.
+Run the flow below:
 
 0. Compose candidate notes from the commits since the last tag, dropping
    everything consumer-irrelevant: test fixes, docs commits, internal
    plumbing. If nothing remains, the candidate is the single generic line
    "- Security and stability fixes."
 
-1. If the dry run reported uncommitted files, ask through the `question`
-   tool: header "Unstaged files", question "Add these uncommitted files to
-   the release commit?" (list the files in the question), options yes and
-   no. If the answer is no, the final publish command gets --no-add and the
-   uncommitted files stay out of the release commit.
+1. If the dry run reported uncommitted files, tell the user they are
+   excluded from the release commit. The release PR contains only
+   pyproject.toml and CHANGELOG.md; do not offer to sweep them in.
 
 2. Ask through the `question` tool whether the user is happy with the
    release notes shown by the dry run: header "Release notes", question
-   "Happy with these release notes?", options "Yes, cut the release" and
+   "Happy with these release notes?", options "Yes, prepare the PR" and
    "No, I want changes". If they want changes, ask what the notes should
-   say, then re-run `.venv/bin/python tools/publish.py $ARGUMENTS
+   say, then re-run `.venv/bin/python tools/publish.py $ARGUMENTS --prepare
    --dry-run --description "<their text>"` and repeat this step until they
    are happy.
 
-3. Only when the user has confirmed the notes, run the real publish
-   yourself: `.venv/bin/python tools/publish.py $ARGUMENTS --yes
-   --description "<confirmed text>"` (append --no-add if they declined in
-   step 1) and report the result. The --description MUST be passed to the
-   real run too; without it publish.py falls back to its git-inferred
-   bullets, which include internal commits.
+3. Only when the user has confirmed the notes, run the real prepare
+   yourself: `.venv/bin/python tools/publish.py $ARGUMENTS --prepare --yes
+   --description "<confirmed text>"`. This creates `release/vX.Y.Z`, commits
+   only pyproject.toml and CHANGELOG.md, pushes the branch, and opens the
+   pull request. Report the PR URL. Do not tag, push a tag, or run gh
+   release.
+
+The release happens after the PR merges. Merging `release/vX.Y.Z` into main
+triggers release.yml, which runs the test suite, creates the `vX.Y.Z` tag,
+publishes to PyPI, and creates the GitHub Release. There is no local tag and
+no direct push to main.
 
 If any question cannot be answered, or the dry run reported an error, stop
-and report why. Never run the real publish without the user's confirmation.
+and report why. Never run the real prepare without the user's confirmation.
 publish.py's stdin prompt cannot work here (the session has no stdin), which
 is why the question tool is the confirmation path.
