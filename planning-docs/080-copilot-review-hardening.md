@@ -1,5 +1,7 @@
 # Copilot review hardening - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Resolve all 15 open Copilot review threads on PR #4 without changing the cross-repo fanout model: harden worktree naming and child startup, make fanout shutdown reliable, stop the Analytics pages from fighting their own polling, and make live run reads WAL-aware.
 
 **Size:** Large. The findings span three independent runtime surfaces (engine process lifecycle, browser polling and rendering, SQLite read semantics) and each needs a failing test before the fix.
