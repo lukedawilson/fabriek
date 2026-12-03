@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.0.0rc6] - 2026-12-03
+
+### Changed
+
+- Dev and QA agents now refuse to author commands that can block without a bound: they poll a service's health endpoint for readiness instead of reading its output, bound every wait, and treat a test that can wait forever as a defect.
+
 ## [1.0.0rc5] - 2026-12-03
 
 ### Changed
