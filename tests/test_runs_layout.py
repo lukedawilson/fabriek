@@ -107,9 +107,10 @@ def test_new_columns_render_before_existing_columns():
         assert ">" + name + "</cds-table-header-cell>" in html
 
 
-def test_stats_link_and_repo_filter_and_search_render():
+def test_repo_filter_search_and_repo_table_render():
     html = _read("runs.html")
-    assert '<a class="hdr-link" id="stats-link" href="/stats">Stats</a>' in html
+    assert 'id="stats-link"' not in html
+    assert 'id="repo-stats-body"' in html
     assert 'id="repo-options"' in html
     assert 'id="q"' in html and 'type="search"' in html
     assert 'id="fanout-chip"' in html and "Clear" in html

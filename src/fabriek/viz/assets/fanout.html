@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fabriek fanout</title>
+<title>fabriek</title>
 <link rel="stylesheet" href="vendor/themes.css">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="/vendor/ui-shell.min.js"></script>
@@ -11,12 +11,10 @@
 </head>
 <body>
 <a class="skip" href="#fanout-main">Skip to fanout</a>
-<cds-header class="hdr" aria-label="fabriek fanout">
-  <cds-header-name href="/"><span class="mark" aria-hidden="true"></span>fabriek fanout</cds-header-name>
-  <nav class="hdr-right" aria-label="Fanout actions">
-    <a class="hdr-link" id="fanout-link" href="/fanout" aria-current="page">Fanout</a>
-    <a class="hdr-link" id="history-link" href="/history">History</a>
-    <a class="hdr-link" id="stats-link" href="/stats">Stats</a>
+<cds-header class="hdr" aria-label="fabriek">
+  <cds-header-name href="/"><span class="mark" aria-hidden="true"></span>fabriek</cds-header-name>
+  <nav class="hdr-right" aria-label="fabriek actions">
+    <a class="hdr-link" id="analytics-link" href="/history">Analytics</a>
     <cds-header-global-action id="theme-toggle"
             data-testid="theme-toggle" aria-label="Switch to light theme">
       <span id="theme-icon" class="ic" aria-hidden="true">
@@ -64,7 +62,7 @@
               <cds-table-header-cell>State</cds-table-header-cell>
               <cds-table-header-cell>Age</cds-table-header-cell>
               <cds-table-header-cell>Live</cds-table-header-cell>
-              <cds-table-header-cell>History</cds-table-header-cell>
+              <cds-table-header-cell>Analytics</cds-table-header-cell>
             </cds-table-header-row>
           </cds-table-head>
           <cds-table-body id="fanout-body"></cds-table-body>

@@ -887,8 +887,7 @@ def _run_repo_fanout(argv: list[str]) -> int:
             port = httpd.server_address[1]
             fanout_url = f"http://127.0.0.1:{port}/fanout/{fanout_id}"
             print(f"Fanout: {fanout_url}")
-            print(f"Runs: http://127.0.0.1:{port}/history?fanout={fanout_id}")
-            print(f"Stats: http://127.0.0.1:{port}/stats?fanout={fanout_id}")
+            print(f"Analytics: http://127.0.0.1:{port}/history?fanout={fanout_id}")
             _start_fanout_browser(fanout_url)
 
         runs, exit_code, children, interrupted = execute_repos(

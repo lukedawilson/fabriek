@@ -73,7 +73,7 @@ class TestViewPayloads:
     def test_list_payload_has_records_and_serialized_metrics(self, runs_env):
         payload = runs_view.list_payload(None, None, [])
         assert set(payload) == {"filters", "records", "repo_options",
-                                "metrics", "notice"}
+                                "metrics", "repo_stats", "notice"}
         assert payload["filters"] == {
             "since": None, "until": None, "statuses": [],
             "repos": [], "fanout": None, "q": None}
@@ -438,11 +438,16 @@ class TestFanoutPayloads:
 
 
 class TestStatsRoutes:
-    def test_stats_page_and_data_served(self, runs_env, history_server):
-        status, headers, body = _request(history_server, "/stats")
-        assert status == 200
-        assert headers["Content-Type"].startswith("text/html")
-        assert "fabriek stats" in body.decode("utf-8")
+    def test_stats_page_redirects_to_analytics(self, runs_env,
+                                               history_server):
+        status, headers, _body = _request(history_server, "/stats")
+        assert status == 302
+        assert headers["Location"] == "/history"
+
+        status, headers, _body = _request(
+            history_server, "/stats?fanout=fid")
+        assert status == 302
+        assert headers["Location"] == "/history?fanout=fid"
 
         status, payload = _json(history_server, "/stats/data")
         assert status == 200
@@ -609,7 +614,7 @@ class TestFanoutRoutes:
         assert _request(
             fanout_server, "/fanout/other-id/data")[0] == 404
 
-    def test_run_page_carries_fanout_link_when_configured(self):
+    def test_run_page_logo_links_to_landing_when_configured(self):
         url = "http://127.0.0.1:8501/fanout/fid"
         httpd, thread = serve_viz(
             VizBus(), "graph TD;\n", "subject", 0, fanout_url=url)
@@ -622,16 +627,14 @@ class TestFanoutRoutes:
         page = body.decode("utf-8")
         assert status == 200
         assert f'<cds-header-name href="{url}">' in page
-        assert f'<a class="hdr-link" href="{url}">Fanout</a>' in page
-        assert "<!--fanout-back-->" not in page
+        assert ">Fanout</a>" not in page
 
     def test_run_page_has_no_fanout_link_without_a_landing_page(
             self, pipeline_server):
         status, _headers, body = _request(pipeline_server, "/")
         page = body.decode("utf-8")
         assert status == 200
-        assert "<!--fanout-back-->" in page
-        assert "Fanout" not in page
+        assert ">Fanout</a>" not in page
 
     def test_plain_server_has_no_fanout_route(self, history_server):
         status, _headers, body = _request(history_server, "/")
@@ -642,12 +645,10 @@ class TestFanoutRoutes:
         assert _request(history_server, "/fanout/any-id")[0] == 404
         assert _request(history_server, "/fanout/any-id/data")[0] == 404
 
-    def test_history_and_stats_have_no_fanout_toolbar_link(
-            self, fanout_server):
-        for path in ("/history", "/stats"):
-            status, _headers, body = _request(fanout_server, path)
-            assert status == 200
-            assert 'href="/fanout/' not in body.decode("utf-8")
+    def test_history_has_no_fanout_toolbar_link(self, fanout_server):
+        status, _headers, body = _request(fanout_server, "/history")
+        assert status == 200
+        assert 'href="/fanout/' not in body.decode("utf-8")
 
     def test_history_stays_unchanged_without_progress(self, history_server):
         status, _headers, body = _request(history_server, "/history")
@@ -659,3 +660,9 @@ class TestPageShell:
     def test_every_page_logo_links_home(self):
         for page in (PAGE, RUNS_PAGE, STATS_PAGE, FANOUT_PAGE):
             assert '<cds-header-name href="/">' in page
+
+    def test_page_titles(self):
+        assert "<title>live - fabriek</title>" in PAGE
+        assert "<title>analytics - fabriek</title>" in RUNS_PAGE
+        assert "<title>stats - fabriek</title>" in STATS_PAGE
+        assert "<title>fabriek</title>" in FANOUT_PAGE

@@ -55,13 +55,6 @@ def _vendor_files() -> dict:
 RUNS_BACK_MARKER = "<!--runs-back-->"
 RUNS_BACK_LINK = '<a class="hdr-link" href="/">Current run</a>'
 
-# The entry graph page carries this placeholder: a live cross-repo fanout
-# replaces it with a link back to the landing page; a plain report or
-# single-repo fanout leaves the inert comment in place.
-FANOUT_BACK_MARKER = "<!--fanout-back-->"
-FANOUT_BACK_LINK = '<a class="hdr-link" href="{url}">Fanout</a>'
-
-
 @dataclass(frozen=True)
 class _Edge:
     """One flowchart edge (stdlib-only replacement for LangChain's `Edge`)."""
@@ -537,9 +530,6 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                 page = page.replace(
                     '<cds-header-name href="/">',
                     f'<cds-header-name href="{self.viz_fanout_url}">')
-                page = page.replace(
-                    FANOUT_BACK_MARKER,
-                    FANOUT_BACK_LINK.format(url=self.viz_fanout_url))
             self._send(200, "text/html; charset=utf-8", page)
 
         def _runs_page(self) -> None:
@@ -552,10 +542,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             self._send(200, "text/html; charset=utf-8", page)
 
         def _stats_page(self) -> None:
-            if self.viz_stats_page is None:
-                self.send_error(404)
-                return
-            self._send(200, "text/html; charset=utf-8", self.viz_stats_page)
+            query = urlsplit(self.path).query
+            self._redirect("/history" + (f"?{query}" if query else ""))
 
         def _query_filters(self):
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)

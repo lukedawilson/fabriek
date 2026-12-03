@@ -1,6 +1,6 @@
 /* Live cross-repo fanout landing page: poll the parent snapshot, patch the
    entry table in place, and link each row to its live child graph and the
-   filtered History view. Polling stops when the fanout reports finished. */
+   filtered Analytics view. Polling stops when the fanout reports finished. */
 (function () {
   "use strict";
 
@@ -57,16 +57,12 @@
     return "/fanout/" + encodeURIComponent(id) + "/data";
   }
 
-  function historyUrl(id) {
+  function analyticsUrl(id) {
     return "/history?fanout=" + encodeURIComponent(id);
   }
 
-  function statsUrl(id) {
-    return "/stats?fanout=" + encodeURIComponent(id);
-  }
-
-  function rowHistoryUrl(id, source) {
-    var url = historyUrl(id);
+  function rowAnalyticsUrl(id, source) {
+    var url = analyticsUrl(id);
     if (source && source !== "(orchestrator)") {
       url += "&q=" + encodeURIComponent(source);
     }
@@ -110,10 +106,10 @@
 
   function updateHeader(id) {
     if (!id) { return; }
-    var historyLink = el("history-link");
-    if (historyLink) { historyLink.setAttribute("href", historyUrl(id)); }
-    var statsLink = el("stats-link");
-    if (statsLink) { statsLink.setAttribute("href", statsUrl(id)); }
+    var analyticsLink = el("analytics-link");
+    if (analyticsLink) {
+      analyticsLink.setAttribute("href", analyticsUrl(id));
+    }
   }
 
   function renderTop(snapshot) {
@@ -177,7 +173,7 @@
     if (row.source === "(resolving)") {
       cells[6].textContent = "-";
     } else {
-      setLinkCell(cells[6], rowHistoryUrl(id, row.source), "history");
+      setLinkCell(cells[6], rowAnalyticsUrl(id, row.source), "analytics");
     }
   }
 

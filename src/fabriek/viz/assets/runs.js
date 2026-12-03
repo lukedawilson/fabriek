@@ -586,17 +586,48 @@
     show(chip, Boolean(state.fanout));
   }
 
-  function updateStatsLink(params) {
-    var link = el("stats-link");
-    if (!link || !link.setAttribute) { return; }
-    var carried = new URLSearchParams();
-    params.getAll("repo").forEach(function (id) { carried.append("repo", id); });
-    ["fanout", "since", "until"].forEach(function (key) {
-      var value = params.get(key);
-      if (value) { carried.set(key, value); }
+  function repoViewHref(row) {
+    var params = new URLSearchParams();
+    params.set("repo", row.repo_id || "(unattributed)");
+    if (state.fanout) { params.set("fanout", state.fanout); }
+    ["since", "until"].forEach(function (key) {
+      var value = el(key) && el(key).value;
+      if (value) { params.set(key, value); }
     });
-    var query = carried.toString();
-    link.setAttribute("href", "/stats" + (query ? "?" + query : ""));
+    return "/history?" + params.toString();
+  }
+
+  function renderRepoStats(payload) {
+    var body = el("repo-stats-body");
+    if (!body) { return; }
+    var rows = (payload.repo_stats && payload.repo_stats.repos) || [];
+    setText("repo-stats-count",
+      rows.length + " repo" + (rows.length === 1 ? "" : "s"));
+    if (!rows.length) {
+      body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
+        + "No repositories match these filters.</cds-table-cell></cds-table-row>";
+      return;
+    }
+    function value(number, suffix) {
+      return number === null || number === undefined
+        ? "--" : esc(number) + (suffix || "");
+    }
+    body.innerHTML = rows.map(function (row) {
+      var counts = row.counts || {};
+      var rates = row.rates || {};
+      return "<cds-table-row>"
+        + "<cds-table-cell>" + esc(row.repo) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(row.runs) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.success) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.failed) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.interrupted) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.running) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(counts.unreadable) + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(rates.success, "%") + "</cds-table-cell>"
+        + '<cds-table-cell class="mono num">' + value(row.wall_time_seconds, "s") + "</cds-table-cell>"
+        + '<cds-table-cell><a href="' + esc(repoViewHref(row)) + '">view</a></cds-table-cell>'
+        + "</cds-table-row>";
+    }).join("");
   }
 
   function fmtAge(record) {
@@ -690,6 +721,7 @@
       body.innerHTML = '<cds-table-row><cds-table-cell class="empty">'
         + "No runs match these filters.</cds-table-cell></cds-table-row>";
       renderAggregate(payload);
+      renderRepoStats(payload);
       return;
     }
     function maybe(name, value, cls) {
@@ -716,11 +748,11 @@
         + "</cds-table-row>";
     }).join("");
     renderAggregate(payload);
+    renderRepoStats(payload);
   }
 
   function loadList() {
     var params = filtersFromInputs();
-    updateStatsLink(params);
     var query = params.toString();
     try {
       history.replaceState(null, "", query ? "?" + query : location.pathname);

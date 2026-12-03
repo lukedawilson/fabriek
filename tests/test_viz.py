@@ -693,7 +693,7 @@ class TestServer:
                        'id="run-log"', 'id="stream-banner"', 'id="run-banner"',
                        'data-testid="theme-toggle"'):
             assert marker in body
-        assert "fabriek viz" in body
+        assert "<title>live - fabriek</title>" in body
 
     def test_topology_json_round_trip(self, server):
         _bus, _httpd, _thread, port = server

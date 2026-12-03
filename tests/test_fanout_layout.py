@@ -22,12 +22,14 @@ def _page() -> str:
 
 def test_header_nav_and_root():
     page = _page()
-    assert "fabriek fanout" in page
+    assert "<title>fabriek</title>" in page
+    assert ">fabriek</cds-header-name>" in page
     assert 'id="fanout-root"' in page
-    assert ">Fanout<" in page
-    assert ">History<" in page
-    assert ">Stats<" in page
-    assert 'aria-current="page"' in page
+    assert 'id="fanout-link"' not in page
+    assert ">Fanout</a>" not in page
+    assert ">Analytics<" in page
+    assert ">History<" not in page
+    assert ">Stats<" not in page
     assert 'id="theme-toggle"' in page
 
 
@@ -43,7 +45,7 @@ def test_summary_metrics():
 def test_table_columns_and_footer():
     page = _page()
     for column in ("Repo", "Source", "Branch", "State", "Age", "Live",
-                   "History"):
+                   "Analytics"):
         assert f">{column}</cds-table-header-cell>" in page
     assert 'class="runs-table"' in page
     assert "Press ctrl+c in the terminal to stop the fanout" in page

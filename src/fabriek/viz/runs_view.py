@@ -249,6 +249,7 @@ def list_payload(
         "records": [record_summary(record) for record in filtered],
         "repo_options": _repo_options(all_records),
         "metrics": _serialize_metrics(metrics),
+        "repo_stats": repo_stats(filtered),
         "notice": "; ".join(notices) if notices else None,
     }
 

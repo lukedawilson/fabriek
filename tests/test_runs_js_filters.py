@@ -370,16 +370,9 @@ def boot_stats_href(tmp_path):
     return json.loads(proc.stdout)
 
 
-def test_stats_header_link_carries_repo_and_fanout(boot_stats_href):
-    assert boot_stats_href["hasLink"]
-    href = boot_stats_href["href"]
-    assert href.startswith("/stats?")
-    query = _query(href)
-    assert "repo=%2Frepos%2Fapi" in query
-    assert "repo=%2Frepos%2Fweb" in query
-    assert "fanout=fid" in query
-    assert "status=" not in query
-    assert "q=" not in query
+def test_runs_page_has_no_stats_header_link(boot_stats_href):
+    assert not boot_stats_href["hasLink"]
+    assert boot_stats_href["href"] is None
 
 
 DRIVER_STATS_PAGE = r"""

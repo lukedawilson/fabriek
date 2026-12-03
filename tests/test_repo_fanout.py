@@ -935,9 +935,9 @@ repos:
         assert code == 0
         out = capsys.readouterr().out
         links = [line for line in out.splitlines()
-                 if line.startswith(("Fanout:", "Runs:", "Stats:"))]
+                 if line.startswith(("Fanout:", "Analytics:"))]
         assert [line.split(":")[0] for line in links] == [
-            "Fanout", "Runs", "Stats"]
+            "Fanout", "Analytics"]
         fanout_url = links[0].split("Fanout: ", 1)[1]
         assert fanout_url.endswith("/fanout/" + fanout_url.rsplit("/", 1)[1])
         assert opened == [fanout_url]

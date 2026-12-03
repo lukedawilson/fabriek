@@ -126,7 +126,7 @@ def test_hand_edit_to_generated_stats_output_fails_check(build_tool,
 def test_real_stats_page_is_generated_and_ascii():
     from fabriek.viz.page import STATS_PAGE
     assert STATS_PAGE
-    assert "fabriek stats" in STATS_PAGE
+    assert "<title>stats - fabriek</title>" in STATS_PAGE
     assert 'id="stats-body"' in STATS_PAGE
     assert STATS_PAGE.isascii()
 

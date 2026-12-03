@@ -223,8 +223,7 @@ function rowSummary(node) {
 
 function headerLinks() {
   return {
-    history: els["history-link"].getAttribute("href"),
-    stats: els["stats-link"].getAttribute("href")
+    analytics: els["analytics-link"].getAttribute("href")
   };
 }
 
@@ -405,8 +404,7 @@ def test_rows_links_badges_and_summary(boot):
     out = boot("render")
     assert out["fetches"] == 1
     assert out["url"] == "/fanout/fid/data"
-    assert out["header"] == {"history": "/history?fanout=fid",
-                             "stats": "/stats?fanout=fid"}
+    assert out["header"] == {"analytics": "/history?fanout=fid"}
     assert out["topState"] == "running"
     assert out["topClass"] == "badge status-running"
     assert out["summary"] == ["2", "2", "1", "1"]
@@ -424,7 +422,7 @@ def test_rows_links_badges_and_summary(boot):
     assert beta["liveText"] == "graph"
     assert beta["liveHref"] == "http://127.0.0.1:50201"
     assert beta["liveTarget"] is None
-    assert beta["historyText"] == "history"
+    assert beta["historyText"] == "analytics"
     assert beta["historyHref"] == "/history?fanout=fid&q=demo"
 
     assert out["evilText"] == "<b>x</b>"
@@ -476,6 +474,6 @@ def test_synthetic_rows_have_no_source_query(boot):
     resolving, orchestrator, real = out["rows"]
     assert resolving["historyText"] == "-"
     assert resolving["historyHref"] is None
-    assert orchestrator["historyText"] == "history"
+    assert orchestrator["historyText"] == "analytics"
     assert orchestrator["historyHref"] == "/history?fanout=fid"
     assert real["historyHref"] == "/history?fanout=fid&q=demo"
