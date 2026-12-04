@@ -190,7 +190,7 @@ def bump_pyproject_text(text: str, new: str) -> str:
     return out
 
 
-UNRELEASED_HEADING = re.compile(r"(?m)^## \[Unreleased\]\s*\n")
+RELEASE_HEADING = re.compile(r"(?m)^## \[")
 
 
 def render_changelog(
@@ -200,36 +200,33 @@ def render_changelog(
     description: str | None,
     bullets: list[str],
 ) -> str:
-    """Insert the release section. Source priority: description > moved
-    Unreleased content > git-inferred bullets. With a description, the
-    existing Unreleased body is kept in place (it holds notes for the next
-    release); without one, a non-empty body moves into the new section."""
-    match = UNRELEASED_HEADING.search(old)
-    if match is None:
-        raise PublishError("CHANGELOG.md has no `## [Unreleased]` heading")
-    body_start = match.end()
-    next_heading = re.search(r"(?m)^## \[", old[body_start:])
-    body = old[body_start:body_start + next_heading.start()] if next_heading \
-        else old[body_start:]
-    tail = old[body_start + len(body):]  # drop the old body from the tail
+    """Insert the release section before the newest release heading.
+
+    Source priority: description > git-inferred bullets. A single-line
+    description becomes one `### Changed` bullet; a multi-line description is
+    used verbatim as the full section body. Without a description, the
+    git-inferred bullets are used; if there are none, fail."""
     if description is not None:
-        content = f"### Changed\n\n- {description}\n\n"
-        unreleased_body = body.rstrip("\n") + "\n\n" if body.strip() else ""
-    elif body.strip():
-        content = body.rstrip("\n") + "\n\n"
-        unreleased_body = ""
+        desc = description.strip()
+        content = (desc + "\n\n") if "\n" in desc \
+            else f"### Changed\n\n- {desc}\n\n"
     else:
         if not bullets:
             raise PublishError(
-                "no description given, `## [Unreleased]` is empty, and there "
-                "is no git history to infer one from; pass --description"
+                "no description given and there is no git history to infer "
+                "one from; pass --description"
             )
         content = "### Changed\n\n" + "\n".join(f"- {b}" for b in bullets) + "\n\n"
-        unreleased_body = ""
     enforce_consumer_adoption(content)
     new_section = f"## [{version}] - {date}\n\n{content}"
-    return old[:match.start()] + "## [Unreleased]\n\n" + unreleased_body \
-        + new_section + tail
+    match = RELEASE_HEADING.search(old)
+    if match is None:
+        head = old.rstrip("\n")
+        return (head + "\n\n" if head else "") + new_section
+    head = old[:match.start()]
+    if head.strip():
+        head = head.rstrip("\n") + "\n\n"
+    return head + new_section + old[match.start():]
 
 
 def git_bullets(root: Path) -> list[str]:
@@ -289,13 +286,9 @@ def confirm_release(yes: bool) -> None:
         raise PublishError("release aborted: notes not confirmed")
 
 
-def changelog_source(
-    description: str | None, unreleased_body: str, bullets: list[str]
-) -> str:
+def changelog_source(description: str | None, bullets: list[str]) -> str:
     if description is not None:
         return "description"
-    if unreleased_body.strip():
-        return "unreleased"
     if bullets:
         return "git history"
     return "none"
@@ -389,7 +382,8 @@ def main(argv: list[str] | None = None) -> int:
         help="explicit canonical PEP 440 version (e.g. 0.3.0, 1.0.0rc1)",
     )
     parser.add_argument("-m", "--description",
-                        help="release-note text for the changelog entry")
+                        help="release-note text; a multi-line value is used "
+                             "as the full section body")
     parser.add_argument("--yes", action="store_true",
                         help="skip the release-note confirmation prompt")
     parser.add_argument("--no-add", action="store_true",
@@ -443,17 +437,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"CHANGELOG.md already has a `## [{target}]` section; remove "
                 "the stale section or cut a different version"
             )
-        heading = UNRELEASED_HEADING.search(old_changelog)
-        if heading is None:
-            raise PublishError("CHANGELOG.md has no `## [Unreleased]` heading")
-        body_start = heading.end()
-        next_heading = re.search(r"(?m)^## \[", old_changelog[body_start:])
-        unreleased_body = old_changelog[body_start:body_start + next_heading.start()] \
-            if next_heading else old_changelog[body_start:]
-
-        bullets = [] if args.description is not None or unreleased_body.strip() \
-            else git_bullets(root)
-        source = changelog_source(args.description, unreleased_body, bullets)
+        bullets = [] if args.description is not None else git_bullets(root)
+        source = changelog_source(args.description, bullets)
         date = datetime.date.today().isoformat()
         branch = git(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
         if branch == "HEAD":

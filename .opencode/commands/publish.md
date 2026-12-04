@@ -34,6 +34,12 @@ below:
    plumbing. If nothing remains, the candidate is the single generic line
    "- Security and stability fixes."
 
+   When the notes need more than one subsection (for example
+   `### Consumer adoption`, `### Added`, or `### Fixed`), pass the whole
+   section body as one multi-line `--description`, starting with the first
+   subsection heading. A single-line description remains one `### Changed`
+   bullet.
+
    Prereleases are explicit canonical versions: `/publish 1.0.0a1`,
    `/publish 1.0.0rc1`. The bump selectors move to the next final version;
    `--major` finalises an `x.0.0` prerelease. To advance `1.0.0a1` to
