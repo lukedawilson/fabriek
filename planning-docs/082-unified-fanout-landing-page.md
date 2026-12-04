@@ -1,5 +1,7 @@
 # Unified fanout landing page - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Give every page-active top-level fanout invocation one live landing page that lists every loop it started, whether the invocation used a cross-repo manifest or the normal in-repo fanout, and keep the child graph, Analytics, and parent links available until the operator stops the process.
 
 **Size:** Medium. The page, progress model, polling client, and cross-repo wiring already exist. The work is extracting shared state, adding the in-repo lifecycle, aligning single-entry behavior, and covering the extra branches with tests.
