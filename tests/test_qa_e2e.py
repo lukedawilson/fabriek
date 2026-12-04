@@ -1,9 +1,11 @@
-"""The qa-e2e demo builds two real sibling repos and a real manifest.
+"""The qa-e2e demo has a cross-repo mode and an in-repo mode.
 
-The full run needs the Docker sandbox, so the automated test exercises the
-workspace builder through the script's dry-run path. That path still makes
+The full run needs the Docker sandbox, so the automated tests exercise the
+workspace builder through the script's dry-run path. Cross-repo still makes
 two committed git repositories, two mechanical pipelines, two plan sources,
-and a manifest, then asks the real cross-repo fanout parser to plan them.
+and a manifest, then asks the real fanout parser to plan them. In-repo makes
+one committed git repository with two plan sources, no manifest, and asks the
+bare two-plan invocation to plan its two entries.
 """
 
 from __future__ import annotations
@@ -103,6 +105,40 @@ def test_dry_run_builds_two_sibling_repos_and_a_manifest(tmp_path):
     assert "alpha" in result.stdout
     assert "beta" in result.stdout
     assert str(workspace) in result.stdout
+
+
+def test_in_repo_dry_run_builds_one_repo_with_two_plans(tmp_path):
+    result = _run(tmp_path, "--in-repo")
+
+    assert result.returncode == 0, result.stderr
+    workspace = tmp_path / "workspace"
+    repo = workspace / "repo"
+    assert repo.is_dir()
+    assert not (workspace / "repos").exists()
+    assert not (workspace / "fanout.yaml").exists()
+    assert len(list(workspace.rglob(".git"))) == 1
+
+    config = load_config(repo / "fabriek" / "pipeline.yaml")
+    assert [step.name for step in config.steps] == ["write", "verify"]
+    assert "in-repo" in (config.steps[0].command or "")
+
+    tracked = subprocess.run(
+        ["git", "-C", str(repo), "ls-files"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert "fabriek/pipeline.yaml" in tracked
+    for plan in ("planning-docs/demo.md", "planning-docs/demo-two.md"):
+        assert (repo / plan).is_file()
+        assert plan in tracked
+
+    assert str(repo) in result.stdout
+    assert "In-repo fanout" in result.stdout
+    assert "Manifest:" not in result.stdout
+    assert "fanout plan: 2 entries" in result.stdout
+    assert "label:    plan demo.md" in result.stdout
+    assert "label:    plan demo-two.md" in result.stdout
 
 
 def test_dry_run_keeps_the_workspace_for_inspection(tmp_path):
