@@ -1508,3 +1508,99 @@ def test_worker_rejects_a_committed_pipeline_with_companions(api, tmp_path):
     assert result["state"] == "FAILED"
     assert "companions" in store.events_for_run(run.run_id)[-1]["detail"]
     assert calls == []
+
+
+_RUN_SCOPED_CALLS = [
+    ("get_run", ()),
+    ("heartbeat", ("w1",)),
+    ("transition", (RunState.RUNNING,)),
+    ("record_step", ()),
+    ("clear_steps", (["dev"],)),
+    ("set_branch", ("loop/fanout/s",)),
+    ("set_commit_sha", ("abc123",)),
+    ("cancel", ()),
+    ("delete_run", ()),
+]
+
+
+@pytest.mark.parametrize("method,args", _RUN_SCOPED_CALLS)
+def test_api_client_rejects_pathlike_run_ids(monkeypatch, method, args):
+    from fabriek.cluster import workers
+
+    calls: list = []
+    monkeypatch.setattr(workers.urllib.request, "urlopen",
+                        lambda request, timeout=None: calls.append(request))
+    client = ApiClient("http://api.test")
+    for bad in ("../claim", "..", "a/b", "a%2fb", "a?x=1", "a#f", "a\r\nb",
+                "", ".hidden"):
+        with pytest.raises(workers.InvalidRunIdError):
+            getattr(client, method)(bad, *args)
+    assert calls == []
+
+
+def test_api_client_keeps_a_valid_run_id_path(monkeypatch):
+    from fabriek.cluster import workers
+
+    seen: list = []
+
+    def fake_urlopen(request, timeout=None):
+        seen.append(request)
+        return _FakeResponse(b'{"run": {"run_id": "viewer-a"}}')
+
+    monkeypatch.setattr(workers.urllib.request, "urlopen", fake_urlopen)
+    client = ApiClient("http://api.test")
+    client.get_run("viewer-a")
+    assert seen[-1].full_url == "http://api.test/runs/viewer-a"
+
+
+def test_run_api_store_invalid_run_id_is_not_found(monkeypatch):
+    from fabriek.cluster import workers
+    from fabriek.cluster.api_client import RunApiStore
+
+    calls: list = []
+    monkeypatch.setattr(workers.urllib.request, "urlopen",
+                        lambda request, timeout=None: calls.append(request))
+
+    store = RunApiStore(ApiClient("http://api.test"))
+    assert store.get_run("../claim") is None
+    assert calls == []
+
+    bad = RunApiStore(ApiClient("not-a-url"))
+    with pytest.raises(ValueError):
+        bad.get_run("viewer-a")
+
+
+def test_notify_setup_failure_does_not_log_the_exception_text(caplog):
+    import logging
+
+    sentinel = "SENTINEL-WEBHOOK-do-not-log"
+
+    def explode(_run):
+        raise RuntimeError(f"cannot read secret {sentinel}")
+
+    worker = Worker(ApiClient("http://api.test"), worker_id="w1",
+                    notifier_factory=explode)
+    run = {"run_id": "r1",
+           "overrides": {"teams_webhook_ref": "tenant/teams"}}
+    with caplog.at_level(logging.ERROR):
+        worker._notify(run, "run_completed")
+    assert sentinel not in caplog.text
+    assert "teams_webhook_ref" in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+def test_notify_delivery_failure_does_not_log_the_exception_text(caplog):
+    import logging
+
+    sentinel = "SENTINEL-WEBHOOK-do-not-log"
+
+    class Notifier:
+        def notify(self, *, event_type, run, viz_url=None):
+            raise RuntimeError(f"webhook {sentinel} failed")
+
+    worker = Worker(ApiClient("http://api.test"), worker_id="w1",
+                    notifier_factory=lambda _run: Notifier())
+    with caplog.at_level(logging.ERROR):
+        worker._notify({"run_id": "r1", "overrides": {}}, "run_completed")
+    assert sentinel not in caplog.text
+    assert "RuntimeError" in caplog.text

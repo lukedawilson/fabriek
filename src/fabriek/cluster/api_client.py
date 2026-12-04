@@ -12,7 +12,7 @@ import os
 from typing import Any, Iterable
 
 from .run_store import Run, RunState, StepRecord, StepState
-from .workers import ApiClient, ApiClientError
+from .workers import ApiClient, ApiClientError, InvalidRunIdError
 
 __all__ = ["ApiClient", "ApiClientError", "RunApiStore", "client_from_env"]
 
@@ -82,6 +82,11 @@ class RunApiStore:
     def get_run(self, run_id: str) -> Run | None:
         try:
             detail = self.client.get_run(run_id)
+        except InvalidRunIdError:
+            # A malformed viewer-supplied id is "not found", not a 500. Only
+            # InvalidRunIdError is caught; a plain ValueError from a malformed
+            # FABRIEK_API_URL must stay loud.
+            return None
         except ApiClientError as exc:
             if exc.status == 404:
                 return None

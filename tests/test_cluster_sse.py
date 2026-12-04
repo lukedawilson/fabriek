@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import threading
 import time
+from urllib.parse import urlencode
 
 import pytest
 
@@ -57,10 +59,30 @@ def _serve(store, source, **kwargs):
     return httpd
 
 
-def _read_stream(port, path, *, token=None, deadline=5.0):
+def _login(port, token):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    body = urlencode({"token": token})
+    try:
+        conn.request("POST", "/login", body,
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        response.read()
+        header = response.getheader("Set-Cookie") or ""
+    finally:
+        conn.close()
+    for part in header.split(";"):
+        name, _sep, value = part.strip().partition("=")
+        if name == "fabriek_session":
+            return value
+    raise AssertionError("login did not set fabriek_session")
+
+
+def _read_stream(port, path, *, token=None, cookie=None, deadline=5.0):
     headers = {}
     if token:
-        headers["Cookie"] = f"fabriek_session={token}"
+        cookie = _login(port, token)
+    if cookie:
+        headers["Cookie"] = f"fabriek_session={cookie}"
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=deadline)
     conn.request("GET", path, headers=headers)
     response = conn.getresponse()
@@ -215,3 +237,80 @@ def test_real_snapshot_leaves_commit_sha_empty_until_present(tmp_path):
     assert snapshot is not None
     assert snapshot["commit_sha"] is None
     assert snapshot["lease"] == {"held": False, "worker_id": None}
+
+
+def test_stream_terminalizes_after_logout(store):
+    from fabriek.cluster.auth import SessionMap
+
+    sessions = SessionMap()
+    httpd = _serve(store, FakeSource([S0]), session_map=sessions,
+                   poll_interval=0.02, heartbeat_interval=10.0)
+    session_id = sessions.create(VIEWER)
+
+    def logout_soon():
+        time.sleep(0.08)
+        sessions.delete(session_id)
+
+    threading.Thread(target=logout_soon, daemon=True).start()
+    try:
+        status, _ctype, frames, _hb = _read_stream(
+            httpd.server_address[1], "/runs/run-1/events", cookie=session_id)
+        assert status == 200
+        assert frames[0]["type"] == "snapshot"
+        assert frames[-1]["type"] == "terminal"
+        assert frames[-1]["state"] is None
+    finally:
+        httpd.shutdown()
+
+
+def test_stream_terminalizes_after_session_expiry(store):
+    from fabriek.cluster.auth import SessionMap
+
+    now = [0.0]
+    sessions = SessionMap(ttl_seconds=100, clock=lambda: now[0])
+    session_id = sessions.create(VIEWER)
+    httpd = _serve(store, FakeSource([S0]), session_map=sessions,
+                   poll_interval=0.02, heartbeat_interval=10.0)
+
+    def expire_soon():
+        time.sleep(0.08)
+        now[0] = 101.0
+
+    threading.Thread(target=expire_soon, daemon=True).start()
+    try:
+        status, _ctype, frames, _hb = _read_stream(
+            httpd.server_address[1], "/runs/run-1/events", cookie=session_id)
+        assert status == 200
+        assert frames[0]["type"] == "snapshot"
+        assert frames[-1]["type"] == "terminal"
+        assert frames[-1]["state"] is None
+    finally:
+        httpd.shutdown()
+
+
+def test_logout_between_identity_check_and_first_frame(store):
+    from fabriek.cluster.auth import SessionMap
+
+    class RaceSessions(SessionMap):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def identity(self, session_id):
+            if not session_id:
+                return None
+            self.calls += 1
+            return VIEWER if self.calls == 1 else None
+
+    sessions = RaceSessions()
+    httpd = _serve(store, FakeSource([S0]), session_map=sessions,
+                   poll_interval=0.02, heartbeat_interval=10.0)
+    try:
+        status, _ctype, frames, _hb = _read_stream(
+            httpd.server_address[1], "/runs/run-1/events", cookie="race-session")
+        assert status == 200
+        assert frames[0]["type"] == "snapshot"
+        assert frames[-1]["type"] == "terminal"
+        assert frames[-1]["state"] is None
+    finally:
+        httpd.shutdown()

@@ -43,9 +43,29 @@ def _serve(store):
     return httpd
 
 
-def _get(port, path, *, cookie=None, headers=None):
+def _login(port, token):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    body = urlencode({"token": token})
+    try:
+        conn.request("POST", "/login", body,
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        response.read()
+        header = response.getheader("Set-Cookie") or ""
+    finally:
+        conn.close()
+    for part in header.split(";"):
+        name, _sep, value = part.strip().partition("=")
+        if name == "fabriek_session":
+            return value
+    raise AssertionError("login did not set fabriek_session")
+
+
+def _get(port, path, *, token=None, cookie=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     sent = dict(headers or {})
+    if token:
+        cookie = _login(port, token)
     if cookie:
         sent["Cookie"] = f"fabriek_session={cookie}"
     try:
@@ -212,16 +232,16 @@ def test_http_surface_scopes_by_cookie(store):
     httpd = _serve(store)
     port = httpd.server_address[1]
     try:
-        status, _headers, body = _get(port, "/", cookie=OWNER_1.token)
+        status, _headers, body = _get(port, "/", token=OWNER_1.token)
         html = body.decode()
         assert status == 200
         assert visible.run_id in html
         assert hidden.run_id not in html
         status, _headers, _body = _get(
-            port, f"/runs/{hidden.run_id}", cookie=OWNER_1.token)
+            port, f"/runs/{hidden.run_id}", token=OWNER_1.token)
         assert status == 404
         status, _headers, body = _get(
-            port, "/reporting/data", cookie=OWNER_1.token)
+            port, "/reporting/data", token=OWNER_1.token)
         assert status == 200
         assert "aggregates" in json.loads(body)
     finally:
@@ -286,7 +306,7 @@ def test_http_per_run_wires_logs_gates_and_readoption(store, tmp_path,
     port = httpd.server_address[1]
     try:
         status, _headers, body = _get(
-            port, f"/runs/{run.run_id}", cookie=OWNER_1.token)
+            port, f"/runs/{run.run_id}", token=OWNER_1.token)
     finally:
         httpd.shutdown()
     html = body.decode()
@@ -305,7 +325,7 @@ def test_serve_cluster_viz_at_opens_the_store_read_only(tmp_path):
                                           token_map=TOKENS)
     port = httpd.server_address[1]
     try:
-        status, _headers, body = _get(port, "/", cookie=OWNER_1.token)
+        status, _headers, body = _get(port, "/", token=OWNER_1.token)
         assert status == 200
         assert run.run_id in body.decode()
     finally:
@@ -416,7 +436,7 @@ def test_reporting_route_filters_cards_and_drilldown_together(store):
     port = httpd.server_address[1]
     try:
         status, _headers, body = _get(port, "/reporting",
-                                      cookie=OWNER_1.token)
+                                      token=OWNER_1.token)
         html = body.decode()
         assert status == 200
         # The default window shows both recent and 20-day runs.
@@ -428,7 +448,7 @@ def test_reporting_route_filters_cards_and_drilldown_together(store):
         assert "https://example.test/old" not in html
 
         status, _headers, body = _get(port, "/reporting?window=7",
-                                      cookie=OWNER_1.token)
+                                      token=OWNER_1.token)
         html = body.decode()
         assert recent.run_id in html
         assert mid.run_id not in html
@@ -591,7 +611,7 @@ def test_deployed_viz_forwards_each_viewers_own_bearer():
             for viewer in (OWNER_1, OWNER_2):
                 status, _headers, _body = _get(
                     httpd.server_address[1], "/runs/data",
-                    cookie=viewer.token)
+                    token=viewer.token)
                 assert status == 200
             assert f"Bearer {OWNER_1.token}" in seen
             assert f"Bearer {OWNER_2.token}" in seen
@@ -599,3 +619,58 @@ def test_deployed_viz_forwards_each_viewers_own_bearer():
             httpd.shutdown()
     finally:
         api.shutdown()
+
+
+def test_vendor_route_rejects_long_hyphen_name_without_backtracking(store):
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        status, _headers, _body = _get(
+            port, "/vendor/" + "a" * 500 + ".js")
+        assert status == 404
+    finally:
+        httpd.shutdown()
+
+
+def test_vendor_route_missing_manifest_is_404(store, tmp_path, monkeypatch):
+    from fabriek.viz import cluster_views
+    from fabriek.viz import server as viz_server
+
+    monkeypatch.setattr(cluster_views, "_VENDOR_DIR", str(tmp_path))
+    monkeypatch.setattr(viz_server, "_VENDOR_DIR", str(tmp_path))
+
+    def missing():
+        raise OSError("no manifest")
+
+    monkeypatch.setattr(cluster_views, "_vendor_files", missing)
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        status, _headers, _body = _get(port, "/vendor/ui-shell.min.js")
+        assert status == 404
+    finally:
+        httpd.shutdown()
+
+
+def test_vendor_route_file_present_but_not_in_manifest_is_404(
+        store, tmp_path, monkeypatch):
+    from fabriek.viz import cluster_views
+    from fabriek.viz import server as viz_server
+
+    (tmp_path / "stray.js").write_text("x", encoding="ascii")
+    (tmp_path / "ui-shell.min.js").write_text("served", encoding="ascii")
+    monkeypatch.setattr(cluster_views, "_VENDOR_DIR", str(tmp_path))
+    monkeypatch.setattr(viz_server, "_VENDOR_DIR", str(tmp_path))
+    monkeypatch.setattr(cluster_views, "_vendor_files",
+                        lambda: {"ui-shell.min.js": {"bytes": 6}})
+    httpd = _serve(store)
+    port = httpd.server_address[1]
+    try:
+        status, _headers, _body = _get(port, "/vendor/stray.js")
+        assert status == 404
+        status, headers, body = _get(port, "/vendor/ui-shell.min.js")
+        assert status == 200
+        assert "javascript" in headers.get("Content-Type", "")
+        assert body == b"served"
+    finally:
+        httpd.shutdown()

@@ -12,8 +12,9 @@ import urllib.request
 import pytest
 
 from fabriek.cluster.api import serve_api
-from fabriek.cluster.auth import (Identity, TokenConfigError, TokenMap,
-                                  api_token_from_env, load_token_map,
+from fabriek.cluster.auth import (Identity, SessionMap, TokenConfigError,
+                                  TokenMap, api_token_from_env,
+                                  load_token_map,
                                   viewer_token_map_from_env)
 from fabriek.cluster.run_store import RunStore
 from fabriek.viz.cluster_views import serve_cluster_viz
@@ -202,41 +203,186 @@ def test_retention_scope_all_lists_and_deletes_every_tenant(server):
                  token=RET_ALL.token) == (200, {"deleted": True})
 
 
+def _viz_login(port, token):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    body = urllib.parse.urlencode({"token": token})
+    try:
+        conn.request("POST", "/login", body,
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        response.read()
+        header = response.getheader("Set-Cookie") or ""
+        status = response.status
+    finally:
+        conn.close()
+    session_id = ""
+    for part in header.split(";"):
+        name, _sep, value = part.strip().partition("=")
+        if name == "fabriek_session":
+            session_id = value
+    return status, session_id, header
+
+
+def _viz_get(port, path, *, session_id=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {}
+    if session_id:
+        headers["Cookie"] = f"fabriek_session={session_id}"
+    try:
+        conn.request("GET", path, headers=headers)
+        response = conn.getresponse()
+        response.read()
+        return response.status, response.getheader("Location")
+    finally:
+        conn.close()
+
+
 def test_viz_login_sets_and_clears_an_httponly_cookie(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
     httpd, _thread = serve_cluster_viz(
         store, 0, token_map=TokenMap({VIEWER_A.token: VIEWER_A}))
     port = httpd.server_address[1]
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", port)
-        body = urllib.parse.urlencode({"token": VIEWER_A.token})
-        conn.request("POST", "/login", body,
-                     {"Content-Type": "application/x-www-form-urlencoded"})
-        response = conn.getresponse()
-        response.read()
-        assert response.status == 303
-        cookie = response.getheader("Set-Cookie")
-        assert "fabriek_session=" in cookie
-        assert "HttpOnly" in cookie
-        assert "SameSite=Strict" in cookie
-        conn.close()
+        status, session_id, header = _viz_login(port, VIEWER_A.token)
+        assert status == 303
+        assert session_id
+        assert session_id != VIEWER_A.token
+        assert "HttpOnly" in header
+        assert "SameSite=Strict" in header
 
-        conn = http.client.HTTPConnection("127.0.0.1", port)
-        conn.request("GET", "/", headers={
-            "Cookie": f"fabriek_session={VIEWER_A.token}"})
-        response = conn.getresponse()
-        assert response.status == 200
-        response.read()
-        conn.close()
+        assert _viz_get(port, "/", session_id=session_id)[0] == 200
 
         conn = http.client.HTTPConnection("127.0.0.1", port)
         conn.request("POST", "/logout", "",
-                     {"Cookie": f"fabriek_session={VIEWER_A.token}"})
+                     {"Cookie": f"fabriek_session={session_id}"})
         response = conn.getresponse()
         response.read()
         assert response.status == 303
         assert "Max-Age=0" in response.getheader("Set-Cookie")
         conn.close()
+
+        assert _viz_get(port, "/", session_id=session_id) == (303, "/login")
+    finally:
+        httpd.shutdown()
+        store.close()
+
+
+def test_session_map_creates_opaque_ids():
+    sessions = SessionMap()
+    first = sessions.create(VIEWER_A)
+    second = sessions.create(VIEWER_A)
+    assert first and first != VIEWER_A.token
+    assert second and second != first
+    assert sessions.identity(first) == VIEWER_A
+    assert sessions.identity(second) == VIEWER_A
+
+
+def test_session_map_expires_and_deletes():
+    now = [0.0]
+    sessions = SessionMap(ttl_seconds=10, clock=lambda: now[0])
+    session_id = sessions.create(VIEWER_A)
+    assert sessions.identity(session_id) == VIEWER_A
+    now[0] = 11.0
+    assert sessions.identity(session_id) is None
+    sessions.delete(session_id)
+    sessions.delete(session_id)
+    sessions.delete(None)
+
+
+def test_session_map_caps_each_identity_not_the_whole_map():
+    sessions = SessionMap(max_sessions_per_identity=2)
+    a_ids = [sessions.create(VIEWER_A) for _ in range(2)]
+    b_ids = [sessions.create(VIEWER_B) for _ in range(2)]
+    third_a = sessions.create(VIEWER_A)
+    assert sessions.identity(a_ids[0]) is None
+    assert sessions.identity(a_ids[1]) == VIEWER_A
+    assert sessions.identity(third_a) == VIEWER_A
+    for session_id in b_ids:
+        assert sessions.identity(session_id) == VIEWER_B
+
+
+def test_one_identity_cannot_evict_another():
+    sessions = SessionMap(max_sessions_per_identity=2)
+    b_ids = [sessions.create(VIEWER_B) for _ in range(2)]
+    for _ in range(10):
+        sessions.create(VIEWER_A)
+    for session_id in b_ids:
+        assert sessions.identity(session_id) == VIEWER_B
+
+
+def test_login_cookie_is_opaque_and_authenticates(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, _thread = serve_cluster_viz(
+        store, 0, token_map=TokenMap({VIEWER_A.token: VIEWER_A}))
+    port = httpd.server_address[1]
+    try:
+        status, session_id, header = _viz_login(port, VIEWER_A.token)
+        assert status == 303
+        assert session_id
+        assert VIEWER_A.token not in session_id
+        assert VIEWER_A.token not in header
+        assert _viz_get(port, "/", session_id=session_id)[0] == 200
+    finally:
+        httpd.shutdown()
+        store.close()
+
+
+def test_logout_invalidates_the_session(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, _thread = serve_cluster_viz(
+        store, 0, token_map=TokenMap({VIEWER_A.token: VIEWER_A}))
+    port = httpd.server_address[1]
+    try:
+        _status, session_id, _header = _viz_login(port, VIEWER_A.token)
+        conn = http.client.HTTPConnection("127.0.0.1", port)
+        conn.request("POST", "/logout", "",
+                     {"Cookie": f"fabriek_session={session_id}"})
+        response = conn.getresponse()
+        response.read()
+        conn.close()
+        assert _viz_get(port, "/", session_id=session_id) == (303, "/login")
+    finally:
+        httpd.shutdown()
+        store.close()
+
+
+def test_crafted_token_cannot_split_the_set_cookie_header(tmp_path):
+    token = "evil\r\nX-Injected: 1"
+    identity = Identity(token, "t", "o", "viewer")
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, _thread = serve_cluster_viz(
+        store, 0, token_map=TokenMap({token: identity}))
+    port = httpd.server_address[1]
+    try:
+        status, session_id, header = _viz_login(port, token)
+        assert status == 303
+        assert "\r" not in header and "\n" not in header
+        assert token not in header
+        assert _viz_get(port, "/", session_id=session_id)[0] == 200
+    finally:
+        httpd.shutdown()
+        store.close()
+
+
+def test_illegal_cookie_key_redirects_to_login(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    httpd, _thread = serve_cluster_viz(
+        store, 0, token_map=TokenMap({VIEWER_A.token: VIEWER_A}))
+    try:
+        with socket.create_connection(
+                ("127.0.0.1", httpd.server_address[1]), timeout=5) as sock:
+            sock.sendall(
+                b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Cookie: fabriek_session=x; a(b=1\r\n"
+                b"Connection: close\r\n\r\n")
+            response = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+        assert response.split(b"\r\n", 1)[0].split(b" ")[1] == b"303"
+        assert b"Location: /login" in response
     finally:
         httpd.shutdown()
         store.close()

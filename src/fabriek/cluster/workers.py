@@ -19,6 +19,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -293,6 +294,27 @@ def step_request(spec: StepSpec, run_id: str, *,
         egress_policy=_egress_policy_from_spec(spec))
 
 
+class InvalidRunIdError(ValueError):
+    """A run id that cannot be a single safe URL path segment."""
+
+
+_RUN_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def run_path_segment(run_id: str) -> str:
+    """Validate and percent-encode one run id for an API path (plan 082).
+
+    Rejects path separators, query/fragment markers, CR/LF, and dot-segments
+    before any ``urllib`` request is built, so a caller-provided id can never
+    escape the ``/runs/`` segment it belongs to.
+    """
+    text = str(run_id)
+    if not _RUN_PATH_RE.fullmatch(text) or text in {".", ".."}:
+        raise InvalidRunIdError(
+            f"invalid run id for an API path: {text!r}")
+    return urllib.parse.quote(text, safe="")
+
+
 class ApiClient:
     """Thin JSON client for the submission API (real HTTP, stdlib only)."""
 
@@ -356,11 +378,12 @@ class ApiClient:
         return payload.get("run") if payload else None
 
     def get_run(self, run_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/runs/{run_id}")
+        return self._request("GET", f"/runs/{run_path_segment(run_id)}")
 
     def heartbeat(self, run_id: str, worker_id: str, *,
                   fencing_token: str | None = None) -> bool:
-        payload = self._request("POST", f"/runs/{run_id}/heartbeat",
+        payload = self._request(
+            "POST", f"/runs/{run_path_segment(run_id)}/heartbeat",
                                 {"worker_id": worker_id,
                                  "fencing_token": fencing_token})
         return bool(payload.get("ok"))
@@ -368,32 +391,38 @@ class ApiClient:
     def transition(self, run_id: str, state: RunState,
                    detail: str | None = None, *,
                    fencing_token: str | None = None) -> dict[str, Any]:
-        return self._request("POST", f"/runs/{run_id}/state",
+        return self._request(
+            "POST", f"/runs/{run_path_segment(run_id)}/state",
                              {"state": state.value, "detail": detail,
                               "fencing_token": fencing_token})
 
     def record_step(self, run_id: str, **fields: Any) -> dict[str, Any]:
-        return self._request("POST", f"/runs/{run_id}/steps", fields)
+        return self._request(
+            "POST", f"/runs/{run_path_segment(run_id)}/steps", fields)
 
     def clear_steps(self, run_id: str, step_names: Iterable[str]) -> int:
         payload = self._request(
-            "POST", f"/runs/{run_id}/steps/clear",
+            "POST", f"/runs/{run_path_segment(run_id)}/steps/clear",
             {"step_names": list(step_names)})
         return int((payload or {}).get("cleared") or 0)
 
     def set_branch(self, run_id: str, branch: str) -> dict[str, Any]:
-        return self._request("POST", f"/runs/{run_id}/branch",
+        return self._request(
+            "POST", f"/runs/{run_path_segment(run_id)}/branch",
                              {"branch": branch})
 
     def set_commit_sha(self, run_id: str, commit_sha: str) -> dict[str, Any]:
-        return self._request("POST", f"/runs/{run_id}/commit_sha",
+        return self._request(
+            "POST", f"/runs/{run_path_segment(run_id)}/commit_sha",
                              {"commit_sha": commit_sha})
 
     def cancel(self, run_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/runs/{run_id}/cancel", {})
+        return self._request(
+            "POST", f"/runs/{run_path_segment(run_id)}/cancel", {})
 
     def delete_run(self, run_id: str) -> bool:
-        payload = self._request("DELETE", f"/runs/{run_id}")
+        payload = self._request(
+            "DELETE", f"/runs/{run_path_segment(run_id)}")
         return bool(payload and payload.get("deleted"))
 
     def list_runs(self, *, owner_id: str | None = None,
@@ -1123,11 +1152,18 @@ class Worker:
                 outcome: str | None = None) -> None:
         if self.notifier_factory is None:
             return
+        ref_name = ("teams_webhook_ref"
+                    if (run.get("overrides") or {}).get("teams_webhook_ref")
+                    else "webhook")
         try:
             notifier = self.notifier_factory(run)
         except Exception as exc:  # noqa: BLE001 - notification never fails a run
-            logger.error("notification setup failed for run %s (%s): %s",
-                         run.get("run_id"), event_type, exc)
+            # The exception text may carry the webhook secret; log only the
+            # safe declared ref name and the class.
+            logger.error(
+                "notification setup failed for run %s (%s) ref %s: %s",
+                run.get("run_id"), event_type, ref_name,
+                type(exc).__name__)
             return
         if notifier is None:
             return
@@ -1141,7 +1177,7 @@ class Worker:
                             viz_url=viz_url)
         except Exception as exc:  # noqa: BLE001 - loud-log, outcome unchanged
             logger.error("notification failed for run %s (%s): %s",
-                         run.get("run_id"), event_type, exc)
+                         run.get("run_id"), event_type, type(exc).__name__)
 
     def loop(self, *, max_runs: int | None = None,
              sleep: Callable[[float], None] = time.sleep) -> int:

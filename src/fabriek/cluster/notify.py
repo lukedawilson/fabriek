@@ -87,15 +87,20 @@ class TeamsNotifier:
         card = render_message_card(event_type=event_type, run=run,
                                    viz_url=viz_url)
         data = json.dumps(card).encode("utf-8")
-        request = urllib.request.Request(
-            self.webhook_url, data=data, method="POST",
-            headers={"Content-Type": "application/json"})
         try:
+            # Construction is inside the try: a malformed webhook URL raises
+            # ValueError here, and that must stay a sanitized delivery
+            # failure instead of escaping with the secret in the message.
+            request = urllib.request.Request(
+                self.webhook_url, data=data, method="POST",
+                headers={"Content-Type": "application/json"})
             with self._opener(request) as response:
                 response.read()
         except Exception as exc:  # noqa: BLE001 - loud-log, outcome unchanged
+            # Log only the exception class: the exception text can carry the
+            # webhook secret.
             self._log.error(
                 "teams notification failed for run %s (%s): %s",
-                run.get("run_id"), event_type, exc)
-            return DeliveryResult(event_type, False, str(exc))
+                run.get("run_id"), event_type, type(exc).__name__)
+            return DeliveryResult(event_type, False, "delivery failed")
         return DeliveryResult(event_type, True)

@@ -47,13 +47,39 @@ def _header_safe(value: str) -> str:
 # by manifest.json, served read-only so the pages' module scripts resolve.
 _VENDOR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "vendor")
-_VENDOR_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.(?:js|css)\Z")
 
 
 def _vendor_files() -> dict:
     with open(os.path.join(_VENDOR_DIR, "manifest.json"),
               encoding="ascii") as fh:
         return json.load(fh)["files"]
+
+
+def flat_asset_path(root: str, name: str, *,
+                    suffixes: tuple[str, ...],
+                    allowed: set[str] | None = None) -> str | None:
+    """Return the path of one exact flat file under ``root``, else ``None``.
+
+    The requested name is never joined into a path. It is matched against the
+    entries ``os.scandir`` returns, and only a regular file (never a directory
+    or symlink) whose name carries a declared suffix and, when an allowlist is
+    given, is explicitly allowed is returned. A read failure is a miss.
+    """
+    if allowed is not None and name not in allowed:
+        return None
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.name != name:
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    return None
+                if not name.endswith(suffixes):
+                    return None
+                return entry.path
+    except OSError:
+        return None
+    return None
 
 # The runs page navbar carries a placeholder comment. The pipeline server
 # replaces it with a link back to the live run at "/"; the standalone history
@@ -607,19 +633,18 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         def _vendor_file(self, name: str) -> None:
             # Only manifest-pinned flat file names are served; anything else
             # (traversal, subdirectories, manifest.json itself) is a 404.
-            if not _VENDOR_NAME_RE.match(name) or "/" in name:
-                self.send_error(404)
-                return
             try:
                 files = _vendor_files()
             except OSError:
                 self.send_error(404)
                 return
-            if name not in files:
+            path = flat_asset_path(
+                _VENDOR_DIR, name, suffixes=(".js", ".css"),
+                allowed=set(files))
+            if path is None:
                 self.send_error(404)
                 return
-            with open(os.path.join(_VENDOR_DIR, name),
-                      encoding="ascii") as fh:
+            with open(path, encoding="ascii") as fh:
                 body = fh.read()
             mime = ("text/javascript" if name.endswith(".js")
                     else "text/css")

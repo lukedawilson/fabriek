@@ -804,3 +804,12 @@ def test_worker_deployment_carries_its_pod_namespace():
     env = _env_entries(docs, "Deployment", "fabriek-workers")
     assert env["FABRIEK_POD_NAMESPACE"]["valueFrom"]["fieldRef"] == {
         "fieldPath": "metadata.namespace"}
+
+
+def test_viz_deployment_uses_the_recreate_strategy():
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    viz = next(doc for doc in docs if doc.get("kind") == "Deployment"
+               and doc["metadata"]["name"] == "fabriek-viz")
+    assert viz["spec"]["strategy"] == {"type": "Recreate"}

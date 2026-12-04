@@ -5,6 +5,9 @@ metadata:
   namespace: fabriek-system
 spec:
   replicas: 1
+  # Sessions are in-memory: Recreate avoids a surge pod with a different map.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: fabriek-viz

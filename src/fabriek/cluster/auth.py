@@ -12,6 +12,9 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import secrets
+import threading
+import time
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
@@ -20,6 +23,9 @@ SCOPES = ("tenant", "all")
 API_TOKENS_ENV = "FABRIEK_API_TOKENS"
 SYSTEM_TOKENS_ENV = "FABRIEK_SYSTEM_TOKENS"
 SINGLE_TOKEN_ENV = "FABRIEK_API_TOKEN"
+
+SESSION_TTL_SECONDS = 12 * 60 * 60
+MAX_SESSIONS_PER_IDENTITY = 8
 
 _ROLES_BY_VAR = {API_TOKENS_ENV: ("viewer",),
                  SYSTEM_TOKENS_ENV: ("worker", "retention")}
@@ -65,6 +71,86 @@ class Identity:
         if self.role == "retention":
             return self.tenant_matches(tenant_id)
         return self.role == "worker" and self.tenant_matches(tenant_id)
+
+
+class SessionMap:
+    """Opaque server-side viewer sessions with an absolute TTL.
+
+    The browser holds only a random session id, never the bearer token. The
+    map is process-local (a viz restart logs everyone out) and bounds each
+    identity key ``(tenant_id, owner_id, role, scope)`` to
+    ``max_sessions_per_identity`` live sessions, evicting that identity's
+    oldest only. One viewer can therefore never evict another viewer's
+    sessions.
+    """
+
+    def __init__(self, *, ttl_seconds: int = SESSION_TTL_SECONDS,
+                 max_sessions_per_identity: int = MAX_SESSIONS_PER_IDENTITY,
+                 clock=time.monotonic):
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        if max_sessions_per_identity <= 0:
+            raise ValueError("max_sessions_per_identity must be positive")
+        self._ttl = ttl_seconds
+        self._cap = max_sessions_per_identity
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._sessions: dict[str, tuple[Identity, float, int]] = {}
+        self._order = 0
+
+    @staticmethod
+    def _identity_key(identity: Identity) -> tuple[str, str, str, str]:
+        return (identity.tenant_id, identity.owner_id, identity.role,
+                identity.scope)
+
+    def _purge_expired(self, now: float) -> None:
+        expired = [session_id
+                   for session_id, (_identity, expires_at, _order)
+                   in self._sessions.items()
+                   if expires_at <= now]
+        for session_id in expired:
+            del self._sessions[session_id]
+
+    def create(self, identity: Identity) -> str:
+        now = self._clock()
+        with self._lock:
+            self._purge_expired(now)
+            key = self._identity_key(identity)
+            mine = [(session_id, order)
+                    for session_id, (held, _expires, order)
+                    in self._sessions.items()
+                    if self._identity_key(held) == key]
+            if len(mine) >= self._cap:
+                oldest = min(mine, key=lambda item: item[1])[0]
+                del self._sessions[oldest]
+            while True:
+                session_id = secrets.token_urlsafe(32)
+                if session_id not in self._sessions:
+                    break
+            self._order += 1
+            self._sessions[session_id] = (identity, now + self._ttl,
+                                          self._order)
+            return session_id
+
+    def identity(self, session_id: str | None) -> Identity | None:
+        if not session_id:
+            return None
+        now = self._clock()
+        with self._lock:
+            entry = self._sessions.get(session_id)
+            if entry is None:
+                return None
+            identity, expires_at, _order = entry
+            if expires_at <= now:
+                del self._sessions[session_id]
+                return None
+            return identity
+
+    def delete(self, session_id: str | None) -> None:
+        if not session_id:
+            return
+        with self._lock:
+            self._sessions.pop(session_id, None)
 
 
 class TokenMap:

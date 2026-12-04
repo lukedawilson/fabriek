@@ -66,3 +66,33 @@ def test_delivery_failure_is_logged_and_does_not_raise(caplog):
 def test_delivery_success():
     notifier = TeamsNotifier("http://webhook", opener=lambda _r: _Response())
     assert notifier.notify(event_type=RUN_COMPLETED, run=_run()).delivered
+
+
+SENTINEL_WEBHOOK = "SENTINEL-WEBHOOK-do-not-log"
+
+
+def test_delivery_failure_sanitizes_the_exception_text(caplog):
+    def broken(_request):
+        raise OSError(f"cannot reach {SENTINEL_WEBHOOK}")
+
+    notifier = TeamsNotifier("http://webhook", opener=broken)
+    with caplog.at_level(logging.ERROR):
+        result = notifier.notify(event_type=GATE_WAITING_REVIEW, run=_run())
+    assert result.delivered is False
+    assert result.detail == "delivery failed"
+    assert "teams notification failed" in caplog.text
+    assert "OSError" in caplog.text
+    assert SENTINEL_WEBHOOK not in caplog.text
+    assert SENTINEL_WEBHOOK not in (result.detail or "")
+
+
+def test_malformed_webhook_url_is_sanitized(caplog):
+    notifier = TeamsNotifier(f"{SENTINEL_WEBHOOK} not a url")
+    with caplog.at_level(logging.ERROR):
+        result = notifier.notify(event_type=RUN_COMPLETED, run=_run())
+    assert result.delivered is False
+    assert result.detail == "delivery failed"
+    assert "teams notification failed" in caplog.text
+    assert "ValueError" in caplog.text
+    assert SENTINEL_WEBHOOK not in caplog.text
+    assert SENTINEL_WEBHOOK not in (result.detail or "")

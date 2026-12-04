@@ -1,9 +1,12 @@
 """Central viz for cluster mode: login, live run, and reporting.
 
-A bearer token is the identity. The browser keeps its viewer token in an
-HttpOnly ``fabriek_session`` cookie set by ``/login``; every other route
-validates that cookie against the viewer token map and derives the tenant and
-owner from it. No request header or query parameter declares a viewer.
+A bearer token is the identity. ``/login`` exchanges it for an opaque,
+server-generated session id stored in an in-memory :class:`SessionMap`; the
+browser keeps only that id in an HttpOnly ``fabriek_session`` cookie. Every
+other route resolves the cookie to the stored identity and derives the tenant
+and owner from it. The bearer token never enters the cookie, so a raw token in
+browser storage is impossible. No request header or query parameter declares a
+viewer.
 
 The per-run page renders its first paint from the store, then opens an SSE
 feed at ``/runs/<id>/events`` that replays a full snapshot and streams changed
@@ -19,7 +22,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import threading
 import time
 from collections import Counter
@@ -30,12 +32,14 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
+from fabriek.cluster.auth import (Identity, SessionMap, TokenMap,
+                                  viewer_token_map_from_env)
 from fabriek.cluster.run_store import (TERMINAL_STATES, Run, RunState,
                                       RunStore, StepRecord)
 
-from fabriek.viz.server import (_VENDOR_DIR, _VENDOR_NAME_RE, _vendor_files)
+from fabriek.viz.server import (_VENDOR_DIR, _vendor_files, flat_asset_path)
 
 CARBON_SCRIPTS = ("ui-shell", "notification", "tile", "tag", "button",
                   "data-table", "checkbox", "link")
@@ -45,7 +49,6 @@ CARBON_SCRIPTS = ("ui-shell", "notification", "tile", "tag", "button",
 # never appears in the Carbon manifest.
 _ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 _LOCAL_SCRIPTS = ("text-input.js",)
-_ASSET_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.js\Z")
 
 SESSION_COOKIE = "fabriek_session"
 WINDOWS = (7, 30, 90)
@@ -525,7 +528,7 @@ def state_counts(runs: Iterable[Run]) -> dict[str, int]:
     return dict(Counter(run.state.value for run in runs))
 
 
-def _session_token(header: str | None) -> str:
+def _session_id(header: str | None) -> str:
     if not header:
         return ""
     jar = SimpleCookie()
@@ -534,7 +537,7 @@ def _session_token(header: str | None) -> str:
     except Exception:  # noqa: BLE001 - a malformed cookie is just no cookie
         return ""
     morsel = jar.get(SESSION_COOKIE)
-    return unquote(morsel.value) if morsel else ""
+    return morsel.value if morsel else ""
 
 
 def _fingerprint(snapshot: dict[str, Any]) -> str:
@@ -543,6 +546,7 @@ def _fingerprint(snapshot: dict[str, Any]) -> str:
 
 def _handler_class(
         store: RunStore | None, token_map: TokenMap, *,
+        sessions: SessionMap,
         source: ViewSource | None = None,
         store_factory: "Callable[[Identity | None], RunStore] | None" = None,
         poll_interval: float = DEFAULT_POLL_INTERVAL,
@@ -559,8 +563,7 @@ def _handler_class(
             pass
 
         def _identity(self) -> Identity | None:
-            return token_map.identity_for_token(
-                _session_token(self.headers.get("Cookie")))
+            return sessions.identity(_session_id(self.headers.get("Cookie")))
 
         def _send(self, status: int, body: bytes, content_type: str,
                   headers: dict[str, str] | None = None) -> None:
@@ -583,30 +586,30 @@ def _handler_class(
                        "application/json")
 
         def _vendor_file(self, name: str) -> None:
-            if not _VENDOR_NAME_RE.match(name) or "/" in name:
-                self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
-                return
             try:
                 files = _vendor_files()
             except OSError:
                 self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
                 return
-            if name not in files:
+            path = flat_asset_path(
+                _VENDOR_DIR, name, suffixes=(".js", ".css"),
+                allowed=set(files))
+            if path is None:
                 self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
                 return
-            with open(os.path.join(_VENDOR_DIR, name), encoding="ascii") as fh:
+            with open(path, encoding="ascii") as fh:
                 body = fh.read().encode("ascii")
             mime = ("text/javascript" if name.endswith(".js")
                     else "text/css")
             self._send(HTTPStatus.OK, body, mime)
 
         def _local_asset(self, name: str) -> None:
-            if not _ASSET_NAME_RE.match(name) or "/" in name:
+            path = flat_asset_path(_ASSET_DIR, name, suffixes=(".js",))
+            if path is None:
                 self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
                 return
             try:
-                with open(os.path.join(_ASSET_DIR, name),
-                          encoding="ascii") as fh:
+                with open(path, encoding="ascii") as fh:
                     body = fh.read().encode("ascii")
             except OSError:
                 self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
@@ -618,6 +621,18 @@ def _handler_class(
                        render_login(error=error).encode("utf-8"),
                        "text/html; charset=utf-8")
 
+        @staticmethod
+        def _cookie_header(value: str, *, max_age: int | None = None) -> str:
+            jar = SimpleCookie()
+            jar[SESSION_COOKIE] = value
+            morsel = jar[SESSION_COOKIE]
+            morsel["httponly"] = True
+            morsel["samesite"] = "Strict"
+            morsel["path"] = "/"
+            if max_age is not None:
+                morsel["max-age"] = max_age
+            return jar.output(header="").strip()
+
         def _login(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
@@ -627,22 +642,19 @@ def _handler_class(
             if identity is None:
                 self._login_page("Invalid access token.")
                 return
+            session_id = sessions.create(identity)
             self.send_response(HTTPStatus.SEE_OTHER)
             self.send_header("Location", "/")
-            self.send_header(
-                "Set-Cookie",
-                f"{SESSION_COOKIE}={quote(token, safe='')}; HttpOnly; "
-                f"SameSite=Strict; Path=/")
+            self.send_header("Set-Cookie", self._cookie_header(session_id))
             self.send_header("Content-Length", "0")
             self.end_headers()
 
         def _logout(self) -> None:
+            sessions.delete(_session_id(self.headers.get("Cookie")))
             self.send_response(HTTPStatus.SEE_OTHER)
             self.send_header("Location", "/login")
-            self.send_header(
-                "Set-Cookie",
-                f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; "
-                f"Max-Age=0")
+            self.send_header("Set-Cookie",
+                             self._cookie_header("", max_age=0))
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -659,7 +671,8 @@ def _handler_class(
             if path == "/login":
                 self._login_page()
                 return
-            identity = self._identity()
+            session_id = _session_id(self.headers.get("Cookie"))
+            identity = sessions.identity(session_id)
             is_stream = path.startswith("/runs/") and path.endswith("/events")
             is_data = path in ("/runs/data", "/reporting/data") or is_stream
             if identity is None:
@@ -704,7 +717,7 @@ def _handler_class(
                 return
             if is_stream:
                 run_id = path[len("/runs/"):-len("/events")]
-                self._stream(identity, run_id)
+                self._stream(identity, run_id, session_id)
                 return
             if path.startswith("/runs/"):
                 run_id = path[len("/runs/"):]
@@ -739,7 +752,8 @@ def _handler_class(
                 f"data: {json.dumps(frame)}\n\n".encode("utf-8"))
             self.wfile.flush()
 
-        def _stream(self, identity: Identity, run_id: str) -> None:
+        def _stream(self, identity: Identity, run_id: str,
+                    session_id: str) -> None:
             snapshot = view_source.run_snapshot(identity, run_id)
             if snapshot is None:
                 self._send(HTTPStatus.NOT_FOUND,
@@ -761,6 +775,12 @@ def _handler_class(
                 next_heartbeat = time.monotonic() + heartbeat_interval
                 while True:
                     time.sleep(poll_interval)
+                    if sessions.identity(session_id) is None:
+                        self._write_frame(
+                            "terminal",
+                            {"run_id": run_id, "state": None,
+                             "terminal": True})
+                        return
                     current = view_source.run_snapshot(identity, run_id)
                     if current is None:
                         self._write_frame(
@@ -813,6 +833,7 @@ class _ReuseSafeServer(ThreadingHTTPServer):
 def serve_cluster_viz(store: RunStore | None, port: int = 0,
                       host: str = "127.0.0.1", *,
                       token_map: TokenMap | None = None,
+                      session_map: SessionMap | None = None,
                       source: ViewSource | None = None,
                       store_factory: "Callable[[Identity | None], RunStore] | None"
                       = None,
@@ -821,9 +842,10 @@ def serve_cluster_viz(store: RunStore | None, port: int = 0,
                       ) -> tuple[_ReuseSafeServer, threading.Thread]:
     tokens = (token_map if token_map is not None
               else viewer_token_map_from_env())
+    sessions = session_map if session_map is not None else SessionMap()
     httpd = _ReuseSafeServer(
         (host, port),
-        _handler_class(store, tokens, source=source,
+        _handler_class(store, tokens, sessions=sessions, source=source,
                        store_factory=store_factory,
                        poll_interval=poll_interval,
                        heartbeat_interval=heartbeat_interval))
