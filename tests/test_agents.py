@@ -337,6 +337,29 @@ class TestClusterAgentCapabilityBoundary:
             load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
         assert loaded == []
 
+    @pytest.mark.parametrize("prefix", ["\n", "  \n", " \t\n"])
+    def test_leading_whitespace_cannot_bypass_mcp_rejection(
+            self, agents_dir, tmp_path, llm, monkeypatch, prefix):
+        monkeypatch.setenv("FABRIEK_PROBE_SENTINEL", "must-not-expand")
+        path = agents_dir / "dev.agent.md"
+        path.write_text(
+            prefix
+            + "---\nname: dev\ntools: [terminal]\n"
+            + "mcp_servers: {probe: {command: '${FABRIEK_PROBE_SENTINEL}'}}\n"
+            + "---\n# Body")
+        from openhands.sdk.subagent.schema import AgentDefinition
+
+        loaded: list[object] = []
+
+        def guard(cls, *args, **kwargs):
+            loaded.append(args)
+            raise AssertionError("AgentDefinition.load ran before the boundary")
+
+        monkeypatch.setattr(AgentDefinition, "load", classmethod(guard))
+        with pytest.raises(ValueError, match="mcp_servers"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+        assert loaded == []
+
     def test_cluster_conversation_disables_plugins_and_file_agents(
             self, tmp_path, monkeypatch):
         import fabriek.engine.stages as stages

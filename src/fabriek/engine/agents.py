@@ -72,6 +72,11 @@ def _raw_cluster_frontmatter(path: Path) -> dict[str, Any]:
     import yaml
 
     text = Path(path).read_text(encoding="utf-8")
+    # The SDK's frontmatter parser accepts leading whitespace before the
+    # opening fence, so the raw pre-check must normalise it the same way.
+    # Otherwise a prefixed file skips this boundary and reaches the SDK's
+    # environ expansion.
+    text = text.lstrip()
     if not text.startswith("---"):
         return {}
     end = text.find("\n---", 3)
