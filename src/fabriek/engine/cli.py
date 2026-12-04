@@ -23,6 +23,7 @@ from .copilot_auth import (TOKEN_PATH, CopilotAuthError, list_copilot_models,
 from .containers import containers_report
 from .fanout import OUTCOME_PREFIX, PARENT_TOKEN_ENV, TOKEN_ENV
 from .isolation import isolation_state_dir, reap_orphaned_containers
+from .cli_errors import report_error
 from .loaders import mark_plan_completed
 from .registry import Registry, default_registry, load_extensions
 
@@ -475,6 +476,17 @@ def _runs_in_place() -> bool:
 
 
 def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
+    """Process boundary: translate anything that escapes dispatch into one
+    `fabriek: ...` line. SystemExit and KeyboardInterrupt keep their codes."""
+    try:
+        return _dispatch(argv, keep_alive=keep_alive)
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except Exception as exc:
+        return report_error(exc)
+
+
+def _dispatch(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
     if argv is None:
         argv = sys.argv[1:]
     else:
@@ -533,6 +545,14 @@ def _run_single(argv: list[str], *, keep_alive: bool = True) -> int:
         pipeline = _DEFAULT_PIPELINE
     else:
         pipeline = known.pipeline
+    if not pipeline.is_file():
+        if pipeline.exists():
+            print(f"fabriek: pipeline path is not a file: {pipeline}",
+                  file=sys.stderr)
+        else:
+            print(f"fabriek: pipeline file not found: {pipeline}",
+                  file=sys.stderr)
+        return 1
     if known.env is not None:
         error = _load_env_file(Path(known.env))
         if error is not None:

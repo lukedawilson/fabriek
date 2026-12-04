@@ -15,6 +15,10 @@ from fabriek.engine.cli import main
 
 KEEPALIVE_LINE = "Pipeline finished: press ctrl+c to exit"
 
+
+class _Stop(BaseException):
+    """Sentinel that bypasses the CLI process boundary in tests."""
+
 PLAIN_YAML = """\
 name: tiny
 llm:
@@ -253,14 +257,16 @@ def test_child_run_without_token_prints_no_machine_line(
     assert "FABRIEK_FANOUT_OUTCOME" not in capsys.readouterr().out
 
 
-def test_unknown_subcommand_falls_through_to_probe(monkeypatch):
+def test_unknown_subcommand_falls_through_to_probe(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "doctorx").write_text("name: tiny\n")
     seen = {}
 
     def fake_registry(path):
         seen["path"] = path
-        raise RuntimeError("probe reached")
+        raise _Stop()
 
     monkeypatch.setattr(cli, "_registry_for", fake_registry)
-    with pytest.raises(RuntimeError, match="probe reached"):
+    with pytest.raises(_Stop):
         main(["doctorx"])
     assert seen["path"] == Path("doctorx")

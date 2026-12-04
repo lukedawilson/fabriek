@@ -9,7 +9,27 @@ the help. Flags without a positional use `fabriek/pipeline.yaml`
 (relative to the current directory); a missing default fails loudly instead
 of falling back.
 
-Exit code is `0` on pipeline success, `1` otherwise.
+Exit code is `0` on pipeline success, `1` on a pipeline or startup error,
+and `2` on a usage error.
+
+## Errors
+
+On the single-pipeline path (`fabriek <pipeline>` and `fabriek --dry-run`),
+a startup or configuration error prints one `fabriek: ...` line to stderr
+and exits `1`; no Python traceback is printed by default. Covered classes
+are a missing pipeline on the single-pipeline path, invalid YAML, schema
+validation, a missing secret or API key, an in-workspace engine install,
+dirty tooling, and sandbox startup.
+
+- `fabriek fanout` keeps its existing usage contract: a missing pipeline is
+  a usage error with exit `2`, not a `fabriek: pipeline file not found`
+  line. `fabriek run-status` keeps its own `run-status: pipeline not found`
+  message and exit `1`.
+- An unexpected internal error prints `fabriek: internal error: <type>:
+  <message>` and exits `1`.
+- Set `FABRIEK_TRACEBACK=1` to include the full traceback for any CLI error;
+  unset, empty, `0`, `false`, `no`, and `off` keep it off.
+- Usage errors keep exit `2`.
 
 ## Run flags
 

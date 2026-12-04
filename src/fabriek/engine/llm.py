@@ -160,10 +160,11 @@ def resolve_api_key(cfg: LlmConfig, environ=None) -> str:
         try:
             return resolve_secret_spec(cfg.api_key_secret, environ)
         except SecretResolutionError as e:
-            raise RuntimeError(f"llm api_key_secret: {e}") from e
+            raise SecretResolutionError(f"llm api_key_secret: {e}") from e
     api_key = os.environ.get(cfg.api_key_env)
     if not api_key:
-        raise RuntimeError(f"{cfg.api_key_env} environment variable is required")
+        raise SecretResolutionError(
+            f"{cfg.api_key_env} environment variable is required")
     return api_key
 
 

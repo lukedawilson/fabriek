@@ -15,6 +15,12 @@ import pytest
 
 import fabriek.engine.cli as cli_mod
 from fabriek.engine.cli import build_parser, main
+from fabriek.engine.cli_errors import TRACEBACK_HINT
+from fabriek.engine.secrets import SecretResolutionError
+
+class _Stop(BaseException):
+    """Sentinel that bypasses the CLI process boundary in tests."""
+
 
 PLAIN_YAML = """\
 name: tiny
@@ -553,10 +559,10 @@ class TestDefaultPipeline:
 
         def fake_registry(path):
             seen["path"] = path
-            raise RuntimeError("registry reached")
+            raise _Stop()
 
         monkeypatch.setattr(cli_mod, "_registry_for", fake_registry)
-        with pytest.raises(RuntimeError, match="registry reached"):
+        with pytest.raises(_Stop):
             main(["--dry-run"])
         assert seen["path"] == Path("fabriek/pipeline.yaml")
 
@@ -574,16 +580,97 @@ class TestDefaultPipeline:
     def test_explicit_positional_wins_over_default(self, tmp_path,
                                                    monkeypatch):
         monkeypatch.chdir(tmp_path)
+        (tmp_path / "named.yaml").write_text("name: tiny\n")
         seen = {}
 
         def fake_registry(path):
             seen["path"] = path
-            raise RuntimeError("registry reached")
+            raise _Stop()
 
         monkeypatch.setattr(cli_mod, "_registry_for", fake_registry)
-        with pytest.raises(RuntimeError, match="registry reached"):
+        with pytest.raises(_Stop):
             main(["named.yaml", "--dry-run"])
         assert seen["path"] == Path("named.yaml")
+
+
+class TestStartupErrors:
+    def test_explicit_missing_pipeline_is_a_concise_error(
+            self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        calls = []
+        monkeypatch.setattr(cli_mod, "_registry_for", calls.append)
+        code = main(["absent.yaml"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "pipeline file not found: absent.yaml" in err
+        assert "Traceback (most recent call last)" not in err
+        assert calls == []
+
+    def test_explicit_pipeline_directory_is_a_concise_error(
+            self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "adir").mkdir()
+        code = main(["adir"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "pipeline path is not a file: adir" in err
+
+    def test_invalid_yaml_is_concise(self, repo, capsys):
+        (repo / "bad.yaml").write_text("steps: [unclosed\n")
+        code = main(["bad.yaml", "--dry-run"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "invalid YAML" in err
+        assert "Traceback (most recent call last)" not in err
+
+    def test_schema_error_is_concise(self, repo, capsys):
+        (repo / "bad.yaml").write_text("name: tiny\n")
+        code = main(["bad.yaml", "--dry-run"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "invalid pipeline config" in err
+        assert "input_value" not in err
+        assert "errors.pydantic.dev" not in err
+        assert "Traceback (most recent call last)" not in err
+
+    def test_startup_secret_error_is_concise(self, repo, monkeypatch, capsys):
+        def fake_run_pipeline(*args, **kwargs):
+            raise SecretResolutionError(
+                "TEST_KEY environment variable is required")
+
+        monkeypatch.setattr("fabriek.engine.graph.run_pipeline",
+                            fake_run_pipeline)
+        code = main(["pipeline.yaml", "--no-viz"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "TEST_KEY environment variable is required" in err
+        assert TRACEBACK_HINT not in err
+
+    def test_unexpected_internal_error_is_concise(self, repo, monkeypatch,
+                                                  capsys):
+        def fake_registry(path):
+            raise AttributeError("boom")
+
+        monkeypatch.setattr(cli_mod, "_registry_for", fake_registry)
+        code = main(["pipeline.yaml"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "internal error: AttributeError: boom" in err
+        assert TRACEBACK_HINT in err
+        assert "Traceback (most recent call last)" not in err
+
+    def test_traceback_env_reveals_the_traceback(self, repo, monkeypatch,
+                                                 capsys):
+        monkeypatch.setenv("FABRIEK_TRACEBACK", "1")
+
+        def fake_registry(path):
+            raise AttributeError("boom")
+
+        monkeypatch.setattr(cli_mod, "_registry_for", fake_registry)
+        code = main(["pipeline.yaml"])
+        err = capsys.readouterr().err
+        assert code == 1
+        assert "Traceback (most recent call last)" in err
 
 
 def _capture_registry(monkeypatch):
@@ -591,7 +678,7 @@ def _capture_registry(monkeypatch):
 
     def fake_registry(path):
         calls.append(path)
-        raise RuntimeError("registry reached")
+        raise _Stop()
 
     monkeypatch.setattr(cli_mod, "_registry_for", fake_registry)
     return calls
@@ -606,7 +693,7 @@ class TestEnvFlag:
         monkeypatch.delenv("NEW_SECRET", raising=False)
         _capture_registry(monkeypatch)
 
-        with pytest.raises(RuntimeError, match="registry reached"):
+        with pytest.raises(_Stop):
             main(["pipeline.yaml", "--env", str(env_file)])
 
         assert os.environ["NEW_SECRET"] == "from-file"
@@ -619,7 +706,7 @@ class TestEnvFlag:
         monkeypatch.setenv("GITHUB_TOKEN", "")
         _capture_registry(monkeypatch)
 
-        with pytest.raises(RuntimeError, match="registry reached"):
+        with pytest.raises(_Stop):
             main(["pipeline.yaml", "--env", str(env_file)])
 
         assert os.environ["GITHUB_TOKEN"] == "real-token"
@@ -656,7 +743,7 @@ class TestEnvFlag:
         monkeypatch.delenv("NEW_SECRET", raising=False)
         _capture_registry(monkeypatch)
 
-        with pytest.raises(RuntimeError, match="registry reached"):
+        with pytest.raises(_Stop):
             main(["pipeline.yaml"])
 
         assert "NEW_SECRET" not in os.environ
