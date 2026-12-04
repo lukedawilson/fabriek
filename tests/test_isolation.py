@@ -2382,3 +2382,25 @@ class TestEgressEventsPermissions:
         with pytest.raises(SandboxError, match="AE-SBX-020"):
             backend._start_proxy_container("r-proxy-abc", EgressPolicy())
         assert _dk_runs(runner.calls) == []
+
+
+def test_provision_accepts_a_cluster_profile_and_ignores_it(tmp_path):
+    """084: the local backend accepts the keyword (worker propagation) but
+    never applies cluster address filtering or a proxy environment."""
+    runner = FakeRunner(ok(""))
+    backend = _backend(tmp_path, runner)
+    export = tmp_path / "export"
+    export.mkdir()
+    backend._export_root = str(export)
+    backend.provision("true", egress_profile="package-registries")
+    assert runner.calls
+    joined = " ".join(str(part) for part in runner.calls[0])
+    assert "package-registries" not in joined
+    assert "HTTP_PROXY" not in joined
+
+
+def test_request_carries_the_cluster_profile():
+    request = SandboxExecutionRequest(
+        argv=["true"], cwd="/workspace", env={},
+        egress_profile="package-registries")
+    assert request.egress_profile == "package-registries"

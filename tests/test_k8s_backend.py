@@ -12,12 +12,12 @@ import pytest
 
 from fabriek.cluster.k8s_backend import (K8sBackend, K8sBackendConfig,
                                          ImageReferenceError,
-                                         build_network_policy,
                                          build_pod_manifest,
                                          build_provision_pod,
                                          build_workspace_pvc,
-                                         decode_kubeconfig, dns_egress_rule,
-                                         is_cidr, is_digest_reference,
+                                         cluster_proxy_env,
+                                         decode_kubeconfig,
+                                         is_digest_reference,
                                          kubeconfig_from_env,
                                          pod_audit_event, require_digest,
                                          ClusterConfigError)
@@ -77,35 +77,7 @@ def test_provision_pod_uses_shell_setup():
     assert pod["spec"]["containers"][0]["command"] == [
         "/bin/sh", "-c", 'python -m pip install -e .']
 
-def test_network_policy_denies_all_then_allows_dns_and_cidrs():
-    policy = build_network_policy(name="np", namespace="ns", run_id="r1",
-                                  cidrs=["203.0.113.0/24"],
-                                  internal_ports=[8080])
-    spec = policy["spec"]
-    assert spec["podSelector"]["matchLabels"]["fabriek.io/run-id"] == "r1"
-    assert spec["policyTypes"] == ["Ingress", "Egress"]
-    assert spec["ingress"] == []
-    dns = spec["egress"][0]
-    ports = {(port["protocol"], port["port"]) for port in dns["ports"]}
-    assert ports == {("UDP", 53), ("TCP", 53)}
-    cidr_rule = spec["egress"][-1]
-    assert cidr_rule["to"][0]["ipBlock"]["cidr"] == "203.0.113.0/24"
 
-
-def test_network_policy_rejects_a_non_cidr_entry():
-    with pytest.raises(ValueError):
-        build_network_policy(name="np", namespace="ns", run_id="r1",
-                             cidrs=["example.com"])
-    assert is_cidr("10.0.0.0/8") is True
-    assert is_cidr("example.com") is False
-
-
-def test_dns_rule_names_kube_dns():
-    rule = dns_egress_rule()
-    target = rule["to"][0]
-    assert target["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
-    assert target["namespaceSelector"]["matchLabels"][
-        "kubernetes.io/metadata.name"] == "kube-system"
 
 
 def test_workspace_pvc_size_is_the_cap():
@@ -198,7 +170,6 @@ def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
     backend = K8sBackend(config)
     try:
         backend.ensure_workspace_pvc("1Gi")
-        backend.ensure_network_policy()
         result = backend.run_step(SandboxExecutionRequest(
             argv=["python3", "-c", "print('hello from a pod')"],
             cwd="/workspace", env={}, step="smoke"))
@@ -248,27 +219,7 @@ def test_pod_manifest_uses_the_mount_set():
     assert any(m.get("subPath") == "out" and m["readOnly"] for m in mounts)
 
 
-def test_egress_allowlist_maps_policy_to_cidrs_and_ports():
-    from fabriek.cluster.k8s_backend import egress_allowlist
-    from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
 
-    policy = EgressPolicy(targets=(
-        TargetEntry(host="203.0.113.0/24", port=443),
-        TargetEntry(host="api.example.test", port=6443)))
-    cidrs, ports = egress_allowlist(
-        policy, resolve=lambda host: ["198.51.100.7"])
-    assert "203.0.113.0/24" in cidrs
-    assert "198.51.100.7/32" in cidrs
-    assert ports == (443, 6443)
-
-
-def test_egress_allowlist_browser_policy_allows_all():
-    from fabriek.cluster.k8s_backend import egress_allowlist
-    from fabriek.engine.egress_policy import BROWSER, EgressPolicy
-
-    cidrs, ports = egress_allowlist(EgressPolicy(policy_class=BROWSER))
-    assert cidrs == ("0.0.0.0/0",)
-    assert ports == ()
 
 def test_engine_image_installs_the_cloud_extra():
     from pathlib import Path
@@ -426,43 +377,6 @@ def test_docker_memory_suffixes_become_kubernetes_quantities():
     assert translate_memory_quantity("4Gi") == "4Gi"
     assert _pod(memory="4g")["spec"]["containers"][0]["resources"][
         "limits"]["memory"] == "4Gi"
-
-
-class _FakeNetworking:
-    def __init__(self, *, replace_fails=False):
-        self.replace_fails = replace_fails
-        self.replaced: list[dict] = []
-        self.created: list[dict] = []
-
-    def replace_namespaced_network_policy(self, name, namespace, manifest):
-        self.replaced.append(manifest)
-        if self.replace_fails:
-            raise RuntimeError("404 not found")
-
-    def create_namespaced_network_policy(self, namespace, manifest):
-        self.created.append(manifest)
-
-
-def _backend_with_networking(fake):
-    config = K8sBackendConfig(
-        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
-        run_id="run-1", tenant_id="t", owner_id="o", poll_interval=0.01)
-    return K8sBackend(config, client=fake)
-
-
-def test_network_policy_is_replaced_when_it_already_exists():
-    fake = _FakeNetworking()
-    backend = _backend_with_networking(fake)
-    backend.ensure_network_policy()
-    assert fake.replaced and not fake.created
-    assert fake.replaced[0]["metadata"]["namespace"] == "run-ns"
-
-
-def test_network_policy_falls_back_to_create_when_replace_fails():
-    fake = _FakeNetworking(replace_fails=True)
-    backend = _backend_with_networking(fake)
-    backend.ensure_network_policy()
-    assert fake.created and len(fake.created) == 1
 
 
 def test_workspace_transfer_uses_pods_exec(monkeypatch, tmp_path):
@@ -635,10 +549,6 @@ class _CleanupClient:
         self._delete("persistentvolumeclaims", namespace,
                      kwargs.get("label_selector"))
 
-    def delete_collection_namespaced_network_policy(self, namespace, **kwargs):
-        self._delete("networkpolicies", namespace,
-                     kwargs.get("label_selector"))
-
     def _items(self, kind):
         return type("L", (), {"items": [1] if kind in self.residual else []})()
 
@@ -647,9 +557,6 @@ class _CleanupClient:
 
     def list_namespaced_persistent_volume_claim(self, namespace, **kwargs):
         return self._items("persistentvolumeclaims")
-
-    def list_namespaced_network_policy(self, namespace, **kwargs):
-        return self._items("networkpolicies")
 
 
 def _cleanup_backend(client, run_id="run-1"):
@@ -664,7 +571,7 @@ def test_cleanup_uses_the_exact_run_selector_and_drains_empty_lists():
     client = _CleanupClient()
     _cleanup_backend(client).cleanup_run()
     kinds = [call[0] for call in client.deleted]
-    assert kinds == ["pods", "persistentvolumeclaims", "networkpolicies"]
+    assert kinds == ["pods", "persistentvolumeclaims"]
     for _kind, namespace, selector in client.deleted:
         assert namespace == "fabriek-sandbox"
         assert selector == "fabriek.io/run-id=run-1"
@@ -697,7 +604,7 @@ def test_cleanup_raises_on_a_server_error():
 def test_cleanup_times_out_when_resources_do_not_drain():
     from fabriek.engine.isolation import SandboxError
 
-    client = _CleanupClient(residual={"networkpolicies"})
+    client = _CleanupClient(residual={"pods"})
     with pytest.raises(SandboxError, match="did not drain"):
         _cleanup_backend(client).cleanup_run(timeout=0.0)
 
@@ -712,7 +619,6 @@ def test_cleanup_preserves_another_run_and_unlabelled_objects():
                          "": ["kube-root-ca"]},
                 "persistentvolumeclaims": {"run-a": ["pvc-a"],
                                            "run-b": ["pvc-b"]},
-                "networkpolicies": {"run-a": ["np-a"], "run-b": ["np-b"]},
             }
             self.deleted: list[tuple[str, str]] = []
 
@@ -732,10 +638,6 @@ def test_cleanup_preserves_another_run_and_unlabelled_objects():
                 self, namespace, **kwargs):
             self._delete("persistentvolumeclaims", kwargs["label_selector"])
 
-        def delete_collection_namespaced_network_policy(
-                self, namespace, **kwargs):
-            self._delete("networkpolicies", kwargs["label_selector"])
-
         def _items(self, kind, selector):
             return SimpleNamespace(
                 items=self._selected(kind, selector))
@@ -747,38 +649,11 @@ def test_cleanup_preserves_another_run_and_unlabelled_objects():
             return self._items("persistentvolumeclaims",
                                kwargs["label_selector"])
 
-        def list_namespaced_network_policy(self, namespace, **kwargs):
-            return self._items("networkpolicies", kwargs["label_selector"])
-
     client = _Stateful()
     _cleanup_backend(client, run_id="run-a").cleanup_run()
     assert client.resources["pods"] == {
         "run-b": ["pod-b"], "": ["kube-root-ca"]}
     assert client.resources["persistentvolumeclaims"] == {"run-b": ["pvc-b"]}
-    assert client.resources["networkpolicies"] == {"run-b": ["np-b"]}
-
-
-def test_two_runs_share_no_name_or_selector():
-    def resources(run_id):
-        pvc = build_workspace_pvc(name=f"workspace-{run_id}",
-                                  namespace="fabriek-sandbox", run_id=run_id)
-        policy = build_network_policy(name=f"fabriek-{run_id}",
-                                      namespace="fabriek-sandbox",
-                                      run_id=run_id)
-        pod = _pod(run_id=run_id, workspace_pvc=f"workspace-{run_id}")
-        return pvc, policy, pod
-
-    first = resources("run-a")
-    second = resources("run-b")
-    assert first[0]["metadata"]["name"] != second[0]["metadata"]["name"]
-    assert first[1]["metadata"]["name"] != second[1]["metadata"]["name"]
-    assert (first[1]["spec"]["podSelector"]
-            != second[1]["spec"]["podSelector"])
-    assert (first[2]["metadata"]["labels"]["fabriek.io/run-id"]
-            != second[2]["metadata"]["labels"]["fabriek.io/run-id"])
-    for pvc, policy, pod in (first, second):
-        for doc in (pvc, policy, pod):
-            assert "fabriek.io/run-id" in doc["metadata"]["labels"]
 
 
 def test_cleanup_tolerates_an_already_absent_pvc_collection():
@@ -802,3 +677,42 @@ def test_k8s_test_namespace_helper(monkeypatch):
 
     monkeypatch.setenv("FABRIEK_TEST_NAMESPACE", "operator-ns")
     assert k8s_test_namespace() == ("operator-ns", False)
+
+
+def test_pod_carries_the_run_profile_label_and_proxy_env():
+    pod = _pod(egress_profile="package-registries",
+               env={"HTTP_PROXY": "http://evil", "NO_PROXY": "evil",
+                    "no_proxy": "evil", "PATH": "/bin"})
+    labels = pod["metadata"]["labels"]
+    assert labels["fabriek.io/egress-profile"] == "package-registries"
+    env = {entry["name"]: entry["value"]
+           for entry in pod["spec"]["containers"][0]["env"]}
+    assert env["HTTP_PROXY"] == "http://fabriek-egress-package-registries.fabriek-egress.svc:3128"
+    assert env["https_proxy"] == "http://fabriek-egress-package-registries.fabriek-egress.svc:3128"
+    assert env["NO_PROXY"] == "127.0.0.1,localhost"
+    assert env["no_proxy"] == "127.0.0.1,localhost"
+    assert env["PATH"] == "/bin"
+
+
+def test_no_profile_pod_has_no_proxy_env_or_label():
+    pod = _pod()
+    assert "fabriek.io/egress-profile" not in pod["metadata"]["labels"]
+    assert "env" not in pod["spec"]["containers"][0]
+
+
+def test_provision_pod_carries_the_profile():
+    pod = build_provision_pod(
+        run_id="r1", tenant_id="t", owner_id="o", image=DIGEST_IMAGE,
+        setup_cmd="true", workspace_pvc="workspace",
+        egress_profile="package-registries")
+    assert pod["metadata"]["labels"]["fabriek.io/egress-profile"] == (
+        "package-registries")
+    env = {entry["name"]: entry["value"]
+           for entry in pod["spec"]["containers"][0]["env"]}
+    assert env["HTTPS_PROXY"].endswith(":3128")
+
+
+def test_cluster_proxy_env_shape():
+    env = cluster_proxy_env("custom")
+    assert env["HTTP_PROXY"] == "http://fabriek-egress-custom.fabriek-egress.svc:3128"
+    assert env["NO_PROXY"] == "127.0.0.1,localhost"

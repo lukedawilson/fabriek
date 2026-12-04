@@ -160,6 +160,9 @@ class Runtime:
     # 076: the run's resolved read-only sibling checkouts; steps opt in by
     # name via `StepConfig.companions`.
     companions: CompanionSet = field(default_factory=CompanionSet)
+    # 084: cluster run-scoped operator profile. Set only by the cluster step
+    # runner; local mode leaves it None and keeps local egress semantics.
+    egress_profile: str | None = None
 
     def run_agent(self, agent_name: str, message: str,
                   max_iterations: int = DEFAULT_MAX_ITERATIONS,
@@ -204,6 +207,7 @@ class Runtime:
                     mount_set=mount_set,
                     egress_policy=egress_policy,
                     companions=companions,
+                    egress_profile=self.egress_profile,
                     terminal_timeout=(step.terminal_timeout
                                       if step is not None else None),
                     secrets=(step_secret_env(self.cfg, step, self.secrets)
@@ -363,7 +367,12 @@ def _step_sandbox(runtime: Runtime, step: StepConfig):
     companions. Pure resolution - no I/O."""
     cwd = runtime.sandbox_cwd or runtime.workspace
     mount_set = resolve_mount_set(step.mounts)
-    egress_policy = assemble_egress_policy(step.egress)
+    # A cluster run carries one operator profile by name; the proxy and the
+    # API-owned NetworkPolicy enforce it, so the local preset resolver must
+    # not see (and reject) a custom operator name.
+    egress_profile = getattr(runtime, "egress_profile", None)
+    egress_policy = (None if egress_profile is not None
+                     else assemble_egress_policy(step.egress))
     companions = runtime.companions.for_step(step.companions)
     return cwd, mount_set, egress_policy, companions
 
@@ -380,7 +389,8 @@ def _provision_step(runtime: Runtime, step: StepConfig) -> None:
     runtime_root = runtime.sandbox_cwd or runtime.workspace
     runtime.sandbox.provision(
         step.setup,
-        env=resolve_sandbox_env(step.env, export_root=str(runtime_root)))
+        env=resolve_sandbox_env(step.env, export_root=str(runtime_root)),
+        egress_profile=getattr(runtime, "egress_profile", None))
 
 
 @dataclass
@@ -414,7 +424,8 @@ def _run_command(command: str, workspace: Path, timeout: float,
                  egress_policy=None,
                  companions=None,
                  cwd: Path | None = None,
-                 allowlist: tuple[str, ...] | None = None) -> tuple[int | None, str, bool]:
+                 allowlist: tuple[str, ...] | None = None,
+                 egress_profile: str | None = None) -> tuple[int | None, str, bool]:
     """Run a command step in the workspace, capturing combined stdout/stderr.
 
     With a ``Sandbox`` the command routes through the isolation boundary: git
@@ -432,7 +443,8 @@ def _run_command(command: str, workspace: Path, timeout: float,
             argv=command_argv(command), cwd=str(cwd or workspace), env=env or {},
             timeout=timeout, pipeline=pipeline, step=step, network=network,
             mount_set=mount_set, egress_policy=egress_policy,
-            companions=companions, allowlist=allowlist)
+            companions=companions, allowlist=allowlist,
+            egress_profile=egress_profile)
         result = sandbox.run(request)
         return result.exit_code, result.stdout + result.stderr, result.timed_out
     if needs_shell(command):
@@ -1140,7 +1152,8 @@ def make_command_node(runtime: Runtime, step: StepConfig):
                 sandbox=sandbox, pipeline=runtime.cfg.name, step=step.name,
                 network=step.network, mount_set=mount_set,
                 egress_policy=egress_policy, companions=companions,
-                cwd=cwd, allowlist=allowlist)
+                cwd=cwd, allowlist=allowlist,
+                egress_profile=getattr(runtime, "egress_profile", None))
         except SandboxError:
             err = redact_values(traceback.format_exc(),
                                 runtime.secrets.values())[-4000:]
@@ -1239,7 +1252,8 @@ def make_action_node(runtime: Runtime, step: StepConfig):
                 command, runtime.workspace, timeout, env, sandbox=runtime.sandbox,
                 pipeline=runtime.cfg.name, step=step.name, network=step.network,
                 mount_set=mount_set, egress_policy=egress_policy,
-                companions=companions, cwd=cwd, allowlist=allowlist)
+                companions=companions, cwd=cwd, allowlist=allowlist,
+                egress_profile=getattr(runtime, "egress_profile", None))
         except SandboxError:
             err = redact_values(traceback.format_exc(),
                                 runtime.secrets.values())[-4000:]

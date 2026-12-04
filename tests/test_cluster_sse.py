@@ -196,7 +196,9 @@ def test_real_snapshot_producer_emits_the_full_schema(tmp_path):
     try:
         run = store.submit_run(
             tenant_id="tenant-a", owner_id="owner-a", repo_url="u",
-            git_ref="main", overrides={"commit_sha": "abc123"})
+            git_ref="main",
+            overrides={"submission_version": 2,
+                      "commit_sha": "abc123"})
         store.set_branch(run.run_id, "loop/fanout/s")
         store.claim_run("w1")
         store.record_step(run_id=run.run_id, step_name="dev",
@@ -229,7 +231,8 @@ def test_real_snapshot_leaves_commit_sha_empty_until_present(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
     try:
         run = store.submit_run(tenant_id="tenant-a", owner_id="owner-a",
-                               repo_url="u", git_ref="main")
+                               repo_url="u", git_ref="main",
+                               overrides={"submission_version": 2})
         snapshot = ClusterViewData(store).run_snapshot(VIEWER, run.run_id)
     finally:
         store.close()

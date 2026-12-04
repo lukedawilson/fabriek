@@ -29,7 +29,7 @@ def api(tmp_path):
 
 
 def _run(store, *, steps=(), **extra):
-    overrides = {"submission_version": 1, "steps": list(steps)}
+    overrides = {"submission_version": 2, "steps": list(steps)}
     overrides.update(extra)
     return store.submit_run(
         tenant_id="t", owner_id="o", repo_url="u", git_ref="main",
@@ -68,7 +68,7 @@ def test_resume_skips_passed_steps_without_a_backend(api):
 
     worker = Worker(client, worker_id="w1", backend_factory=must_not_be_called)
     result = worker.process({"run_id": run.run_id, "overrides": {
-        "submission_version": 1,
+        "submission_version": 2,
         "steps": [{"name": "dev", "argv": ["true"]}]}})
     assert result["state"] == "COMPLETED"
 
@@ -228,7 +228,7 @@ def test_submit_derives_identity_from_the_worker_token(api):
     store, client = api
     run = client.submit(owner_id="o", repo_url="https://example.test/repo.git",
                         git_ref="main",
-                        overrides={"submission_version": 1,
+                        overrides={"submission_version": 2,
                                    "pipeline_relpath": "fabriek/pipeline.yaml"})
     assert (run["tenant_id"], run["owner_id"]) == ("t", "o")
 
@@ -307,18 +307,25 @@ def test_on_pass_routes_forward_to_a_later_step(api, fake_sandbox):
         "brief", "commit"]
 
 
-def test_step_request_carries_the_resolved_mount_and_egress():
+def test_step_request_carries_the_resolved_mount_and_profile():
     specs = step_specs_from_overrides({"steps": [{
         "name": "x", "argv": ["true"],
         "mounts": [{"path": ".", "mode": "rw"}, {"path": "src", "mode": "ro"}],
-        "egress": {"class": "allowlist",
-                   "targets": ["example.test:443"]}}]})
+        "egress_profile": "package-registries"}]})
     request = step_request(specs[0], "run-1")
     assert request.mount_set.to_dict() == [
         {"path": ".", "mode": "rw"}, {"path": "src", "mode": "ro"}]
-    targets = request.egress_policy.targets
-    assert [target.host for target in targets] == ["example.test"]
-    assert [target.port for target in targets] == [443]
+    assert request.egress_profile == "package-registries"
+    assert request.egress_policy is None
+
+
+def test_raw_cluster_egress_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError, match="raw egress"):
+        step_specs_from_overrides({"steps": [{
+            "name": "x", "argv": ["true"],
+            "egress": {"class": "allowlist", "targets": ["example.test:443"]}}]})
 
 
 def test_readoption_from_sync_back_never_replays_cloning(api):
@@ -359,27 +366,25 @@ def test_default_report_uses_the_completion_outcome():
     assert "http://viz/run/r1" in body
 
 
-def test_worker_passes_mounts_and_egress_to_the_backend(api, fake_sandbox):
+def test_worker_passes_mounts_and_profile_to_the_backend(api, fake_sandbox):
     store, client = api
     seen: dict = {}
 
     def handler(request):
         seen["mounts"] = request.mount_set.to_dict()
-        seen["egress"] = [(target.host, target.port)
-                          for target in request.egress_policy.targets]
+        seen["profile"] = request.egress_profile
         return (0, "", False)
 
     fake_sandbox.script(handler)
     run = _run(store, steps=[{
         "name": "dev", "argv": ["true"],
         "mounts": [{"path": ".", "mode": "rw"}],
-        "egress": {"class": "allowlist", "targets": ["example.test:443"]}}],
-        slug="s")
+        "egress_profile": "package-registries"}], slug="s")
     worker = Worker(client, worker_id="w1",
                     backend_factory=lambda _run: fake_sandbox)
     assert worker.run_once()["state"] == "COMPLETED"
     assert seen["mounts"] == [{"path": ".", "mode": "rw"}]
-    assert seen["egress"] == [("example.test", 443)]
+    assert seen["profile"] == "package-registries"
 
 
 def test_worker_runs_sync_back_then_commit_through_the_wired_hooks(
@@ -458,7 +463,7 @@ def test_worker_exports_then_imports_the_workspace(api, fake_sandbox):
 def test_worker_invokes_every_provisioning_hook_and_destroys(api, fake_sandbox):
     store, client = api
     calls: list[str] = []
-    for name in ("ensure_workspace_pvc", "ensure_network_policy"):
+    for name in ("ensure_workspace_pvc",):
         setattr(fake_sandbox, name, lambda _n=name: calls.append(_n))
     fake_sandbox.export_workspace = lambda _root: calls.append("export")
     fake_sandbox.import_workspace = lambda _root: calls.append("import")
@@ -469,8 +474,7 @@ def test_worker_invokes_every_provisioning_hook_and_destroys(api, fake_sandbox):
                     backend_factory=lambda _run: fake_sandbox,
                     workspace_factory=lambda _run: "/tmp/run-workspace")
     assert worker.run_once()["state"] == "COMPLETED"
-    assert calls == ["ensure_workspace_pvc", "ensure_network_policy",
-                     "export", "import", "destroy"]
+    assert calls == ["ensure_workspace_pvc", "export", "import", "destroy"]
 
 
 def test_a_gate_records_gate_review_and_notifies_waiting(api, fake_sandbox):
@@ -1215,7 +1219,7 @@ def test_cleanup_uses_a_non_strict_backend_so_deletion_always_proceeds(
     monkeypatch.setattr(workers_mod, "_backend_from_run",
                         fake_backend_from_run)
     run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
-           "overrides": {"submission_version": 1,
+           "overrides": {"submission_version": 2,
                          "audit_path": str(tmp_path / "outside.jsonl")}}
     workers_mod.cleanup_run_resources(run)
     assert captured["strict"] is False
@@ -1284,7 +1288,7 @@ def test_cleanup_removes_run_data_only_after_kubernetes_succeeds(
             pass
 
     run = {"run_id": "run-shared", "tenant_id": "t", "owner_id": "o",
-           "overrides": {"submission_version": 1}}
+           "overrides": {"submission_version": 2}}
     with pytest.raises(RuntimeError):
         workers_mod.cleanup_run_resources(
             run, backend_factory=lambda _run: FailingBackend())
@@ -1300,6 +1304,27 @@ def test_cleanup_removes_run_data_only_after_kubernetes_succeeds(
     workers_mod.cleanup_run_resources(
         run, backend_factory=lambda _run: Backend())
     assert not run_dir.exists()
+
+
+def test_worker_paths_never_mutate_network_policies():
+    import inspect
+
+    import fabriek.cluster.k8s_backend as backend_mod
+    import fabriek.cluster.workers as workers_mod
+
+    forbidden = (
+        "create_namespaced_network_policy",
+        "replace_namespaced_network_policy",
+        "patch_namespaced_network_policy",
+        "delete_namespaced_network_policy",
+        "delete_collection_namespaced_network_policy",
+        "NetworkingV1Api",
+    )
+    for module in (workers_mod, backend_mod):
+        source = inspect.getsource(module)
+        for name in forbidden:
+            assert name not in source, (
+                f"{module.__name__} still references {name}")
 
 
 _PIPELINE_FOR_VERIFY = """name: verify
@@ -1330,7 +1355,7 @@ def _committed_overrides(tmp_path):
     return workspace, pipeline_overrides(pipeline, repo_root=workspace)
 
 
-def test_worker_rejects_a_legacy_row_before_any_work(api):
+def test_worker_never_claims_a_non_current_row(api):
     store, client = api
     run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
                            git_ref="main",
@@ -1340,9 +1365,15 @@ def test_worker_rejects_a_legacy_row_before_any_work(api):
     worker = Worker(client, worker_id="w1",
                     backend_factory=lambda _r: calls.append(_r),
                     workspace_factory=lambda _r: calls.append(_r))
-    result = worker.run_once()
-    assert result["state"] == "FAILED"
-    assert "version-1" in store.events_for_run(run.run_id)[-1]["detail"]
+    assert worker.run_once() is None
+    assert store.get_run(run.run_id).state is RunState.SUBMITTED
+    assert calls == []
+    # The version gate still runs before any work if a row somehow reaches
+    # process(); it never marks the run FAILED or notifies.
+    with pytest.raises(Exception):
+        worker.process({"run_id": run.run_id,
+                        "overrides": {"submission_version": 1}})
+    assert store.get_run(run.run_id).state is RunState.SUBMITTED
     assert calls == []
 
 
@@ -1363,8 +1394,8 @@ def test_worker_rejects_forged_executable_overrides_before_a_pod(
         "retry": lambda o: o["steps"][0].__setitem__("retry", True),
         "verdicts": forge_verdicts,
         "mounts": lambda o: o["steps"][0].__setitem__("mounts", []),
-        "egress": lambda o: o["steps"][0].__setitem__(
-            "egress", {"class": "browser", "targets": []}),
+        "egress_profile": lambda o: o["steps"][0].__setitem__(
+            "egress_profile", "evil-profile"),
         "isolation": lambda o: o["isolation"].__setitem__("memory", "8g"),
         "image": lambda o: o["isolation"].__setitem__(
             "image", "registry.example/evil@sha256:" + "0" * 64),
@@ -1604,3 +1635,83 @@ def test_notify_delivery_failure_does_not_log_the_exception_text(caplog):
         worker._notify({"run_id": "r1", "overrides": {}}, "run_completed")
     assert sentinel not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# 084 run-scoped profile propagation and the current-version claim filter
+# ---------------------------------------------------------------------------
+
+def test_claim_excludes_non_current_versions(api):
+    store, client = api
+    store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                     git_ref="main",
+                     overrides={"submission_version": 1,
+                                "steps": [{"name": "dev", "argv": ["true"]}]})
+    store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                     git_ref="main",
+                     overrides={"steps": [{"name": "dev", "argv": ["true"]}]})
+    worker = Worker(client, worker_id="w1")
+    assert worker.run_once() is None
+
+
+def test_provision_receives_the_run_profile(api, fake_sandbox):
+    store, client = api
+    seen: list = []
+    fake_sandbox.provision = lambda setup, **kwargs: seen.append(kwargs)
+    fake_sandbox.script(lambda _r: (0, "", False))
+    run = _run(store, steps=[{
+        "name": "dev", "argv": ["true"], "setup": "true",
+        "egress_profile": "package-registries"}])
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox)
+    assert worker.run_once()["state"] == "COMPLETED"
+    assert seen == [{"egress_profile": "package-registries"}]
+
+
+def test_engine_runner_receives_the_run_profile(api, fake_sandbox, monkeypatch):
+    import fabriek.cluster.step_runner as step_runner_mod
+
+    store, client = api
+    captured: dict = {}
+
+    class DummyRunner:
+        def reset_steps(self, *_names):
+            return None
+
+    def fake_for_run(run, **kwargs):
+        captured.update(kwargs)
+        return DummyRunner()
+
+    monkeypatch.setattr(step_runner_mod.EngineStepRunner, "for_run",
+                        staticmethod(fake_for_run))
+    worker = Worker(client, worker_id="w1")
+    worker._engine_runner(
+        {"run_id": "r1", "overrides": {"steps": [
+            {"name": "dev", "egress_profile": "llm-gateway"}]}},
+        fake_sandbox, "/tmp/workspace")
+    assert captured["egress_profile"] == "llm-gateway"
+
+
+def test_backend_config_carries_the_run_profile(monkeypatch):
+    import fabriek.cluster.workers as workers_mod
+
+    run = {
+        "run_id": "r1", "tenant_id": "t", "owner_id": "o",
+        "overrides": {
+            "submission_version": 2,
+            "isolation": {"image": "img@sha256:" + "a" * 64},
+            "steps": [{"name": "dev", "egress_profile": "package-registries"}],
+        },
+    }
+    backend = workers_mod._backend_from_run(run)
+    assert backend.config.egress_profile == "package-registries"
+
+
+def test_run_egress_profile_is_run_scoped():
+    from fabriek.cluster.workers import run_egress_profile
+
+    overrides = {"steps": [{"name": "a", "egress_profile": None},
+                           {"name": "b", "egress_profile": "pkg"},
+                           {"name": "c"}]}
+    assert run_egress_profile(overrides) == "pkg"
+    assert run_egress_profile({"steps": []}) is None

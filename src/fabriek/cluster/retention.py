@@ -14,8 +14,8 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from .run_store import (RunStore, TERMINAL_STATES, is_legacy_run,
-                        legacy_resources_retired)
+from .run_store import (RunStore, TERMINAL_STATES, is_current_run,
+                        is_legacy_run, legacy_resources_retired)
 
 logger = logging.getLogger("fabriek.cluster.retention")
 
@@ -54,6 +54,12 @@ def apply_retention(store: RunStore, *, days: int,
     for run_id in expired_run_ids(store, days=days, now=now):
         run = store.get_run(run_id)
         if run is None:
+            continue
+        if is_current_run(run.overrides):
+            logger.error(
+                "current version-2 run %s must be deleted through the API so "
+                "its per-run NetworkPolicy is removed; direct-store retention "
+                "refuses it", run_id)
             continue
         if _legacy_retirement_blocked({"overrides": run.overrides}):
             logger.error(
@@ -103,7 +109,11 @@ def apply_retention_via_api(
     by_id = {str(run["run_id"]): run for run in runs}
     removed: list[str] = []
     for run_id in _expired_among(runs, days=days, now=now):
-        if _legacy_retirement_blocked(by_id[run_id]):
+        if is_current_run(by_id[run_id].get("overrides") or {}):
+            # Current rows delete through the API route, which removes the
+            # per-run policy before the store row.
+            pass
+        elif _legacy_retirement_blocked(by_id[run_id]):
             logger.error(
                 "legacy run %s has no verified resource-retirement marker; "
                 "preserving it for the operator direct-store command", run_id)

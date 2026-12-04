@@ -19,8 +19,8 @@ from typing import Any
 # The test-only identity. It is deliberately NOT the sandbox identity
 # (fabriek-worker): a backend test replaces the sandbox Role in the namespace,
 # which would strip this identity's grants for the rest of the run. This Role
-# holds only the resources the live tests touch: pods, exec, logs, PVCs,
-# NetworkPolicies, and the Secrets the provider test creates. It never grants
+# holds only the resources the live tests touch: pods, exec, logs, PVCs, and
+# the Secrets the provider test creates. It never grants NetworkPolicy,
 # Namespace, ServiceAccount, Role, RoleBinding, ConfigMap, or Job writes.
 TEST_AUTH_SERVICE_ACCOUNT = "fabriek-test-auth"
 TEST_AUTH_ROLE = "fabriek-test-auth-role"
@@ -35,9 +35,6 @@ ROLE_RULES = [
     {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
     {"apiGroups": [""], "resources": ["secrets"],
      "verbs": ["create", "get", "list", "watch", "delete"]},
-    {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"],
-     "verbs": ["create", "get", "list", "watch", "update", "patch",
-               "delete"]},
 ]
 
 

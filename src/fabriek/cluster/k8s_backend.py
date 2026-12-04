@@ -2,8 +2,8 @@
 
 The only module in the package that speaks to the Kubernetes API. Everything
 that can be rendered without a live cluster is a pure function here so the
-pod, namespace, PVC, and NetworkPolicy shapes are testable offline; the
-backend class itself imports the official client lazily.
+pod, namespace, PVC, service, and deployment shapes are testable offline;
+the backend class itself imports the official client lazily.
 
 Security invariants (probe facts V8-V11, V16): namespaces carry
 ``pod-security.kubernetes.io/enforce=restricted``, step pods run as uid 1000
@@ -17,7 +17,6 @@ from __future__ import annotations
 import ast
 import base64
 import io
-import ipaddress
 import json
 import os
 import re
@@ -30,7 +29,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fabriek.engine.egress_policy import BROWSER, EgressPolicy
 from fabriek.engine.isolation import (Sandbox, SandboxError,
                                       SandboxExecutionRequest,
                                       SandboxExecutionResult)
@@ -47,11 +45,32 @@ WORKER_SA = "fabriek-worker"
 CONTROL_PLANE_SA = "fabriek-control-plane"
 SANDBOX_SA = "fabriek-sandbox"
 SANDBOX_NAMESPACE = "fabriek-sandbox"
+# 084: step pods carry only this label; proxy pods carry the proxy name label
+# plus this one, so a step pod never matches a proxy pod selector.
+PROFILE_LABEL = "fabriek.io/egress-profile"
+CLUSTER_PROXY_ENV_KEYS = (
+    "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
+    "NO_PROXY", "no_proxy",
+)
+
+
+def cluster_proxy_env(profile: str) -> dict[str, str]:
+    """The proxy environment every step pod of a profiled run receives.
+
+    Written after any submitted step env so a submitted HTTP_PROXY or NO_PROXY
+    cannot override it.
+    """
+    url = f"http://fabriek-egress-{profile}.fabriek-egress.svc:3128"
+    return {
+        "HTTP_PROXY": url, "HTTPS_PROXY": url,
+        "http_proxy": url, "https_proxy": url,
+        "NO_PROXY": "127.0.0.1,localhost",
+        "no_proxy": "127.0.0.1,localhost",
+    }
 
 RUN_AS_USER = 1000
 
 _DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
-_CIDR_RE = re.compile(r"^[0-9a-fA-F:.]+/[0-9]{1,3}$")
 
 
 class ImageReferenceError(ValueError):
@@ -254,58 +273,6 @@ def workspace_mounts(mount_set: MountSet | None,
     return affected, not base_rw
 
 
-def egress_allowlist(policy: EgressPolicy | None, *,
-                     resolve: Any | None = None
-                     ) -> tuple[tuple[str, ...], tuple[int, ...]]:
-    """Map a resolved egress policy into NetworkPolicy (cidrs, ports).
-
-    The cluster NetworkPolicy speaks ipBlock CIDRs, so hostname targets are
-    resolved at worker runtime. ``resolve(host) -> iterable[str]`` is injectable
-    so the mapping is testable without DNS. An allowlist miss is impossible
-    here: every declared target must resolve or the mapping fails loud.
-    """
-    if policy is None:
-        return (), ()
-    if policy.policy_class == BROWSER:
-        return ("0.0.0.0/0",), ()
-    resolver = resolve or _default_resolve
-    cidrs: set[str] = set()
-    ports: set[int] = set()
-    for target in policy.targets:
-        if target.port is not None:
-            ports.add(int(target.port))
-        host = target.host
-        if is_cidr(host):
-            cidrs.add(host)
-            continue
-        try:
-            literal = ipaddress.ip_address(host)
-        except ValueError:
-            literal = None
-        if literal is not None:
-            cidrs.add(f"{host}/{'128' if literal.version == 6 else '32'}")
-            continue
-        try:
-            addresses = list(resolver(host))
-        except OSError as exc:
-            raise ClusterConfigError(
-                f"cannot resolve egress host {host!r}: {exc}") from exc
-        if not addresses:
-            raise ClusterConfigError(
-                f"egress host {host!r} resolved to no addresses")
-        for address in addresses:
-            parsed = ipaddress.ip_address(address)
-            cidrs.add(
-                f"{address}/{'128' if parsed.version == 6 else '32'}")
-    return tuple(sorted(cidrs)), tuple(sorted(ports))
-
-
-def _default_resolve(host: str) -> list[str]:
-    import socket
-    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    return sorted({info[4][0] for info in infos})
-
-
 def build_pod_manifest(
     *,
     run_id: str,
@@ -323,6 +290,7 @@ def build_pod_manifest(
     mount_set: MountSet | None = None,
     mount_path: str = "/workspace",
     active_deadline_seconds: int | None = None,
+    egress_profile: str | None = None,
 ) -> dict[str, Any]:
     """Render one step pod. Digest-pinned image, restricted context, PVC."""
     require_digest(image)
@@ -338,9 +306,14 @@ def build_pod_manifest(
         "volumeMounts": volume_mounts,
         "resources": _resource_requirements(memory, cpus),
     }
-    if env:
+    resolved_env = dict(env or {})
+    if egress_profile is not None:
+        for key in CLUSTER_PROXY_ENV_KEYS:
+            resolved_env.pop(key, None)
+        resolved_env.update(cluster_proxy_env(egress_profile))
+    if resolved_env:
         container["env"] = [{"name": key, "value": value}
-                            for key, value in sorted(env.items())]
+                            for key, value in sorted(resolved_env.items())]
     spec: dict[str, Any] = {
         "serviceAccountName": service_account,
         "restartPolicy": "Never",
@@ -361,6 +334,8 @@ def build_pod_manifest(
                 STEP_LABEL: step_name,
                 TENANT_LABEL: tenant_id,
                 OWNER_LABEL: owner_id,
+                **({PROFILE_LABEL: egress_profile}
+                   if egress_profile is not None else {}),
             },
         },
         "spec": spec,
@@ -384,87 +359,20 @@ def build_workspace_pvc(*, name: str, namespace: str, run_id: str,
         "spec": spec,
     }
 
-def _cidr_rule(cidr: str, port: int = 443) -> dict[str, Any]:
-    return {
-        "to": [{"ipBlock": {"cidr": cidr}}],
-        "ports": [{"protocol": "TCP", "port": port}],
-    }
-
-
-def dns_egress_rule() -> dict[str, Any]:
-    """DNS to kube-dns needs BOTH UDP and TCP 53 (probe V3)."""
-    return {
-        "to": [{
-            "namespaceSelector": {
-                "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
-            },
-            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-        }],
-        "ports": [
-            {"protocol": "UDP", "port": 53},
-            {"protocol": "TCP", "port": 53},
-        ],
-    }
-
-
-def pod_selector_rule(*, run_id: str, port: int | None = None
-                      ) -> dict[str, Any]:
-    rule: dict[str, Any] = {
-        "to": [{"podSelector": {"matchLabels": {RUN_LABEL: run_id}}}]
-    }
-    if port is not None:
-        rule["ports"] = [{"protocol": "TCP", "port": port}]
-    return rule
-
-
-def build_network_policy(*, name: str, namespace: str, run_id: str,
-                         cidrs: Iterable[str] = (),
-                         cidr_port: int = 443,
-                         internal_ports: Iterable[int] = ()) -> dict[str, Any]:
-    """Deny all, then allow DNS, internal pod traffic, and ipBlock CIDRs."""
-    egress: list[dict[str, Any]] = [dns_egress_rule()]
-    for port in internal_ports:
-        egress.append(pod_selector_rule(run_id=run_id, port=port))
-    for cidr in cidrs:
-        if not is_cidr(cidr):
-            raise ValueError(f"egress allowlist entry is not a CIDR: {cidr!r}")
-        egress.append(_cidr_rule(cidr, cidr_port))
-    return {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "metadata": {"name": name, "namespace": namespace,
-                     "labels": {RUN_LABEL: run_id}},
-        "spec": {
-            "podSelector": {"matchLabels": {RUN_LABEL: run_id}},
-            "policyTypes": ["Ingress", "Egress"],
-            "ingress": [],
-            "egress": egress,
-        },
-    }
-
-
-def is_cidr(value: str) -> bool:
-    if not _CIDR_RE.match(value):
-        return False
-    try:
-        ipaddress.ip_network(value, strict=False)
-    except ValueError:
-        return False
-    return True
-
-
 def build_provision_pod(*, run_id: str, tenant_id: str, owner_id: str,
                         image: str, setup_cmd: str, workspace_pvc: str,
                         service_account: str = SANDBOX_SA,
                         memory: str | None = None,
-                        cpus: float | str | None = None) -> dict[str, Any]:
+                        cpus: float | str | None = None,
+                        egress_profile: str | None = None
+                        ) -> dict[str, Any]:
     """Init-style setup pod: the provisioned environment lands on the PVC."""
     return build_pod_manifest(
         run_id=run_id, step_name="provision", tenant_id=tenant_id,
         owner_id=owner_id, image=image,
         command=["/bin/sh", "-c", setup_cmd],
         workspace_pvc=workspace_pvc, service_account=service_account,
-        memory=memory, cpus=cpus)
+        memory=memory, cpus=cpus, egress_profile=egress_profile)
 
 
 def build_transfer_pod(*, run_id: str, tenant_id: str, owner_id: str,
@@ -610,8 +518,7 @@ class K8sBackendConfig:
     control_plane_namespace: str = "fabriek-system"
     memory: str | None = None
     cpus: float | str | None = None
-    egress_cidrs: tuple[str, ...] = ()
-    internal_ports: tuple[int, ...] = ()
+    egress_profile: str | None = None
     audit_path: Path | None = None
     kubeconfig: dict[str, Any] | None = None
     poll_interval: float = 2.0
@@ -632,7 +539,6 @@ class K8sBackend(Sandbox):
         require_digest(config.image)
         self._client = client
         self._pods: Any | None = None
-        self._networking: Any | None = None
         self._closed = False
         self._pod_names: list[str] = []
         self._logs: dict[str, str] = {}
@@ -644,11 +550,11 @@ class K8sBackend(Sandbox):
     def config(self) -> K8sBackendConfig:
         return self._config
 
-    def _load(self) -> tuple[Any, Any]:
+    def _load(self) -> Any:
         if self._client is not None:
-            return self._client, self._client
+            return self._client
         if self._pods is not None:
-            return self._pods, self._networking
+            return self._pods
         try:
             from kubernetes import client as k8s_client
         except ImportError as exc:
@@ -657,12 +563,11 @@ class K8sBackend(Sandbox):
                 "with the [cloud] extra") from exc
         load_k8s_config(self._config.kubeconfig)
         self._pods = k8s_client.CoreV1Api()
-        self._networking = k8s_client.NetworkingV1Api()
-        return self._pods, self._networking
+        return self._pods
 
     def ensure_workspace_pvc(self, size: str = "50Gi") -> dict[str, Any]:
         """Create the run workspace PVC; its size is the workspace cap."""
-        pods, _ = self._load()
+        pods = self._load()
         manifest = build_workspace_pvc(
             name=self._config.workspace_pvc,
             namespace=self._config.namespace, run_id=self._config.run_id,
@@ -675,26 +580,8 @@ class K8sBackend(Sandbox):
                 self._config.namespace, manifest)
         return manifest
 
-    def ensure_network_policy(self) -> dict[str, Any]:
-        pods, networking = self._load()
-        manifest = build_network_policy(
-            name=f"fabriek-{self._config.run_id}",
-            namespace=self._config.namespace, run_id=self._config.run_id,
-            cidrs=self._config.egress_cidrs,
-            internal_ports=self._config.internal_ports)
-        try:
-            networking.replace_namespaced_network_policy(
-                manifest["metadata"]["name"], self._config.namespace, manifest)
-        except Exception:  # noqa: BLE001 - absent policy cannot be replaced
-            try:
-                networking.create_namespaced_network_policy(
-                    self._config.namespace, manifest)
-            except Exception:  # noqa: BLE001 - concurrent create is fine
-                pass
-        return manifest
-
     def _create_pod(self, manifest: dict[str, Any]) -> str:
-        pods, _ = self._load()
+        pods = self._load()
         created = pods.create_namespaced_pod(self._config.namespace, manifest)
         name = created.metadata.name
         self._pod_names.append(name)
@@ -705,7 +592,7 @@ class K8sBackend(Sandbox):
 
     def _wait(self, name: str) -> str:
         deadline = time.monotonic() + self._config.timeout
-        pods, _ = self._load()
+        pods = self._load()
         while time.monotonic() < deadline:
             pod = pods.read_namespaced_pod(name, self._config.namespace)
             phase = pod.status.phase
@@ -716,7 +603,7 @@ class K8sBackend(Sandbox):
             f"step pod {name} did not finish within {self._config.timeout}s")
 
     def _pod_logs(self, name: str) -> str:
-        pods, _ = self._load()
+        pods = self._load()
         try:
             response = pods.read_namespaced_pod_log(
                 name, self._config.namespace, _preload_content=False)
@@ -725,7 +612,7 @@ class K8sBackend(Sandbox):
         return decode_pod_log(response)
 
     def _exit_code(self, name: str) -> int:
-        pods, _ = self._load()
+        pods = self._load()
         pod = pods.read_namespaced_pod(name, self._config.namespace)
         for status in pod.status.container_statuses or ():
             term = getattr(status.state, "terminated", None)
@@ -734,7 +621,7 @@ class K8sBackend(Sandbox):
         return 1 if pod.status.phase == "Failed" else 0
 
     def _delete_pod(self, name: str) -> None:
-        pods, _ = self._load()
+        pods = self._load()
         try:
             pods.delete_namespaced_pod(name, self._config.namespace)
         except Exception:  # noqa: BLE001 - already gone is fine
@@ -753,13 +640,17 @@ class K8sBackend(Sandbox):
             handle.write(json.dumps(event, sort_keys=True) + "\n")
 
     def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
+                  env: dict[str, str] | None = None,
+                  egress_profile: str | None = None) -> None:
         manifest = build_provision_pod(
             run_id=self._config.run_id, tenant_id=self._config.tenant_id,
             owner_id=self._config.owner_id, image=self._config.image,
             setup_cmd=setup_cmd, workspace_pvc=self._config.workspace_pvc,
             service_account=self._config.service_account,
-            memory=self._config.memory, cpus=self._config.cpus)
+            memory=self._config.memory, cpus=self._config.cpus,
+            egress_profile=(egress_profile
+                            if egress_profile is not None
+                            else self._config.egress_profile))
         name = self._create_pod(manifest)
         phase = self._wait(name)
         logs = self._pod_logs(name)
@@ -770,33 +661,9 @@ class K8sBackend(Sandbox):
             raise SandboxError(
                 f"provision pod {name} ended {phase}: {logs[-2000:]}")
 
-    def _apply_step_egress(self, policy: EgressPolicy | None) -> None:
-        """Fold a step's egress policy into the run NetworkPolicy before the
-        pod is created, so a step that declares targets can reach them."""
-        if policy is None:
-            return
-        cidrs, ports = egress_allowlist(policy)
-        merged_cidrs = tuple(sorted(set(self._config.egress_cidrs) | set(cidrs)))
-        merged_ports = tuple(
-            sorted(set(self._config.internal_ports) | set(ports)))
-        manifest = build_network_policy(
-            name=f"fabriek-{self._config.run_id}",
-            namespace=self._config.namespace, run_id=self._config.run_id,
-            cidrs=merged_cidrs, internal_ports=merged_ports)
-        _, networking = self._load()
-        try:
-            networking.replace_namespaced_network_policy(
-                manifest["metadata"]["name"], self._config.namespace, manifest)
-        except Exception:  # noqa: BLE001 - absent policy cannot be replaced
-            try:
-                networking.create_namespaced_network_policy(
-                    self._config.namespace, manifest)
-            except Exception:  # noqa: BLE001 - already exists is fine
-                pass
-
     def _wait_running(self, name: str) -> None:
         deadline = time.monotonic() + self._config.timeout
-        pods, _ = self._load()
+        pods = self._load()
         while time.monotonic() < deadline:
             pod = pods.read_namespaced_pod(name, self._config.namespace)
             if pod.status.phase == "Running":
@@ -901,7 +768,9 @@ class K8sBackend(Sandbox):
     def run_step(self,
                  request: SandboxExecutionRequest) -> SandboxExecutionResult:
         step_name = request.step or "step"
-        self._apply_step_egress(request.egress_policy)
+        profile = (request.egress_profile
+                   if request.egress_profile is not None
+                   else self._config.egress_profile)
         manifest = build_pod_manifest(
             run_id=self._config.run_id, step_name=step_name,
             tenant_id=self._config.tenant_id, owner_id=self._config.owner_id,
@@ -912,7 +781,8 @@ class K8sBackend(Sandbox):
             env=request.env, mount_set=request.mount_set,
             mount_path=str(request.cwd),
             active_deadline_seconds=(int(request.timeout)
-                                     if request.timeout else None))
+                                     if request.timeout else None),
+            egress_profile=profile)
         started = time.monotonic()
         # Drop a previous attempt's cached result for a retried step so a log
         # pump cannot emit stale content before this pod starts.
@@ -995,32 +865,24 @@ class K8sBackend(Sandbox):
         return path
 
     def cleanup_run(self, *, timeout: float | None = None) -> None:
-        """Retention: delete this run's labelled sandbox resources strictly.
+        """Retention: delete this run's labelled pods and PVCs strictly.
 
-        Pods are deleted first, then PVCs and NetworkPolicies, using the
-        namespaced delete-collection methods and the exact run label. The
-        three lists are then polled to empty; a 401/403/5xx, a timeout, or any
-        residual resource is a loud failure, so the store row survives for the
-        next idempotent pass.
+        NetworkPolicy deletion belongs to the API (084), never to retention
+        or the worker. The lists are polled to empty; a 401/403/5xx, a
+        timeout, or a residual resource is a loud failure so the store row
+        survives for the next idempotent pass.
         """
-        pods, networking = self._load()
+        pods = self._load()
         namespace = self._config.namespace
         selector = f"{RUN_LABEL}={self._config.run_id}"
-
-        def _delete_collection(call: Any) -> None:
-            call(namespace, label_selector=selector)
-
+        pods.delete_collection_namespaced_pod(
+            namespace, label_selector=selector)
         try:
-            _delete_collection(pods.delete_collection_namespaced_pod)
-        finally:
-            for call in (
-                    pods.delete_collection_namespaced_persistent_volume_claim,
-                    networking.delete_collection_namespaced_network_policy):
-                try:
-                    _delete_collection(call)
-                except Exception as exc:  # noqa: BLE001 - classify below
-                    if getattr(exc, "status", None) != 404:
-                        raise
+            pods.delete_collection_namespaced_persistent_volume_claim(
+                namespace, label_selector=selector)
+        except Exception as exc:  # noqa: BLE001 - classify below
+            if getattr(exc, "status", None) != 404:
+                raise
         deadline = time.monotonic() + (
             self._config.cleanup_timeout if timeout is None else timeout)
         while True:
@@ -1035,16 +897,13 @@ class K8sBackend(Sandbox):
             time.sleep(min(self._config.poll_interval, 2.0))
 
     def _labelled_resources(self, selector: str) -> dict[str, int]:
-        pods, networking = self._load()
+        pods = self._load()
         namespace = self._config.namespace
         return {
             "pods": len(pods.list_namespaced_pod(
                 namespace, label_selector=selector).items),
             "persistentvolumeclaims": len(
                 pods.list_namespaced_persistent_volume_claim(
-                    namespace, label_selector=selector).items),
-            "networkpolicies": len(
-                networking.list_namespaced_network_policy(
                     namespace, label_selector=selector).items),
         }
 

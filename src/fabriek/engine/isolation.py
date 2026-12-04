@@ -126,6 +126,10 @@ class SandboxExecutionRequest:
     # None keeps the legacy two-container model (workspace mount, no proxy).
     mount_set: MountSet | None = None
     egress_policy: EgressPolicy | None = None
+    # 084: the run-scoped cluster operator profile. The local backend ignores
+    # it (no proxy deployment locally); the K8s backend labels the pod and
+    # writes the proxy environment. None keeps local behaviour unchanged.
+    egress_profile: str | None = None
     # 076: resolved read-only sibling mounts; never part of the export or
     # sync-back.
     companions: CompanionSet = field(default_factory=CompanionSet)
@@ -794,7 +798,8 @@ class Sandbox(ABC):
     def close(self) -> None: ...
 
     def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
+                  env: dict[str, str] | None = None,
+                  egress_profile: str | None = None) -> None:
         """Run a setup hook at the step boundary (052). The default is a no-op
         so fakes and legacy backends without setup stay compatible."""
         return None
@@ -1049,7 +1054,8 @@ class DockerBackend(Sandbox):
         self._started = True
 
     def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
+                  env: dict[str, str] | None = None,
+                  egress_profile: str | None = None) -> None:
         """Run one ``setup:`` hook in the one-shot provision container (052),
         targeting the export root. Fresh every time - no stamping, no probes.
         Nonzero exit -> AE-SBX-009 (loud halt)."""

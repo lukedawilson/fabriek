@@ -27,7 +27,7 @@ def server(tmp_path):
 
 
 def _completed(store, *, age_days=0, legacy=False):
-    overrides = {} if legacy else {"submission_version": 1}
+    overrides = {} if legacy else {"submission_version": 2}
     run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
                            git_ref="main", overrides=overrides)
     for state in (RunState.CLONING, RunState.PROVISIONING, RunState.READY,
@@ -42,14 +42,24 @@ def _completed(store, *, age_days=0, legacy=False):
     return run
 
 
-def test_direct_retention_deletes_only_expired_runs(tmp_path):
+def test_direct_retention_collects_a_marked_legacy_row_and_keeps_a_fresh_row(tmp_path):
     store = RunStore(tmp_path / "runs.sqlite")
-    old = _completed(store, age_days=45)
+    old = _completed(store, age_days=45, legacy=True)
+    store.mark_legacy_resources_retired([old.run_id])
     fresh = _completed(store, age_days=1)
     removed = apply_retention(store, days=30)
     assert removed == [old.run_id]
     assert store.get_run(old.run_id) is None
     assert store.get_run(fresh.run_id) is not None
+    store.close()
+
+
+def test_direct_retention_refuses_a_current_version_2_row(tmp_path):
+    store = RunStore(tmp_path / "runs.sqlite")
+    old = _completed(store, age_days=45)
+    removed = apply_retention(store, days=30)
+    assert removed == []
+    assert store.get_run(old.run_id) is not None
     store.close()
 
 
@@ -94,7 +104,7 @@ def test_cleanup_run_resources_drains_kubernetes_then_removes_workspace(
     from fabriek.cluster.workers import cleanup_run_resources
 
     monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
-    run = {"run_id": "run-1", "overrides": {"submission_version": 1}}
+    run = {"run_id": "run-1", "overrides": {"submission_version": 2}}
     workspace = tmp_path / "run-1"
     (workspace / "repo").mkdir(parents=True)
     (workspace / "audit.jsonl").write_text("{}\n", encoding="utf-8")
@@ -241,12 +251,12 @@ def test_api_retention_collects_a_marked_legacy_row(server):
     assert store.get_run(old.run_id) is None
 
 
-def test_operator_marker_refuses_a_version_1_row(tmp_path):
+def test_operator_marker_refuses_a_current_version_2_row(tmp_path):
     from fabriek.cluster.run_store import StoreError
 
     store = RunStore(tmp_path / "runs.sqlite")
     modern = _completed(store, age_days=45)
-    with pytest.raises(StoreError, match="version-1"):
+    with pytest.raises(StoreError, match="legacy row"):
         store.mark_legacy_resources_retired([modern.run_id])
     store.close()
 

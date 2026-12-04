@@ -56,7 +56,9 @@ def _send_raw(port, data: bytes) -> bytes:
             if not chunk:
                 break
             chunks.append(chunk)
-            if b"hello-from-target" in b"".join(chunks) or b"403" in b"".join(chunks):
+            joined = b"".join(chunks)
+            if (b"hello-from-target" in joined or b"403" in joined
+                    or b"502" in joined):
                 break
         return b"".join(chunks)
 
@@ -426,3 +428,208 @@ def test_container_entrypoint_relays_allowed_dial(tmp_path):
                    for r in recs)
     finally:
         target.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# 084 cluster modes: public-address filtering, checked connect, bounded events
+# ---------------------------------------------------------------------------
+
+from fabriek.engine.egress_proxy import (MAX_EVENTS, is_public_address,
+                                         policy_from_profile_file,
+                                         resolve_public_address)
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1",
+    "169.254.169.254", "100.64.0.1", "192.0.2.1",
+    "::1", "fc00::1", "fe80::1", "64:ff9b::808:808",
+    "2002:808:808::1", "2001::1", "2001:db8::1",
+])
+def test_cluster_filter_rejects_non_public_addresses(address):
+    assert is_public_address(address) is False
+
+
+def test_cluster_filter_accepts_a_public_address():
+    assert is_public_address("8.8.8.8") is True
+    assert is_public_address("2606:4700:4700::1111") is True
+
+
+def test_resolve_public_address_rejects_a_mixed_answer_and_keeps_the_checked():
+    assert resolve_public_address(
+        "ok.example", resolver=lambda host: ["8.8.8.8", "10.0.0.1"]) is None
+    assert resolve_public_address(
+        "ok.example", resolver=lambda host: ["8.8.8.8"]) == "8.8.8.8"
+    # An allowlisted hostname whose only answer is private is denied.
+    assert resolve_public_address(
+        "internal.example", resolver=lambda host: ["10.0.0.1"]) is None
+
+
+def test_policy_file_selects_profile_targets():
+    text = '{"name": "pkg", "targets": ["pypi.org:443", "github.com:443"]}'
+    policy = policy_from_profile_file(text)
+    assert [target.to_spec() for target in policy.targets] == [
+        "pypi.org:443", "github.com:443"]
+    with pytest.raises(ValueError, match="host:port"):
+        policy_from_profile_file('{"name": "x", "targets": ["pypi.org"]}')
+
+
+def test_profile_a_proxy_denies_a_profile_b_only_host():
+    from fabriek.engine.egress_policy import match_target
+
+    a = policy_from_profile_file(
+        '{"name": "a", "targets": ["a.example:443"]}')
+    b = policy_from_profile_file(
+        '{"name": "b", "targets": ["b.example:443"]}')
+    assert match_target("b.example:443", a) is False
+    assert match_target("b.example:443", b) is True
+    p = EgressProxy(policy=a, cluster_filter=True,
+                    resolver=lambda host: ["8.8.8.8"])
+    p.start()
+    try:
+        resp = _send_raw(p._port,
+                         b"CONNECT b.example:443 HTTP/1.1\r\n\r\n")
+        assert b"403" in resp
+        assert any(e.hostname == "b.example" and not e.allowed
+                   for e in p.events)
+    finally:
+        p.stop()
+
+
+def test_cluster_filter_denies_an_allowlisted_private_answer():
+    policy = EgressPolicy(targets=(TargetEntry(host="internal.example"),))
+    p = EgressProxy(policy=policy, cluster_filter=True,
+                    resolver=lambda host: ["10.0.0.5"])
+    p.start()
+    try:
+        resp = _send_raw(p._port,
+                         b"CONNECT internal.example:443 HTTP/1.1\r\n\r\n")
+        assert b"403" in resp
+        assert any(e.hostname == "internal.example" and not e.allowed
+                   for e in p.events)
+    finally:
+        p.stop()
+
+
+def test_allow_public_still_applies_the_address_filter():
+    browser = EgressPolicy(policy_class="browser")
+    p = EgressProxy(policy=browser, cluster_filter=True, allow_public=True,
+                    resolver=lambda host: ["169.254.169.254"])
+    p.start()
+    try:
+        resp = _send_raw(p._port,
+                         b"CONNECT metadata.example:80 HTTP/1.1\r\n\r\n")
+        assert b"403" in resp
+    finally:
+        p.stop()
+
+
+def test_cluster_mode_dials_the_checked_address_once(monkeypatch):
+    # A DNS answer is resolved once and that checked IP is dialled, so a second
+    # answer (rebinding) can never redirect the connection.
+    calls: list[tuple[str, int, str | None]] = []
+    resolved: list[str] = []
+
+    def resolver(host):
+        resolved.append(host)
+        return ["93.184.216.34"]
+
+    async def fake_open(self, host, port, *, dial=None):
+        calls.append((host, port, dial))
+        return None
+
+    monkeypatch.setattr(EgressProxy, "_open", fake_open)
+    policy = EgressPolicy(targets=(TargetEntry(host="public.example"),))
+    p = EgressProxy(policy=policy, cluster_filter=True, resolver=resolver)
+    p.start()
+    try:
+        resp = _send_raw(p._port,
+                         b"CONNECT public.example:443 HTTP/1.1\r\n\r\n")
+        assert b"502" in resp
+    finally:
+        p.stop()
+    assert calls == [("public.example", 443, "93.184.216.34")]
+    assert resolved == ["public.example"]
+
+
+def test_allow_public_mode_dials_the_checked_address_once(monkeypatch):
+    calls: list[tuple[str, int, str | None]] = []
+    resolved: list[str] = []
+
+    def resolver(host):
+        resolved.append(host)
+        return ["93.184.216.34"]
+
+    async def fake_open(self, host, port, *, dial=None):
+        calls.append((host, port, dial))
+        return None
+
+    monkeypatch.setattr(EgressProxy, "_open", fake_open)
+    worker = EgressProxy(policy=EgressPolicy(targets=()), cluster_filter=True,
+                         allow_public=True, resolver=resolver)
+    worker.start()
+    try:
+        resp = _send_raw(worker._port,
+                         b"CONNECT public.example:443 HTTP/1.1\r\n\r\n")
+        assert b"502" in resp
+    finally:
+        worker.stop()
+    assert calls == [("public.example", 443, "93.184.216.34")]
+    assert resolved == ["public.example"]
+
+
+def test_retained_event_list_is_bounded():
+    p = EgressProxy(policy=EgressPolicy(policy_class="browser"))
+    for index in range(MAX_EVENTS + 50):
+        p._record(f"host{index}.example", True)
+    assert len(p.events) == MAX_EVENTS
+    assert p.events[-1].hostname == f"host{MAX_EVENTS + 49}.example"
+
+
+def test_events_dash_writes_jsonl_to_stdout(capsys):
+    p = EgressProxy(policy=EgressPolicy(policy_class="browser"),
+                    stdout_events=True)
+    p._record("logged.example", True)
+    out = capsys.readouterr().out.strip()
+    import json as _json
+    record = _json.loads(out)
+    assert record == {"hostname": "logged.example", "allowed": True,
+                      "timestamp": record["timestamp"]}
+    assert "reason" not in record
+
+
+def test_local_policy_mode_keeps_loopback_and_dial_rewrites(target_server):
+    policy = EgressPolicy(targets=(TargetEntry(host="app.internal"),))
+    p = EgressProxy(policy=policy,
+                    dial_rewrites={"app.internal": "127.0.0.1"})
+    p.start()
+    try:
+        req = (f"GET http://app.internal:{target_server}/ HTTP/1.1\r\n"
+               "Host: app.internal\r\n\r\n").encode()
+        resp = _send_raw(p._port, req)
+        assert b"200" in resp and b"hello-from-target" in resp
+    finally:
+        p.stop()
+
+
+def test_allow_public_permits_a_public_host_outside_any_allowlist():
+    # An empty allowlist would deny everything; --allow-public (the worker
+    # proxy) bypasses the allowlist lookup and keeps only the address filter.
+    empty = EgressPolicy(targets=())
+    worker = EgressProxy(policy=empty, cluster_filter=True, allow_public=True,
+                         resolver=lambda host: ["93.184.216.34"])
+    worker.start()
+    try:
+        resp = _send_raw(worker._port,
+                         b"CONNECT public.example:443 HTTP/1.1\r\n\r\n")
+        assert b"200" in resp or b"502" in resp
+    finally:
+        worker.stop()
+    locked = EgressProxy(policy=empty, cluster_filter=True,
+                         resolver=lambda host: ["93.184.216.34"])
+    locked.start()
+    try:
+        resp = _send_raw(locked._port,
+                         b"CONNECT public.example:443 HTTP/1.1\r\n\r\n")
+        assert b"403" in resp
+    finally:
+        locked.stop()

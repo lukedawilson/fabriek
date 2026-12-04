@@ -12,8 +12,10 @@ spec:
     metadata:
       labels:
         app: fabriek-worker
+        app.kubernetes.io/name: fabriek-workers
       annotations:
         fabriek.io/tenant-map-hash: "__TENANT_MAP_HASH__"
+        fabriek.io/egress-profile-set-hash: "__EGRESS_PROFILE_SET_HASH__"
     spec:
       securityContext:
         fsGroup: 1000
@@ -53,6 +55,36 @@ spec:
                 configMapKeyRef:
                   name: fabriek-tenant-map
                   key: map
+            - name: FABRIEK_EGRESS_PROFILES
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: profiles
+            - name: FABRIEK_EGRESS_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: namespace
+            - name: FABRIEK_EGRESS_PROFILE_HASH
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: hash
+            # Every worker HTTP client (git, LLM, notifications) reaches the
+            # public internet only through the trusted worker egress proxy.
+            # The egress NetworkPolicy is the fail-closed backstop.
+            - name: HTTP_PROXY
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: HTTPS_PROXY
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: http_proxy
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: https_proxy
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: NO_PROXY
+              value: "127.0.0.1,localhost,fabriek-submission-api,fabriek-submission-api.fabriek-system.svc,kubernetes.default.svc__EGRESS_NO_PROXY_IPS__"
+            - name: no_proxy
+              value: "127.0.0.1,localhost,fabriek-submission-api,fabriek-submission-api.fabriek-system.svc,kubernetes.default.svc__EGRESS_NO_PROXY_IPS__"
           volumeMounts:
             - name: run-data
               mountPath: /var/lib/fabriek

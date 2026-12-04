@@ -25,6 +25,10 @@ from typing import Any, Iterable
 
 HEARTBEAT_INTERVAL = 10.0
 LEASE_EXPIRY = 30.0
+# The exact current cluster submission contract. Absent, 1, and any future
+# value are non-current: v1 is read-only history and unknown versions fail
+# closed (084).
+CURRENT_SUBMISSION_VERSION = 2
 
 
 class StoreError(RuntimeError):
@@ -149,13 +153,32 @@ def validate_git_sha(git_sha: str) -> str:
     return text
 
 
-def is_legacy_run(overrides: dict[str, Any] | None) -> bool:
-    """A row submitted before version 1 is read-only history.
+def submission_version(overrides: dict[str, Any] | None) -> Any:
+    return (overrides or {}).get("submission_version")
 
-    ``submission_version == 1`` is the compatibility predicate; its absence
-    marks a legacy row whose old cluster resources retention must not guess at.
+
+def is_current_run(overrides: dict[str, Any] | None) -> bool:
+    """The exact current predicate: ``submission_version == 2``.
+
+    There is no "below 2" shortcut and no acceptance of a future value; an
+    absent, v1, or v3 row is not current.
     """
-    return (overrides or {}).get("submission_version") != 1
+    return submission_version(overrides) == CURRENT_SUBMISSION_VERSION
+
+
+def is_legacy_run(overrides: dict[str, Any] | None) -> bool:
+    """Every non-current row is read-only history."""
+    return not is_current_run(overrides)
+
+
+def retirement_marker_eligible(overrides: dict[str, Any] | None) -> bool:
+    """The operator retirement marker accepts absent/version-1 rows only.
+
+    A version 2 row uses the normal API cleanup path; v3 or any unknown value
+    fails closed because its resources are not understood.
+    """
+    version = submission_version(overrides)
+    return version is None or version == 1
 
 
 def legacy_resources_retired(overrides: dict[str, Any] | None) -> bool:
@@ -421,6 +444,8 @@ class RunStore:
         run_id = run_id or uuid.uuid4().hex
         created = _utcnow()
         with self._lock, self._conn:
+            if self.get_run(run_id) is not None:
+                raise StoreError(f"a run with id {run_id!r} already exists")
             self._conn.execute(
                 f"INSERT INTO runs ({_RUN_COLUMNS}) VALUES "
                 "(?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, NULL, ?, ?, "
@@ -440,6 +465,11 @@ class RunStore:
                 f"SELECT {_RUN_COLUMNS} FROM runs WHERE run_id = ?",
                 (run_id,)).fetchone()
         return _run_from_row(row) if row else None
+
+    def all_run_ids(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT run_id FROM runs").fetchall()
+        return [row["run_id"] for row in rows]
 
     def list_runs(self, *, tenant_id: str | None = None,
                   owner_id: str | None = None,
@@ -529,6 +559,8 @@ class RunStore:
                 f"WHERE {where} ORDER BY created_at", params).fetchall()
             for row in rows:
                 run = _run_from_row(row)
+                if not is_current_run(run.overrides):
+                    continue
                 if not run.claimable(current):
                     continue
                 token = uuid.uuid4().hex
@@ -624,10 +656,10 @@ class RunStore:
             run = self.get_run(run_id)
             if run is None:
                 raise StoreError(f"run {run_id!r} does not exist")
-            if not is_legacy_run(run.overrides):
+            if not retirement_marker_eligible(run.overrides):
                 raise StoreError(
-                    f"run {run_id!r} is a version-1 submission; only legacy "
-                    "runs can be marked retired")
+                    f"run {run_id!r} is not an absent/version-1 legacy row; "
+                    "only legacy rows can be marked retired")
             overrides = dict(run.overrides)
             overrides["legacy_resources_retired"] = True
             with self._lock, self._conn:

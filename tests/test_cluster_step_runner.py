@@ -150,7 +150,7 @@ def test_docs_resolve_from_the_clone(tmp_path, fake_sandbox):
     pipeline.write_text(PIPELINE)
     runner = EngineStepRunner.for_run(
         {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-         "overrides": {"submission_version": 1,
+         "overrides": {"submission_version": 2,
                        "pipeline_relpath": "fabriek/pipeline.yaml",
                        "doc_paths": ["plan.md"],
                        "entry": "unit 3"}},
@@ -187,7 +187,7 @@ def test_a_missing_plan_doc_fails_loudly(tmp_path, fake_sandbox):
     with pytest.raises((FileNotFoundError, RuntimeError), match="missing.md"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml",
                            "doc_paths": ["missing.md"]}},
             backend=fake_sandbox, workspace=clone, llm=object())
@@ -215,7 +215,7 @@ def test_companions_fail_before_execution(tmp_path, fake_sandbox):
     with pytest.raises(StepRunnerError, match="companions"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml"}},
             backend=fake_sandbox, workspace=clone, llm=object())
 
@@ -228,7 +228,7 @@ def test_agents_dir_escape_fails_before_loading(tmp_path, fake_sandbox):
     with pytest.raises(StepRunnerError, match="agents_dir"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml"}},
             backend=fake_sandbox, workspace=clone, llm=object())
 
@@ -240,7 +240,7 @@ def test_custom_prompt_escape_fails_before_read(tmp_path, fake_sandbox):
     with pytest.raises(ValueError, match="escapes the cluster clone"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml"}},
             backend=fake_sandbox, workspace=clone, llm=object())
 
@@ -250,7 +250,7 @@ def test_path_shaped_profile_fails_before_resolution(tmp_path, fake_sandbox):
     with pytest.raises(ValueError, match="packaged profile name"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml"}},
             backend=fake_sandbox, workspace=clone, llm=object())
 
@@ -260,7 +260,7 @@ def test_external_extension_fails_before_import(tmp_path, fake_sandbox):
     with pytest.raises(ValueError, match="packaged engine extension"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml"}},
             backend=fake_sandbox, workspace=clone, llm=object())
 
@@ -272,7 +272,7 @@ def test_packaged_extension_is_accepted(tmp_path, fake_sandbox):
     (clone / "aidlc-docs").mkdir()
     runner = EngineStepRunner.for_run(
         {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-         "overrides": {"submission_version": 1,
+         "overrides": {"submission_version": 2,
                        "pipeline_relpath": "fabriek/pipeline.yaml"}},
         backend=fake_sandbox, workspace=clone, llm=object())
     assert runner.cfg.extensions
@@ -439,7 +439,7 @@ def test_brief_coverage_retry_is_not_passed(tmp_path, fake_sandbox,
     (clone / "fabriek" / "pipeline.yaml").write_text(BRIEF_PIPELINE)
     runner = EngineStepRunner.for_run(
         {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-         "overrides": {"submission_version": 1,
+         "overrides": {"submission_version": 2,
                        "pipeline_relpath": "fabriek/pipeline.yaml"}},
         backend=fake_sandbox, workspace=clone, llm=object())
     fake_agents.set(BRIEF_AGENT_NAME, [("respond", "no required sections")])
@@ -500,7 +500,7 @@ def test_additional_files_only_pipeline_loads_and_missing_file_fails(
             "additional_files:\n  - ../README.md\nsteps:\n"))
     runner = EngineStepRunner.for_run(
         {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-         "overrides": {"submission_version": 1,
+         "overrides": {"submission_version": 2,
                        "pipeline_relpath": "fabriek/pipeline.yaml"}},
         backend=fake_sandbox, workspace=clone, llm=object())
     assert runner.docs["README.md"] == "# shared context\n"
@@ -512,7 +512,7 @@ def test_additional_files_only_pipeline_loads_and_missing_file_fails(
     with pytest.raises(FileNotFoundError, match="missing.md"):
         EngineStepRunner.for_run(
             {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-             "overrides": {"submission_version": 1,
+             "overrides": {"submission_version": 2,
                            "pipeline_relpath": "fabriek/pipeline.yaml"}},
             backend=fake_sandbox, workspace=clone, llm=object())
 
@@ -522,7 +522,7 @@ def test_clone_is_the_host_root_and_workspace_is_the_pod_mount(
     clone = _clone_with(tmp_path, PIPELINE)
     runner = EngineStepRunner.for_run(
         {"run_id": "r1", "repo_url": "u", "git_ref": "main",
-         "overrides": {"submission_version": 1,
+         "overrides": {"submission_version": 2,
                        "pipeline_relpath": "fabriek/pipeline.yaml"}},
         backend=fake_sandbox, workspace=clone, llm=object())
     assert runner.workspace == Path("/workspace")
@@ -530,3 +530,77 @@ def test_clone_is_the_host_root_and_workspace_is_the_pod_mount(
     # State lives beside the clone, never inside the commit-exported tree.
     assert runner.state_dir == clone.parent / "state"
     assert clone.resolve() not in runner.state_dir.resolve().parents
+
+
+CLUSTER_PROFILE_PIPELINE = PIPELINE.replace(
+    "  - name: dev\n    agent: dev\n    on_pass: review\n",
+    "  - name: dev\n    agent: dev\n    network: true\n"
+    "    egress: {profile: llm-gateway}\n    on_pass: review\n")
+
+
+def test_custom_operator_profile_skips_local_preset_resolution(
+        tmp_path, fake_sandbox):
+    """084: a cluster-only profile name must survive _step_sandbox, which
+    would otherwise reject it as an unknown local preset."""
+    from fabriek.engine.stages import _step_sandbox
+
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(CLUSTER_PROFILE_PIPELINE)
+    cfg = load_config(path)
+    runner = EngineStepRunner(
+        cfg=cfg, base=tmp_path, workspace=tmp_path / "workspace",
+        sandbox=fake_sandbox, state_dir=tmp_path / "state", llm=object(),
+        egress_profile="llm-gateway")
+    assert runner.runtime.egress_profile == "llm-gateway"
+    step = next(item for item in cfg.steps if item.name == "dev")
+    cwd, mount_set, policy, companions = _step_sandbox(runner.runtime, step)
+    assert policy is None
+    assert mount_set is not None
+
+
+def test_local_mode_still_resolves_and_rejects_unknown_profiles(
+        tmp_path, fake_sandbox):
+    from fabriek.engine.stages import _step_sandbox
+
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(CLUSTER_PROFILE_PIPELINE)
+    cfg = load_config(path)
+    runner = EngineStepRunner(
+        cfg=cfg, base=tmp_path, workspace=tmp_path / "workspace",
+        sandbox=fake_sandbox, state_dir=tmp_path / "state", llm=object())
+    step = next(item for item in cfg.steps if item.name == "dev")
+    with pytest.raises(ValueError, match="unknown local egress profile"):
+        _step_sandbox(runner.runtime, step)
+
+
+def test_for_run_derives_the_run_scoped_profile_from_the_overrides(
+        tmp_path, fake_sandbox):
+    clone = tmp_path / "clone"
+    (clone / "fabriek").mkdir(parents=True)
+    (clone / "fabriek" / "pipeline.yaml").write_text(CLUSTER_PROFILE_PIPELINE)
+    runner = EngineStepRunner.for_run(
+        {"run_id": "r1", "repo_url": "u", "git_ref": "main",
+         "overrides": {"submission_version": 2,
+                       "pipeline_relpath": "fabriek/pipeline.yaml",
+                       "steps": [{"name": "dev",
+                                  "egress_profile": "llm-gateway"}]}},
+        backend=fake_sandbox, workspace=clone, llm=object())
+    assert runner.runtime.egress_profile == "llm-gateway"
+
+
+def test_for_run_with_no_profile_has_no_egress(tmp_path, fake_sandbox):
+    from fabriek.engine.stages import _step_sandbox
+
+    clone = tmp_path / "clone"
+    (clone / "fabriek").mkdir(parents=True)
+    (clone / "fabriek" / "pipeline.yaml").write_text(PIPELINE)
+    runner = EngineStepRunner.for_run(
+        {"run_id": "r1", "repo_url": "u", "git_ref": "main",
+         "overrides": {"submission_version": 2,
+                       "pipeline_relpath": "fabriek/pipeline.yaml",
+                       "steps": [{"name": "dev", "egress_profile": None}]}},
+        backend=fake_sandbox, workspace=clone, llm=object())
+    assert runner.runtime.egress_profile is None
+    step = next(item for item in runner.cfg.steps if item.name == "dev")
+    _, _, policy, _ = _step_sandbox(runner.runtime, step)
+    assert policy.targets == ()

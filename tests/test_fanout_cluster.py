@@ -222,16 +222,18 @@ steps:
 """
 
 
-def test_serialize_step_carries_mounts_and_egress(tmp_path):
+def test_serialize_step_carries_mounts_and_profile(tmp_path):
     from fabriek.core.config import load_config
 
     path = tmp_path / "pipeline.yaml"
-    path.write_text(MOUNT_PIPELINE)
+    path.write_text(MOUNT_PIPELINE.replace(
+        "egress: {targets: [example.test:443]}",
+        "egress: {profile: package-registries}"))
     cfg = load_config(path)
     serialized = serialize_step(cfg.steps[0])
     assert serialized["mounts"] == [{"path": ".", "mode": "rw"}]
-    assert serialized["egress"] == {"class": "allowlist",
-                                    "targets": ["example.test:443"]}
+    assert serialized["egress_profile"] == "package-registries"
+    assert "egress" not in serialized
 
 
 
@@ -365,14 +367,14 @@ def _write_pipeline(repo, text):
     return path
 
 
-def test_submission_carries_version_one_and_entry_subjects(api, tmp_path):
+def test_submission_carries_current_version_and_entry_subjects(api, tmp_path):
     store, base = api
     repo = _repo(tmp_path)
     _submit_cluster(_entries(), pipeline=_pipeline(repo), repo_root=repo,
                     args=_args(base))
     runs = {run.overrides["entry"]: run for run in store.list_runs(owner_id="o")}
     assert set(runs) == {"plan a", "plan b"}
-    assert all(run.overrides["submission_version"] == 1
+    assert all(run.overrides["submission_version"] == 2
                for run in runs.values())
 
 
@@ -486,3 +488,42 @@ def test_cluster_cli_outside_pipeline_is_exit_2_without_a_traceback(
     assert err.startswith("fabriek: ")
     assert "outside the repo root" in err
     assert "Traceback" not in err
+
+
+CUSTOM_PROFILE_PIPELINE = """\
+name: profile-loop
+agents_dir: sdk_agents
+deps_policy: open
+llm:
+  model: openai/test
+  base_url: https://example.test
+  api_key_env: TEST_KEY
+  api_key_secret: {from: kubernetes, key: tenant/LLM_KEY}
+steps:
+  - name: restore
+    command: "true"
+    network: true
+    egress: {profile: llm-gateway}
+    on_pass: success
+"""
+
+
+def test_custom_profile_survives_submission_and_committed_verification(
+        tmp_path):
+    from fabriek.cluster.submit import executable_overrides
+    from fabriek.cluster.workers import verify_committed_overrides
+    from fabriek.core.config import load_config
+
+    clone = tmp_path / "clone"
+    (clone / "fabriek").mkdir(parents=True)
+    pipeline = clone / "fabriek" / "pipeline.yaml"
+    pipeline.write_text(CUSTOM_PROFILE_PIPELINE)
+    cfg = load_config(pipeline)
+    overrides = executable_overrides(cfg)
+    assert overrides["submission_version"] == 2
+    assert overrides["steps"][0]["egress_profile"] == "llm-gateway"
+    assert "egress" not in overrides["steps"][0]
+    run = {"run_id": "r1", "overrides": {
+        **overrides, "pipeline_relpath": "fabriek/pipeline.yaml"}}
+    verified = verify_committed_overrides(run, clone)
+    assert verified.steps[0].egress.profile == "llm-gateway"

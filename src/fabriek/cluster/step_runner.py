@@ -66,7 +66,8 @@ class EngineStepRunner:
                  resumed: bool = False,
                  secret_resolver: Any | None = None,
                  clone_root: Path | None = None,
-                 max_attempts: int | None = None):
+                 max_attempts: int | None = None,
+                 egress_profile: str | None = None):
         from fabriek.engine.registry import default_registry, load_extensions
         from fabriek.engine.stages import Runtime
 
@@ -95,7 +96,7 @@ class EngineStepRunner:
             cfg=cfg, registry=registry, llm=llm, llms=llms,
             agents_dir=base / cfg.agents_dir, state_dir=state_dir,
             workspace=workspace, sandbox=sandbox, secrets=dict(secrets or {}),
-            clone_root=clone_root)
+            clone_root=clone_root, egress_profile=egress_profile)
         self.subject = subject or cfg.name
         self.resumed = resumed
         self._max_attempts_override = max_attempts
@@ -112,20 +113,24 @@ class EngineStepRunner:
                 llm: Any | None = None, registry: Any | None = None,
                 secrets: dict[str, str] | None = None,
                 resumed: bool = False,
-                secret_resolver: Any | None = None) -> "EngineStepRunner":
+                secret_resolver: Any | None = None,
+                egress_profile: str | None = None) -> "EngineStepRunner":
         from fabriek.cluster.git_ops import run_workspace_dir
         from fabriek.core.config import load_config
 
         overrides = run.get("overrides") or {}
-        # The submission version is the compatibility predicate: a legacy row
-        # must fail before any path derivation, secret resolution, or state
-        # load, never silently resume under the new trust model.
-        if overrides.get("submission_version") != 1:
+        # The exact current version predicate: a non-current row must fail
+        # before any path derivation, secret resolution, or state load, never
+        # silently resume under the new trust model.
+        from .run_store import CURRENT_SUBMISSION_VERSION, is_current_run
+
+        if not is_current_run(overrides):
             raise StepRunnerError(
-                f"run {run.get('run_id')} is not a version-1 submission "
-                f"(got {overrides.get('submission_version')!r}); legacy runs "
-                "are read-only history - preserve them and submit new work as "
-                "a new version-1 run")
+                f"run {run.get('run_id')} is not a version-"
+                f"{CURRENT_SUBMISSION_VERSION} submission "
+                f"(got {overrides.get('submission_version')!r}); non-current "
+                "runs are read-only history - preserve them and submit new "
+                "work")
         for key in ("workspace", "state_dir", "pod_workspace",
                     "manage_namespace"):
             if key in overrides:
@@ -170,12 +175,16 @@ class EngineStepRunner:
                    or run.get("repo_url"))
         raw_budget = overrides.get("max_attempts")
         max_attempts = int(raw_budget) if raw_budget is not None else None
+        if egress_profile is None:
+            from .workers import run_egress_profile
+
+            egress_profile = run_egress_profile(overrides)
         return cls(cfg=cfg, base=base, workspace=pod_root, sandbox=backend,
                    state_dir=state_dir, registry=registry, llm=llm,
                    secrets=secrets, subject=subject, docs=docs,
                    doc_sources=sources, resumed=resumed,
                    secret_resolver=secret_resolver, clone_root=local_root,
-                   max_attempts=max_attempts)
+                   max_attempts=max_attempts, egress_profile=egress_profile)
 
     def _initial_state(self) -> dict[str, Any]:
         return {

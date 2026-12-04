@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import threading
+import uuid
 from http import HTTPStatus
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,9 +19,10 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from .auth import Identity, TokenMap, load_token_map
-from .run_store import (Run, RunState, RunStore, StaleLeaseError, StepRecord,
-                        StepState, StoreError, validate_git_ref,
-                        validate_repo_url, validate_run_id)
+from .run_store import (CURRENT_SUBMISSION_VERSION, Run, RunState, RunStore,
+                        StaleLeaseError, StepRecord, StepState, StoreError,
+                        is_current_run, legacy_resources_retired,
+                        validate_git_ref, validate_repo_url)
 
 MAX_BODY_BYTES = 1_000_000
 
@@ -119,8 +121,37 @@ def _uses_tenant_locator(overrides: dict[str, Any]) -> bool:
     return False
 
 
+def extract_run_profile(overrides: dict[str, Any]) -> str | None:
+    """Resolve the single run-scoped profile every declaring step names.
+
+    A cluster submission cannot supply raw egress authority (class, presets,
+    targets, CIDRs, or raw hostnames). Every step that declares ``egress``
+    must name the same profile; a step with no egress inherits it.
+    """
+    profiles: set[str] = set()
+    for entry in overrides.get("steps") or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("egress") is not None:
+            raise ValueError(
+                "a cluster submission may not carry raw egress; select one "
+                "operator profile with egress.profile")
+        profile = entry.get("egress_profile")
+        if profile is None:
+            continue
+        if not isinstance(profile, str) or not profile:
+            raise ValueError("egress_profile must be a non-empty string")
+        profiles.add(profile)
+    if len(profiles) > 1:
+        raise ValueError(
+            "a run may select exactly one egress profile; got "
+            f"{sorted(profiles)}")
+    return next(iter(profiles)) if profiles else None
+
+
 def validate_submission(body: dict[str, Any], *,
-                        tenant_map: Any = None) -> None:
+                        tenant_map: Any = None,
+                        allowed_profiles: Any = None) -> None:
     """Authorize one submission before anything is persisted.
 
     The API is authoritative: a direct caller cannot persist a legacy or
@@ -130,10 +161,11 @@ def validate_submission(body: dict[str, Any], *,
     overrides = body.get("overrides") or {}
     if not isinstance(overrides, dict):
         raise ValueError("overrides must be a JSON object")
-    if overrides.get("submission_version") != 1:
+    if overrides.get("submission_version") != CURRENT_SUBMISSION_VERSION:
         raise ValueError(
-            "submission_version 1 is required; a legacy or unsupported row is "
-            "read-only history - submit new work as a version-1 run")
+            f"submission_version {CURRENT_SUBMISSION_VERSION} is required; a "
+            "legacy or unsupported row is read-only history - submit new "
+            f"work as a version-{CURRENT_SUBMISSION_VERSION} run")
     if "legacy_resources_retired" in overrides:
         raise ValueError(
             "legacy_resources_retired is an operator-only marker and is never "
@@ -156,8 +188,14 @@ def validate_submission(body: dict[str, Any], *,
     pipeline_relpath = overrides.get("pipeline_relpath")
     if not pipeline_relpath or Path(str(pipeline_relpath)).is_absolute():
         raise ValueError(
-            "a version-1 submission must carry a repo-relative "
+            "a version-2 submission must carry a repo-relative "
             "pipeline_relpath so the worker can verify the committed pipeline")
+    profile = extract_run_profile(overrides)
+    if profile is not None and allowed_profiles is not None:
+        if profile not in set(allowed_profiles):
+            raise ValueError(
+                f"egress profile {profile!r} is not in the operator allowlist "
+                f"FABRIEK_EGRESS_PROFILES")
     secrets = overrides.get("secrets") or {}
     if not isinstance(secrets, dict):
         raise ValueError("overrides.secrets must be a JSON object")
@@ -204,19 +242,53 @@ class SubmissionApi:
 
     def __init__(self, store: RunStore,
                  autoscale: Callable[[int], None] | None = None,
-                 tenant_map: Any = None):
+                 tenant_map: Any = None,
+                 egress: Any = None,
+                 egress_profiles: Any = None,
+                 maintenance: bool = False):
         self.store = store
         self.autoscale = autoscale or (lambda _depth: None)
         self.tenant_map = tenant_map
+        self.egress = egress
+        self.egress_profiles = frozenset(egress_profiles or ())
+        self.maintenance = maintenance
 
     def submit(self, body: dict[str, Any]) -> dict[str, Any]:
-        run_id = body.get("run_id")
+        if self.maintenance:
+            raise ApiError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "the API is in maintenance mode: new submissions are frozen "
+                "while existing runs drain")
+        if body.get("run_id") is not None:
+            raise ApiError(
+                HTTPStatus.BAD_REQUEST,
+                "a caller-supplied run_id is not accepted; the API generates "
+                "the run id so a duplicate id can never replace another run's "
+                "egress policy")
         try:
-            validate_submission(body, tenant_map=self.tenant_map)
-            if run_id is not None:
-                run_id = validate_run_id(str(run_id))
+            validate_submission(body, tenant_map=self.tenant_map,
+                                allowed_profiles=self.egress_profiles)
+            profile = extract_run_profile(body.get("overrides") or {})
             repo_url = validate_repo_url(str(body.get("repo_url") or ""))
             git_ref = validate_git_ref(str(body.get("git_ref") or ""))
+        except (StoreError, ValueError) as exc:
+            raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        if profile is not None and self.egress is None:
+            raise ApiError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "no egress backend is configured; a profile submission cannot "
+                "be stored without its per-run NetworkPolicy")
+        run_id = uuid.uuid4().hex
+        created = False
+        if self.egress is not None:
+            try:
+                self.egress.ensure_run(run_id, profile)
+                created = True
+            except Exception as exc:  # noqa: BLE001 - no row on policy failure
+                raise ApiError(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    f"could not create the run egress policy: {exc}") from exc
+        try:
             run = self.store.submit_run(
                 tenant_id=str(body.get("tenant_id") or ""),
                 owner_id=str(body.get("owner_id") or ""),
@@ -226,8 +298,15 @@ class SubmissionApi:
                 secret_refs=body.get("secret_refs") or (),
                 overrides=body.get("overrides") or {},
                 run_id=run_id)
-        except (StoreError, ValueError) as exc:
-            raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        except Exception as exc:
+            if created:
+                try:
+                    self.egress.delete_run(run_id)
+                except Exception:  # noqa: BLE001 - retried by retention/startup
+                    pass
+            if isinstance(exc, (StoreError, ValueError)):
+                raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+            raise
         self.autoscale(self.store.pending_depth())
         return run_payload(run)
 
@@ -387,6 +466,14 @@ def _handler_class(api: SubmissionApi,
                 raise ApiError(HTTPStatus.NOT_FOUND, f"unknown run: {run_id}")
             return current
 
+        @staticmethod
+        def _require_current(run: Run) -> None:
+            if not is_current_run(run.overrides):
+                raise ApiError(
+                    HTTPStatus.CONFLICT,
+                    "run is not a current version-2 submission; non-current "
+                    "rows are read-only history")
+
         def _route(self, method: str) -> None:
             parsed = urlsplit(self.path)
             path = parsed.path.rstrip("/") or "/"
@@ -447,12 +534,14 @@ def _handler_class(api: SubmissionApi,
                     return
                 if suffix == "steps" and method == "POST" and action is None:
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     self._send(HTTPStatus.CREATED,
                                api.record_step(run_id, self._body()))
                     return
                 if (suffix == "steps" and method == "POST"
                         and action == "clear"):
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     names = [str(name) for name in
                              (self._body().get("step_names") or ())]
                     removed = api.store.clear_steps(run_id, names)
@@ -460,6 +549,7 @@ def _handler_class(api: SubmissionApi,
                     return
                 if suffix == "steps" and method == "DELETE":
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     names = [str(name) for name in
                              (self._body().get("step_names") or ())]
                     removed = api.store.clear_steps(run_id, names)
@@ -476,6 +566,7 @@ def _handler_class(api: SubmissionApi,
                     return
                 if suffix == "heartbeat" and method == "POST":
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     body = self._body()
                     worker_id = str(body.get("worker_id") or "")
                     try:
@@ -489,6 +580,7 @@ def _handler_class(api: SubmissionApi,
                     return
                 if suffix == "state" and method == "POST":
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     body = self._body()
                     self._send(HTTPStatus.OK, api.transition(
                         run_id, str(body.get("state") or ""),
@@ -496,6 +588,7 @@ def _handler_class(api: SubmissionApi,
                     return
                 if suffix == "commit_sha" and method == "POST":
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     commit_sha = str(self._body().get("commit_sha") or "")
                     self._send(HTTPStatus.OK, run_payload(
                         api.store.set_commit_sha(run_id, commit_sha)))
@@ -505,11 +598,17 @@ def _handler_class(api: SubmissionApi,
                                                owner_id=current.owner_id):
                         raise ApiError(HTTPStatus.FORBIDDEN,
                                        "token cannot cancel this run")
+                    if not is_current_run(current.overrides) and not api.maintenance:
+                        raise ApiError(
+                            HTTPStatus.CONFLICT,
+                            "a non-current run can be cancelled only while "
+                            "the API is in maintenance mode for the drain")
                     self._send(HTTPStatus.OK,
                                run_payload(api.store.cancel_run(run_id)))
                     return
                 if suffix == "branch" and method == "POST":
                     self._require_worker_on(identity, current)
+                    self._require_current(current)
                     branch = str(self._body().get("branch") or "")
                     self._send(HTTPStatus.OK,
                                run_payload(api.store.set_branch(run_id, branch)))
@@ -525,6 +624,20 @@ def _handler_class(api: SubmissionApi,
                     tenant_id=current.tenant_id):
                 raise ApiError(HTTPStatus.FORBIDDEN,
                                "token is scoped to another tenant")
+            if (current is not None and not is_current_run(current.overrides)
+                    and not legacy_resources_retired(current.overrides)):
+                raise ApiError(
+                    HTTPStatus.CONFLICT,
+                    "a non-current run cannot be deleted until the operator "
+                    "retirement marker proves its resources retired")
+            if api.egress is not None:
+                try:
+                    api.egress.delete_run(run_id)
+                except Exception as exc:  # noqa: BLE001 - keep the row
+                    raise ApiError(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        "could not delete the run egress policy; the row is "
+                        f"kept for the next retention pass: {exc}") from exc
             removed = api.store.delete_run(run_id)
             self._send(HTTPStatus.OK if removed else HTTPStatus.NOT_FOUND,
                        {"deleted": removed})
@@ -635,7 +748,10 @@ def serve_api(store: RunStore, port: int = 0,
               autoscale: Callable[[int], None] | None = None,
               host: str = "127.0.0.1",
               token_map: TokenMap | None = None,
-              tenant_map: Any = None
+              tenant_map: Any = None,
+              egress: Any = None,
+              egress_profiles: Any = None,
+              maintenance: bool = False
               ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Bind the submission API and serve it on a daemon thread.
 
@@ -643,7 +759,9 @@ def serve_api(store: RunStore, port: int = 0,
     binds ``0.0.0.0`` so the ClusterIP Service can reach the pod. ``token_map``
     defaults to the merged env map and fails fast when it is absent.
     """
-    api = SubmissionApi(store, autoscale=autoscale, tenant_map=tenant_map)
+    api = SubmissionApi(store, autoscale=autoscale, tenant_map=tenant_map,
+                        egress=egress, egress_profiles=egress_profiles,
+                        maintenance=maintenance)
     tokens = token_map if token_map is not None else load_token_map()
     httpd = _ReuseSafeServer((host, port), _handler_class(api, tokens))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -664,8 +782,26 @@ def _main() -> int:
         from .secret_provider import TenantSecretMap
 
         tenant_map = TenantSecretMap.from_json(raw_map)
+    raw_profiles = os.environ.get("FABRIEK_EGRESS_PROFILES", "")
+    profiles = [name for name in raw_profiles.split(",") if name]
+    maintenance = os.environ.get("FABRIEK_MAINTENANCE_MODE", "").strip().lower(
+        ) in {"1", "true", "yes", "on"}
+    egress = None
+    if os.environ.get("FABRIEK_EGRESS_NAMESPACE"):
+        from .egress import RunEgress
+
+        egress = RunEgress(
+            egress_namespace=os.environ["FABRIEK_EGRESS_NAMESPACE"])
+        try:
+            egress.reconcile(store.all_run_ids())
+        except Exception as exc:  # noqa: BLE001 - startup fails loud
+            raise SystemExit(
+                "could not reconcile API-owned egress policies at startup: "
+                f"{exc}")
     httpd, _thread = serve_api(store, port, autoscale=autoscaler_from_env(),
-                               host=host, tenant_map=tenant_map)
+                               host=host, tenant_map=tenant_map,
+                               egress=egress, egress_profiles=profiles,
+                               maintenance=maintenance)
     print(f"submission API on {host}:{httpd.server_address[1]}", flush=True)
     try:
         import time

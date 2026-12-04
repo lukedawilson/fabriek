@@ -164,3 +164,46 @@ class TestActionStepAcceptance:
                           "on_pass": "success",
                           "egress": {"class": "browser"}}]
         assert _load(tmp_path, data).steps[0].egress.class_ == "browser"
+
+
+class TestEgressProfile:
+    def test_profile_parses(self, tmp_path):
+        data = _base()
+        data["steps"] = [{"name": "restore", "command": "true",
+                          "network": True,
+                          "egress": {"profile": "package-registries"}}]
+        eg = _load(tmp_path, data).steps[0].egress
+        assert eg.profile == "package-registries"
+        assert eg.class_ is None and eg.presets == [] and eg.targets == []
+
+    def test_a_custom_name_loads_syntactically(self, tmp_path):
+        data = _base()
+        data["steps"] = [{"name": "restore", "command": "true",
+                          "network": True,
+                          "egress": {"profile": "llm-gateway"}}]
+        assert _load(tmp_path, data).steps[0].egress.profile == "llm-gateway"
+
+    @pytest.mark.parametrize("extra", [
+        {"class": "allowlist"},
+        {"presets": ["package-registries"]},
+        {"targets": ["example.com"]},
+    ])
+    def test_profile_is_mutually_exclusive_with_the_local_shape(
+            self, tmp_path, extra):
+        data = _base()
+        egress = {"profile": "package-registries"}
+        egress.update(extra)
+        data["steps"] = [{"name": "restore", "command": "true",
+                          "network": True, "egress": egress}]
+        with pytest.raises(ValidationError, match="mutually exclusive"):
+            _load(tmp_path, data)
+
+    @pytest.mark.parametrize("name", ["Bad_Name", "UPPER", "-leading",
+                                      "has space", "dot.name"])
+    def test_invalid_profile_name_rejected(self, tmp_path, name):
+        data = _base()
+        data["steps"] = [{"name": "restore", "command": "true",
+                          "network": True,
+                          "egress": {"profile": name}}]
+        with pytest.raises(ValidationError, match="DNS label"):
+            _load(tmp_path, data)

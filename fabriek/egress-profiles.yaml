@@ -1,0 +1,22 @@
+# Operator-owned cluster egress profiles (084 cluster trust boundary).
+# A cluster submission selects exactly one of these profiles for its run.
+# Targets are host:port with explicit decimal ports; the proxy is the
+# authoritative hostname check.
+profiles:
+  - name: package-registries
+    targets:
+      - pypi.org:443
+      - files.pythonhosted.org:443
+      - api.osv.dev:443
+      - registry.npmjs.org:443
+      - nodejs.org:443
+      - api.nuget.org:443
+      - crates.io:443
+      - static.crates.io:443
+      - index.crates.io:443
+      - github.com:443
+      - codeload.github.com:443
+      - objects.githubusercontent.com:443
+      - nuget.pkg.github.com:443
+      - pkg-containers.githubusercontent.com:443
+      - nugetregistryv2prod.blob.core.windows.net:443

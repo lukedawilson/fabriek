@@ -184,6 +184,16 @@ class TestSandboxTerminalExecutor:
         ex(TerminalAction(command="echo hi"), None)
         assert fake_sandbox.requests[0].network is False
 
+    def test_egress_profile_reaches_request(self, fake_sandbox, tmp_path):
+        from openhands.tools.terminal import TerminalAction
+
+        from fabriek.engine.agents import SandboxTerminalExecutor
+        ex = SandboxTerminalExecutor(
+            fake_sandbox, workspace=str(tmp_path), env={},
+            egress_profile="package-registries")
+        ex(TerminalAction(command="echo hi"), None)
+        assert fake_sandbox.requests[0].egress_profile == "package-registries"
+
 
 class TestTerminalTimeoutOverride:
     def test_defaults_to_terminal_timeout(self, fake_sandbox, tmp_path):

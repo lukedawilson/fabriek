@@ -104,7 +104,7 @@ class StepSpec:
     retry: bool = False
     verdicts: dict[str, str] | None = None
     mounts: tuple[dict[str, str], ...] = ()
-    egress: dict[str, Any] | None = None
+    egress_profile: str | None = None
     action: str | None = None
     command: str | None = None
     shell: bool = False
@@ -119,17 +119,19 @@ _FAILURE = "failure"
 def require_submission_version(run: dict[str, Any]) -> None:
     """Fail a legacy/hand-crafted row before any path, secret, or state work.
 
-    ``overrides.submission_version == 1`` is the compatibility predicate.
-    Command-only runs never reach ``EngineStepRunner.for_run``, so the worker
-    checks it here before it derives a clone path or resolves a credential.
+    The exact current predicate is shared with the API and store. It runs
+    before execution and before failure handling: an absent, v1, or unknown
+    version is never claimed, mutated, marked FAILED, or notified.
     """
+    from .run_store import CURRENT_SUBMISSION_VERSION, is_current_run
+
     overrides = run.get("overrides") or {}
-    version = overrides.get("submission_version")
-    if version != 1:
+    if not is_current_run(overrides):
         raise StepExecutionError(
-            f"run {run.get('run_id')} is not a version-1 submission (got "
-            f"{version!r}); legacy runs are read-only history - preserve "
-            "them and submit new work as a new version-1 run")
+            f"run {run.get('run_id')} is not a version-"
+            f"{CURRENT_SUBMISSION_VERSION} submission "
+            f"(got {overrides.get('submission_version')!r}); non-current runs "
+            "are read-only history - preserve them and submit new work")
 
 
 def _canonical(value: Any) -> str:
@@ -222,7 +224,14 @@ def step_specs_from_overrides(overrides: dict[str, Any]) -> list[StepSpec]:
             {"path": str(mount["path"]), "mode": str(mount.get("mode") or "ro")}
             for mount in (entry.get("mounts") or ())
             if isinstance(mount, dict) and mount.get("path"))
-        egress = entry.get("egress")
+        if "egress" in entry:
+            raise ValueError(
+                f"step {entry.get('name')!r} carries raw egress; a cluster "
+                "submission selects a run-scoped operator profile only")
+        profile = entry.get("egress_profile")
+        if profile is not None and not isinstance(profile, str):
+            raise ValueError(
+                f"step {entry.get('name')!r} egress_profile must be a string")
         specs.append(StepSpec(
             name=str(entry["name"]),
             argv=argv,
@@ -240,13 +249,22 @@ def step_specs_from_overrides(overrides: dict[str, Any]) -> list[StepSpec]:
             verdicts=({str(k): str(v) for k, v in verdicts.items()}
                       if isinstance(verdicts, dict) else None),
             mounts=mounts,
-            egress=(dict(egress) if isinstance(egress, dict) else None),
+            egress_profile=profile,
             action=(str(entry["action"]) if entry.get("action") else None),
             command=(str(entry["command"]) if entry.get("command") else None),
             shell=bool(entry.get("shell")),
             timeout=(float(entry["timeout"]) if entry.get("timeout") else None),
             on_unverifiable=entry.get("on_unverifiable")))
     return specs
+
+
+def run_egress_profile(overrides: dict[str, Any] | None) -> str | None:
+    """The run-scoped profile carried by any step (steps that declare none
+    inherit it; a run with none has no step egress)."""
+    for entry in (overrides or {}).get("steps", []) or []:
+        if isinstance(entry, dict) and entry.get("egress_profile"):
+            return str(entry["egress_profile"])
+    return None
 
 
 def pending_steps(specs: Iterable[StepSpec],
@@ -260,18 +278,6 @@ def _mount_set_from_spec(spec: StepSpec):
 
     return MountSet(mounts=tuple(
         Mount(path=mount["path"], mode=mount["mode"]) for mount in spec.mounts))
-
-
-def _egress_policy_from_spec(spec: StepSpec):
-    from fabriek.engine.egress_policy import (BROWSER, EgressPolicy,
-                                              TargetEntry)
-
-    if spec.egress is None:
-        return None
-    if spec.egress.get("class") == BROWSER:
-        return EgressPolicy(policy_class=BROWSER)
-    return EgressPolicy(targets=tuple(
-        TargetEntry.from_spec(target) for target in spec.egress.get("targets", ())))
 
 
 def step_request(spec: StepSpec, run_id: str, *,
@@ -291,7 +297,7 @@ def step_request(spec: StepSpec, run_id: str, *,
         timeout=spec.timeout,
         step=spec.name, pipeline=run_id,
         mount_set=_mount_set_from_spec(spec),
-        egress_policy=_egress_policy_from_spec(spec))
+        egress_profile=spec.egress_profile)
 
 
 class InvalidRunIdError(ValueError):
@@ -581,6 +587,12 @@ class Worker:
         run_id = run["run_id"]
         detail = self.client.get_run(run_id)
         record = detail.get("run") or run
+        # Version gate runs before any failure handling: a non-current row is
+        # never mutated or notified by the v2 worker.
+        require_submission_version({
+            "run_id": run_id,
+            "overrides": (record.get("overrides") or run.get("overrides") or {}),
+        })
         self._fencing_token = record.get("fencing_token")
         current = record.get("state")
         if current in {state.value for state in _TERMINAL}:
@@ -596,11 +608,6 @@ class Worker:
         branch = record.get("branch")
         try:
             with self._lease_keeper(run_id):
-                require_submission_version({
-                    "run_id": run_id,
-                    "overrides": (record.get("overrides")
-                                  or run.get("overrides") or {}),
-                })
                 if not specs:
                     raise StepExecutionError(
                         f"run {run_id} has no steps: the submission did not "
@@ -777,8 +784,7 @@ class Worker:
                 "a run with pending steps requires a sandbox backend")
         backend = self.backend_factory(run)
         try:
-            for prepare in ("ensure_workspace_pvc",
-                            "ensure_network_policy"):
+            for prepare in ("ensure_workspace_pvc",):
                 hook = getattr(backend, prepare, None)
                 if callable(hook):
                     hook()
@@ -825,7 +831,8 @@ class Worker:
                 index += 1
                 continue
             if spec.setup:
-                backend.provision(spec.setup)
+                backend.provision(spec.setup,
+                                  egress_profile=spec.egress_profile)
             attempt = attempts.get(spec.name, 0)
             self.client.heartbeat(run_id, self.worker_id,
                                   fencing_token=self._fencing())
@@ -1053,7 +1060,8 @@ class Worker:
         runner = EngineStepRunner.for_run(
             run, backend=backend, workspace=workspace,
             secrets=self._resolved_runner_secrets(run),
-            resumed=resumed, secret_resolver=resolver)
+            resumed=resumed, secret_resolver=resolver,
+            egress_profile=run_egress_profile(run.get("overrides") or {}))
         self._runner_cache[run_id] = runner
         pending = self._runner_resets.pop(run_id, None)
         if pending:
@@ -1284,6 +1292,7 @@ def _backend_from_run(run: dict[str, Any], *, strict: bool = True) -> Sandbox:
         workspace_pvc=f"workspace-{run_id}", run_id=run_id,
         tenant_id=run["tenant_id"], owner_id=run["owner_id"],
         memory=isolation.get("memory"), cpus=isolation.get("cpus"),
+        egress_profile=run_egress_profile(overrides),
         audit_path=audit_path)
     return K8sBackend(config)
 

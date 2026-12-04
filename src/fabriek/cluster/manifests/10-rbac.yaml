@@ -54,10 +54,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["create", "get", "list", "watch", "update", "patch",
-            "delete", "deletecollection"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -74,7 +70,8 @@ subjects:
     namespace: fabriek-system
 ---
 # Retention keeps its own narrow sandbox identity: list and delete a run's
-# labelled pods, PVCs, and NetworkPolicies. It never touches a namespace.
+# labelled pods and PVCs. It never deletes a NetworkPolicy directly; the API
+# owns per-run policy deletion.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -83,9 +80,6 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods", "persistentvolumeclaims"]
-    verbs: ["get", "list", "deletecollection"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
     verbs: ["get", "list", "deletecollection"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -100,6 +94,33 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: fabriek-retention
+    namespace: fabriek-system
+---
+# The API is the sole owner of per-run NetworkPolicies in the sandbox
+# namespace (084). Create/get/list/delete/deletecollection only: the API never
+# updates or patches a policy it did not create.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-api-egress
+  namespace: fabriek-sandbox
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create", "get", "list", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-api-egress
+  namespace: fabriek-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-api-egress
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-control-plane
     namespace: fabriek-system
 ---
 # The submission API patches the worker Deployment replica count on

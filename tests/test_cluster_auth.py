@@ -60,7 +60,7 @@ def _error(base, method, path, *, token=None, body=None):
 
 def _submit(base, token, **fields):
     body = {"repo_url": "https://example.test/repo.git", "git_ref": "main",
-            "overrides": {"submission_version": 1,
+            "overrides": {"submission_version": 2,
                           "pipeline_relpath": "fabriek/pipeline.yaml"}}
     body.update(fields)
     return _call(base, "POST", "/runs", token=token, body=body)
@@ -177,9 +177,13 @@ def test_tenant_a_worker_cannot_touch_a_tenant_b_run(server):
 def test_retention_lists_and_deletes_within_its_tenant(server):
     store, base = server
     run_a = store.submit_run(tenant_id="tenant-a", owner_id="owner-a",
-                             repo_url="https://example.test/repo.git", git_ref="main")
+                             repo_url="https://example.test/repo.git",
+                             git_ref="main",
+                             overrides={"submission_version": 2})
     run_b = store.submit_run(tenant_id="tenant-b", owner_id="owner-b",
-                             repo_url="https://example.test/repo.git", git_ref="main")
+                             repo_url="https://example.test/repo.git",
+                             git_ref="main",
+                             overrides={"submission_version": 2})
     _, listed = _call(base, "GET", "/runs", token=RET_A.token)
     assert [item["run_id"] for item in listed["runs"]] == [run_a.run_id]
     assert _error(base, "DELETE", f"/runs/{run_b.run_id}",
@@ -191,9 +195,13 @@ def test_retention_lists_and_deletes_within_its_tenant(server):
 def test_retention_scope_all_lists_and_deletes_every_tenant(server):
     store, base = server
     run_a = store.submit_run(tenant_id="tenant-a", owner_id="owner-a",
-                             repo_url="https://example.test/repo.git", git_ref="main")
+                             repo_url="https://example.test/repo.git",
+                             git_ref="main",
+                             overrides={"submission_version": 2})
     run_b = store.submit_run(tenant_id="tenant-b", owner_id="owner-b",
-                             repo_url="https://example.test/repo.git", git_ref="main")
+                             repo_url="https://example.test/repo.git",
+                             git_ref="main",
+                             overrides={"submission_version": 2})
     _, listed = _call(base, "GET", "/runs", token=RET_ALL.token)
     assert {item["run_id"] for item in listed["runs"]} == {
         run_a.run_id, run_b.run_id}
@@ -512,3 +520,19 @@ def test_every_token_error_redacts_the_credential_and_keeps_its_message():
     assert "viewer token" in bad_scope
     for message in (duplicate, not_object, no_tenant, no_owner, bad_scope):
         assert SENTINEL_TOKEN not in message
+
+
+def test_v1_rows_are_read_only_and_never_claimed(server):
+    store, base = server
+    run = store.submit_run(tenant_id="tenant-a", owner_id="owner-a",
+                           repo_url="https://example.test/repo.git",
+                           git_ref="main",
+                           overrides={"submission_version": 1})
+    _, claimed = _call(base, "POST", "/runs/claim",
+                       token=WORKER_A.token, body={"worker_id": "w-a"})
+    assert claimed == {"run": None}
+    assert _error(base, "DELETE", f"/runs/{run.run_id}",
+                  token=RET_A.token).code == 409
+    _, detail = _call(base, "GET", f"/runs/{run.run_id}",
+                      token=VIEWER_A.token)
+    assert detail["run"]["state"] == "SUBMITTED"

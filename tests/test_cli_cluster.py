@@ -37,6 +37,7 @@ def test_unknown_cluster_command_is_loud(capsys):
 def test_apply_dry_run_prints_valid_manifests(capsys):
     assert run_cluster(
         ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--allow-unpinned-engine-image",
          "--run-data-storage-class", "local-path",
          "--run-data-access-mode", "ReadWriteOnce"]) == 0
     output = capsys.readouterr().out
@@ -322,7 +323,7 @@ def test_retention_identity_is_bound_to_labelled_cleanup_only():
                 and d["metadata"]["name"] == "fabriek-retention")
     assert role["metadata"]["namespace"] == "fabriek-sandbox"
     resources = {res for rule in role["rules"] for res in rule["resources"]}
-    assert resources == {"pods", "persistentvolumeclaims", "networkpolicies"}
+    assert resources == {"pods", "persistentvolumeclaims"}
     assert "namespaces" not in resources
     for rule in role["rules"]:
         assert "deletecollection" in rule["verbs"]
@@ -459,8 +460,16 @@ def test_apply_dry_run_requires_and_substitutes_the_engine_image(capsys):
         ["apply", "--dry-run", "--run-data-storage-class", "local-path",
          "--run-data-access-mode", "ReadWriteOnce"]) == 1
     assert "--engine-image" in capsys.readouterr().err
+    # A real apply rejects an unpinned engine image unless the explicit
+    # kind-only flag is passed.
     assert run_cluster(
         ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--run-data-storage-class", "local-path",
+         "--run-data-access-mode", "ReadWriteOnce"]) == 1
+    assert "digest-pinned" in capsys.readouterr().err
+    assert run_cluster(
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--allow-unpinned-engine-image",
          "--run-data-storage-class", "local-path",
          "--run-data-access-mode", "ReadWriteOnce"]) == 0
     output = capsys.readouterr().out
@@ -768,7 +777,7 @@ def test_test_auth_role_grants_only_the_live_test_resources():
 
     resources = {res for rule in ROLE_RULES for res in rule["resources"]}
     assert {"pods", "pods/log", "pods/exec", "persistentvolumeclaims",
-            "networkpolicies", "secrets"} == resources
+            "secrets"} == resources
 
 
 def test_test_auth_role_never_writes_production_rbac():
@@ -813,3 +822,292 @@ def test_viz_deployment_uses_the_recreate_strategy():
     viz = next(doc for doc in docs if doc.get("kind") == "Deployment"
                and doc["metadata"]["name"] == "fabriek-viz")
     assert viz["spec"]["strategy"] == {"type": "Recreate"}
+
+
+def test_default_deny_sorts_before_the_workload_manifests():
+    names = [path.name for path in manifest_files()]
+    assert names.index("15-control-plane-ingress.yaml") < names.index(
+        "16-sandbox-egress-deny.yaml") < names.index("20-run-store-pvc.yaml")
+    text = (Path(__file__).parents[1]
+            / "src/fabriek/cluster/manifests/16-sandbox-egress-deny.yaml")
+    import yaml as _yaml
+
+    doc = next(iter(_yaml.safe_load_all(text.read_text())))
+    assert doc["metadata"]["namespace"] == "fabriek-sandbox"
+    assert doc["spec"]["podSelector"] == {}
+    assert doc["spec"]["egress"] == []
+
+
+def test_api_egress_role_verbs_are_create_get_list_delete_deletecollection():
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    role = next(d for d in documents if d.get("kind") == "Role"
+                and d["metadata"]["name"] == "fabriek-api-egress")
+    assert role["metadata"]["namespace"] == "fabriek-sandbox"
+    verbs = {v for rule in role["rules"] for v in rule["verbs"]}
+    assert verbs == {"create", "get", "list", "delete", "deletecollection"}
+    binding = next(d for d in documents if d.get("kind") == "RoleBinding"
+                   and d["metadata"]["name"] == "fabriek-api-egress")
+    assert binding["subjects"] == [{
+        "kind": "ServiceAccount", "name": "fabriek-control-plane",
+        "namespace": "fabriek-system"}]
+
+
+def test_worker_and_retention_have_no_networkpolicy_verbs():
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    for name in ("fabriek-worker", "fabriek-retention"):
+        role = next(d for d in documents if d.get("kind") == "Role"
+                    and d["metadata"]["name"] == name
+                    and d["metadata"]["namespace"] == "fabriek-sandbox")
+        for rule in role["rules"]:
+            assert "networkpolicies" not in rule.get("resources", [])
+
+
+def test_generated_egress_stack_and_worker_proxy():
+    from fabriek.cluster.egress import load_profile_file
+
+    profiles = load_profile_file(
+        Path(__file__).parents[1] / "fabriek/egress-profiles.yaml")
+    documents = load_manifests(
+        engine_image=ENGINE_IMAGE, run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce", egress_profiles=profiles,
+        submission_api_ip="10.96.0.10", kubernetes_api_ip="10.96.0.1")
+    by = {(d.get("kind"), d["metadata"]["name"]): d for d in documents}
+    assert ("ConfigMap", "fabriek-egress-config") in by
+    assert ("ConfigMap", "fabriek-egress-policy-package-registries") in by
+    deployment = by[("Deployment", "fabriek-egress-package-registries")]
+    assert deployment["metadata"]["namespace"] == "fabriek-egress"
+    assert deployment["spec"]["strategy"] == {"type": "Recreate"}
+    assert deployment["spec"]["template"]["metadata"]["labels"][
+        "app.kubernetes.io/name"] == "fabriek-egress-proxy"
+    assert deployment["spec"]["template"]["metadata"]["labels"][
+        "fabriek.io/egress-profile"] == "package-registries"
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert "--policy-file" in container["args"]
+    assert "--events" in container["args"]
+    assert container["readinessProbe"]["exec"]["command"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    service = by[("Service", "fabriek-egress-package-registries")]
+    assert service["spec"]["clusterIP"] == "None"
+    proxy_policy = by[("NetworkPolicy", "fabriek-egress-package-registries")]
+    assert proxy_policy["spec"]["podSelector"]["matchLabels"] == {
+        "app.kubernetes.io/name": "fabriek-egress-proxy",
+        "fabriek.io/egress-profile": "package-registries"}
+    worker_proxy = by[("Deployment", "fabriek-worker-egress")]
+    assert worker_proxy["spec"]["template"]["metadata"]["labels"][
+        "app.kubernetes.io/name"] == "fabriek-worker-egress-proxy"
+    assert "--allow-public" in (
+        worker_proxy["spec"]["template"]["spec"]["containers"][0]["args"])
+    worker_egress = by[("NetworkPolicy", "fabriek-worker-egress")]
+    assert worker_egress["metadata"]["namespace"] == "fabriek-system"
+    assert worker_egress["spec"]["policyTypes"] == ["Egress"]
+    cidrs = [rule["to"][0]["ipBlock"]["cidr"]
+             for rule in worker_egress["spec"]["egress"]
+             if rule["to"][0].get("ipBlock")]
+    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+
+
+def test_profile_target_change_rolls_proxy_annotation():
+    from fabriek.cluster.egress import (EgressProfile, build_proxy_deployment,
+                                        profile_targets_hash)
+
+    first = build_proxy_deployment(
+        EgressProfile("p", ("a.example:443",)), ENGINE_IMAGE)
+    second = build_proxy_deployment(
+        EgressProfile("p", ("a.example:8443",)), ENGINE_IMAGE)
+    assert (first["spec"]["template"]["metadata"]["annotations"]
+            ["fabriek.io/egress-targets-hash"]
+            != second["spec"]["template"]["metadata"]["annotations"]
+            ["fabriek.io/egress-targets-hash"])
+    assert profile_targets_hash(EgressProfile("p", ("a.example:443",))) == (
+        first["spec"]["template"]["metadata"]["annotations"]
+        ["fabriek.io/egress-targets-hash"])
+
+
+def _container_env(deployment):
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    return {entry["name"]: entry for entry in container.get("env") or []}
+
+
+def test_api_and_worker_carry_the_egress_config_and_hash():
+    from fabriek.cluster.egress import EgressProfile
+
+    profiles = (EgressProfile("pkg", ("a.example:443",)),)
+    docs = load_manifests(
+        engine_image=ENGINE_IMAGE, run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce", egress_profiles=profiles)
+    by = {(doc["kind"], doc["metadata"]["name"]): doc for doc in docs}
+    for name in ("fabriek-submission-api", "fabriek-workers"):
+        env = _container_env(by[("Deployment", name)])
+        for var in ("FABRIEK_EGRESS_PROFILES", "FABRIEK_EGRESS_NAMESPACE",
+                    "FABRIEK_EGRESS_PROFILE_HASH"):
+            assert env[var]["valueFrom"]["configMapKeyRef"]["name"] == (
+                "fabriek-egress-config")
+        annotation = by[("Deployment", name)]["spec"]["template"]["metadata"][
+            "annotations"]["fabriek.io/egress-profile-set-hash"]
+        assert annotation and annotation != "__EGRESS_PROFILE_SET_HASH__"
+    api_env = _container_env(by[("Deployment", "fabriek-submission-api")])
+    assert api_env["FABRIEK_MAINTENANCE_MODE"]["value"] == "false"
+
+
+def test_worker_proxy_env_is_namespace_qualified_with_service_ips():
+    docs = load_manifests(
+        engine_image=ENGINE_IMAGE, run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce",
+        submission_api_ip="10.96.0.10", kubernetes_api_ip="10.96.0.1")
+    worker = next(doc for doc in docs if doc.get("kind") == "Deployment"
+                  and doc["metadata"]["name"] == "fabriek-workers")
+    env = {entry["name"]: entry.get("value")
+           for entry in worker["spec"]["template"]["spec"]["containers"][0][
+               "env"]}
+    url = "http://fabriek-worker-egress.fabriek-egress.svc:3128"
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        assert env[var] == url
+    for var in ("NO_PROXY", "no_proxy"):
+        assert "10.96.0.10" in env[var]
+        assert "10.96.0.1" in env[var]
+        assert "fabriek-submission-api.fabriek-system.svc" in env[var]
+        assert "kubernetes.default.svc" in env[var]
+
+
+class _MissingService(Exception):
+    status = 404
+
+
+class _ServiceReader:
+    def __init__(self, addresses=None, *, hide_submission_until=None):
+        self.addresses = dict(addresses or {})
+        self.hide_submission_until = hide_submission_until
+        self.calls = 0
+
+    def read_namespaced_service(self, name, namespace):
+        self.calls += 1
+        if (self.hide_submission_until is not None
+                and name == "fabriek-submission-api"
+                and self.calls <= self.hide_submission_until):
+            raise _MissingService()
+        key = (namespace, name)
+        if key not in self.addresses:
+            raise _MissingService()
+        return SimpleNamespace(
+            spec=SimpleNamespace(cluster_ip=self.addresses[key]))
+
+
+def test_run_cluster_apply_discovers_control_plane_ips(tmp_path):
+    from fabriek.cluster.deploy import run_cluster_apply
+
+    profile_file = tmp_path / "profiles.yaml"
+    profile_file.write_text(
+        "profiles:\n  - name: pkg\n    targets:\n      - a.example:443\n",
+        encoding="utf-8")
+    reader = _ServiceReader({
+        ("fabriek-system", "fabriek-submission-api"): "10.96.0.10",
+        ("default", "kubernetes"): "10.96.0.1"})
+    applied = []
+
+    def fake_apply(documents, **kwargs):
+        applied.append(documents)
+        return len(documents)
+
+    rc = run_cluster_apply([
+        "--engine-image", ENGINE_IMAGE, "--allow-unpinned-engine-image",
+        "--run-data-storage-class", "local-path",
+        "--run-data-access-mode", "ReadWriteOnce",
+        "--egress-profile-file", str(profile_file)],
+        api=object(), reader=reader, apply_fn=fake_apply, environ={})
+    assert rc == 0
+    assert len(applied) == 1
+    docs = applied[0]
+    policy = next(doc for doc in docs if doc.get("kind") == "NetworkPolicy"
+                  and doc["metadata"]["name"] == "fabriek-worker-egress"
+                  and doc["metadata"]["namespace"] == "fabriek-system")
+    cidrs = [rule["to"][0]["ipBlock"]["cidr"]
+             for rule in policy["spec"]["egress"]
+             if rule["to"][0].get("ipBlock")]
+    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+    worker = next(doc for doc in docs if doc.get("kind") == "Deployment"
+                  and doc["metadata"]["name"] == "fabriek-workers")
+    no_proxy = next(entry["value"] for entry in
+                    worker["spec"]["template"]["spec"]["containers"][0]["env"]
+                    if entry["name"] == "NO_PROXY")
+    assert "10.96.0.10" in no_proxy and "10.96.0.1" in no_proxy
+
+
+def test_run_cluster_apply_reapplies_worker_after_service_is_created(tmp_path):
+    from fabriek.cluster.deploy import run_cluster_apply
+
+    profile_file = tmp_path / "profiles.yaml"
+    profile_file.write_text(
+        "profiles:\n  - name: pkg\n    targets:\n      - a.example:443\n",
+        encoding="utf-8")
+    # First read of the submission Service is 404; once the first apply has
+    # created it, the second read finds the assigned IP.
+    reader = _ServiceReader({
+        ("default", "kubernetes"): "10.96.0.1"},
+        hide_submission_until=2)
+    applied = []
+
+    def fake_apply(documents, **kwargs):
+        applied.append(documents)
+        if len(applied) == 1:
+            reader.addresses[
+                ("fabriek-system", "fabriek-submission-api")] = "10.96.0.10"
+        return len(documents)
+
+    rc = run_cluster_apply([
+        "--engine-image", ENGINE_IMAGE, "--allow-unpinned-engine-image",
+        "--run-data-storage-class", "local-path",
+        "--run-data-access-mode", "ReadWriteOnce",
+        "--egress-profile-file", str(profile_file)],
+        api=object(), reader=reader, apply_fn=fake_apply, environ={})
+    assert rc == 0
+    assert len(applied) == 2
+    second = applied[1]
+    names = {(doc["kind"], doc["metadata"]["name"]) for doc in second}
+    assert ("Deployment", "fabriek-workers") in names
+    assert ("NetworkPolicy", "fabriek-worker-egress") in names
+    policy = next(doc for doc in second if doc.get("kind") == "NetworkPolicy"
+                  and doc["metadata"]["name"] == "fabriek-worker-egress")
+    cidrs = [rule["to"][0]["ipBlock"]["cidr"]
+             for rule in policy["spec"]["egress"]
+             if rule["to"][0].get("ipBlock")]
+    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+
+
+def test_apply_waits_for_generated_proxies_before_rolling_workloads(monkeypatch):
+    from fabriek.cluster import deploy as deploy_mod
+    from fabriek.cluster.egress import EgressProfile
+
+    profiles = (EgressProfile("pkg", ("a.example:443",)),)
+    docs = load_manifests(
+        engine_image=ENGINE_IMAGE, run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce", egress_profiles=profiles,
+        submission_api_ip="10.96.0.10", kubernetes_api_ip="10.96.0.1")
+    events = []
+
+    def fake_apply_one(api, k8s_client, k8s_utils, doc):
+        events.append(("apply", doc["kind"], doc["metadata"]["name"]))
+
+    monkeypatch.setattr(deploy_mod, "_apply_one_document", fake_apply_one)
+
+    def waiter(group):
+        events.append(("wait", {
+            (doc["kind"], doc["metadata"]["name"]) for doc in group}))
+
+    applied_count = deploy_mod.apply_manifests(
+        docs, client=object(), allowed_unpinned={ENGINE_IMAGE}, waiter=waiter)
+    assert applied_count == len(docs)
+    proxy_apply = next(
+        index for index, event in enumerate(events)
+        if event[0] == "apply" and event[2] == "fabriek-egress-pkg")
+    proxy_wait = next(
+        index for index, event in enumerate(events)
+        if event[0] == "wait"
+        and ("Deployment", "fabriek-egress-pkg") in event[1])
+    worker_apply = next(
+        index for index, event in enumerate(events)
+        if event[0] == "apply" and event[2] == "fabriek-workers")
+    assert proxy_apply < proxy_wait < worker_apply

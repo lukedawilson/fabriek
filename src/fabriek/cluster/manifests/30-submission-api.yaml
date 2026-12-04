@@ -20,6 +20,7 @@ spec:
         # Rolls the API when the tenant map changes so a startup parse never
         # leaves a stale map in use.
         fabriek.io/tenant-map-hash: "__TENANT_MAP_HASH__"
+        fabriek.io/egress-profile-set-hash: "__EGRESS_PROFILE_SET_HASH__"
     spec:
       securityContext:
         fsGroup: 1000
@@ -60,6 +61,27 @@ spec:
                 configMapKeyRef:
                   name: fabriek-tenant-map
                   key: map
+            # Operator egress profile allowlist (names only) and the namespace
+            # proxy pods live in. The API validates a submission against it.
+            - name: FABRIEK_EGRESS_PROFILES
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: profiles
+            - name: FABRIEK_EGRESS_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: namespace
+            - name: FABRIEK_EGRESS_PROFILE_HASH
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: hash
+            # Cutover-only freeze: rejects new POST /runs but keeps serving
+            # claims, state, heartbeats, cancels, and reads.
+            - name: FABRIEK_MAINTENANCE_MODE
+              value: "false"
           volumeMounts:
             # The run store is the API's single-writer RWO claim and is
             # mounted nowhere else.

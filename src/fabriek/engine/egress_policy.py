@@ -66,6 +66,19 @@ def assemble_egress_policy(egress: EgressSpec | None) -> EgressPolicy:
     """
     if egress is None:
         return EgressPolicy()
+    if egress.profile is not None:
+        # Local execution resolves a built-in profile name against the
+        # engine presets. A custom operator name is a cluster-only concept and
+        # is rejected here at assembly (never silently widened).
+        from .presets import EGRESS_PRESETS, expand_presets
+        if egress.profile not in EGRESS_PRESETS:
+            raise ValueError(
+                f"unknown local egress profile {egress.profile!r} (known: "
+                f"{sorted(EGRESS_PRESETS)}); custom operator profiles are "
+                "cluster-only and cannot execute locally")
+        entries = [TargetEntry.from_spec(spec)
+                   for spec in expand_presets([egress.profile])]
+        return EgressPolicy(targets=tuple(entries), policy_class=ALLOWLIST)
     cls = egress.class_ or ALLOWLIST
     if cls == BROWSER:
         return EgressPolicy(policy_class=BROWSER)

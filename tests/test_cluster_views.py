@@ -34,8 +34,10 @@ def _drive(store, run_id, *states):
 
 
 def _run(store, owner="o1", repo="https://example.test/a", **fields):
+    block = dict(fields.pop("overrides", {}) or {})
+    block.setdefault("submission_version", 2)
     return store.submit_run(tenant_id="t", owner_id=owner, repo_url=repo,
-                            git_ref="main", **fields)
+                            git_ref="main", overrides=block, **fields)
 
 
 def _serve(store):
@@ -93,7 +95,8 @@ def test_run_for_rejects_another_owner(store):
 
 def test_run_for_rejects_another_tenant_with_the_same_owner(store):
     run = store.submit_run(tenant_id="other", owner_id="o1",
-                           repo_url="u", git_ref="main")
+                           repo_url="u", git_ref="main",
+                           overrides={"submission_version": 2})
     data = ClusterViewData(store)
     assert data.run_for(OWNER_1, run.run_id) is None
 

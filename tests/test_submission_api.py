@@ -52,7 +52,7 @@ def _post(base, path, body, token=None):
 
 def _run_body(**extra):
     body = {"repo_url": "https://example.test/repo.git", "git_ref": "main",
-            "overrides": {"submission_version": 1,
+            "overrides": {"submission_version": 2,
                           "pipeline_relpath": "fabriek/pipeline.yaml"}}
     body.update(extra)
     return body
@@ -266,12 +266,10 @@ def test_invalid_run_ids_are_rejected(server):
         assert excinfo.value.code == 400, bad
 
 
-def test_a_valid_run_id_is_accepted(server):
+def test_a_caller_supplied_run_id_is_rejected_before_policy_creation(server):
     _, base = server
-    status, run = _post(base, "/runs", _run_body(tenant_id="t", owner_id="o",
-                                     run_id="unit-3"), token=VIEWER.token)
-    assert status == 201
-    assert run["run_id"] == "unit-3"
+    body = _run_body(tenant_id="t", owner_id="o", run_id="unit-3")
+    assert "caller-supplied run_id" in _rejected(base, body, VIEWER.token)
 
 
 def test_clear_steps_removes_passed_rows(server):
@@ -537,3 +535,256 @@ def test_submit_accepts_a_mapped_tenant_secret(tmp_path):
     finally:
         httpd.shutdown()
         store.close()
+
+
+# ---------------------------------------------------------------------------
+# 084 cluster egress ownership and current-version gates
+# ---------------------------------------------------------------------------
+
+import types as _types
+
+from fabriek.cluster.api import ApiError, SubmissionApi
+from fabriek.cluster.run_store import StoreError
+
+
+class FakeRunEgress:
+    def __init__(self, *, fail_create=False, fail_delete=False):
+        self.calls = []
+        self.fail_create = fail_create
+        self.fail_delete = fail_delete
+
+    def ensure_run(self, run_id, profile):
+        if self.fail_create:
+            raise RuntimeError("apiserver unavailable")
+        self.calls.append(("ensure", run_id, profile))
+        return f"fabriek-run-{run_id}"
+
+    def delete_run(self, run_id):
+        if self.fail_delete:
+            raise RuntimeError("forbidden")
+        self.calls.append(("delete_policy", run_id))
+        return True
+
+
+@pytest.fixture()
+def egress_server(tmp_path):
+    def start(*, egress=None, profiles=("pkg",), maintenance=False):
+        store = RunStore(tmp_path / f"runs-{id(egress)}-{maintenance}.sqlite")
+        httpd, _thread = serve_api(
+            store, 0, token_map=TOKENS, egress=egress,
+            egress_profiles=profiles, maintenance=maintenance)
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        return store, base, httpd
+
+    servers = []
+    started = []
+
+    def factory(**kwargs):
+        store, base, httpd = start(**kwargs)
+        servers.append((store, httpd))
+        started.append((store, base))
+        return store, base
+
+    yield factory
+    for store, httpd in servers:
+        httpd.shutdown()
+        store.close()
+
+
+def _profile_body(profile="pkg", **extra):
+    body = _run_body(**extra)
+    body["overrides"]["steps"] = [
+        {"name": "restore", "egress_profile": profile}]
+    return body
+
+
+def test_profile_submission_creates_the_policy_before_the_row(
+        egress_server):
+    fake = FakeRunEgress()
+    store, base = egress_server(egress=fake)
+    status, run = _post(base, "/runs", _profile_body(), token=VIEWER.token)
+    assert status == 201
+    assert fake.calls == [("ensure", run["run_id"], "pkg")]
+    assert store.get_run(run["run_id"]) is not None
+
+
+def test_no_profile_submission_still_creates_the_isolation_policy(
+        egress_server):
+    fake = FakeRunEgress()
+    store, base = egress_server(egress=fake)
+    _, run = _post(base, "/runs", _run_body(), token=VIEWER.token)
+    assert fake.calls == [("ensure", run["run_id"], None)]
+
+
+def test_profile_submission_without_a_backend_is_503_and_creates_no_row(
+        egress_server):
+    store, base = egress_server(egress=None)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, "/runs", _profile_body(), token=VIEWER.token)
+    assert excinfo.value.code == 503
+    assert store.list_runs() == []
+
+
+def test_unknown_profile_is_rejected_before_any_policy(egress_server):
+    fake = FakeRunEgress()
+    store, base = egress_server(egress=fake)
+    rejected = _rejected(base, _profile_body("not-published"), VIEWER.token)
+    assert "allowlist" in rejected
+    assert fake.calls == []
+    assert store.list_runs() == []
+
+
+def test_multiple_distinct_profiles_are_rejected(egress_server):
+    fake = FakeRunEgress()
+    store, base = egress_server(egress=fake)
+    body = _profile_body()
+    body["overrides"]["steps"].append(
+        {"name": "test", "egress_profile": "other"})
+    rejected = _rejected(base, body, VIEWER.token)
+    assert "exactly one egress profile" in rejected
+    assert fake.calls == []
+
+
+def test_raw_egress_in_a_step_is_rejected(egress_server):
+    store, base = egress_server(egress=FakeRunEgress())
+    body = _run_body()
+    body["overrides"]["steps"] = [{
+        "name": "restore",
+        "egress": {"class": "browser", "targets": []}}]
+    assert "raw egress" in _rejected(base, body, VIEWER.token)
+
+
+def test_policy_creation_failure_leaves_no_row(egress_server):
+    fake = FakeRunEgress(fail_create=True)
+    store, base = egress_server(egress=fake)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, "/runs", _profile_body(), token=VIEWER.token)
+    assert excinfo.value.code == 503
+    assert store.list_runs() == []
+
+
+def test_store_failure_rolls_back_the_created_policy():
+    import json as _json
+
+    fake = FakeRunEgress()
+    body = _profile_body()
+    body.update({"tenant_id": "t", "owner_id": "o"})
+
+    class FailingStore:
+        def submit_run(self, **_fields):
+            raise StoreError("disk full")
+
+    api = SubmissionApi(FailingStore(), egress=fake,
+                        egress_profiles={"pkg"})
+    with pytest.raises(ApiError) as excinfo:
+        api.submit(body)
+    assert excinfo.value.status == 400
+    assert fake.calls[0][0] == "ensure"
+    assert fake.calls[1][0] == "delete_policy"
+
+
+def test_delete_removes_the_policy_before_the_row(egress_server):
+    order = []
+    fake = FakeRunEgress()
+    store, base = egress_server(egress=fake)
+    _, run = _post(base, "/runs", _run_body(), token=VIEWER.token)
+
+    original_delete = store.delete_run
+
+    def record_delete(run_id):
+        order.append("row")
+        return original_delete(run_id)
+
+    store.delete_run = record_delete
+
+    def record_policy(run_id):
+        order.append("policy")
+
+    fake.delete_run = record_policy
+    _call(base, "DELETE", f"/runs/{run['run_id']}", token=RETENTION.token)
+    assert order == ["policy", "row"]
+
+
+def test_a_missing_policy_on_delete_is_success(egress_server):
+    class MissingPolicy(FakeRunEgress):
+        def delete_run(self, run_id):
+            self.calls.append(("delete_missing", run_id))
+            return True
+
+    fake = MissingPolicy()
+    store, base = egress_server(egress=fake)
+    _, run = _post(base, "/runs", _run_body(), token=VIEWER.token)
+    status, payload = _call(base, "DELETE", f"/runs/{run['run_id']}",
+                            token=RETENTION.token)
+    assert (status, payload) == (200, {"deleted": True})
+
+
+def test_maintenance_mode_blocks_new_submissions_but_serves_the_queue(
+        egress_server):
+    fake = FakeRunEgress()
+    store, base = egress_server(egress=fake, maintenance=True)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, "/runs", _run_body(), token=VIEWER.token)
+    assert excinfo.value.code == 503
+    _, claimed = _post(base, "/runs/claim", {"worker_id": "w1"},
+                       token=WORKER.token)
+    assert claimed == {"run": None}
+    assert _call(base, "GET", "/health") == (200, {"status": "ok"})
+
+
+def _legacy_row(store, *, version=None):
+    overrides = {} if version is None else {"submission_version": version}
+    return store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                            git_ref="main", overrides=overrides)
+
+
+def test_v1_claim_returns_no_run_never_409(egress_server):
+    store, base = egress_server()
+    _legacy_row(store, version=1)
+    status, payload = _post(base, "/runs/claim", {"worker_id": "w1"},
+                            token=WORKER.token)
+    assert (status, payload) == (200, {"run": None})
+
+
+def test_unmarked_v1_row_cannot_be_deleted(egress_server):
+    store, base = egress_server()
+    run = _legacy_row(store, version=1)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _call(base, "DELETE", f"/runs/{run.run_id}", token=RETENTION.token)
+    assert excinfo.value.code == 409
+    assert store.get_run(run.run_id) is not None
+
+
+def test_marked_v1_row_can_be_deleted(egress_server):
+    store, base = egress_server()
+    run = _legacy_row(store, version=1)
+    store.mark_legacy_resources_retired([run.run_id])
+    status, payload = _call(base, "DELETE", f"/runs/{run.run_id}",
+                            token=RETENTION.token)
+    assert (status, payload) == (200, {"deleted": True})
+
+
+def test_v1_cancel_is_maintenance_only(egress_server):
+    store, base = egress_server(maintenance=False)
+    run = _legacy_row(store, version=1)
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        _post(base, f"/runs/{run.run_id}/cancel", {}, token=VIEWER.token)
+    assert excinfo.value.code == 409
+    store2, base2 = egress_server(maintenance=True)
+    run2 = _legacy_row(store2, version=1)
+    status, payload = _post(base2, f"/runs/{run2.run_id}/cancel", {},
+                            token=VIEWER.token)
+    assert status == 200 and payload["state"] == "CANCELLED"
+
+
+def test_v1_step_state_and_heartbeat_mutations_are_rejected(egress_server):
+    store, base = egress_server()
+    run = _legacy_row(store, version=1)
+    for path, body in [
+            (f"/runs/{run.run_id}/steps", {"step_name": "dev",
+                                           "state": "PASSED"}),
+            (f"/runs/{run.run_id}/state", {"state": "FAILED"}),
+            (f"/runs/{run.run_id}/heartbeat", {"worker_id": "w1"})]:
+        with pytest.raises(urllib.error.HTTPError) as excinfo:
+            _post(base, path, body, token=WORKER.token)
+        assert excinfo.value.code == 409, path

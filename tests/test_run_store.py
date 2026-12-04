@@ -30,8 +30,10 @@ def store(tmp_path):
 def _submit(store, **overrides):
     fields = dict(tenant_id="tenant-a", owner_id="owner-a",
                   repo_url="https://example.test/repo.git", git_ref="main")
+    block = dict(overrides.pop("overrides", {}) or {})
+    block.setdefault("submission_version", 2)
     fields.update(overrides)
-    return store.submit_run(**fields)
+    return store.submit_run(overrides=block, **fields)
 
 
 def test_tenant_id_is_mandatory(store):
@@ -68,7 +70,8 @@ def test_lease_expires_after_30_seconds(store):
 
 
 def test_heartbeat_refreshes_only_the_holder(store):
-    store.submit_run(tenant_id="t", owner_id="o", repo_url="u", git_ref="m")
+    store.submit_run(tenant_id="t", owner_id="o", repo_url="u", git_ref="m",
+                     overrides={"submission_version": 2})
     run = store.claim_run("worker-1", now=100.0)
     assert store.heartbeat(run.run_id, "worker-2", now=120.0) is False
     assert store.heartbeat(run.run_id, "worker-1", now=120.0) is True

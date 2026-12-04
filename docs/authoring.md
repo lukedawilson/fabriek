@@ -108,8 +108,13 @@ Adaptation checklist for a new repo:
 5. `sync_excludes:` - build output trees (`**/bin/**`, `**/obj/**`).
 6. `secrets:` - refs only, resolved from host env; each step opts in to the
    refs it needs.
-7. `egress:` - `presets: [package-registries]` for fetch steps;
-   `class: browser` (broad-but-logged) for browser-tier qa only.
+7. `egress:` - locally, `presets: [package-registries]` for fetch steps and
+   `class: browser` (broad-but-logged) for browser-tier qa only. A cluster
+   submission is profile-only: name one operator-published `profile` (for
+   example `egress: {profile: package-registries}`) and use it identically on
+   every step that declares `egress:`. The local preset and class guidance does
+   not carry over to cluster runs, which cannot supply classes, presets,
+   targets, raw hosts, ports, IPs, or CIDRs.
 8. `deps_policy:` and `lockfiles:` - see
    [dependency policy](pipeline.md#dependency-policy-locked-by-default).
 9. The dev prompt's impossible set - write it for your toolchain.

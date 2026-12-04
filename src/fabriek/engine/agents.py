@@ -253,7 +253,7 @@ class SandboxTerminalExecutor(ToolExecutor):
                  env: dict[str, str] | None = None,
                  pipeline: str | None = None, step: str | None = None,
                  network: bool = False, mount_set=None, egress_policy=None,
-                 companions=None,
+                 companions=None, egress_profile: str | None = None,
                  terminal_timeout: float | None = None,
                  on_terminal_result=None,
                  forbidden_commands: tuple[ForbiddenRule, ...] | None = None,
@@ -267,6 +267,7 @@ class SandboxTerminalExecutor(ToolExecutor):
         self._mount_set = mount_set
         self._egress_policy = egress_policy
         self._companions = companions
+        self._egress_profile = egress_profile
         self._terminal_timeout = terminal_timeout
         self._on_terminal_result = on_terminal_result
         self._forbidden_commands = forbidden_commands
@@ -305,7 +306,8 @@ class SandboxTerminalExecutor(ToolExecutor):
             env=self._env, timeout=timeout,
             pipeline=self._pipeline, step=self._step, network=self._network,
             mount_set=self._mount_set, egress_policy=self._egress_policy,
-            companions=self._companions, allowlist=self._allowlist)
+            companions=self._companions, allowlist=self._allowlist,
+            egress_profile=self._egress_profile)
         try:
             result = self._sandbox.run(request)
         except SandboxError as exc:
@@ -342,7 +344,7 @@ def register_sandbox_terminal(sandbox: "Sandbox", *, env: dict[str, str | None] 
                               step: str | None = None,
                               network: bool = False,
                               mount_set=None, egress_policy=None,
-                              companions=None,
+                              companions=None, egress_profile: str | None = None,
                               terminal_timeout: float | None = None,
                               on_terminal_result=None,
                               secrets: dict[str, str] | None = None,
@@ -365,7 +367,7 @@ def register_sandbox_terminal(sandbox: "Sandbox", *, env: dict[str, str | None] 
                 sandbox, workspace=workspace, env=resolved_env,
                 pipeline=pipeline, step=step, network=network,
                 mount_set=mount_set, egress_policy=egress_policy,
-                companions=companions,
+                companions=companions, egress_profile=egress_profile,
                 terminal_timeout=terminal_timeout,
                 on_terminal_result=on_terminal_result,
                 forbidden_commands=forbidden_commands,

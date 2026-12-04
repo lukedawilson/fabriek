@@ -147,12 +147,11 @@ def serialize_step(step: Any) -> dict[str, Any]:
     ``on_unverifiable`` route.
     """
     from fabriek.core.config import route_target
-    from fabriek.engine.egress_policy import assemble_egress_policy
     from fabriek.engine.mounts import resolve_mount_set
     from fabriek.engine.proc import needs_shell, split_command
 
     mount_set = resolve_mount_set(step.mounts)
-    egress_policy = assemble_egress_policy(step.egress)
+    egress_profile = step.egress.profile if step.egress is not None else None
     data: dict[str, Any] = {
         "name": step.name,
         "kind": step.kind,
@@ -167,10 +166,9 @@ def serialize_step(step: Any) -> dict[str, Any]:
         "retry": bool(getattr(step.on_fail, "retry", False)),
         "action": step.action,
         "mounts": mount_set.to_dict(),
-        "egress": {
-            "class": egress_policy.policy_class,
-            "targets": [target.to_spec() for target in egress_policy.targets],
-        },
+        # Version 2 carries a run-scoped profile name only; raw class/targets
+        # are never serialized from a cluster submission.
+        "egress_profile": egress_profile,
     }
     if step.command:
         data["command"] = step.command
@@ -198,9 +196,11 @@ def executable_overrides(cfg: Any) -> dict[str, Any]:
     from fabriek.engine.isolation import (resolve_effective_profile,
                                           resolve_image_ref)
 
+    from fabriek.cluster.run_store import CURRENT_SUBMISSION_VERSION
+
     profile = resolve_effective_profile(cfg.isolation)
     return {
-        "submission_version": 1,
+        "submission_version": CURRENT_SUBMISSION_VERSION,
         "steps": [serialize_step(step) for step in cfg.steps],
         "max_attempts": cfg.max_attempts,
         "secrets": _secret_specs(cfg),
@@ -286,8 +286,11 @@ def build_submissions(entries: Iterable[Any], *, pipeline: Path,
 
     submissions: list[Submission] = []
     for entry in entries:
+        from fabriek.cluster.run_store import CURRENT_SUBMISSION_VERSION
+
         entry_overrides = dict(pipeline_overrides or {})
-        entry_overrides.setdefault("submission_version", 1)
+        entry_overrides.setdefault("submission_version",
+                                   CURRENT_SUBMISSION_VERSION)
         invocation = list(getattr(entry, "invocation", ()) or ())
         plan_docs = _invocation_values(invocation, "--plan")
         entry_overrides.update({

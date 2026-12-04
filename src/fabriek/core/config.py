@@ -25,6 +25,10 @@ COMPANION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # never mechanism - D-2).
 KNOWN_EGRESS_PRESETS = frozenset({"package-registries"})
 EGRESS_CLASSES = frozenset({"allowlist", "browser"})
+# A cluster egress profile name is an operator-published DNS label. It is
+# validated syntactically at load; a custom operator name is deliberately not
+# resolved against the local built-in presets here (084 cluster trust model).
+EGRESS_PROFILE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 # The neutral default section headings a brief step must emit (046). A
 # consumer overrides them via `brief_inputs.sections`; the coverage gate
@@ -356,6 +360,29 @@ class EgressSpec(BaseModel):
     class_: str | None = Field(default=None, alias="class")
     presets: list[str] = []
     targets: list[str] = []
+    # A run-scoped cluster operator profile. Mutually exclusive with the local
+    # class/presets/targets shape; local execution resolves a built-in name.
+    profile: str | None = None
+
+    @model_validator(mode="after")
+    def _profile_exclusive(self) -> "EgressSpec":
+        has_local = bool(self.class_ is not None or self.presets
+                         or self.targets)
+        if self.profile is not None and has_local:
+            raise ValueError(
+                "egress profile is mutually exclusive with class, presets, "
+                "and targets")
+        return self
+
+    @field_validator("profile")
+    @classmethod
+    def _valid_profile(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str) or not EGRESS_PROFILE_NAME_RE.fullmatch(v):
+            raise ValueError(
+                f"egress profile must be a lowercase DNS label, got {v!r}")
+        return v
 
     @field_validator("presets", "targets", mode="before")
     @classmethod
