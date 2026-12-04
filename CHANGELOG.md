@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.
 - The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
+## [1.2.0] - 2026-12-04
+
+### Changed
+
+- Run the live fanout landing page for both `fabriek fanout <manifest>` and normal in-repo fanout: multi-entry invocations open the parent page, single-entry invocations open their child graph with a link back to the one-row page, and the page stays available until ctrl+c.
+
 ## [1.1.0] - 2026-12-04
 
 ### Changed
