@@ -61,8 +61,10 @@ markup reuses the existing viz page shell and stylesheet conventions.
 
 - One data-access layer takes the token-derived identity on every call and filters
   on tenant id and owner id; no view queries the run store without it (FD-6).
-- Tokens are validated at `/login` and held in an HttpOnly SameSite=Strict cookie;
-  `/login` and `/vendor/*` are the only unauthenticated routes (NFR-6.2).
+- Tokens are validated at `/login` and exchanged for an opaque server-side
+  session id; the HttpOnly SameSite=Strict cookie carries only that id, so the
+  bearer token is never stored in the browser. `/login` and `/vendor/*` are the
+  only unauthenticated routes (NFR-6.2).
 
 ## Explicit non-goals for the first slice
 

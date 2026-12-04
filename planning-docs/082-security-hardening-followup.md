@@ -1,5 +1,7 @@
 # Security hardening follow-up - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Close the four remaining security workstreams from the advanced-security triage and the eight open default-branch code-scanning alerts: stop notification secrets reaching logs, remove URL-path taint from the submission client, replace the regex-based asset routes with an exact file lookup, and move the viz login to opaque server-side sessions.
 
 **Size:** Medium. Four localized production changes plus a test-helper migration for the cookie change. No database schema or public API change. The viz Deployment gains a Recreate strategy because sessions are in-memory.

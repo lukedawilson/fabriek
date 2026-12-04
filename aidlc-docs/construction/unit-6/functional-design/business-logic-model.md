@@ -149,9 +149,11 @@ branches on "which tenant is the cluster operator" (FR-6.3, FR-6.11).
 ## Viewer scoping
 
 Every viz read is scoped by the token identity: the read path filters on tenant id
-and owner id derived from the bearer token held in the HttpOnly session cookie. No
-request header or query parameter declares the viewer. The submission API applies
-the same rule to every route (NFR-6.2).
+and owner id derived from the viewer identity, which is held server-side. The
+browser's HttpOnly session cookie carries only an opaque session id; the viz
+resolves it through an in-memory `SessionMap` to the stored identity, so the bearer
+token never reaches the browser. No request header or query parameter declares the
+viewer. The submission API applies the same rule to every route (NFR-6.2).
 
 ## Stepping stone
 

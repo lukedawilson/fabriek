@@ -56,8 +56,10 @@ Enum: PENDING, POD_PENDING, POD_RUNNING, GATE_REVIEW, PASSED, FAILED, RETRYING.
 ## Viewer
 
 - viewer identity derived from the bearer token: tenant_id, owner_id, role
-  (viewer, worker, retention), and scope (tenant or all). The viz holds it in an
-  HttpOnly SameSite=Strict cookie; there is no viewer table (NFR-6.2).
+  (viewer, worker, retention), and scope (tenant or all). The viz keeps the
+  identity server-side in an in-memory session map; the browser's HttpOnly
+  SameSite=Strict cookie holds only an opaque session id, never the bearer
+  token. There is no viewer table (NFR-6.2).
 
 ## SecretRef
 

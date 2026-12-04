@@ -124,6 +124,12 @@ then polls those three lists to empty within a bounded timeout. A 401, 403,
   `--git-author-name/--git-author-email` (or `FABRIEK_GIT_AUTHOR_*`).
 - `pyproject.toml` gains the optional `[cloud]` extra pinning
   `kubernetes==36.0.3`.
+- The viz Deployment uses `strategy: Recreate` because viewer sessions live in
+  an in-memory `SessionMap`; a Recreate rollout briefly removes the viz endpoint
+  and invalidates every session, so browsers must log in again. A rolling surge
+  would otherwise run two pods with different, unusable session maps. Existing
+  bearer-token cookies from before the upgrade are not valid session ids and
+  redirect to `/login` once.
 - The submission API Deployment uses `strategy: Recreate` (SQLite has one
   writer). `ApiClient._request` retries bounded transport failures: a
   never-sent failure retries any method with about 20s of doubling backoff,
