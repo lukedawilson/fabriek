@@ -16,7 +16,6 @@ import pytest
 import fabriek.engine.cli as cli_mod
 from fabriek.engine.cli import build_parser, main
 from fabriek.engine.cli_errors import TRACEBACK_HINT
-from fabriek.engine.secrets import SecretResolutionError
 
 class _Stop(BaseException):
     """Sentinel that bypasses the CLI process boundary in tests."""
@@ -634,17 +633,13 @@ class TestStartupErrors:
         assert "Traceback (most recent call last)" not in err
 
     def test_startup_secret_error_is_concise(self, repo, monkeypatch, capsys):
-        def fake_run_pipeline(*args, **kwargs):
-            raise SecretResolutionError(
-                "TEST_KEY environment variable is required")
-
-        monkeypatch.setattr("fabriek.engine.graph.run_pipeline",
-                            fake_run_pipeline)
+        monkeypatch.delenv("TEST_LLM_KEY", raising=False)
         code = main(["pipeline.yaml", "--no-viz"])
         err = capsys.readouterr().err
         assert code == 1
-        assert "TEST_KEY environment variable is required" in err
+        assert "TEST_LLM_KEY environment variable is required" in err
         assert TRACEBACK_HINT not in err
+        assert "Traceback (most recent call last)" not in err
 
     def test_unexpected_internal_error_is_concise(self, repo, monkeypatch,
                                                   capsys):

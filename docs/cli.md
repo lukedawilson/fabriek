@@ -14,22 +14,36 @@ and `2` on a usage error.
 
 ## Errors
 
-On the single-pipeline path (`fabriek <pipeline>` and `fabriek --dry-run`),
-a startup or configuration error prints one `fabriek: ...` line to stderr
-and exits `1`; no Python traceback is printed by default. Covered classes
-are a missing pipeline on the single-pipeline path, invalid YAML, schema
-validation, a missing secret or API key, an in-workspace engine install,
-dirty tooling, and sandbox startup.
+A startup or configuration failure that is not handled by a subcommand
+prints one `fabriek: ...` line to stderr and exits `1`; no Python traceback
+is printed by default. Covered classes are invalid YAML, schema validation,
+a missing secret or API key, an in-workspace engine install, dirty tooling,
+and sandbox startup.
 
-- `fabriek fanout` keeps its existing usage contract: a missing pipeline is
-  a usage error with exit `2`, not a `fabriek: pipeline file not found`
-  line. `fabriek run-status` keeps its own `run-status: pipeline not found`
+A missing pipeline depends on the execution context:
+
+- In a normal checkout, `fabriek <pipeline>` and `fabriek --dry-run` run
+  through the unified fanout, which treats a missing pipeline as a usage
+  error with exit `2`. An explicit missing path prints `fabriek: pipeline
+  file not found: <path>`; a missing default prints `fabriek: no pipeline
+  at fabriek/pipeline.yaml and none given`.
+- Inside a loop worktree, or in a fanout child, the in-place single-pipeline
+  path prints the same message for the same case and exits `1`.
+- `fabriek fanout` keeps its manifest usage contract: a missing manifest
+  prints `fabriek: manifest file not found: <path>` and exits `2`; an
+  invalid manifest prints its validation error and also exits `2`.
+- `fabriek run-status` keeps its own `run-status: pipeline not found`
   message and exit `1`.
-- An unexpected internal error prints `fabriek: internal error: <type>:
-  <message>` and exits `1`.
-- Set `FABRIEK_TRACEBACK=1` to include the full traceback for any CLI error;
-  unset, empty, `0`, `false`, `no`, and `off` keep it off.
-- Usage errors keep exit `2`.
+
+An unexpected internal error prints `fabriek: internal error: <type>:
+<message>` and exits `1`.
+
+Set `FABRIEK_TRACEBACK=1` to include the full traceback for startup,
+configuration, and unexpected internal errors. Errors already handled by a
+subcommand keep their existing output and exit code. Unset, empty, `0`,
+`false`, `no`, and `off` keep the traceback off.
+
+Usage errors keep exit `2`.
 
 ## Run flags
 
