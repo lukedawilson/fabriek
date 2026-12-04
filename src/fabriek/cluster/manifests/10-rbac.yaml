@@ -16,78 +16,90 @@ metadata:
   name: fabriek-retention
   namespace: fabriek-system
 ---
-# The worker is the only workload identity that provisions sandbox
-# namespaces. It carries every verb the sandbox Role it writes needs (a Role
-# cannot grant more than its creator holds) and NO Secrets grant.
+# The shared, statically provisioned sandbox namespace. Every step, transfer,
+# and provision pod runs here under the static fabriek-sandbox identity; the
+# worker never creates namespaces, ServiceAccounts, Roles, or RoleBindings.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fabriek-sandbox
+  labels:
+    app.kubernetes.io/part-of: fabriek
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-sandbox
+  namespace: fabriek-sandbox
+automountServiceAccountToken: false
+---
+# The worker's only sandbox privilege: the resource verbs the backend uses to
+# run and clean up step pods. No Secrets, Namespaces, ServiceAccounts, RBAC,
+# ConfigMaps, or Jobs.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
   name: fabriek-worker
+  namespace: fabriek-sandbox
 rules:
   - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["create", "get"]
-  - apiGroups: [""]
-    resources: ["serviceaccounts"]
-    verbs: ["create", "get", "list", "watch", "delete"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["roles", "rolebindings"]
-    verbs: ["create", "get", "list", "update"]
-  - apiGroups: [""]
-    resources: ["pods", "persistentvolumeclaims", "configmaps"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    resources: ["pods", "persistentvolumeclaims"]
+    verbs: ["create", "get", "list", "watch", "delete", "deletecollection"]
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["create", "get", "list", "watch", "delete"]
-  # The backend rewrites the run NetworkPolicy per step; update and patch are
-  # required (create alone leaves the old allowlist in place).
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
-    verbs: ["create", "get", "list", "watch", "update", "patch"]
+    verbs: ["create", "get", "list", "watch", "update", "patch",
+            "delete", "deletecollection"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: fabriek-worker
+  namespace: fabriek-sandbox
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
+  kind: Role
   name: fabriek-worker
 subjects:
   - kind: ServiceAccount
     name: fabriek-worker
     namespace: fabriek-system
 ---
-# Tenant Secrets live in fabriek-system; only the worker reads them, and only
-# through its ServiceAccount. This is not a cluster-wide grant.
+# Retention keeps its own narrow sandbox identity: list and delete a run's
+# labelled pods, PVCs, and NetworkPolicies. It never touches a namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: fabriek-secrets-read
-  namespace: fabriek-system
+  name: fabriek-retention
+  namespace: fabriek-sandbox
 rules:
   - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "list"]
+    resources: ["pods", "persistentvolumeclaims"]
+    verbs: ["get", "list", "deletecollection"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "deletecollection"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: fabriek-secrets-read
-  namespace: fabriek-system
+  name: fabriek-retention
+  namespace: fabriek-sandbox
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: fabriek-secrets-read
+  name: fabriek-retention
 subjects:
   - kind: ServiceAccount
-    name: fabriek-worker
+    name: fabriek-retention
     namespace: fabriek-system
 ---
 # The submission API patches the worker Deployment replica count on
@@ -116,31 +128,6 @@ subjects:
     name: fabriek-control-plane
     namespace: fabriek-system
 ---
-# Retention deletes expired runs' sandbox namespaces. Its API token is
-# automounted; it reads and deletes store rows through the submission API.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: fabriek-retention
-rules:
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["get", "delete"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: fabriek-retention
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: fabriek-retention
-subjects:
-  - kind: ServiceAccount
-    name: fabriek-retention
-    namespace: fabriek-system
-
----
 # A worker holding a run lease marks its own pod with a high deletion cost so a
 # depth-driven scale-down does not delete the pod mid-step. Advisory only:
 # lease fencing and re-adoption remain the correctness backstop.
@@ -163,6 +150,40 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: fabriek-worker-pod-cost
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system
+---
+# Non-sensitive tenant -> Secret name map. `cluster apply` substitutes the
+# canonical JSON; the map contains names only, never secret data.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fabriek-tenant-map
+  namespace: fabriek-system
+data:
+  map: "__TENANT_MAP_JSON__"
+---
+# Read access to only the explicitly mapped tenant Secrets. `cluster apply`
+# fills resourceNames with the mapped Secret union; with no mappings the role
+# carries no rules at all.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-tenant-secrets
+  namespace: fabriek-system
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-tenant-secrets
+  namespace: fabriek-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-tenant-secrets
 subjects:
   - kind: ServiceAccount
     name: fabriek-worker

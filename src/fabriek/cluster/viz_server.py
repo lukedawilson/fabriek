@@ -11,7 +11,8 @@ from __future__ import annotations
 import os
 
 from fabriek.cluster.auth import viewer_token_map_from_env
-from fabriek.viz.cluster_views import serve_cluster_viz, serve_cluster_viz_at
+from fabriek.viz.cluster_views import (serve_cluster_viz_api,
+                                      serve_cluster_viz_at)
 
 
 def main() -> int:
@@ -19,13 +20,9 @@ def main() -> int:
     host = os.environ.get("FABRIEK_BIND_HOST", "0.0.0.0")
     api_url = os.environ.get("FABRIEK_API_URL")
     if api_url:
-        from .api_client import ApiClient, RunApiStore
-
-        store = RunApiStore(ApiClient(
-            api_url, token=os.environ.get("FABRIEK_API_TOKEN")))
         tokens = viewer_token_map_from_env()
-        httpd, _thread = serve_cluster_viz(store, port, host=host,
-                                           token_map=tokens)
+        httpd, _thread = serve_cluster_viz_api(api_url, port, host=host,
+                                               token_map=tokens)
     else:
         path = os.environ.get("FABRIEK_RUN_STORE")
         if not path:

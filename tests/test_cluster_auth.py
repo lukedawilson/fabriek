@@ -58,7 +58,9 @@ def _error(base, method, path, *, token=None, body=None):
 
 
 def _submit(base, token, **fields):
-    body = {"repo_url": "https://example.test/repo.git", "git_ref": "main"}
+    body = {"repo_url": "https://example.test/repo.git", "git_ref": "main",
+            "overrides": {"submission_version": 1,
+                          "pipeline_relpath": "fabriek/pipeline.yaml"}}
     body.update(fields)
     return _call(base, "POST", "/runs", token=token, body=body)
 
@@ -331,3 +333,36 @@ def test_viewer_token_map_rejects_scope_all():
     with pytest.raises(TokenConfigError, match="viewer token"):
         load_token_map({"FABRIEK_API_TOKENS": json.dumps(
             {"v": {"tenant_id": "a", "owner_id": "o", "scope": "all"}})})
+
+
+SENTINEL_TOKEN = "SENTINEL-CREDENTIAL-do-not-leak"
+
+
+def _token_error(environ):
+    with pytest.raises(TokenConfigError) as excinfo:
+        load_token_map(environ)
+    return str(excinfo.value)
+
+
+def test_every_token_error_redacts_the_credential_and_keeps_its_message():
+    duplicate = _token_error({
+        "FABRIEK_API_TOKENS": json.dumps(
+            {SENTINEL_TOKEN: {"tenant_id": "a", "owner_id": "o"}}),
+        "FABRIEK_SYSTEM_TOKENS": json.dumps(
+            {SENTINEL_TOKEN: {"tenant_id": "a", "role": "worker"}})})
+    not_object = _token_error({"FABRIEK_API_TOKENS": json.dumps(
+        {SENTINEL_TOKEN: "nope"})})
+    no_tenant = _token_error({"FABRIEK_API_TOKENS": json.dumps(
+        {SENTINEL_TOKEN: {"owner_id": "o"}})})
+    no_owner = _token_error({"FABRIEK_API_TOKENS": json.dumps(
+        {SENTINEL_TOKEN: {"tenant_id": "a"}})})
+    bad_scope = _token_error({"FABRIEK_API_TOKENS": json.dumps(
+        {SENTINEL_TOKEN: {"tenant_id": "a", "owner_id": "o",
+                          "scope": "all"}})})
+    assert "more than once" in duplicate
+    assert "must be an object" in not_object
+    assert "tenant_id" in no_tenant
+    assert "viewer token" in no_owner
+    assert "viewer token" in bad_scope
+    for message in (duplicate, not_object, no_tenant, no_owner, bad_scope):
+        assert SENTINEL_TOKEN not in message

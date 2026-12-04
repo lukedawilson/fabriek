@@ -45,11 +45,95 @@ def _secret_specs(cfg: Any) -> dict[str, dict[str, Any]]:
     """Serialise every declared SecretSpec (refs only, never values)."""
     specs: dict[str, dict[str, Any]] = {}
     for ref, spec in cfg.secrets.items():
+        _validate_secret_spec(f"secret {ref!r}", spec.from_, spec.key)
         entry = {"from": spec.from_, "key": spec.key}
         if spec.json_key is not None:
             entry["json_key"] = spec.json_key
         specs[ref] = entry
     return specs
+
+
+CLUSTER_SECRET_FROM = "kubernetes"
+TENANT_LOCATOR_PREFIX = "tenant/"
+
+
+def _tenant_locator(key: str, *, label: str) -> str:
+    if not key.startswith(TENANT_LOCATOR_PREFIX):
+        raise ValueError(
+            f"{label} must use the logical 'tenant/<key>' locator; got {key!r}")
+    if key == TENANT_LOCATOR_PREFIX:
+        raise ValueError(f"{label} has an empty tenant locator key")
+    return key
+
+
+def _validate_secret_spec(label: str, from_: str, key: str) -> None:
+    if from_ != CLUSTER_SECRET_FROM:
+        raise ValueError(
+            f"{label} must use 'from: kubernetes'; a cluster worker has no "
+            f"local {from_!r} secret provider")
+    _tenant_locator(key, label=label)
+
+
+def _llm_auth_entry(llm: Any, *, label: str) -> dict[str, Any]:
+    """The validation-only credential reference for one LLM config."""
+    env = getattr(llm, "api_key_env", None)
+    secret = getattr(llm, "api_key_secret", None)
+    if env is not None and secret is None:
+        raise ValueError(
+            f"{label} sets api_key_env but no api_key_secret; cluster "
+            "execution cannot read the worker environment - add an "
+            "authorized 'api_key_secret' with a tenant/<key> locator")
+    entry: dict[str, Any] = {}
+    if env is not None:
+        entry["api_key_env"] = env
+    if secret is not None:
+        _validate_secret_spec(label, secret.from_, secret.key)
+        entry["api_key_secret"] = {"from": secret.from_, "key": secret.key}
+    return entry
+
+
+def _llm_auth(cfg: Any) -> dict[str, Any]:
+    return {
+        "default": _llm_auth_entry(cfg.llm, label="llm"),
+        "profiles": {
+            name: _llm_auth_entry(profile, label=f"llm profile {name!r}")
+            for name, profile in (cfg.llms or {}).items()
+        },
+    }
+
+
+def verify_pipeline_provenance(pipeline: Path, repo_root: Path,
+                               git_sha: str) -> str:
+    """Return the repo-relative pipeline path after proving tracked equality.
+
+    Cluster execution loads the pipeline from the submitted commit, so a
+    working-tree edit, an untracked file, or an out-of-repo path would let the
+    submitter route different bytes than the worker executes.
+    """
+    if not git_sha:
+        raise ValueError("cluster submission requires a resolved git_sha")
+    root = Path(repo_root).resolve()
+    resolved = Path(pipeline).resolve()
+    try:
+        relative = resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"pipeline {pipeline!s} is outside the repo root {root}; cluster "
+            "runs execute the committed pipeline from the worker's clone, so "
+            "submit an in-repo pipeline") from exc
+    relpath = relative.as_posix()
+    show = subprocess.run(
+        ["git", "-C", str(root), "show", f"{git_sha}:{relpath}"],
+        capture_output=True, check=False)
+    if show.returncode != 0:
+        raise ValueError(
+            f"pipeline {relpath!r} is not tracked at {git_sha}; commit the "
+            "pipeline before submitting a cluster run")
+    if resolved.read_bytes() != show.stdout:
+        raise ValueError(
+            f"pipeline {relpath!r} differs from the committed file at "
+            f"{git_sha}; commit the pipeline before submitting a cluster run")
+    return relpath
 
 
 def serialize_step(step: Any) -> dict[str, Any]:
@@ -102,11 +186,39 @@ def serialize_step(step: Any) -> dict[str, Any]:
     return data
 
 
+def executable_overrides(cfg: Any) -> dict[str, Any]:
+    """The executable part of a pipeline, as a run payload carries it.
+
+    The worker rebuilds this same dictionary from the committed clone and
+    compares it with the submitted override block before it creates any pod,
+    so a direct API caller cannot pair a valid committed pipeline with forged
+    commands, routing, verdict vocabulary, mounts, egress, isolation, secret
+    declarations, or LLM credentials.
+    """
+    from fabriek.engine.isolation import (resolve_effective_profile,
+                                          resolve_image_ref)
+
+    profile = resolve_effective_profile(cfg.isolation)
+    return {
+        "submission_version": 1,
+        "steps": [serialize_step(step) for step in cfg.steps],
+        "max_attempts": cfg.max_attempts,
+        "secrets": _secret_specs(cfg),
+        "llm_auth": _llm_auth(cfg),
+        "isolation": {
+            "image": resolve_image_ref(profile.image),
+            "memory": profile.memory,
+            "cpus": profile.cpus,
+        },
+    }
+
+
 def pipeline_overrides(pipeline: Path, *,
                        repo_root: Path | None = None,
                        doc_paths: Iterable[str] = (),
                        aidlc_unit: str | None = None,
-                       subject: str | None = None) -> dict[str, Any]:
+                       subject: str | None = None,
+                       git_sha: str | None = None) -> dict[str, Any]:
     """Resolve the pipeline's steps and isolation server-side-equivalent.
 
     The submitting CLI already holds the consumer pipeline, so it serialises
@@ -115,30 +227,34 @@ def pipeline_overrides(pipeline: Path, *,
     """
     from fabriek.core.config import load_config
 
-    from fabriek.engine.isolation import (resolve_effective_profile,
-                                          resolve_image_ref)
-
     cfg = load_config(Path(pipeline))
-    profile = resolve_effective_profile(cfg.isolation)
-    overrides: dict[str, Any] = {
-        "steps": [serialize_step(step) for step in cfg.steps],
-        "max_attempts": cfg.max_attempts,
-        "secrets": _secret_specs(cfg),
-        "doc_paths": [str(path) for path in doc_paths],
-        "aidlc_unit": aidlc_unit,
-        "subject": subject or cfg.name,
-        "isolation": {
-            "image": resolve_image_ref(profile.image),
-            "memory": profile.memory,
-            "cpus": profile.cpus,
-        },
-    }
-    if repo_root is not None:
+    if cfg.companions or any(step.companions for step in cfg.steps):
+        raise ValueError(
+            "cluster runs do not support companion repositories: companions "
+            "are host-directory mounts with environment expansion, which a "
+            "worker does not have - remove companions or run locally")
+    overrides: dict[str, Any] = executable_overrides(cfg)
+    overrides["doc_paths"] = [str(path) for path in doc_paths]
+    overrides["aidlc_unit"] = aidlc_unit
+    if subject is not None:
+        overrides["subject"] = subject
+    if repo_root is None:
+        raise ValueError(
+            "cluster submission requires a repo root so the pipeline path is "
+            "proved to live in the submitted repository")
+    if git_sha is not None:
+        overrides["pipeline_relpath"] = verify_pipeline_provenance(
+            Path(pipeline), Path(repo_root), git_sha)
+    else:
+        root = Path(repo_root).resolve()
         try:
             overrides["pipeline_relpath"] = str(
-                Path(pipeline).resolve().relative_to(Path(repo_root).resolve()))
-        except ValueError:
-            pass
+                Path(pipeline).resolve().relative_to(root).as_posix())
+        except ValueError as exc:
+            raise ValueError(
+                f"pipeline {pipeline!s} is outside the repo root {root}; "
+                "cluster runs execute the committed pipeline from the "
+                "worker's clone, so submit an in-repo pipeline") from exc
     return overrides
 
 
@@ -171,6 +287,7 @@ def build_submissions(entries: Iterable[Any], *, pipeline: Path,
     submissions: list[Submission] = []
     for entry in entries:
         entry_overrides = dict(pipeline_overrides or {})
+        entry_overrides.setdefault("submission_version", 1)
         invocation = list(getattr(entry, "invocation", ()) or ())
         plan_docs = _invocation_values(invocation, "--plan")
         entry_overrides.update({
@@ -190,7 +307,8 @@ def build_submissions(entries: Iterable[Any], *, pipeline: Path,
         payload = {
             "repo_url": repo_url,
             "git_ref": git_ref,
-            "pipeline_path": str(pipeline),
+            "pipeline_path": entry_overrides.get("pipeline_relpath")
+            or str(pipeline),
             "overrides": entry_overrides,
         }
         if tenant_id:

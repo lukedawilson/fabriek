@@ -83,7 +83,7 @@ class RunApiStore:
         try:
             detail = self.client.get_run(run_id)
         except ApiClientError as exc:
-            if "404" in str(exc):
+            if exc.status == 404:
                 return None
             raise
         run = detail.get("run") if isinstance(detail, dict) else None

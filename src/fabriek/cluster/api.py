@@ -12,6 +12,7 @@ import os
 import sys
 import threading
 from http import HTTPStatus
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
@@ -62,17 +63,156 @@ def step_payload(step: StepRecord) -> dict[str, Any]:
     }
 
 
+PRIVILEGED_OVERRIDE_KEYS = ("state_dir", "workspace", "pod_workspace",
+                            "manage_namespace")
+CLUSTER_SECRET_FROM = "kubernetes"
+TENANT_LOCATOR_PREFIX = "tenant/"
+
+
+def _validate_tenant_locator(key: Any, *, label: str) -> None:
+    text = str(key or "")
+    if not text.startswith(TENANT_LOCATOR_PREFIX) or text == TENANT_LOCATOR_PREFIX:
+        raise ValueError(
+            f"{label} must use the logical 'tenant/<key>' locator; got "
+            f"{key!r}")
+
+
+def _validate_llm_auth_entry(entry: Any, *, label: str) -> None:
+    if not isinstance(entry, dict):
+        raise ValueError(f"{label} credential map must be an object")
+    env = entry.get("api_key_env")
+    secret = entry.get("api_key_secret")
+    if env is not None and secret is None:
+        raise ValueError(
+            f"{label} sets api_key_env without an api_key_secret; cluster "
+            "execution never reads the worker environment")
+    if secret is None:
+        return
+    if not isinstance(secret, dict) or secret.get("from") != CLUSTER_SECRET_FROM:
+        raise ValueError(
+            f"{label} api_key_secret must use 'from: kubernetes'")
+    _validate_tenant_locator(secret.get("key"),
+                             label=f"{label} api_key_secret")
+
+
+def _uses_tenant_locator(overrides: dict[str, Any]) -> bool:
+    secrets = overrides.get("secrets") or {}
+    for spec in secrets.values():
+        if (isinstance(spec, dict)
+                and str(spec.get("key") or "").startswith(TENANT_LOCATOR_PREFIX)):
+            return True
+    auth = overrides.get("llm_auth") or {}
+    entries = [auth.get("default") or {}]
+    entries.extend((auth.get("profiles") or {}).values())
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        secret = entry.get("api_key_secret")
+        if (isinstance(secret, dict)
+                and str(secret.get("key") or "").startswith(
+                    TENANT_LOCATOR_PREFIX)):
+            return True
+    for ref_key in ("git_token_ref", "github_token_ref", "teams_webhook_ref"):
+        ref = overrides.get(ref_key)
+        if ref and str(ref).startswith(TENANT_LOCATOR_PREFIX):
+            return True
+    return False
+
+
+def validate_submission(body: dict[str, Any], *,
+                        tenant_map: Any = None) -> None:
+    """Authorize one submission before anything is persisted.
+
+    The API is authoritative: a direct caller cannot persist a legacy or
+    hand-crafted row, a worker-path override, an env/file secret, a physical
+    Secret name, or an env-only LLM credential.
+    """
+    overrides = body.get("overrides") or {}
+    if not isinstance(overrides, dict):
+        raise ValueError("overrides must be a JSON object")
+    if overrides.get("submission_version") != 1:
+        raise ValueError(
+            "submission_version 1 is required; a legacy or unsupported row is "
+            "read-only history - submit new work as a version-1 run")
+    if "legacy_resources_retired" in overrides:
+        raise ValueError(
+            "legacy_resources_retired is an operator-only marker and is never "
+            "accepted from a submission")
+    if overrides.get("companions"):
+        raise ValueError(
+            "cluster runs do not support companion repositories: companions "
+            "are host-directory mounts with environment expansion - remove "
+            "companions or run locally")
+    for key in PRIVILEGED_OVERRIDE_KEYS:
+        if key in overrides:
+            raise ValueError(
+                f"override {key!r} is not accepted: cluster paths are derived "
+                "by the worker")
+    pipeline_path = body.get("pipeline_path")
+    if pipeline_path is not None and Path(str(pipeline_path)).is_absolute():
+        raise ValueError(
+            "pipeline_path must be repo-relative; an absolute host path is "
+            "never read by a cluster worker")
+    pipeline_relpath = overrides.get("pipeline_relpath")
+    if not pipeline_relpath or Path(str(pipeline_relpath)).is_absolute():
+        raise ValueError(
+            "a version-1 submission must carry a repo-relative "
+            "pipeline_relpath so the worker can verify the committed pipeline")
+    secrets = overrides.get("secrets") or {}
+    if not isinstance(secrets, dict):
+        raise ValueError("overrides.secrets must be a JSON object")
+    for ref, spec in secrets.items():
+        if not isinstance(spec, dict):
+            raise ValueError(f"secret {ref!r} must be an object")
+        if spec.get("from") != CLUSTER_SECRET_FROM:
+            raise ValueError(
+                f"secret {ref!r} must use 'from: kubernetes'; a cluster "
+                "worker has no local env/file provider")
+        _validate_tenant_locator(spec.get("key"),
+                                 label=f"secret {ref!r}")
+    for ref_key in ("git_token_ref", "github_token_ref", "teams_webhook_ref"):
+        ref = overrides.get(ref_key)
+        if ref and ref not in secrets and not str(ref).startswith(
+                TENANT_LOCATOR_PREFIX):
+            raise ValueError(
+                f"{ref_key} {ref!r} must name a declared cluster secret or a "
+                "'tenant/<key>' alias")
+    auth = overrides.get("llm_auth") or {}
+    if not isinstance(auth, dict):
+        raise ValueError("overrides.llm_auth must be a JSON object")
+    if auth:
+        _validate_llm_auth_entry(auth.get("default") or {}, label="llm")
+        profiles = auth.get("profiles") or {}
+        if not isinstance(profiles, dict):
+            raise ValueError("overrides.llm_auth.profiles must be an object")
+        for name, entry in profiles.items():
+            _validate_llm_auth_entry(entry, label=f"llm profile {name!r}")
+    if tenant_map is not None and _uses_tenant_locator(overrides):
+        from fabriek.engine.secrets import SecretResolutionError
+
+        tenant = str(body.get("tenant_id") or "")
+        try:
+            tenant_map.secret_for(tenant)
+        except SecretResolutionError as exc:
+            raise ValueError(
+                f"tenant {tenant!r} has no mapped Kubernetes Secret; the "
+                "operator must map it with cluster apply --tenant-secret") from exc
+
+
 class SubmissionApi:
     """Route table over one :class:`RunStore`."""
 
     def __init__(self, store: RunStore,
-                 autoscale: Callable[[int], None] | None = None):
+                 autoscale: Callable[[int], None] | None = None,
+                 tenant_map: Any = None):
         self.store = store
         self.autoscale = autoscale or (lambda _depth: None)
+        self.tenant_map = tenant_map
 
     def submit(self, body: dict[str, Any]) -> dict[str, Any]:
         run_id = body.get("run_id")
         try:
+            validate_submission(body, tenant_map=self.tenant_map)
             if run_id is not None:
                 run_id = validate_run_id(str(run_id))
             repo_url = validate_repo_url(str(body.get("repo_url") or ""))
@@ -494,7 +634,8 @@ def autoscaler_from_env() -> Callable[[int], None] | None:
 def serve_api(store: RunStore, port: int = 0,
               autoscale: Callable[[int], None] | None = None,
               host: str = "127.0.0.1",
-              token_map: TokenMap | None = None
+              token_map: TokenMap | None = None,
+              tenant_map: Any = None
               ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Bind the submission API and serve it on a daemon thread.
 
@@ -502,7 +643,7 @@ def serve_api(store: RunStore, port: int = 0,
     binds ``0.0.0.0`` so the ClusterIP Service can reach the pod. ``token_map``
     defaults to the merged env map and fails fast when it is absent.
     """
-    api = SubmissionApi(store, autoscale=autoscale)
+    api = SubmissionApi(store, autoscale=autoscale, tenant_map=tenant_map)
     tokens = token_map if token_map is not None else load_token_map()
     httpd = _ReuseSafeServer((host, port), _handler_class(api, tokens))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -517,8 +658,14 @@ def _main() -> int:
     port = int(os.environ.get("FABRIEK_API_PORT", "8080"))
     host = os.environ.get("FABRIEK_BIND_HOST", "0.0.0.0")
     store = RunStore(store_path)
+    tenant_map = None
+    raw_map = os.environ.get("FABRIEK_TENANT_MAP")
+    if raw_map:
+        from .secret_provider import TenantSecretMap
+
+        tenant_map = TenantSecretMap.from_json(raw_map)
     httpd, _thread = serve_api(store, port, autoscale=autoscaler_from_env(),
-                               host=host)
+                               host=host, tenant_map=tenant_map)
     print(f"submission API on {host}:{httpd.server_address[1]}", flush=True)
     try:
         import time

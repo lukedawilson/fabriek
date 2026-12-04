@@ -16,7 +16,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Protocol
 
-from fabriek.core.config import PipelineConfig, SecretSpec, StepConfig
+from fabriek.core.config import (LlmConfig, PipelineConfig,
+                                 SecretSpec, StepConfig)
 
 REDACTED = "[REDACTED]"
 ENV_FILE_WHITELIST = frozenset({".env.example", ".env.template", ".env.sample"})
@@ -115,11 +116,24 @@ def register_provider(provider: SecretProvider) -> None:
     PROVIDERS[provider.name] = provider
 
 
+def local_provider_names() -> frozenset[str]:
+    """The providers a local (non-cluster) run can resolve. The cluster-only
+    ``kubernetes`` provider is registered nowhere in a local process, so a
+    dual LLM credential must fall through to its env half instead of failing
+    on an unavailable provider."""
+    return frozenset(PROVIDERS)
+
+
 def resolve_secret_spec(spec, environ: Mapping[str, str] | None = None) -> str:
     """Resolve one ``SecretSpec`` (including a file provider's ``json_key``).
     Used by build_llm, which holds an LlmConfig rather than a pipeline config."""
-    provider = (EnvProvider(environ) if spec.from_ == "env"
-                else PROVIDERS[spec.from_])
+    if spec.from_ == "env":
+        provider = EnvProvider(environ)
+    else:
+        provider = PROVIDERS.get(spec.from_)
+        if provider is None:
+            raise SecretResolutionError(
+                f"unknown provider {spec.from_!r}")
     return provider.resolve([spec.key], {spec.key: spec.json_key})[spec.key]
 
 
@@ -148,7 +162,7 @@ def resolve_secrets(cfg: PipelineConfig,
                 f" used by step(s) {steps or ['<none>']}: {e}") from e
     # 058 (D3): a file-backed llm key is read by build_llm rather than a step
     # ref, so resolve it here as well to join the run's redaction set.
-    for name, spec in _llm_secret_specs(cfg).items():
+    for name, spec in _llm_secret_specs(cfg, environ).items():
         provider = providers.get(spec.from_)
         if provider is None:
             raise SecretResolutionError(
@@ -164,17 +178,37 @@ def resolve_secrets(cfg: PipelineConfig,
     return resolved
 
 
-def _llm_secret_specs(cfg: PipelineConfig) -> dict[str, SecretSpec]:
-    """The file-backed key specs build_llm will use: the default llm plus
-    every profile a step references (054 D7's eager-build set)."""
+def _llm_secret_specs(cfg: PipelineConfig,
+                      environ: Mapping[str, str] | None = None
+                      ) -> dict[str, SecretSpec]:
+    """The secret key specs run-start resolution reads: the default llm plus
+    every profile a step references (054 D7's eager-build set).
+
+    A dual reference resolves env-first locally: when ``api_key_env`` is set
+    and present in the environment, the secret half is skipped so a local run
+    never fails on a cluster-only provider. The cluster path never calls this
+    (it constructs LLMs with a run-scoped resolver and an empty environment).
+    """
+    source = os.environ if environ is None else environ
     specs: dict[str, SecretSpec] = {}
-    if cfg.llm.api_key_secret is not None:
-        specs["llm"] = cfg.llm.api_key_secret
+
+    available = local_provider_names()
+
+    def consider(name: str, llm: LlmConfig) -> None:
+        secret = llm.api_key_secret
+        if secret is None:
+            return
+        if llm.api_key_env is not None:
+            if source.get(llm.api_key_env):
+                return
+            if secret.from_ not in available:
+                return
+        specs[name] = secret
+
+    consider("llm", cfg.llm)
     for step in cfg.steps:
         if step.llm is not None:
-            spec = cfg.llms[step.llm].api_key_secret
-            if spec is not None:
-                specs[f"llms.{step.llm}"] = spec
+            consider(f"llms.{step.llm}", cfg.llms[step.llm])
     return specs
 
 

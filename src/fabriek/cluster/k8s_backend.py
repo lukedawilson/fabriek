@@ -45,6 +45,8 @@ TENANT_LABEL = "fabriek.io/tenant-id"
 OWNER_LABEL = "fabriek.io/owner-id"
 WORKER_SA = "fabriek-worker"
 CONTROL_PLANE_SA = "fabriek-control-plane"
+SANDBOX_SA = "fabriek-sandbox"
+SANDBOX_NAMESPACE = "fabriek-sandbox"
 
 RUN_AS_USER = 1000
 
@@ -313,7 +315,7 @@ def build_pod_manifest(
     image: str,
     command: list[str],
     workspace_pvc: str,
-    service_account: str = WORKER_SA,
+    service_account: str = SANDBOX_SA,
     memory: str | None = None,
     cpus: float | str | None = None,
     env: Mapping[str, str] | None = None,
@@ -364,25 +366,6 @@ def build_pod_manifest(
         "spec": spec,
     }
 
-
-def build_namespace_manifest(*, namespace: str, run_id: str, tenant_id: str,
-                             owner_id: str) -> dict[str, Any]:
-    """Render a per-run namespace with PSA restricted enforcement (V10)."""
-    return {
-        "apiVersion": "v1",
-        "kind": "Namespace",
-        "metadata": {
-            "name": namespace,
-            "labels": {
-                RUN_LABEL: run_id,
-                TENANT_LABEL: tenant_id,
-                OWNER_LABEL: owner_id,
-                PSA_ENFORCE_LABEL: PSA_ENFORCE_VALUE,
-            },
-        },
-    }
-
-
 def build_workspace_pvc(*, name: str, namespace: str, run_id: str,
                         size: str = "50Gi",
                         storage_class: str | None = None) -> dict[str, Any]:
@@ -400,81 +383,6 @@ def build_workspace_pvc(*, name: str, namespace: str, run_id: str,
                      "labels": {RUN_LABEL: run_id}},
         "spec": spec,
     }
-
-
-def build_service_account(*, name: str, namespace: str, run_id: str,
-                          ) -> dict[str, Any]:
-    """Render the sandbox ServiceAccount step pods run under (probe V8-V11)."""
-    return {
-        "apiVersion": "v1",
-        "kind": "ServiceAccount",
-        "metadata": {
-            "name": name,
-            "namespace": namespace,
-            "labels": {RUN_LABEL: run_id, "app": "fabriek-worker"},
-        },
-        "automountServiceAccountToken": False,
-    }
-
-
-def build_worker_role(*, name: str, namespace: str, run_id: str,
-                      ) -> dict[str, Any]:
-    """Namespaced Role for the worker ServiceAccount (probe V8).
-
-    Only the verbs a worker needs inside one sandbox namespace: create/watch/
-    delete pods, read pod logs, exec for workspace transfer, manage PVCs,
-    ConfigMaps and Jobs. No Secrets and nothing cluster-scoped.
-    """
-    return {
-        "apiVersion": "rbac.authorization.k8s.io/v1",
-        "kind": "Role",
-        "metadata": {"name": name, "namespace": namespace,
-                     "labels": {RUN_LABEL: run_id}},
-        "rules": [
-            {
-                "apiGroups": [""],
-                "resources": ["pods", "persistentvolumeclaims",
-                              "configmaps"],
-                "verbs": ["create", "get", "list", "watch", "delete"],
-            },
-            {"apiGroups": [""], "resources": ["pods/log"],
-             "verbs": ["get"]},
-            {"apiGroups": [""], "resources": ["pods/exec"],
-             "verbs": ["create"]},
-            {"apiGroups": ["batch"], "resources": ["jobs"],
-             "verbs": ["create", "get", "list", "watch", "delete"]},
-        ],
-    }
-
-
-def build_worker_role_binding(*, name: str, namespace: str, run_id: str,
-                              service_account: str,
-                              service_account_namespace: str,
-                              extra_subjects: Iterable[dict[str, str]] = (),
-                              ) -> dict[str, Any]:
-    """Bind identities into the sandbox namespace's Role (infra ID-3).
-
-    The step identity gets the namespaced grants the design specifies. When
-    the worker process itself creates the pods it runs under the control-plane
-    identity, which is added as an extra subject. Both grants are namespaced;
-    the worker identity carries no cluster-scoped grant.
-    """
-    subjects = [{
-        "kind": "ServiceAccount",
-        "name": service_account,
-        "namespace": service_account_namespace,
-    }]
-    subjects.extend(dict(subject) for subject in extra_subjects)
-    return {
-        "apiVersion": "rbac.authorization.k8s.io/v1",
-        "kind": "RoleBinding",
-        "metadata": {"name": name, "namespace": namespace,
-                     "labels": {RUN_LABEL: run_id}},
-        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
-                    "name": name},
-        "subjects": subjects,
-    }
-
 
 def _cidr_rule(cidr: str, port: int = 443) -> dict[str, Any]:
     return {
@@ -547,7 +455,7 @@ def is_cidr(value: str) -> bool:
 
 def build_provision_pod(*, run_id: str, tenant_id: str, owner_id: str,
                         image: str, setup_cmd: str, workspace_pvc: str,
-                        service_account: str = WORKER_SA,
+                        service_account: str = SANDBOX_SA,
                         memory: str | None = None,
                         cpus: float | str | None = None) -> dict[str, Any]:
     """Init-style setup pod: the provisioned environment lands on the PVC."""
@@ -561,7 +469,7 @@ def build_provision_pod(*, run_id: str, tenant_id: str, owner_id: str,
 
 def build_transfer_pod(*, run_id: str, tenant_id: str, owner_id: str,
                        image: str, workspace_pvc: str,
-                       service_account: str = WORKER_SA
+                       service_account: str = SANDBOX_SA
                        ) -> dict[str, Any]:
     """A long-lived pod used to stream the workspace in and out of the PVC.
 
@@ -697,7 +605,7 @@ class K8sBackendConfig:
     run_id: str
     tenant_id: str
     owner_id: str
-    service_account: str = WORKER_SA
+    service_account: str = SANDBOX_SA
     control_plane_service_account: str = CONTROL_PLANE_SA
     control_plane_namespace: str = "fabriek-system"
     memory: str | None = None
@@ -708,23 +616,8 @@ class K8sBackendConfig:
     kubeconfig: dict[str, Any] | None = None
     poll_interval: float = 2.0
     timeout: float = 3600.0
-    # When false the namespace is operator-owned: a namespaced identity cannot
-    # read or create the cluster-scoped Namespace, and retention must not
-    # delete a shared namespace.
-    manage_namespace: bool = True
-
-
-def worker_role_binding_manifest(config: K8sBackendConfig) -> dict[str, Any]:
-    """Bind only the sandbox ServiceAccount into the per-run Role.
-
-    The worker identity (``fabriek-worker`` in ``fabriek-system``) provisions
-    the namespace through its ClusterRole, so it needs no per-run binding; the
-    API identity must never gain pods/exec or pod access here.
-    """
-    return build_worker_role_binding(
-        name="fabriek-worker", namespace=config.namespace,
-        run_id=config.run_id, service_account=config.service_account,
-        service_account_namespace=config.namespace)
+    # How long labelled cleanup waits for every run resource list to empty.
+    cleanup_timeout: float = 120.0
 
 
 class K8sBackend(Sandbox):
@@ -740,7 +633,6 @@ class K8sBackend(Sandbox):
         self._client = client
         self._pods: Any | None = None
         self._networking: Any | None = None
-        self._rbac: Any | None = None
         self._closed = False
         self._pod_names: list[str] = []
         self._logs: dict[str, str] = {}
@@ -766,74 +658,7 @@ class K8sBackend(Sandbox):
         load_k8s_config(self._config.kubeconfig)
         self._pods = k8s_client.CoreV1Api()
         self._networking = k8s_client.NetworkingV1Api()
-        self._rbac = k8s_client.RbacAuthorizationV1Api()
         return self._pods, self._networking
-
-    def _rbac_api(self) -> Any:
-        self._load()
-        if self._client is not None:
-            return self._client
-        return self._rbac
-
-    def ensure_namespace(self) -> dict[str, Any]:
-        """Create the run namespace with PSA restricted if it is absent.
-
-        Provisioning the namespace also writes the sandbox ServiceAccount and
-        the namespaced Role/RoleBinding that let the control-plane worker run
-        step pods here (infra design ID-3, probe V8).
-        """
-        pods, _ = self._load()
-        manifest = build_namespace_manifest(
-            namespace=self._config.namespace, run_id=self._config.run_id,
-            tenant_id=self._config.tenant_id, owner_id=self._config.owner_id)
-        if not self._config.manage_namespace:
-            # A namespaced Role cannot read or create the cluster-scoped
-            # Namespace. The operator owns it; the first namespaced RBAC write
-            # below fails loudly if it is absent.
-            self.ensure_rbac()
-            return manifest
-        try:
-            pods.read_namespace(self._config.namespace)
-        except Exception:  # noqa: BLE001 - 404 class from the client
-            pods.create_namespace(manifest)
-        self.ensure_rbac()
-        return manifest
-
-    def ensure_rbac(self) -> dict[str, Any]:
-        """Write the sandbox ServiceAccount, Role, and RoleBinding."""
-        pods, _ = self._load()
-        rbac = self._rbac_api()
-        account = build_service_account(
-            name=self._config.service_account,
-            namespace=self._config.namespace, run_id=self._config.run_id)
-        try:
-            pods.read_namespaced_service_account(
-                self._config.service_account, self._config.namespace)
-        except Exception:  # noqa: BLE001 - 404 class from the client
-            pods.create_namespaced_service_account(
-                self._config.namespace, account)
-        role = build_worker_role(
-            name="fabriek-worker", namespace=self._config.namespace,
-            run_id=self._config.run_id)
-        # Replace unconditionally: a re-adopted namespace may still carry the
-        # old Role with the Secrets grant, and `create` alone never removes it.
-        try:
-            rbac.replace_namespaced_role("fabriek-worker",
-                                         self._config.namespace, role)
-        except Exception:  # noqa: BLE001 - absent role cannot be replaced
-            try:
-                rbac.create_namespaced_role(self._config.namespace, role)
-            except Exception:  # noqa: BLE001 - concurrent create is fine
-                pass
-        binding = worker_role_binding_manifest(self._config)
-        try:
-            rbac.read_namespaced_role_binding(
-                "fabriek-worker", self._config.namespace)
-        except Exception:  # noqa: BLE001 - 404 class from the client
-            rbac.create_namespaced_role_binding(
-                self._config.namespace, binding)
-        return {"service_account": account, "role": role,
-                "role_binding": binding}
 
     def ensure_workspace_pvc(self, size: str = "50Gi") -> dict[str, Any]:
         """Create the run workspace PVC; its size is the workspace cap."""
@@ -1169,18 +994,59 @@ class K8sBackend(Sandbox):
         path.write_text(logs, encoding="utf-8")
         return path
 
-    def delete_namespace(self) -> None:
-        """Retention hook: remove the run's sandbox namespace.
+    def cleanup_run(self, *, timeout: float | None = None) -> None:
+        """Retention: delete this run's labelled sandbox resources strictly.
 
-        A shared (operator-owned) namespace is never deleted by retention.
+        Pods are deleted first, then PVCs and NetworkPolicies, using the
+        namespaced delete-collection methods and the exact run label. The
+        three lists are then polled to empty; a 401/403/5xx, a timeout, or any
+        residual resource is a loud failure, so the store row survives for the
+        next idempotent pass.
         """
-        if not self._config.manage_namespace:
-            return None
-        pods, _ = self._load()
+        pods, networking = self._load()
+        namespace = self._config.namespace
+        selector = f"{RUN_LABEL}={self._config.run_id}"
+
+        def _delete_collection(call: Any) -> None:
+            call(namespace, label_selector=selector)
+
         try:
-            pods.delete_namespace(self._config.namespace)
-        except Exception:  # noqa: BLE001 - already gone is fine
-            return None
+            _delete_collection(pods.delete_collection_namespaced_pod)
+        finally:
+            for call in (
+                    pods.delete_collection_namespaced_persistent_volume_claim,
+                    networking.delete_collection_namespaced_network_policy):
+                try:
+                    _delete_collection(call)
+                except Exception as exc:  # noqa: BLE001 - classify below
+                    if getattr(exc, "status", None) != 404:
+                        raise
+        deadline = time.monotonic() + (
+            self._config.cleanup_timeout if timeout is None else timeout)
+        while True:
+            residual = self._labelled_resources(selector)
+            if not any(residual.values()):
+                return
+            if time.monotonic() >= deadline:
+                raise SandboxError(
+                    "run cleanup did not drain its labelled resources: "
+                    + ", ".join(f"{kind}={count}"
+                                for kind, count in residual.items() if count))
+            time.sleep(min(self._config.poll_interval, 2.0))
+
+    def _labelled_resources(self, selector: str) -> dict[str, int]:
+        pods, networking = self._load()
+        namespace = self._config.namespace
+        return {
+            "pods": len(pods.list_namespaced_pod(
+                namespace, label_selector=selector).items),
+            "persistentvolumeclaims": len(
+                pods.list_namespaced_persistent_volume_claim(
+                    namespace, label_selector=selector).items),
+            "networkpolicies": len(
+                networking.list_namespaced_network_policy(
+                    namespace, label_selector=selector).items),
+        }
 
     def close(self) -> None:
         if self._closed:

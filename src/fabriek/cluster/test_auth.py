@@ -19,28 +19,22 @@ from typing import Any
 # The test-only identity. It is deliberately NOT the sandbox identity
 # (fabriek-worker): a backend test replaces the sandbox Role in the namespace,
 # which would strip this identity's grants for the rest of the run. This Role
-# is the full set the in-namespace test process needs, including the RBAC and
-# Secret grants the sandbox Role must never carry (FR-6.10).
+# holds only the resources the live tests touch: pods, exec, logs, PVCs,
+# NetworkPolicies, and the Secrets the provider test creates. It never grants
+# Namespace, ServiceAccount, Role, RoleBinding, ConfigMap, or Job writes.
 TEST_AUTH_SERVICE_ACCOUNT = "fabriek-test-auth"
 TEST_AUTH_ROLE = "fabriek-test-auth-role"
 TEST_AUTH_BINDING = "fabriek-test-auth-binding"
 
 ROLE_RULES = [
     {"apiGroups": [""],
-     "resources": ["pods", "persistentvolumeclaims", "configmaps",
-                   "serviceaccounts"],
+     "resources": ["pods", "persistentvolumeclaims"],
      "verbs": ["create", "get", "list", "watch", "update", "patch",
                "delete"]},
     {"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]},
     {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
     {"apiGroups": [""], "resources": ["secrets"],
      "verbs": ["create", "get", "list", "watch", "delete"]},
-    {"apiGroups": ["batch"], "resources": ["jobs"],
-     "verbs": ["create", "get", "list", "watch", "delete"]},
-    {"apiGroups": ["rbac.authorization.k8s.io"],
-     "resources": ["roles", "rolebindings"],
-     "verbs": ["create", "get", "list", "watch", "update", "patch",
-               "delete"]},
     {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"],
      "verbs": ["create", "get", "list", "watch", "update", "patch",
                "delete"]},

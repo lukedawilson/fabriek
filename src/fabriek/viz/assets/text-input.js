@@ -8,7 +8,7 @@ class CdsTextInput extends HTMLElement {
     if (this._ready) { return; }
     this._ready = true;
     var root = this.shadowRoot;
-    root.innerHTML = '<style>label{display:block;font-size:.75rem;margin-bottom:.25rem}input{box-sizing:border-box;width:100%;padding:.5rem;border:1px solid #8d8d8d;border-radius:2px;background:transparent;color:inherit;font:inherit}</style><label part="label"></label><input part="input">';
+    root.innerHTML = '<style>label{display:block;font-size:.75rem;margin-bottom:.25rem}input{box-sizing:border-box;width:100%;padding:.5rem;border:1px solid #8d8d8d;border-radius:2px;background:transparent;color:inherit;font:inherit}</style><label part="label" for="fabriek-text-input"></label><input part="input" id="fabriek-text-input">';
     this._label = root.querySelector("label");
     this._input = root.querySelector("input");
     this._input.type = this.getAttribute("type") || "text";

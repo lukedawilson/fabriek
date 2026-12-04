@@ -12,13 +12,14 @@ spec:
     metadata:
       labels:
         app: fabriek-worker
+      annotations:
+        fabriek.io/tenant-map-hash: "__TENANT_MAP_HASH__"
     spec:
       securityContext:
         fsGroup: 1000
-      # The worker provisions per-run namespaces and creates step pods, so it
-      # runs as the fabriek-worker identity. Its ClusterRole carries every
-      # verb the sandbox Role needs; the fabriek-system secrets-read Role is
-      # the only Secret access, and it is namespaced.
+      # The worker runs step pods in the shared fabriek-sandbox namespace, so
+      # it carries a namespaced Role there and a resourceNames-limited Secret
+      # Role in fabriek-system. It never creates namespaces or RBAC.
       serviceAccountName: fabriek-worker
       containers:
         - name: worker
@@ -46,10 +47,12 @@ spec:
                 secretKeyRef:
                   name: fabriek-worker-token
                   key: token
-          envFrom:
-            - secretRef:
-                name: fabriek-tenant-secrets
-                optional: true
+            # The non-sensitive tenant -> Secret map (names only).
+            - name: FABRIEK_TENANT_MAP
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-tenant-map
+                  key: map
           volumeMounts:
             - name: run-data
               mountPath: /var/lib/fabriek

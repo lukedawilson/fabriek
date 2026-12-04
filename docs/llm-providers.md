@@ -24,7 +24,8 @@ llm:
 - `api_key_env` names the host env var the engine reads at run start; a
   missing key fails fast, naming it.
 - `base_url` can point at any OpenAI-compatible API. The `llm:` block takes
-  exactly one of `api_key_env` or `api_key_secret`; see
+  at least one of `api_key_env` or `api_key_secret`; both is valid (local
+  reads the env var first, cluster uses the Secret). See
   [secrets](pipeline.md#secrets) for the file-backed shape.
 - `reasoning_effort` is opt-in and forwarded per
   [the reference](pipeline.md#reasoning-effort-opt-in). A thinking model

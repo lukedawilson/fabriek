@@ -12,7 +12,6 @@ import pytest
 
 from fabriek.cluster.k8s_backend import (K8sBackend, K8sBackendConfig,
                                          ImageReferenceError,
-                                         build_namespace_manifest,
                                          build_network_policy,
                                          build_pod_manifest,
                                          build_provision_pod,
@@ -77,15 +76,6 @@ def test_provision_pod_uses_shell_setup():
                               workspace_pvc="workspace")
     assert pod["spec"]["containers"][0]["command"] == [
         "/bin/sh", "-c", 'python -m pip install -e .']
-
-
-def test_namespace_enforces_psa_restricted():
-    manifest = build_namespace_manifest(namespace="ns", run_id="r1",
-                                        tenant_id="t", owner_id="o")
-    labels = manifest["metadata"]["labels"]
-    assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
-    assert labels["fabriek.io/owner-id"] == "o"
-
 
 def test_network_policy_denies_all_then_allows_dns_and_cidrs():
     policy = build_network_policy(name="np", namespace="ns", run_id="r1",
@@ -200,13 +190,13 @@ def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
     k8s_config.load_kube_config_from_dict(kubeconfig)
     namespace, manage_namespace = k8s_test_namespace()
     config = K8sBackendConfig(
-        namespace=namespace, image=DIGEST_IMAGE, workspace_pvc="workspace",
+        namespace=namespace, image=DIGEST_IMAGE,
+        workspace_pvc=f"workspace-{uuid.uuid4().hex[:8]}",
         run_id="r1", tenant_id="t", owner_id="o",
         audit_path=tmp_path / "audit.jsonl", kubeconfig=kubeconfig,
-        timeout=300.0, manage_namespace=manage_namespace)
+        timeout=300.0)
     backend = K8sBackend(config)
     try:
-        backend.ensure_namespace()
         backend.ensure_workspace_pvc("1Gi")
         backend.ensure_network_policy()
         result = backend.run_step(SandboxExecutionRequest(
@@ -218,7 +208,7 @@ def test_real_cluster_provisions_namespace_pvc_and_step_pod(tmp_path):
         events = (tmp_path / "audit.jsonl").read_text().splitlines()
         assert any(json.loads(line)["step"] == "smoke" for line in events)
     finally:
-        backend.delete_namespace()
+        backend.cleanup_run()
         backend.close()
         if manage_namespace:
             api = k8s_client.CoreV1Api()
@@ -280,41 +270,6 @@ def test_egress_allowlist_browser_policy_allows_all():
     assert cidrs == ("0.0.0.0/0",)
     assert ports == ()
 
-
-def test_rbac_manifests_are_namespaced_and_scoped():
-    from fabriek.cluster.k8s_backend import (build_service_account,
-                                             build_worker_role,
-                                             build_worker_role_binding)
-
-    account = build_service_account(name="fabriek-worker", namespace="ns",
-                                    run_id="r1")
-    assert account["metadata"]["namespace"] == "ns"
-    assert account["automountServiceAccountToken"] is False
-
-    role = build_worker_role(name="fabriek-worker", namespace="ns",
-                             run_id="r1")
-    resources = {res for rule in role["rules"] for res in rule["resources"]}
-    assert {"pods", "persistentvolumeclaims", "configmaps", "jobs",
-            "pods/log", "pods/exec"} <= resources
-    # The sandbox Role never reads Secrets: tenant values resolve in the
-    # worker, not in the step pod.
-    assert "secrets" not in resources
-    assert "ClusterRole" not in json.dumps(role)
-    for rule in role["rules"]:
-        assert rule["verbs"]
-        assert all(verb in {"create", "get", "list", "watch", "delete"}
-                   for verb in rule["verbs"])
-
-    binding = build_worker_role_binding(
-        name="fabriek-worker", namespace="ns", run_id="r1",
-        service_account="fabriek-worker",
-        service_account_namespace="fabriek-system")
-    assert binding["roleRef"] == {
-        "apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
-        "name": "fabriek-worker"}
-    assert binding["subjects"][0]["namespace"] == "fabriek-system"
-
-
 def test_engine_image_installs_the_cloud_extra():
     from pathlib import Path
 
@@ -368,24 +323,8 @@ def test_transfer_pod_mounts_the_workspace_pvc():
         "/bin/sh", "-c", "sleep 3600"]
     assert pod["spec"]["volumes"][0]["persistentVolumeClaim"] == {
         "claimName": "workspace"}
-    assert pod["spec"]["serviceAccountName"] == "fabriek-worker"
+    assert pod["spec"]["serviceAccountName"] == "fabriek-sandbox"
     assert pod["metadata"]["labels"]["fabriek.io/step"] == "sync"
-
-
-def test_role_binding_can_grant_the_pod_creator_alongside_the_step_sa():
-    from fabriek.cluster.k8s_backend import build_worker_role_binding
-
-    binding = build_worker_role_binding(
-        name="fabriek-worker", namespace="ns", run_id="r1",
-        service_account="fabriek-worker",
-        service_account_namespace="fabriek-system",
-        extra_subjects=[{"kind": "ServiceAccount",
-                         "name": "fabriek-control-plane",
-                         "namespace": "fabriek-system"}])
-    names = {subject["name"] for subject in binding["subjects"]}
-    assert names == {"fabriek-worker", "fabriek-control-plane"}
-    assert binding["roleRef"]["kind"] == "Role"
-
 
 def test_workspace_mirror_removes_paths_deleted_in_the_pod(tmp_path):
     from fabriek.cluster.k8s_backend import (extract_workspace_mirror,
@@ -428,20 +367,18 @@ def test_step_logs_and_audit_are_written_to_the_run_path(tmp_path):
     assert '"step": "dev"' in text
 
 
-def test_ensure_rbac_binds_only_the_sandbox_identity():
-    from fabriek.cluster.k8s_backend import worker_role_binding_manifest
-
+def test_the_backend_never_provisions_namespace_or_rbac():
+    client = _RecordingNamespaceClient()
     config = K8sBackendConfig(
-        namespace="run-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
-        run_id="run-1", tenant_id="t", owner_id="o")
-    binding = worker_role_binding_manifest(config)
-    subjects = {(subject["name"], subject["namespace"])
-                for subject in binding["subjects"]}
-
-    # The API identity must never gain pods/exec in a sandbox namespace; the
-    # worker identity provisions through its ClusterRole alone.
-    assert subjects == {("fabriek-worker", "run-ns")}
-    assert binding["roleRef"]["kind"] == "Role"
+        namespace="fabriek-sandbox", image=DIGEST_IMAGE,
+        workspace_pvc="workspace-r1", run_id="run-1",
+        tenant_id="t", owner_id="o")
+    backend = K8sBackend(config, client=client)
+    # The backend exposes no namespace/RBAC provisioning surface at all.
+    for name in ("ensure_namespace", "ensure_rbac", "delete_namespace"):
+        assert not hasattr(backend, name)
+    assert backend.config.namespace == "fabriek-sandbox"
+    assert client.calls == []  # the fake records only namespace/RBAC calls
 
 
 def test_decode_pod_log_returns_raw_text_from_bytes():
@@ -679,33 +616,180 @@ class _RecordingNamespaceClient:
         self.calls.append(("delete_namespace", namespace))
 
 
-def test_manage_namespace_false_skips_cluster_scoped_calls_but_writes_rbac():
-    client = _RecordingNamespaceClient()
-    config = K8sBackendConfig(
-        namespace="shared-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
-        run_id="run-1", tenant_id="t", owner_id="o", manage_namespace=False)
-    backend = K8sBackend(config, client=client)
-    backend.ensure_namespace()
-    kinds = {call[0] for call in client.calls}
-    assert "read_namespace" not in kinds
-    assert "create_namespace" not in kinds
-    assert {"create_sa", "replace_role", "create_binding"} <= kinds
-    backend.delete_namespace()
-    assert "delete_namespace" not in {call[0] for call in client.calls}
+class _CleanupClient:
+    def __init__(self, *, fail_status=None, residual=None):
+        self.deleted: list[tuple[str, str, str]] = []
+        self.fail_status = fail_status
+        self.residual = residual or set()
+
+    def _delete(self, kind, namespace, label_selector=None):
+        self.deleted.append((kind, namespace, label_selector))
+        if self.fail_status is not None:
+            raise type("ApiError", (Exception,), {"status": self.fail_status})()
+
+    def delete_collection_namespaced_pod(self, namespace, **kwargs):
+        self._delete("pods", namespace, kwargs.get("label_selector"))
+
+    def delete_collection_namespaced_persistent_volume_claim(
+            self, namespace, **kwargs):
+        self._delete("persistentvolumeclaims", namespace,
+                     kwargs.get("label_selector"))
+
+    def delete_collection_namespaced_network_policy(self, namespace, **kwargs):
+        self._delete("networkpolicies", namespace,
+                     kwargs.get("label_selector"))
+
+    def _items(self, kind):
+        return type("L", (), {"items": [1] if kind in self.residual else []})()
+
+    def list_namespaced_pod(self, namespace, **kwargs):
+        return self._items("pods")
+
+    def list_namespaced_persistent_volume_claim(self, namespace, **kwargs):
+        return self._items("persistentvolumeclaims")
+
+    def list_namespaced_network_policy(self, namespace, **kwargs):
+        return self._items("networkpolicies")
 
 
-def test_manage_namespace_true_reads_or_creates_the_namespace():
-    client = _RecordingNamespaceClient()
+def _cleanup_backend(client, run_id="run-1"):
     config = K8sBackendConfig(
-        namespace="owned-ns", image=DIGEST_IMAGE, workspace_pvc="workspace",
-        run_id="run-1", tenant_id="t", owner_id="o")
-    backend = K8sBackend(config, client=client)
-    backend.ensure_namespace()
-    kinds = {call[0] for call in client.calls}
-    assert {"read_namespace", "create_namespace", "create_sa",
-            "replace_role", "create_binding"} <= kinds
-    backend.delete_namespace()
-    assert ("delete_namespace", "owned-ns") in client.calls
+        namespace="fabriek-sandbox", image=DIGEST_IMAGE,
+        workspace_pvc=f"workspace-{run_id}", run_id=run_id, tenant_id="t",
+        owner_id="o", poll_interval=0.001, cleanup_timeout=0.05)
+    return K8sBackend(config, client=client)
+
+
+def test_cleanup_uses_the_exact_run_selector_and_drains_empty_lists():
+    client = _CleanupClient()
+    _cleanup_backend(client).cleanup_run()
+    kinds = [call[0] for call in client.deleted]
+    assert kinds == ["pods", "persistentvolumeclaims", "networkpolicies"]
+    for _kind, namespace, selector in client.deleted:
+        assert namespace == "fabriek-sandbox"
+        assert selector == "fabriek.io/run-id=run-1"
+
+
+def test_cleanup_raises_on_a_forbidden_delete():
+    from fabriek.engine.isolation import SandboxError
+
+    client = _CleanupClient(fail_status=403)
+    with pytest.raises(Exception) as excinfo:
+        _cleanup_backend(client).cleanup_run()
+    assert getattr(excinfo.value, "status", None) == 403
+
+
+def test_cleanup_raises_when_labelled_resources_remain():
+    from fabriek.engine.isolation import SandboxError
+
+    client = _CleanupClient(residual={"pods"})
+    with pytest.raises(SandboxError, match="did not drain"):
+        _cleanup_backend(client).cleanup_run()
+
+
+def test_cleanup_raises_on_a_server_error():
+    client = _CleanupClient(fail_status=500)
+    with pytest.raises(Exception) as excinfo:
+        _cleanup_backend(client).cleanup_run()
+    assert getattr(excinfo.value, "status", None) == 500
+
+
+def test_cleanup_times_out_when_resources_do_not_drain():
+    from fabriek.engine.isolation import SandboxError
+
+    client = _CleanupClient(residual={"networkpolicies"})
+    with pytest.raises(SandboxError, match="did not drain"):
+        _cleanup_backend(client).cleanup_run(timeout=0.0)
+
+
+def test_cleanup_preserves_another_run_and_unlabelled_objects():
+    from types import SimpleNamespace
+
+    class _Stateful:
+        def __init__(self):
+            self.resources = {
+                "pods": {"run-a": ["pod-a"], "run-b": ["pod-b"],
+                         "": ["kube-root-ca"]},
+                "persistentvolumeclaims": {"run-a": ["pvc-a"],
+                                           "run-b": ["pvc-b"]},
+                "networkpolicies": {"run-a": ["np-a"], "run-b": ["np-b"]},
+            }
+            self.deleted: list[tuple[str, str]] = []
+
+        def _selected(self, kind, selector):
+            run_id = selector.split("=", 1)[1]
+            return list(self.resources[kind].get(run_id, []))
+
+        def _delete(self, kind, selector):
+            run_id = selector.split("=", 1)[1]
+            self.deleted.append((kind, selector))
+            self.resources[kind].pop(run_id, None)
+
+        def delete_collection_namespaced_pod(self, namespace, **kwargs):
+            self._delete("pods", kwargs["label_selector"])
+
+        def delete_collection_namespaced_persistent_volume_claim(
+                self, namespace, **kwargs):
+            self._delete("persistentvolumeclaims", kwargs["label_selector"])
+
+        def delete_collection_namespaced_network_policy(
+                self, namespace, **kwargs):
+            self._delete("networkpolicies", kwargs["label_selector"])
+
+        def _items(self, kind, selector):
+            return SimpleNamespace(
+                items=self._selected(kind, selector))
+
+        def list_namespaced_pod(self, namespace, **kwargs):
+            return self._items("pods", kwargs["label_selector"])
+
+        def list_namespaced_persistent_volume_claim(self, namespace, **kwargs):
+            return self._items("persistentvolumeclaims",
+                               kwargs["label_selector"])
+
+        def list_namespaced_network_policy(self, namespace, **kwargs):
+            return self._items("networkpolicies", kwargs["label_selector"])
+
+    client = _Stateful()
+    _cleanup_backend(client, run_id="run-a").cleanup_run()
+    assert client.resources["pods"] == {
+        "run-b": ["pod-b"], "": ["kube-root-ca"]}
+    assert client.resources["persistentvolumeclaims"] == {"run-b": ["pvc-b"]}
+    assert client.resources["networkpolicies"] == {"run-b": ["np-b"]}
+
+
+def test_two_runs_share_no_name_or_selector():
+    def resources(run_id):
+        pvc = build_workspace_pvc(name=f"workspace-{run_id}",
+                                  namespace="fabriek-sandbox", run_id=run_id)
+        policy = build_network_policy(name=f"fabriek-{run_id}",
+                                      namespace="fabriek-sandbox",
+                                      run_id=run_id)
+        pod = _pod(run_id=run_id, workspace_pvc=f"workspace-{run_id}")
+        return pvc, policy, pod
+
+    first = resources("run-a")
+    second = resources("run-b")
+    assert first[0]["metadata"]["name"] != second[0]["metadata"]["name"]
+    assert first[1]["metadata"]["name"] != second[1]["metadata"]["name"]
+    assert (first[1]["spec"]["podSelector"]
+            != second[1]["spec"]["podSelector"])
+    assert (first[2]["metadata"]["labels"]["fabriek.io/run-id"]
+            != second[2]["metadata"]["labels"]["fabriek.io/run-id"])
+    for pvc, policy, pod in (first, second):
+        for doc in (pvc, policy, pod):
+            assert "fabriek.io/run-id" in doc["metadata"]["labels"]
+
+
+def test_cleanup_tolerates_an_already_absent_pvc_collection():
+    class _Absent(_CleanupClient):
+        def delete_collection_namespaced_persistent_volume_claim(
+                self, namespace, **kwargs):
+            raise type("ApiError", (Exception,), {"status": 404})()
+
+    client = _Absent()
+    _cleanup_backend(client).cleanup_run()
+    assert "pods" in [call[0] for call in client.deleted]
 
 
 def test_k8s_test_namespace_helper(monkeypatch):

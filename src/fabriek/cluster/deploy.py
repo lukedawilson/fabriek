@@ -19,7 +19,10 @@ FORBIDDEN_KINDS = {"Ingress"}
 FORBIDDEN_SERVICE_TYPES = {"LoadBalancer", "NodePort"}
 ENGINE_IMAGE_PLACEHOLDER = "__ENGINE_IMAGE__"
 RUN_DATA_ACCESS_MODE_PLACEHOLDER = "__RUN_DATA_ACCESS_MODE__"
-DEFAULT_RUN_DATA_ACCESS_MODE = "ReadWriteMany"
+RUN_DATA_STORAGE_CLASS_PLACEHOLDER = "__RUN_DATA_STORAGE_CLASS__"
+TENANT_MAP_JSON_PLACEHOLDER = "__TENANT_MAP_JSON__"
+TENANT_MAP_HASH_PLACEHOLDER = "__TENANT_MAP_HASH__"
+TENANT_MAP_ENV = "FABRIEK_TENANT_MAP"
 
 
 class ManifestError(RuntimeError):
@@ -33,29 +36,103 @@ def manifest_files(directory: str | Path | None = None) -> list[Path]:
 
 def load_manifests(directory: str | Path | None = None, *,
                    engine_image: str | None = None,
-                   run_data_access_mode: str | None = None
-                   ) -> list[dict[str, Any]]:
+                   run_data_access_mode: str | None = None,
+                   run_data_storage_class: str | None = None,
+                   tenant_map: Any = None) -> list[dict[str, Any]]:
+    """Load and substitute the bundled manifests.
+
+    The shared run-data claim requires an explicit storage class and access
+    mode: there is no provider default, because a class name alone does not
+    prove a working RWX backend.
+    """
+    if not run_data_storage_class:
+        raise ManifestError(
+            "the run-data claim needs an explicit storage class: pass "
+            "--run-data-storage-class (kind uses local-path; a real RWX class "
+            "must first pass the bind/two-pod mount check)")
+    if not run_data_access_mode:
+        raise ManifestError(
+            "the run-data claim needs an explicit access mode: pass "
+            "--run-data-access-mode (kind uses ReadWriteOnce; RWX requires a "
+            "probed backend)")
     documents: list[dict[str, Any]] = []
     for path in manifest_files(directory):
         loaded = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
         documents.extend(doc for doc in loaded if doc)
     _substitute_engine_image(documents, engine_image)
-    _substitute_run_data_access_mode(
-        documents, run_data_access_mode or DEFAULT_RUN_DATA_ACCESS_MODE)
+    _substitute_run_data_claim(
+        documents, access_mode=run_data_access_mode,
+        storage_class=run_data_storage_class)
+    _substitute_tenant_map(documents, tenant_map)
     return documents
 
 
-def _substitute_run_data_access_mode(documents: Iterable[dict[str, Any]],
-                                     access_mode: str) -> None:
+def _substitute_run_data_claim(
+        documents: Iterable[dict[str, Any]], *, access_mode: str,
+        storage_class: str) -> None:
     text_mode = str(access_mode)
+    text_class = str(storage_class)
     for doc in documents:
         spec = doc.get("spec") or {}
         modes = spec.get("accessModes")
-        if not isinstance(modes, list):
-            continue
-        for index, value in enumerate(modes):
-            if value == RUN_DATA_ACCESS_MODE_PLACEHOLDER:
-                modes[index] = text_mode
+        if isinstance(modes, list):
+            for index, value in enumerate(modes):
+                if value == RUN_DATA_ACCESS_MODE_PLACEHOLDER:
+                    modes[index] = text_mode
+        if spec.get("storageClassName") == RUN_DATA_STORAGE_CLASS_PLACEHOLDER:
+            spec["storageClassName"] = text_class
+
+
+def _substitute_tenant_map(documents: Iterable[dict[str, Any]],
+                           tenant_map: Any) -> None:
+    """Fill the non-sensitive map ConfigMap, its hash, and the Secret Role."""
+    from .secret_provider import TenantSecretMap
+
+    try:
+        mapping = (tenant_map if isinstance(tenant_map, TenantSecretMap)
+                   else TenantSecretMap(tenant_map or {}))
+    except ValueError as exc:
+        # Tenant-map validation failures are operator usage errors: surface
+        # one clean line, never a raw traceback from the apply entry point.
+        raise ManifestError(str(exc)) from exc
+    canonical = mapping.canonical_json()
+    secret_names = list(mapping.secret_names())
+    for doc in documents:
+        kind = doc.get("kind")
+        name = str((doc.get("metadata") or {}).get("name", ""))
+        if kind == "ConfigMap" and name == "fabriek-tenant-map":
+            data = doc.setdefault("data", {})
+            if data.get("map") == TENANT_MAP_JSON_PLACEHOLDER:
+                data["map"] = canonical
+        if kind == "Role" and name == "fabriek-tenant-secrets":
+            doc["rules"] = ([{
+                "apiGroups": [""],
+                "resources": ["secrets"],
+                "resourceNames": secret_names,
+                "verbs": ["get"],
+            }] if secret_names else [])
+        if kind in {"Deployment", "CronJob"}:
+            template = _pod_template(doc)
+            meta = template.get("metadata") if template else None
+            if isinstance(meta, dict):
+                annotations = meta.setdefault("annotations", {})
+                digest = _map_hash(canonical)
+                for key, value in list(annotations.items()):
+                    if value == TENANT_MAP_HASH_PLACEHOLDER:
+                        annotations[key] = digest
+
+
+def _map_hash(canonical: str) -> str:
+    import hashlib
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _pod_template(doc: dict[str, Any]) -> dict[str, Any] | None:
+    spec = doc.get("spec") or {}
+    if doc.get("kind") == "CronJob":
+        spec = ((spec.get("jobTemplate") or {}).get("spec") or {})
+    template = spec.get("template")
+    return template if isinstance(template, dict) else None
 
 
 def _substitute_engine_image(documents: Iterable[dict[str, Any]],
@@ -239,25 +316,58 @@ def _api_calls(k8s_client: Any, kind: str) -> tuple[Any, Any, str]:
 
 
 def _assert_pvc_size(existing: Any, doc: dict[str, Any]) -> None:
-    """A PVC is create-only; a requested size change fails with the remedy."""
-    requested = (((doc.get("spec") or {}).get("resources") or {})
-                 .get("requests") or {}).get("storage")
-    if not requested:
-        return
+    """A PVC is create-only; a size/class/mode change fails with the remedy."""
+    spec = doc.get("spec") or {}
+    name = (doc.get("metadata") or {}).get("name")
     existing_spec = getattr(existing, "spec", None)
     resources = getattr(existing_spec, "resources", None)
-    current = None
+    current_size = None
     if resources is not None:
         requests = getattr(resources, "requests", None)
         if requests:
-            current = requests.get("storage")
-    if current is not None and str(current) != str(requested):
-        name = (doc.get("metadata") or {}).get("name")
+            current_size = requests.get("storage")
+    requested = (spec.get("resources") or {}).get("requests", {}).get("storage")
+    if current_size is not None and requested and str(current_size) != str(
+            requested):
         raise ManifestError(
-            f"PersistentVolumeClaim {name!r} already exists at {current} and "
-            f"the manifest requests {requested}: a PVC size is immutable. "
+            f"PersistentVolumeClaim {name!r} already exists at {current_size} "
+            f"and the manifest requests {requested}: a PVC size is immutable. "
             "Delete the claim (and its data) before re-applying at the new "
             "size.")
+    requested_class = spec.get("storageClassName")
+    current_class = getattr(existing_spec, "storage_class_name", None)
+    requested_modes = spec.get("accessModes")
+    current_modes = getattr(existing_spec, "access_modes", None)
+    if requested_class is not None and str(current_class or "") != str(
+            requested_class):
+        raise ManifestError(
+            f"PersistentVolumeClaim {name!r} already exists with storageClass "
+            f"{current_class!r} and the manifest requests "
+            f"{requested_class!r}: a PVC storage class is immutable. Take a "
+            "backup, delete/recreate the claim at the selected class, and "
+            "restore every byte (the claim is never deleted automatically).")
+    if requested_modes is not None and current_modes is not None and set(
+            current_modes) != set(requested_modes):
+        raise ManifestError(
+            f"PersistentVolumeClaim {name!r} already exists with accessModes "
+            f"{sorted(current_modes)} and the manifest requests "
+            f"{sorted(requested_modes)}: access modes are immutable. Take a "
+            "backup, delete/recreate the claim, and restore every byte (the "
+            "claim is never deleted automatically).")
+
+
+def _parse_tenant_secrets(values: list[str]) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for entry in values or []:
+        tenant, sep, secret = entry.partition("=")
+        if not sep or not tenant.strip() or not secret.strip():
+            raise ManifestError(
+                f"--tenant-secret must be TENANT=SECRET; got {entry!r}")
+        if tenant in mapping:
+            raise ManifestError(
+                f"--tenant-secret repeats tenant {tenant!r}")
+        mapping[tenant] = secret
+    return mapping
 
 
 def run_cluster_apply(argv: list[str]) -> int:
@@ -265,9 +375,12 @@ def run_cluster_apply(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     allowed = {args.engine_image} if args.engine_image else set()
     try:
+        tenant_map = _parse_tenant_secrets(args.tenant_secret)
         documents = load_manifests(
             args.manifests, engine_image=args.engine_image,
-            run_data_access_mode=args.run_data_access_mode)
+            run_data_access_mode=args.run_data_access_mode,
+            run_data_storage_class=args.run_data_storage_class,
+            tenant_map=tenant_map)
         validate_manifests(documents, allowed_unpinned=allowed)
     except ManifestError as exc:
         print(f"fabriek: {exc}", file=__import__("sys").stderr)
@@ -295,10 +408,17 @@ def _apply_parser() -> argparse.ArgumentParser:
                              "manifests (required: the bundled set ships a "
                              "placeholder; use the ACR-imported digest, or a "
                              "local tag for a kind cluster)")
+    parser.add_argument("--run-data-storage-class", default=None,
+                        help="storage class for the shared run-data claim "
+                             "(required; kind uses local-path, a real RWX "
+                             "class must first pass the bind/mount probe)")
     parser.add_argument("--run-data-access-mode", default=None,
                         help="access mode for the shared run-data claim "
-                             "(default: ReadWriteMany; kind uses "
-                             "ReadWriteOnce on its single node)")
+                             "(required; kind uses ReadWriteOnce)")
+    parser.add_argument("--tenant-secret", action="append", default=[],
+                        metavar="TENANT=SECRET",
+                        help="map a tenant to its Kubernetes Secret (repeat "
+                             "per tenant; names only, never values)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the manifests after validating them")
     return parser

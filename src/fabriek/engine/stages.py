@@ -115,6 +115,24 @@ class _FinalizeNudgeController(_TurnPauseController):
         return self._TEMPLATE.format(n=self.turns)
 
 
+def _build_conversation(agent, *, workspace, max_iterations: int,
+                        callbacks, cluster_only: bool):
+    """Construct the SDK conversation, disabling host discovery in cluster.
+
+    Cluster execution must not discover project/user file-based agents under
+    the pod workspace or the worker home, and must not load plugins; both read
+    worker paths that a submitted run does not own.
+    """
+    conv = Conversation(agent=agent, workspace=str(workspace),
+                        max_iteration_per_run=max_iterations,
+                        callbacks=callbacks or None,
+                        visualizer=NoRuleVisualizer,
+                        plugins=None)
+    if cluster_only:
+        conv._register_file_based_agents = lambda: None
+    return conv
+
+
 @dataclass
 class Runtime:
     """Everything stage nodes need that isn't in LoopState: pipeline config,
@@ -125,6 +143,9 @@ class Runtime:
     agents_dir: Path
     state_dir: Path
     workspace: Path
+    # Cluster execution: the worker-local clone root. Host-side document and
+    # brief reads use it while ``workspace`` stays the pod's /workspace.
+    clone_root: Path | None = None
     # 054 (D7): named-profile LLMs built eagerly at run start, keyed by the
     # `llms:` profile name. `llm` above remains the default (`llm:` block).
     llms: dict[str, "LLM"] = field(default_factory=dict)
@@ -209,14 +230,15 @@ class Runtime:
                             if step is not None and step.verdicts is not None
                             else ())
                 agent = load_agent(self.agents_dir, agent_name, llm,
-                                   required_tools=required)
+                                   required_tools=required,
+                                   clone_root=self.clone_root)
             callbacks = []
             if finalize_controller is not None:
                 callbacks.append(finalize_controller.on_event)
-            conv = Conversation(agent=agent, workspace=str(self.workspace),
-                                max_iteration_per_run=max_iterations,
-                                callbacks=callbacks or None,
-                                visualizer=NoRuleVisualizer)
+            conv = _build_conversation(
+                agent, workspace=self.workspace,
+                max_iterations=max_iterations, callbacks=callbacks,
+                cluster_only=self.clone_root is not None)
             if finalize_controller is not None:
                 finalize_controller.attach(conv)
             conv.send_message(message)
@@ -581,9 +603,13 @@ def resolve_brief_inputs(runtime: Runtime, step: StepConfig
     if step.brief_inputs is None:
         return {}, []
     included: dict[str, str] = {}
+    root = runtime.clone_root or runtime.workspace
     for spec in step.brief_inputs.include:
-        for path in _resolve_include_spec(runtime.workspace, spec):
-            key = path.relative_to(runtime.workspace).as_posix()
+        for path in _resolve_include_spec(root, spec):
+            if runtime.clone_root is not None:
+                _require_within_clone(path, runtime.clone_root,
+                                      label=f"brief include {spec!r}")
+            key = path.relative_to(root).as_posix()
             included.setdefault(key, path.read_text(encoding="utf-8"))
     return included, list(step.brief_inputs.env_facts)
 
@@ -616,18 +642,33 @@ def validate_brief_inputs(workspace: Path, step: StepConfig) -> None:
         _resolve_include_spec(workspace, spec)
 
 
+def _require_within_clone(path: Path, root: Path, *, label: str) -> None:
+    """Refuse a host read whose resolved target escapes the worker clone."""
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} {path!s} escapes the cluster clone {root}") from exc
+
+
 def _resolved_loader_docs(docs: dict[str, str] | None,
-                          doc_sources: dict[str, str] | None) -> dict[str, str]:
+                          doc_sources: dict[str, str] | None, *,
+                          clone_root: Path | None = None) -> dict[str, str]:
     """The loader/`additional_files` docs for the brief hash and message.
 
     When source paths are known (033 D4), re-read them from disk so a
     mid-run edit to the unit plan or an additional file changes the hash -
     the run-start snapshot alone would miss it. Doc keys without a tracked
-    source keep their snapshot content (third-party loaders)."""
+    source keep their snapshot content (third-party loaders). In cluster
+    execution each reread is contained under the worker clone, because an
+    earlier step can retarget a symlink after the initial load."""
     if not doc_sources:
         return dict(docs or {})
     resolved = dict(docs or {})
     for name, source in doc_sources.items():
+        if clone_root is not None:
+            _require_within_clone(Path(source), clone_root,
+                                  label=f"loader doc {name!r}")
         resolved[name] = Path(source).read_text(encoding="utf-8")
     return resolved
 
@@ -642,7 +683,8 @@ def _brief_sections(runtime: Runtime, step: StepConfig,
     names are de-duplicated; the loader doc already carries that input, so
     the include copy is not repeated."""
     sections: dict[str, str] = {}
-    for name, content in _resolved_loader_docs(docs, doc_sources).items():
+    for name, content in _resolved_loader_docs(
+            docs, doc_sources, clone_root=runtime.clone_root).items():
         sections.setdefault(name, content)
     included, env_facts = resolve_brief_inputs(runtime, step)
     for name, content in included.items():

@@ -113,8 +113,8 @@ fabriek = ["py.typed"]
 # The viz page loads Carbon web-component modules from /vendor/* at runtime;
 # server.py serves them from this directory on disk (see
 # tests/test_viz_wheel_contents.py).
-"fabriek.viz" = ["vendor/*"]
-"fabriek.cluster" = ["manifests/*.yaml", "manifests/templates/*.yaml"]
+"fabriek.viz" = ["vendor/*", "assets/text-input.js"]
+"fabriek.cluster" = ["manifests/*.yaml"]
 
 [tool.pytest.ini_options]
 # A test that spins forever fails with a traceback instead of hanging the

@@ -13,7 +13,7 @@ import time
 import uuid
 import webbrowser
 from pathlib import Path
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, NotRequired, TypedDict, get_type_hints
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -57,6 +57,25 @@ def _merge_artifacts(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
 def _merge_counts(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
     """Accumulate the per-step brief coverage retry counts (041)."""
     return {**a, **b}
+
+
+def merge_loop_state(state: dict[str, Any],
+                     update: dict[str, Any]) -> dict[str, Any]:
+    """Apply one node's state update with the graph's reducer semantics.
+
+    Dictionary merge for the artifact/brief maps, list append for the note
+    lists, and ordinary replacement for scalars. Local graph execution and the
+    cluster step runner share this one helper so their reducers cannot drift.
+    """
+    merged = dict(state)
+    for key, value in update.items():
+        if key in MERGE_STATE_KEYS:
+            merged[key] = {**(merged.get(key) or {}), **(value or {})}
+        elif key in APPEND_STATE_KEYS:
+            merged[key] = list(merged.get(key) or []) + list(value or [])
+        else:
+            merged[key] = value
+    return merged
 
 
 def _rerun_prefix(cfg, target: str | None) -> list[str]:
@@ -105,11 +124,33 @@ class LoopState(TypedDict):
     fanout_slug: NotRequired[str]
 
 
+def _reducer_key_sets() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Derive the merge/append key sets from ``LoopState``'s own reducers.
+
+    The local graph applies these via ``Annotated`` metadata; the cluster
+    runner applies them through ``merge_loop_state``. Deriving both from the
+    one declaration means the reducer tables cannot drift.
+    """
+    merge: list[str] = []
+    append: list[str] = []
+    for key, hint in get_type_hints(LoopState, include_extras=True).items():
+        metadata = getattr(hint, "__metadata__", ())
+        if _merge_artifacts in metadata or _merge_counts in metadata:
+            merge.append(key)
+        elif operator.add in metadata:
+            append.append(key)
+    return tuple(merge), tuple(append)
+
+
+MERGE_STATE_KEYS, APPEND_STATE_KEYS = _reducer_key_sets()
+
+
 def build_graph(runtime: Runtime, checkpointer=None):
     """Compile the pipeline's state graph: one node per step (agent, command,
     or action), plus the bump retry node and the success terminal. Unknown
     action names fail here, at build time, not mid-run."""
-    validate_agent_contracts(runtime.cfg, runtime.agents_dir)
+    validate_agent_contracts(runtime.cfg, runtime.agents_dir,
+                             clone_root=runtime.clone_root)
     known_actions = (set(runtime.registry.actions)
                      | set(runtime.registry.sandbox_actions))
     for step in runtime.cfg.steps:
@@ -243,13 +284,16 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
             sandbox.close()
 
 
-def _build_profile_llms(cfg) -> dict:
+def _build_profile_llms(cfg, *, environ=None, secret_resolver=None) -> dict:
     """054 (D7): build the LLM for each profile referenced by any step,
     eagerly, so a missing api_key_env fails at run start, not mid-run.
     Declared-but-unreferenced profiles are shape-validated at load; their
-    keys are not checked here."""
+    keys are not checked here. The cluster path passes the run-scoped
+    resolver and an empty environment; local calls omit both."""
     referenced = {step.llm for step in cfg.steps if step.llm is not None}
-    return {name: build_llm(cfg.llms[name]) for name in sorted(referenced)}
+    return {name: build_llm(cfg.llms[name], environ=environ,
+                            secret_resolver=secret_resolver)
+            for name in sorted(referenced)}
 
 
 def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,

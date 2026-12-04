@@ -38,7 +38,16 @@ logger = logging.getLogger("fabriek.cluster.workers")
 
 
 class ApiClientError(RuntimeError):
-    """The submission API answered with an error status."""
+    """The submission API answered with an error status.
+
+    ``status`` carries the real HTTP status code when the failure was an HTTP
+    answer (None for a transport failure) so callers classify by structure
+    instead of searching rendered text.
+    """
+
+    def __init__(self, message: str, *, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class ApiClientTransportError(ApiClientError):
@@ -104,6 +113,92 @@ class StepSpec:
 
 _SUCCESS = "success"
 _FAILURE = "failure"
+
+
+def require_submission_version(run: dict[str, Any]) -> None:
+    """Fail a legacy/hand-crafted row before any path, secret, or state work.
+
+    ``overrides.submission_version == 1`` is the compatibility predicate.
+    Command-only runs never reach ``EngineStepRunner.for_run``, so the worker
+    checks it here before it derives a clone path or resolves a credential.
+    """
+    overrides = run.get("overrides") or {}
+    version = overrides.get("submission_version")
+    if version != 1:
+        raise StepExecutionError(
+            f"run {run.get('run_id')} is not a version-1 submission (got "
+            f"{version!r}); legacy runs are read-only history - preserve "
+            "them and submit new work as a new version-1 run")
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _validate_max_attempts(raw: Any) -> None:
+    """A submitted retry budget must be a positive integer (the local graph
+    treats --max-attempts as an execution override, not pipeline content)."""
+    if raw is None:
+        return
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise StepExecutionError(
+            f"submitted max_attempts {raw!r} is not an integer") from exc
+    if isinstance(raw, bool) or value < 1:
+        raise StepExecutionError(
+            f"submitted max_attempts {raw!r} must be a positive integer")
+
+
+def verify_committed_overrides(run: dict[str, Any],
+                               workspace: Path) -> Any:
+    """Prove the submitted executable overrides match the committed pipeline.
+
+    The worker loads the pipeline from its own clone and rebuilds the
+    executable payload (steps, routing, retry, verdicts, mounts, egress,
+    isolation, secret declarations, LLM credentials). Any byte-level
+    difference means a direct API caller paired a valid committed pipeline
+    with forged executable fields; refuse before a step pod is created.
+    """
+    from fabriek.core.config import load_config
+
+    from .step_runner import _contained_clone_path
+    from .submit import executable_overrides
+
+    overrides = run.get("overrides") or {}
+    relative = overrides.get("pipeline_relpath")
+    if not relative:
+        raise StepExecutionError(
+            f"run {run.get('run_id')} carries no repo-relative "
+            "pipeline_relpath; cannot verify the committed pipeline")
+    root = Path(workspace).resolve()
+    candidate = _contained_clone_path(relative, root)
+    if not candidate.is_file():
+        raise StepExecutionError(
+            f"run {run.get('run_id')} pipeline {relative!r} is not present "
+            f"at {candidate}")
+    cfg = load_config(candidate, clone_root=root)
+    if cfg.companions or any(step.companions for step in cfg.steps):
+        raise StepExecutionError(
+            f"run {run.get('run_id')}: the committed pipeline declares "
+            "companions; cluster execution does not mount host companion "
+            "directories - remove companions or run locally")
+    _validate_max_attempts(overrides.get("max_attempts"))
+    expected = executable_overrides(cfg)
+    for key, value in expected.items():
+        if key == "max_attempts":
+            # A CLI --max-attempts is a permitted execution parameter that
+            # may legitimately differ from the committed pipeline value.
+            continue
+        if _canonical(overrides.get(key)) != _canonical(value):
+            raise StepExecutionError(
+                f"run {run.get('run_id')}: submitted {key} differs from the "
+                "committed pipeline; cluster runs execute only the pipeline "
+                "at git_sha")
+    # The loaded config is the authority for the effective retry budget: a
+    # direct API caller may omit max_attempts, and the committed pipeline's
+    # value must still apply (never a silent default of one attempt).
+    return cfg
 
 
 def _coerce_argv(raw: Any) -> tuple[str, ...]:
@@ -235,8 +330,8 @@ class ApiClient:
                 # A 4xx/5xx answer is not a transport blip.
                 detail = exc.read().decode("utf-8", errors="replace")
                 raise ApiClientError(
-                    f"{method} {path} failed with {exc.code}: {detail}"
-                ) from exc
+                    f"{method} {path} failed with {exc.code}: {detail}",
+                    status=int(exc.code)) from exc
             except (urllib.error.URLError, ConnectionResetError) as exc:
                 never_sent = _never_sent(exc)
                 reset = _maybe_sent(exc)
@@ -472,6 +567,11 @@ class Worker:
         branch = record.get("branch")
         try:
             with self._lease_keeper(run_id):
+                require_submission_version({
+                    "run_id": run_id,
+                    "overrides": (record.get("overrides")
+                                  or run.get("overrides") or {}),
+                })
                 if not specs:
                     raise StepExecutionError(
                         f"run {run_id} has no steps: the submission did not "
@@ -611,6 +711,27 @@ class Worker:
         detail = self.client.get_run(run_id)
         passed = {step["step_name"] for step in detail.get("steps", [])
                   if step.get("state") == StepState.PASSED.value}
+        # Prove the submitted executable payload matches the committed
+        # pipeline before ANY step bookkeeping - including the commit-action
+        # shortcut below - so a forged action cannot be recorded PASSED
+        # without running its pod. A submitted run always carries
+        # pipeline_relpath (the API requires it), so a missing clone is a loud
+        # failure, never a silent pass that runs forged specs.
+        pending = any(spec.name not in passed for spec in specs)
+        relative = (run.get("overrides") or {}).get("pipeline_relpath")
+        committed_max_attempts: int | None = None
+        workspace = None
+        if pending:
+            workspace = (self.workspace_factory(run)
+                         if self.workspace_factory is not None else None)
+        if relative and pending:
+            if workspace is None or not Path(workspace).is_dir():
+                raise StepExecutionError(
+                    f"run {run_id} cannot verify its committed pipeline "
+                    f"{relative!r}: the worker clone is absent; cluster "
+                    "execution never runs unverified submitted specs")
+            committed = verify_committed_overrides(run, Path(workspace))
+            committed_max_attempts = int(committed.max_attempts)
         # The host-side commit action is executed by the worker's commit
         # phase, not as a step pod; record it as satisfied here.
         for spec in specs:
@@ -627,32 +748,39 @@ class Worker:
                 "a run with pending steps requires a sandbox backend")
         backend = self.backend_factory(run)
         try:
-            for prepare in ("ensure_namespace", "ensure_workspace_pvc",
+            for prepare in ("ensure_workspace_pvc",
                             "ensure_network_policy"):
                 hook = getattr(backend, prepare, None)
                 if callable(hook):
                     hook()
             provider = (self.secret_provider_factory(run)
                         if self.secret_provider_factory is not None else None)
-            workspace = (self.workspace_factory(run)
-                         if self.workspace_factory is not None else None)
             # Re-adoption keeps the existing PVC: re-exporting the clone would
             # overwrite the step edits already written by the dead worker.
             if not re_adopted:
                 self._export_workspace(backend, workspace)
             self._execute_graph(run, specs, backend, provider, passed,
-                                workspace)
+                                workspace, re_adopted=re_adopted,
+                                committed_max_attempts=committed_max_attempts)
             self._import_workspace(backend, workspace)
         finally:
             backend.destroy()
 
     def _execute_graph(self, run: dict[str, Any], specs: list[StepSpec],
                        backend: Sandbox, provider: Any,
-                       passed: set[str], workspace: Any = None) -> None:
+                       passed: set[str], workspace: Any = None,
+                       *, re_adopted: bool = False,
+                       committed_max_attempts: int | None = None) -> None:
         run_id = run["run_id"]
         overrides = run.get("overrides") or {}
         secret_specs = overrides.get("secrets") or {}
-        max_attempts = int(overrides.get("max_attempts") or 1)
+        raw_budget = overrides.get("max_attempts")
+        if raw_budget is not None:
+            max_attempts = int(raw_budget)
+        elif committed_max_attempts is not None:
+            max_attempts = int(committed_max_attempts)
+        else:
+            max_attempts = 1
         index_of = {spec.name: index for index, spec in enumerate(specs)}
         attempts: dict[str, int] = {}
         budget = sum(max_attempts for _ in specs) + len(specs) + 10
@@ -682,7 +810,8 @@ class Worker:
                               log_ref=str(log_path))
             env = self._step_env(spec, provider, secret_specs)
             result = self._execute(backend, spec, run, workspace, env,
-                                   log_path)
+                                   log_path, provider=provider,
+                                   resumed=re_adopted)
             pod_name, log_ref = self._step_identity(backend, spec.name)
             log_ref = log_ref or str(log_path)
             if spec.verdicts:
@@ -706,16 +835,22 @@ class Worker:
                     target = spec.on_unverifiable
                 index = self._next_index(specs, index_of, index, target)
                 continue
-            target = spec.on_fail
-            if spec.retry and target and attempt + 1 < max_attempts:
-                attempts[spec.name] = attempt + 1
-                if target in index_of:
+            engine_retry = getattr(result, "retry_target", None)
+            retry_requested = engine_retry is not None or spec.retry
+            target = engine_retry or spec.on_fail
+            if retry_requested and target:
+                if target not in index_of:
+                    raise StepExecutionError(
+                        f"step {spec.name!r}: retry targets unknown step "
+                        f"{target!r}")
+                if attempt + 1 < max_attempts:
+                    attempts[spec.name] = attempt + 1
                     self._reset_retry(run_id, specs, index_of, target, passed)
                     index = index_of[target]
                     continue
                 raise StepExecutionError(
-                    f"step {spec.name!r}: on_fail targets unknown step "
-                    f"{target!r}")
+                    f"step {spec.name!r} exhausted its {max_attempts} "
+                    f"attempt(s) retrying to {target!r}")
             raise StepExecutionError(
                 f"step {spec.name!r} failed (exit {result.exit_code})")
 
@@ -811,12 +946,13 @@ class Worker:
 
             env.update(resolve_step_secrets(
                 secret_specs or {}, list(spec.secrets),
-                kubernetes=provider))
+                kubernetes=provider, cluster_only=True))
         return env
 
     def _execute(self, backend: Sandbox, spec: StepSpec,
                  run: dict[str, Any], workspace: Any,
-                 env: dict[str, str], log_path: Path | None = None) -> Any:
+                 env: dict[str, str], log_path: Path | None = None,
+                 *, provider: Any = None, resumed: bool = False) -> Any:
         run_id = run["run_id"]
         if spec.kind == "command" and (spec.argv or spec.command):
             return self._run_command(
@@ -830,7 +966,8 @@ class Worker:
             return EngineStepResult(exit_code=0, stdout="")
         if self.step_runner is not None:
             return self.step_runner(spec, run_id, env)
-        runner = self._engine_runner(run, backend, workspace)
+        runner = self._engine_runner(run, backend, workspace,
+                                     provider=provider, resumed=resumed)
         return runner.run_step(spec, env)
 
     def _run_command(self, request: Any, backend: Sandbox, step_name: str,
@@ -873,16 +1010,21 @@ class Worker:
         return result
 
     def _engine_runner(self, run: dict[str, Any], backend: Sandbox,
-                       workspace: Any) -> Any:
+                       workspace: Any, *, provider: Any = None,
+                       resumed: bool = False) -> Any:
         run_id = run["run_id"]
         cached = self._runner_cache.get(run_id)
         if cached is not None:
             return cached
         from .step_runner import EngineStepRunner
 
+        resolver = None
+        if provider is not None:
+            resolver = lambda spec: provider.resolve([spec.key])[spec.key]
         runner = EngineStepRunner.for_run(
             run, backend=backend, workspace=workspace,
-            secrets=self._resolved_runner_secrets(run))
+            secrets=self._resolved_runner_secrets(run),
+            resumed=resumed, secret_resolver=resolver)
         self._runner_cache[run_id] = runner
         pending = self._runner_resets.pop(run_id, None)
         if pending:
@@ -901,17 +1043,15 @@ class Worker:
         specs = overrides.get("secrets") or {}
         if not specs:
             return {}
-        from .secret_provider import (KubernetesSecretProvider,
-                                      resolve_step_secrets)
+        from .secret_provider import resolve_step_secrets
 
-        provider = None
-        if any(spec.get("from") == "kubernetes" for spec in specs.values()):
-            provider = KubernetesSecretProvider(tenant_namespace_from_env())
+        provider = _secret_provider_from_run(run)
         resolved: dict[str, str] = {}
         for ref in specs:
             # ``resolve_step_secrets`` keys by step env name; the stage nodes
             # index ``Runtime.secrets`` by ref name, so re-key here.
-            values = resolve_step_secrets(specs, [ref], kubernetes=provider)
+            values = resolve_step_secrets(specs, [ref], kubernetes=provider,
+                                          cluster_only=True)
             if not values:
                 from fabriek.engine.secrets import SecretResolutionError
                 raise SecretResolutionError(
@@ -1090,7 +1230,6 @@ def _backend_from_run(run: dict[str, Any], *, strict: bool = True) -> Sandbox:
             "cluster run overrides carry no isolation.image; the submission "
             "must serialise the pipeline's digest-pinned image")
     run_id = run["run_id"]
-    namespace = run.get("sandbox_namespace") or f"fabriek-run-{run_id}"
     explicit = overrides.get("audit_path")
     if explicit:
         if strict:
@@ -1102,13 +1241,14 @@ def _backend_from_run(run: dict[str, Any], *, strict: bool = True) -> Sandbox:
                 audit_path = run_audit_path(run_id)
     else:
         audit_path = run_audit_path(run_id)
+    from .k8s_backend import SANDBOX_NAMESPACE
+
     config = K8sBackendConfig(
-        namespace=namespace, image=image,
-        workspace_pvc="workspace", run_id=run_id,
+        namespace=SANDBOX_NAMESPACE, image=image,
+        workspace_pvc=f"workspace-{run_id}", run_id=run_id,
         tenant_id=run["tenant_id"], owner_id=run["owner_id"],
         memory=isolation.get("memory"), cpus=isolation.get("cpus"),
-        audit_path=audit_path,
-        manage_namespace=bool(overrides.get("manage_namespace", True)))
+        audit_path=audit_path)
     return K8sBackend(config)
 
 
@@ -1117,10 +1257,22 @@ def tenant_namespace_from_env() -> str:
     return os.environ.get("FABRIEK_TENANT_NAMESPACE", "fabriek-system")
 
 
+def tenant_map_from_env() -> Any:
+    """Parse the operator's non-sensitive tenant -> Secret map once."""
+    from .secret_provider import TenantSecretMap
+
+    raw = os.environ.get("FABRIEK_TENANT_MAP") or "{}"
+    return TenantSecretMap.from_json(raw)
+
+
 def _secret_provider_from_run(run: dict[str, Any]) -> Any:
     from .secret_provider import KubernetesSecretProvider
 
-    return KubernetesSecretProvider(tenant_namespace_from_env())
+    tenant = str(run["tenant_id"])
+    mapping = tenant_map_from_env()
+    secret_name = mapping.secret_for(tenant)
+    return KubernetesSecretProvider(
+        tenant_namespace_from_env(), tenant=tenant, secret_name=secret_name)
 
 
 def _resolve_secret(run: dict[str, Any], ref_key: str) -> str:
@@ -1144,7 +1296,8 @@ def _resolve_secret(run: dict[str, Any], ref_key: str) -> str:
         provider = (_secret_provider_from_run(run)
                     if spec.get("from") == "kubernetes" else None)
         resolved = resolve_step_secrets(specs, [str(value)],
-                                        kubernetes=provider)
+                                        kubernetes=provider,
+                                        cluster_only=True)
         if not resolved:
             raise StepExecutionError(
                 f"{ref_key} ref {value!r} resolved to no value for run "
@@ -1198,10 +1351,14 @@ def _sync_back_from_run(run: dict[str, Any], branch: str) -> None:
     from .git_ops import ensure_branch
 
     workspace = _workspace_from_run(run)
-    base_sha = (run.get("overrides") or {}).get("git_sha")
+    overrides = run.get("overrides") or {}
+    base_sha = overrides.get("git_sha")
+    token = (_resolve_secret(run, "git_token_ref")
+             if overrides.get("git_token_ref") else None)
     # Checkout/creation runs BEFORE the import: importing first and then
     # switching branch would discard or overwrite the run's edits.
-    ensure_branch(workspace, branch, base_sha=base_sha)
+    ensure_branch(workspace, branch, base_sha=base_sha,
+                  repo_url=str(run.get("repo_url") or ""), token=token)
     backend = _backend_from_run(run)
     try:
         backend.import_workspace(workspace)
@@ -1237,30 +1394,51 @@ def _commit_message(run: dict[str, Any]) -> str:
     return f"feat: construct {subject} (fabriek cluster run)"
 
 
-def cleanup_run_resources(run: dict[str, Any], *,
-                          backend_factory: Callable[[dict[str, Any]], Any]
-                          | None = None) -> None:
-    """Retention: delete the sandbox namespace (cascading the PVC) and the
-    run's control-plane workspace, audit, and logs in one idempotent step.
+def _remove_run_data_dir(run_id: str) -> None:
+    """Remove the run's control-plane directory, tolerating only absence.
 
-    The namespace is deleted before the store rows, so a failed cleanup leaves
-    the run discoverable for the next pass instead of leaking the namespace.
+    A filesystem failure is loud so the store row survives and the next
+    retention pass retries; ``ignore_errors=True`` would delete the row while
+    the data leaked.
     """
     import shutil
 
     from .git_ops import run_workspace_dir
 
-    # The run directory lives on the retention run-data mount; remove it
-    # before the namespace and before the API deletes the store row.
-    shutil.rmtree(run_workspace_dir(run["run_id"]), ignore_errors=True)
+    path = run_workspace_dir(run_id)
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+
+
+def cleanup_run_resources(run: dict[str, Any], *,
+                          backend_factory: Callable[[dict[str, Any]], Any]
+                          | None = None) -> None:
+    """Retention: delete the run's labelled Kubernetes resources, then its
+    control-plane workspace, audit, and logs in one idempotent step.
+
+    Kubernetes cleanup runs first and must fully drain; only then is the
+    run-data directory removed and the store row eligible for deletion. Any
+    failure leaves the row discoverable for the next retention pass.
+    """
+    from .run_store import is_legacy_run
+
+    if is_legacy_run(run.get("overrides") or {}):
+        # A retired legacy row's old namespace was verified absent by the
+        # operator; only its control-plane run-data remains to remove. Its old
+        # resources never lived in the shared sandbox, so do not guess at it.
+        _remove_run_data_dir(run["run_id"])
+        return
     factory = backend_factory or (lambda r: _backend_from_run(r, strict=False))
     backend = factory(run)
     try:
-        delete = getattr(backend, "delete_namespace", None)
-        if callable(delete):
-            delete()
+        cleanup = getattr(backend, "cleanup_run", None)
+        if callable(cleanup):
+            cleanup()
     finally:
         backend.destroy()
+    _remove_run_data_dir(run["run_id"])
 
 
 def api_client_from_env(environ: dict[str, str] | None = None) -> ApiClient:
@@ -1278,12 +1456,6 @@ def _main() -> int:
     base_url = os.environ.get("FABRIEK_API_URL")
     if not base_url:
         raise SystemExit("FABRIEK_API_URL is not set")
-    from fabriek.engine import secrets as secret_seam
-
-    from .secret_provider import register_cluster_provider
-
-    if "kubernetes" not in secret_seam.PROVIDERS:
-        register_cluster_provider(tenant_namespace_from_env())
     worker_id = os.environ.get("FABRIEK_WORKER_ID", "worker-1")
     Worker(api_client_from_env(), worker_id=worker_id,
            backend_factory=_backend_from_run,

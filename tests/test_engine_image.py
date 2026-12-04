@@ -36,7 +36,10 @@ def test_engine_dockerfile_pins_the_base_and_runs_non_root():
 
 
 def test_all_control_plane_manifests_set_fsgroup_1000():
-    documents = load_manifests(engine_image="fabriek-engine:test")
+    documents = load_manifests(
+        engine_image="fabriek-engine:test",
+        run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce")
     seen = set()
     for document in documents:
         key = (document.get("kind"),

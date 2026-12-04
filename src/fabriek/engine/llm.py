@@ -12,7 +12,7 @@ from fabriek.engine.provider_wire import (adapter_for,
                                                    validate_string_tool_results,
                                                    validate_tool_call_pairing)
 from fabriek.engine.secrets import (
-    SecretResolutionError, resolve_secret_spec)
+    SecretResolutionError, local_provider_names, resolve_secret_spec)
 
 # 054 (D8): reasoning passback is config-gated, never name-list-gated. The
 # SDK gates reasoning_content passback on a closed model-name list
@@ -153,23 +153,45 @@ if not getattr(LLM._transport_call, "_fabriek_merge_checked", False):
     LLM._transport_call = _merge_checked_transport_call
 
 
-def resolve_api_key(cfg: LlmConfig, environ=None) -> str:
-    """Resolve the configured host-side key: the existing env mechanism, or
-    the file-backed secret spec. Missing values fail fast naming the fix."""
-    if cfg.api_key_secret is not None:
+def resolve_api_key(cfg: LlmConfig, environ=None, *,
+                    secret_resolver=None) -> str:
+    """Resolve the configured host-side key.
+
+    ``secret_resolver`` is the cluster seam: when supplied, only the
+    authorized ``api_key_secret`` is consulted and an env-only config fails
+    with an instruction to add it, so cluster execution can never read a
+    worker environment variable. Without it (local execution) the env
+    reference wins for a dual config, matching run-start ``resolve_secrets``;
+    a lone secret reference keeps its file/env resolution. Missing values fail
+    fast naming the fix.
+    """
+    if secret_resolver is not None:
+        if cfg.api_key_secret is None:
+            raise RuntimeError(
+                "cluster execution needs an authorized 'api_key_secret' on the "
+                "llm block (for example {from: kubernetes, key: "
+                "tenant/OPENAI_API_KEY}); an env reference is never read from "
+                "the worker environment")
+        return secret_resolver(cfg.api_key_secret)
+    source = os.environ if environ is None else environ
+    if cfg.api_key_env is not None:
+        api_key = source.get(cfg.api_key_env)
+        if api_key:
+            return api_key
+    if cfg.api_key_secret is not None and (
+            cfg.api_key_env is None
+            or cfg.api_key_secret.from_ in local_provider_names()):
         try:
             return resolve_secret_spec(cfg.api_key_secret, environ)
         except SecretResolutionError as e:
             raise SecretResolutionError(f"llm api_key_secret: {e}") from e
-    api_key = os.environ.get(cfg.api_key_env)
-    if not api_key:
-        raise SecretResolutionError(
-            f"{cfg.api_key_env} environment variable is required")
-    return api_key
+    raise SecretResolutionError(
+        f"{cfg.api_key_env} environment variable is required")
 
 
-def build_llm(cfg: LlmConfig, reasoning_effort: str | None = None) -> LLM:
-    api_key = resolve_api_key(cfg)
+def build_llm(cfg: LlmConfig, reasoning_effort: str | None = None, *,
+              environ=None, secret_resolver=None) -> LLM:
+    api_key = resolve_api_key(cfg, environ, secret_resolver=secret_resolver)
     # 054 (D6): a step's value wins, else the effective profile's value, else
     # off. reasoning_effort is always passed (None when unset) so the SDK
     # "high" default cannot engage; absent effort = reasoning off.

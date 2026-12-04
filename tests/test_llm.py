@@ -272,3 +272,70 @@ class TestFileBackedKeyAndHeaders:
         with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg())
         assert mock_cls.call_args.kwargs["api_key"] == "sk-test"
+
+
+class TestRunScopedCredentials:
+    """081: cluster construction never reads the worker environment."""
+
+    def _dual(self):
+        return LlmConfig(
+            model="openai/deepseek-flash",
+            api_key_env=KEY,
+            api_key_secret={"from": "kubernetes",
+                            "key": "tenant/OPENAI_API_KEY"})
+
+    def test_cluster_resolver_resolves_the_secret_spec(self):
+        seen = []
+
+        def resolver(spec):
+            seen.append((spec.from_, spec.key))
+            return "cluster-key"
+
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
+            build_llm(self._dual(), secret_resolver=resolver, environ={})
+
+        assert seen == [("kubernetes", "tenant/OPENAI_API_KEY")]
+        assert mock_cls.call_args.kwargs["api_key"] == "cluster-key"
+
+    def test_cluster_env_only_config_fails_with_an_instruction(self, monkeypatch):
+        monkeypatch.setenv(KEY, "worker-sentinel")
+        with pytest.raises(RuntimeError, match="api_key_secret"):
+            build_llm(_cfg(), secret_resolver=lambda spec: "unused")
+
+    def test_cluster_never_reads_a_worker_env_value(self, monkeypatch):
+        monkeypatch.setenv(KEY, "worker-sentinel")
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
+            build_llm(self._dual(), secret_resolver=lambda spec: "from-secret",
+                      environ={})
+        assert mock_cls.call_args.kwargs["api_key"] == "from-secret"
+
+    def test_local_dual_config_is_env_first(self, monkeypatch):
+        monkeypatch.setenv(KEY, "local-env-value")
+        with patch("fabriek.engine.llm.LLM") as mock_cls:
+            build_llm(self._dual())
+        assert mock_cls.call_args.kwargs["api_key"] == "local-env-value"
+
+
+class TestLocalDualConfigWithoutEnv:
+    """081 QA: a local dual config must never fail on the cluster-only secret
+    provider; the actionable missing-env error must surface instead."""
+
+    def _dual(self):
+        return LlmConfig(
+            model="openai/deepseek-flash",
+            api_key_env=KEY,
+            api_key_secret={"from": "kubernetes",
+                            "key": "tenant/OPENAI_API_KEY"})
+
+    def test_missing_env_names_the_env_var_not_the_unknown_provider(self):
+        with pytest.raises(RuntimeError, match=KEY) as excinfo:
+            build_llm(self._dual(), environ={})
+        assert "unknown provider" not in str(excinfo.value)
+
+    def test_lone_cluster_secret_fails_loudly_and_cleanly(self):
+        cfg = LlmConfig(
+            model="openai/deepseek-flash",
+            api_key_secret={"from": "kubernetes",
+                            "key": "tenant/OPENAI_API_KEY"})
+        with pytest.raises(RuntimeError, match="unknown provider 'kubernetes'"):
+            build_llm(cfg, environ={})

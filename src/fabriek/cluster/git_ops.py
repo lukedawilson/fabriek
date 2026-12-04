@@ -14,8 +14,9 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from .run_store import validate_git_ref, validate_git_sha
 
@@ -104,6 +105,30 @@ def _commit_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+@contextmanager
+def scoped_origin(workspace: Path, repo_url: str | None,
+                  token: str | None) -> Iterator[str]:
+    """Attach the credential-bearing origin URL only for one operation.
+
+    The clean URL is restored in ``finally`` on every path (success, git
+    failure, and an exception raised by the caller), so a retained run
+    directory never keeps a token in ``.git/config``.
+    """
+    workspace = Path(workspace)
+    clean = (str(repo_url) if repo_url
+             else _run(["git", "remote", "get-url", "origin"],
+                       cwd=workspace).strip())
+    attached = bool(token) and authenticated_url(clean, token) != clean
+    if attached:
+        _run(["git", "remote", "set-url", "origin",
+              authenticated_url(clean, token)], cwd=workspace)
+    try:
+        yield clean
+    finally:
+        if attached:
+            _run(["git", "remote", "set-url", "origin", clean], cwd=workspace)
+
+
 def clone_workspace(run: dict[str, Any], root: Path,
                     *, token: str | None = None) -> Path:
     """Clone the consumer repo at the submitted commit into a per-run worktree.
@@ -122,31 +147,44 @@ def clone_workspace(run: dict[str, Any], root: Path,
     if git_sha:
         git_sha = validate_git_sha(str(git_sha))
     dest = Path(root) / str(run["run_id"]) / "repo"
-    clone_url = authenticated_url(str(repo_url), token)
     if (dest / ".git").is_dir():
-        _run(["git", "fetch", "--all", "--prune"], cwd=dest)
+        with scoped_origin(dest, str(repo_url), token):
+            _run(["git", "fetch", "--all", "--prune"], cwd=dest)
     else:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        _run(["git", "clone", "--", clone_url, str(dest)])
+        clone_url = authenticated_url(str(repo_url), token)
+        try:
+            _run(["git", "clone", "--", clone_url, str(dest)])
+        finally:
+            # A failed clone can still leave .git/config carrying the
+            # credential; scrub it before the directory is retained.
+            if (dest / ".git").is_dir() and clone_url != repo_url:
+                try:
+                    _run(["git", "remote", "set-url", "origin",
+                          str(repo_url)], cwd=dest)
+                except GitError:
+                    pass
     target = git_sha or (None if git_ref in ("HEAD", None) else git_ref)
     if target:
         _run(["git", "checkout", "--detach", "--end-of-options",
               str(target)], cwd=dest)
-    if clone_url != repo_url:
-        _run(["git", "remote", "set-url", "origin", str(repo_url)], cwd=dest)
     return dest
 
 
 def ensure_branch(workspace: Path, branch: str,
-                  base_sha: str | None = None) -> None:
+                  base_sha: str | None = None, *,
+                  repo_url: str | None = None,
+                  token: str | None = None) -> None:
     """Start the run branch from ``origin/<branch>`` when it exists.
 
     Otherwise create it at the base commit. This runs BEFORE the PVC workspace
     is imported so the import lands on the right base, not on the clone's
-    default branch.
+    default branch. The fetch authenticates through a scoped origin so a
+    private repository resolves without leaving the credential behind.
     """
     workspace = Path(workspace)
-    _run(["git", "fetch", "--all", "--prune"], cwd=workspace)
+    with scoped_origin(workspace, repo_url, token):
+        _run(["git", "fetch", "--all", "--prune"], cwd=workspace)
     exists = subprocess.run(
         ["git", "show-ref", "--verify", "--quiet",
          f"refs/remotes/origin/{branch}"],
@@ -178,17 +216,9 @@ def push_branch(workspace: Path, branch: str, *,
                 token: str | None = None, repo_url: str | None = None) -> None:
     """Push the branch, authenticating over HTTPS and restoring the clean URL."""
     workspace = Path(workspace)
-    clean = repo_url or _run(
-        ["git", "remote", "get-url", "origin"], cwd=workspace).strip()
-    if token:
-        _run(["git", "remote", "set-url", "origin",
-              authenticated_url(clean, token)], cwd=workspace)
-    try:
+    with scoped_origin(workspace, repo_url, token):
         _run(["git", "push", "--set-upstream", "origin", branch],
              cwd=workspace)
-    finally:
-        if token:
-            _run(["git", "remote", "set-url", "origin", clean], cwd=workspace)
 
 
 def set_remote_url(workspace: Path, url: str) -> None:

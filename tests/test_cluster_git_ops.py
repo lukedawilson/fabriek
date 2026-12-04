@@ -8,7 +8,8 @@ import pytest
 
 from fabriek.cluster.git_ops import (GitError, authenticated_url,
                                       clone_workspace, commit_all,
-                                      ensure_branch, push_branch, redact)
+                                      ensure_branch, push_branch, redact,
+                                      scoped_origin)
 
 
 def _git(*argv, cwd=None):
@@ -190,3 +191,62 @@ def test_ensure_branch_keeps_a_submitted_start_point_positional(
                     if argv[:2] == ["git", "checkout"])
     assert checkout == [
         "git", "checkout", "-B", "loop/fanout/x", "--end-of-options", "main"]
+
+
+def test_ensure_branch_starts_at_the_submitted_commit(tmp_path, monkeypatch):
+    _author(monkeypatch)
+    origin, seed = _seed(tmp_path)
+    base = _git("rev-parse", "HEAD", cwd=seed)
+    run = {"run_id": "r1", "repo_url": str(origin), "git_ref": "main"}
+    workspace = clone_workspace(run, tmp_path / "root")
+    ensure_branch(workspace, "loop/fanout/z", base_sha=base,
+                  repo_url=str(origin))
+    assert _git("rev-parse", "--abbrev-ref", "HEAD", cwd=workspace) \
+        == "loop/fanout/z"
+    assert _git("rev-parse", "HEAD", cwd=workspace) == base
+
+
+def test_scoped_origin_attaches_then_restores_on_success(tmp_path):
+    origin, _seed_dir = _seed(tmp_path)
+    workspace = tmp_path / "repo"
+    _git("clone", str(origin), str(workspace))
+    clean = "https://example.test/org/repo.git"
+    _git("remote", "set-url", "origin", clean, cwd=workspace)
+    with scoped_origin(workspace, clean, "tenant-token"):
+        assert "tenant-token" in _git("remote", "get-url", "origin",
+                                      cwd=workspace)
+    assert _git("remote", "get-url", "origin", cwd=workspace) == clean
+
+
+def test_scoped_origin_restores_clean_origin_when_the_operation_raises(
+        tmp_path):
+    origin, _seed_dir = _seed(tmp_path)
+    workspace = tmp_path / "repo"
+    _git("clone", str(origin), str(workspace))
+    clean = "https://example.test/org/repo.git"
+    _git("remote", "set-url", "origin", clean, cwd=workspace)
+    with pytest.raises(GitError, match="boom"):
+        with scoped_origin(workspace, clean, "tenant-token"):
+            assert "tenant-token" in _git("remote", "get-url", "origin",
+                                          cwd=workspace)
+            raise GitError("boom")
+    assert _git("remote", "get-url", "origin", cwd=workspace) == clean
+
+
+def test_failed_branch_fetch_leaves_no_credential(tmp_path, monkeypatch):
+    _author(monkeypatch)
+    origin, _seed_dir = _seed(tmp_path)
+    run = {"run_id": "r1", "repo_url": str(origin), "git_ref": "main"}
+    workspace = clone_workspace(run, tmp_path / "root")
+    clean = "https://example.test/org/repo.git"
+    _git("remote", "set-url", "origin", clean, cwd=workspace)
+
+    def boom(argv, **_kwargs):
+        raise GitError("fetch failed")
+
+    monkeypatch.setattr("fabriek.cluster.git_ops._run", boom)
+    with pytest.raises(GitError):
+        ensure_branch(workspace, "loop/fanout/q", repo_url=clean,
+                      token="tenant-secret-token")
+    monkeypatch.undo()
+    assert _git("remote", "get-url", "origin", cwd=workspace) == clean

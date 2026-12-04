@@ -840,7 +840,7 @@ class TestLlmProfiles:
 
 
 class TestLlmHeadersAndKeyMechanisms:
-    """058 (D2/D3): headers passthrough and exactly-one key mechanism."""
+    """058 (D2/D3) / 081: headers passthrough and key mechanisms."""
 
     def test_headers_default_to_empty(self, tmp_path):
         assert _load(tmp_path, _base()).llm.headers == {}
@@ -860,13 +860,14 @@ class TestLlmHeadersAndKeyMechanisms:
         with pytest.raises(ValidationError, match="api_key_env.*api_key_secret"):
             _load(tmp_path, data)
 
-    def test_both_key_mechanisms_rejected(self, tmp_path):
+    def test_dual_key_mechanisms_are_allowed(self, tmp_path):
+        # 081: env for local use plus an authorized Secret for cluster use.
         data = _base()
         data["llm"]["api_key_secret"] = {
-            "from": "file", "key": "~/.fabriek/auth/copilot.json",
-            "json_key": "access_token"}
-        with pytest.raises(ValidationError, match="exactly one"):
-            _load(tmp_path, data)
+            "from": "kubernetes", "key": "tenant/OPENAI_API_KEY"}
+        cfg = _load(tmp_path, data)
+        assert cfg.llm.api_key_env == "K"
+        assert cfg.llm.api_key_secret.from_ == "kubernetes"
 
     def test_api_key_secret_round_trip(self, tmp_path):
         data = _base()
@@ -990,3 +991,52 @@ def test_rerun_on_resume_rejected_on_agent_step(tmp_path):
     with pytest.raises(ValidationError,
                        match="'rerun_on_resume' is only allowed on 'command'"):
         _load(tmp_path, data)
+
+
+class TestClusterContainment:
+    def _write(self, tmp_path, data):
+        path = tmp_path / "pipeline.yaml"
+        path.write_text(yaml.safe_dump(data))
+        return path
+
+    def test_absolute_custom_prompt_rejected_before_read(self, tmp_path):
+        outside = tmp_path.parent / "outside-prompt.md"
+        outside.write_text("SECRET HOST CONTENT")
+        try:
+            data = _base()
+            data["steps"][0]["custom_prompt"] = str(outside)
+            path = self._write(tmp_path, data)
+            with pytest.raises(ValueError, match="absolute"):
+                load_config(path, clone_root=tmp_path)
+        finally:
+            outside.unlink(missing_ok=True)
+
+    def test_escaping_custom_prompt_rejected(self, tmp_path):
+        data = _base()
+        data["steps"][0]["custom_prompt"] = "../outside.md"
+        path = self._write(tmp_path, data)
+        with pytest.raises(ValueError, match="escapes the cluster clone"):
+            load_config(path, clone_root=tmp_path)
+
+    def test_contained_custom_prompt_reads(self, tmp_path):
+        (tmp_path / "prompt.md").write_text("contained prompt")
+        data = _base()
+        data["steps"][0]["custom_prompt"] = "prompt.md"
+        path = self._write(tmp_path, data)
+        assert load_config(
+            path, clone_root=tmp_path).steps[0].custom_prompt == \
+            "contained prompt"
+
+    def test_path_shaped_profile_rejected_before_resolution(self, tmp_path):
+        (tmp_path / "consumer.yaml").write_text("name: x\n")
+        data = _base()
+        data["profile"] = "./consumer.yaml"
+        path = self._write(tmp_path, data)
+        with pytest.raises(ValueError, match="packaged profile name"):
+            load_config(path, clone_root=tmp_path)
+
+    def test_packaged_profile_name_allowed(self, tmp_path):
+        data = _base()
+        data["profile"] = "python"
+        path = self._write(tmp_path, data)
+        assert load_config(path, clone_root=tmp_path).isolation.image

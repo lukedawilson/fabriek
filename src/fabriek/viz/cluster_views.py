@@ -29,7 +29,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Iterable, Protocol
+from typing import Any, Callable, Iterable, Protocol
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from fabriek.cluster.run_store import (TERMINAL_STATES, Run, RunState,
@@ -103,31 +103,54 @@ class RepoAggregate:
 
 
 class ClusterViewData:
-    """The only read path: tenant and owner come from the token identity."""
+    """The only read path: tenant and owner come from the token identity.
 
-    def __init__(self, store: RunStore):
-        self.store = store
+    A plain store serves local SQLite reads unchanged. The deployed viz passes
+    a ``store_factory`` that builds an API client from the authenticated
+    viewer's own bearer token, so every list/get/steps/events call forwards
+    the same identity that logged the browser in rather than a shared service
+    credential.
+    """
+
+    def __init__(self, store: RunStore | None = None, *,
+                 store_factory: "Callable[[Identity | None], RunStore] | None"
+                 = None):
+        if store is None and store_factory is None:
+            raise ValueError("ClusterViewData needs a store or a store_factory")
+        self._store = store
+        self._store_factory = store_factory
+
+    def _store_for(self, identity: Identity | None) -> RunStore:
+        if self._store_factory is not None:
+            return self._store_factory(identity)
+        return self._store
+
+    @property
+    def store(self) -> RunStore:
+        return self._store_for(None)
 
     def runs_for(self, identity: Identity) -> list[Run]:
         if not identity or not identity.owner_id:
             return []
-        return self.store.list_runs(tenant_id=identity.tenant_id,
-                                    owner_id=identity.owner_id)
+        return self._store_for(identity).list_runs(
+            tenant_id=identity.tenant_id, owner_id=identity.owner_id)
 
     def run_for(self, identity: Identity, run_id: str
                 ) -> tuple[Run, list[StepRecord]] | None:
         if not identity:
             return None
-        run = self.store.get_run(run_id)
+        store = self._store_for(identity)
+        run = store.get_run(run_id)
         if run is None:
             return None
         if (run.tenant_id != identity.tenant_id
                 or run.owner_id != identity.owner_id):
             return None
-        return run, self.store.steps_for_run(run_id)
+        return run, store.steps_for_run(run_id)
 
-    def run_events(self, run: Run) -> list[dict[str, Any]]:
-        return self.store.events_for_run(run.run_id)
+    def run_events(self, run: Run,
+                   identity: Identity | None = None) -> list[dict[str, Any]]:
+        return self._store_for(identity).events_for_run(run.run_id)
 
     def audit_events(self, run: Run) -> list[dict[str, Any]]:
         from fabriek.cluster.git_ops import contained_run_path, run_audit_path
@@ -147,13 +170,15 @@ class ClusterViewData:
         return {step.step_name: step.gate_verdict for step in steps
                 if step.gate_verdict}
 
-    def feedback(self, run: Run) -> list[str]:
+    def feedback(self, run: Run,
+                 identity: Identity | None = None) -> list[str]:
         return [str(event.get("detail"))
-                for event in self.run_events(run)
+                for event in self.run_events(run, identity)
                 if event.get("detail")
                 and "re-adopt" in str(event.get("detail")).lower()]
 
-    def run_logs(self, run: Run, steps: Iterable[StepRecord]) -> list[str]:
+    def run_logs(self, run: Run, steps: Iterable[StepRecord],
+                 identity: Identity | None = None) -> list[str]:
         """Step logs from their recorded refs, else the pod audit trail."""
         from fabriek.cluster.git_ops import contained_run_path
 
@@ -190,8 +215,8 @@ class ClusterViewData:
             return None
         run, steps = found
         return snapshot_payload(
-            run, steps, self.run_logs(run, steps), self.feedback(run),
-            self.gate_verdicts(steps))
+            run, steps, self.run_logs(run, steps, identity),
+            self.feedback(run, identity), self.gate_verdicts(steps))
 
     def windowed_runs(self, identity: Identity, *, days: int = 30,
                       now: datetime | None = None) -> list[Run]:
@@ -202,8 +227,8 @@ class ClusterViewData:
         current = now or datetime.now(timezone.utc)
         cutoff = current - timedelta(days=days)
         runs: list[Run] = []
-        for run in self.store.list_runs(tenant_id=identity.tenant_id,
-                                        owner_id=identity.owner_id):
+        for run in self._store_for(identity).list_runs(
+                tenant_id=identity.tenant_id, owner_id=identity.owner_id):
             try:
                 created = datetime.fromisoformat(run.created_at)
             except ValueError:
@@ -516,12 +541,15 @@ def _fingerprint(snapshot: dict[str, Any]) -> str:
     return json.dumps(snapshot, sort_keys=True)
 
 
-def _handler_class(store: RunStore | None, token_map: TokenMap, *,
-                   source: ViewSource | None = None,
-                   poll_interval: float = DEFAULT_POLL_INTERVAL,
-                   heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
-                   ) -> type[BaseHTTPRequestHandler]:
-    data = ClusterViewData(store) if store is not None else None
+def _handler_class(
+        store: RunStore | None, token_map: TokenMap, *,
+        source: ViewSource | None = None,
+        store_factory: "Callable[[Identity | None], RunStore] | None" = None,
+        poll_interval: float = DEFAULT_POLL_INTERVAL,
+        heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
+) -> type[BaseHTTPRequestHandler]:
+    data = (ClusterViewData(store, store_factory=store_factory)
+            if store is not None or store_factory is not None else None)
     view_source: ViewSource = source if source is not None else data
 
     class Handler(BaseHTTPRequestHandler):
@@ -687,12 +715,12 @@ def _handler_class(store: RunStore | None, token_map: TokenMap, *,
                                "application/json")
                     return
                 run, steps = found
-                feedback = data.feedback(run)
+                feedback = data.feedback(run, identity)
                 commit_sha = (getattr(run, "commit_sha", None)
                               or (run.overrides or {}).get("commit_sha"))
                 self._send(HTTPStatus.OK, render_per_run(
                     viewer_id=identity.owner_id, run=run, steps=steps,
-                    logs=data.run_logs(run, steps),
+                    logs=data.run_logs(run, steps, identity),
                     feedback=feedback,
                     gate_verdicts=data.gate_verdicts(steps),
                     lease_held=lease_held(run),
@@ -786,6 +814,8 @@ def serve_cluster_viz(store: RunStore | None, port: int = 0,
                       host: str = "127.0.0.1", *,
                       token_map: TokenMap | None = None,
                       source: ViewSource | None = None,
+                      store_factory: "Callable[[Identity | None], RunStore] | None"
+                      = None,
                       poll_interval: float = DEFAULT_POLL_INTERVAL,
                       heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
                       ) -> tuple[_ReuseSafeServer, threading.Thread]:
@@ -794,6 +824,7 @@ def serve_cluster_viz(store: RunStore | None, port: int = 0,
     httpd = _ReuseSafeServer(
         (host, port),
         _handler_class(store, tokens, source=source,
+                       store_factory=store_factory,
                        poll_interval=poll_interval,
                        heartbeat_interval=heartbeat_interval))
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -807,3 +838,24 @@ def serve_cluster_viz_at(path: str | Path, port: int = 8000,
                          ) -> tuple[_ReuseSafeServer, threading.Thread]:
     store = RunStore(path, read_only=True)
     return serve_cluster_viz(store, port, host=host, token_map=token_map)
+
+
+def serve_cluster_viz_api(api_url: str, port: int = 8000,
+                          host: str = "127.0.0.1", *,
+                          token_map: TokenMap | None = None
+                          ) -> tuple[_ReuseSafeServer, threading.Thread]:
+    """Serve the deployed viz, forwarding each viewer's own bearer token.
+
+    ``RunApiStore`` is built per request from the authenticated identity so a
+    viewer can only ever read its own tenant/owner scope; no shared service
+    token is used and unauthenticated routes never build a client.
+    """
+    from fabriek.cluster.api_client import RunApiStore
+    from fabriek.cluster.workers import ApiClient
+
+    def factory(identity: Identity | None) -> RunStore:
+        token = identity.token if identity is not None else None
+        return RunApiStore(ApiClient(api_url, token=token))
+
+    return serve_cluster_viz(None, port, host=host, token_map=token_map,
+                             store_factory=factory)

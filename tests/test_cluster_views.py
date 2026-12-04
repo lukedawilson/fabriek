@@ -531,3 +531,71 @@ def test_snapshot_lease_is_terminal_aware(store):
     assert live["lease"] == {"held": True, "worker_id": "worker-x"}
     terminal = data.run_snapshot(OWNER_1, done.run_id)
     assert terminal["lease"] == {"held": False, "worker_id": None}
+
+
+class _StatusClient:
+    def __init__(self, status):
+        self.status = status
+
+    def get_run(self, run_id):
+        from fabriek.cluster.workers import ApiClientError
+        raise ApiClientError(f"GET /runs/{run_id} failed with {self.status}",
+                             status=self.status)
+
+
+def test_run_api_store_classifies_404_by_status_not_text():
+    from fabriek.cluster.api_client import RunApiStore
+    from fabriek.cluster.workers import (ApiClientError,
+                                         ApiClientTransportError)
+
+    assert RunApiStore(_StatusClient(404)).get_run("run-404") is None
+    for status in (401, 403, 500):
+        with pytest.raises(ApiClientError) as excinfo:
+            RunApiStore(_StatusClient(status)).get_run("run-404")
+        assert excinfo.value.status == status
+    with pytest.raises(ApiClientTransportError):
+        class _Transport:
+            def get_run(self, run_id):
+                raise ApiClientTransportError("boom", maybe_sent=False)
+        RunApiStore(_Transport()).get_run("run-404")
+
+
+def test_deployed_viz_forwards_each_viewers_own_bearer():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from fabriek.cluster.auth import TokenMap
+    from fabriek.viz.cluster_views import serve_cluster_viz_api
+
+    seen: list[str] = []
+
+    class Recorder(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization", ""))
+            body = json.dumps({"runs": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    api = ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    api_url = f"http://127.0.0.1:{api.server_address[1]}"
+    try:
+        httpd, _thread = serve_cluster_viz_api(api_url, 0, token_map=TOKENS)
+        try:
+            for viewer in (OWNER_1, OWNER_2):
+                status, _headers, _body = _get(
+                    httpd.server_address[1], "/runs/data",
+                    cookie=viewer.token)
+                assert status == 200
+            assert f"Bearer {OWNER_1.token}" in seen
+            assert f"Bearer {OWNER_2.token}" in seen
+        finally:
+            httpd.shutdown()
+    finally:
+        api.shutdown()

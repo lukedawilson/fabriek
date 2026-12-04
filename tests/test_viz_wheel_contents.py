@@ -33,6 +33,9 @@ def test_wheel_contains_viz_vendor_files(tmp_path: Path) -> None:
         for p in VENDOR_DIR.iterdir()
         if p.is_file()
     }
+    # The login shim is served from disk at runtime (cluster_views local
+    # assets), so it too must ship inside the wheel.
+    expected.add("fabriek/viz/assets/text-input.js")
     assert expected, "source-tree vendor/ is empty; run tools/vendor_carbon_wc.py"
 
     # --no-build-isolation keeps the suite offline: an isolated build env
@@ -57,7 +60,6 @@ def test_wheel_contains_viz_vendor_files(tmp_path: Path) -> None:
 
     missing = sorted(expected - names)
     assert not missing, (
-        f"wheel is missing viz vendor assets {missing}; add "
-        '"fabriek.viz" = ["vendor/*"] to [tool.setuptools.package-data] '
-        "in pyproject.toml"
+        f"wheel is missing viz assets {missing}; add the missing entries to "
+        "\"fabriek.viz\" in [tool.setuptools.package-data] in pyproject.toml"
     )

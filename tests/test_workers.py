@@ -29,7 +29,7 @@ def api(tmp_path):
 
 
 def _run(store, *, steps=(), **extra):
-    overrides = {"steps": list(steps)}
+    overrides = {"submission_version": 1, "steps": list(steps)}
     overrides.update(extra)
     return store.submit_run(
         tenant_id="t", owner_id="o", repo_url="u", git_ref="main",
@@ -68,6 +68,7 @@ def test_resume_skips_passed_steps_without_a_backend(api):
 
     worker = Worker(client, worker_id="w1", backend_factory=must_not_be_called)
     result = worker.process({"run_id": run.run_id, "overrides": {
+        "submission_version": 1,
         "steps": [{"name": "dev", "argv": ["true"]}]}})
     assert result["state"] == "COMPLETED"
 
@@ -225,7 +226,10 @@ def test_readoption_notes_and_resumes_from_the_last_passed_step(api, fake_sandbo
 
 def test_submit_derives_identity_from_the_worker_token(api):
     store, client = api
-    run = client.submit(owner_id="o", repo_url="https://example.test/repo.git", git_ref="main")
+    run = client.submit(owner_id="o", repo_url="https://example.test/repo.git",
+                        git_ref="main",
+                        overrides={"submission_version": 1,
+                                   "pipeline_relpath": "fabriek/pipeline.yaml"})
     assert (run["tenant_id"], run["owner_id"]) == ("t", "o")
 
 
@@ -277,7 +281,8 @@ def test_backend_from_run_builds_a_k8s_backend():
                                     "cpus": 1.0}}})
     assert isinstance(backend, K8sBackend)
     assert backend.config.image == DIGEST
-    assert backend.config.namespace == "fabriek-run-r1"
+    assert backend.config.namespace == "fabriek-sandbox"
+    assert backend.config.workspace_pvc == "workspace-r1"
 
 
 def test_backend_from_run_requires_a_digest_image():
@@ -453,8 +458,7 @@ def test_worker_exports_then_imports_the_workspace(api, fake_sandbox):
 def test_worker_invokes_every_provisioning_hook_and_destroys(api, fake_sandbox):
     store, client = api
     calls: list[str] = []
-    for name in ("ensure_namespace", "ensure_workspace_pvc",
-                 "ensure_network_policy"):
+    for name in ("ensure_workspace_pvc", "ensure_network_policy"):
         setattr(fake_sandbox, name, lambda _n=name: calls.append(_n))
     fake_sandbox.export_workspace = lambda _root: calls.append("export")
     fake_sandbox.import_workspace = lambda _root: calls.append("import")
@@ -465,8 +469,8 @@ def test_worker_invokes_every_provisioning_hook_and_destroys(api, fake_sandbox):
                     backend_factory=lambda _run: fake_sandbox,
                     workspace_factory=lambda _run: "/tmp/run-workspace")
     assert worker.run_once()["state"] == "COMPLETED"
-    assert calls == ["ensure_namespace", "ensure_workspace_pvc",
-                     "ensure_network_policy", "export", "import", "destroy"]
+    assert calls == ["ensure_workspace_pvc", "ensure_network_policy",
+                     "export", "import", "destroy"]
 
 
 def test_a_gate_records_gate_review_and_notifies_waiting(api, fake_sandbox):
@@ -517,16 +521,33 @@ def test_worker_provisions_and_runs_a_step_on_a_real_cluster(tmp_path):
     workspace.mkdir()
     (workspace / "hello.txt").write_text("hello from the clone\n",
                                          encoding="utf-8")
-    run = _run(store, steps=[{"name": "read", "argv": [
-        "cat", "/workspace/hello.txt"]}],
-        isolation={"image": DIGEST}, sandbox_namespace=namespace)
+    (workspace / "fabriek").mkdir()
+    (workspace / "fabriek" / "pipeline.yaml").write_text(
+        "name: live\n"
+        "max_attempts: 1\n"
+        "deps_policy: open\n"
+        "llm:\n"
+        "  model: openai/test-model\n"
+        "  api_key_env: OPENAI_API_KEY\n"
+        "steps:\n"
+        "  - name: read\n"
+        "    command: cat /workspace/hello.txt\n"
+        "    on_pass: success\n",
+        encoding="utf-8")
+    from fabriek.cluster.submit import pipeline_overrides
+
+    overrides = pipeline_overrides(workspace / "fabriek" / "pipeline.yaml",
+                                   repo_root=workspace)
+    overrides["sandbox_namespace"] = namespace
+    run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                           git_ref="main", overrides=overrides)
 
     def backend_factory(_run):
         config = K8sBackendConfig(
             namespace=namespace, image=DIGEST, workspace_pvc="workspace",
             run_id=run.run_id, tenant_id="t", owner_id="o",
             audit_path=tmp_path / "audit.jsonl", kubeconfig=kubeconfig,
-            timeout=300.0, manage_namespace=manage_namespace)
+            timeout=300.0)
         return K8sBackend(config)
 
     worker = Worker(client, worker_id="w1", backend_factory=backend_factory,
@@ -788,16 +809,24 @@ def test_a_run_without_a_github_ref_completes(api, fake_sandbox):
     assert store.get_run(run.run_id).commit_sha == "c0ffee"
 
 
+def _fake_provider(values):
+    class Provider:
+        def resolve(self, keys, selectors=None):
+            return {key: values.get(key, "v") for key in keys}
+    return Provider()
+
+
 def test_runner_secrets_are_keyed_by_ref_name(monkeypatch):
     """The stage nodes index Runtime.secrets by ref name; the worker must not
     hand them an env-name-keyed map (ref != key otherwise KeyErrors)."""
-    from fabriek.cluster.workers import Worker
+    import fabriek.cluster.workers as workers_mod
 
-    monkeypatch.setenv("KINDIE_CLIENT_SECRET", "v")
+    monkeypatch.setattr(workers_mod, "_secret_provider_from_run",
+                        lambda _run: _fake_provider({"tenant/KINDIE": "v"}))
     run = {"run_id": "r", "overrides": {"secrets": {
-        "kinde-client-secret": {"from": "env",
-                                "key": "KINDIE_CLIENT_SECRET"}}}}
-    assert Worker._resolved_runner_secrets(run) == {
+        "kinde-client-secret": {"from": "kubernetes",
+                                "key": "tenant/KINDIE"}}}}
+    assert workers_mod.Worker._resolved_runner_secrets(run) == {
         "kinde-client-secret": "v"}
 
 
@@ -841,13 +870,15 @@ def test_readoption_resets_the_failed_step_and_later_passes(api, fake_sandbox):
 
 
 def test_a_token_ref_resolves_through_the_pipeline_secret_spec(monkeypatch):
-    from fabriek.cluster.workers import _resolve_secret
+    import fabriek.cluster.workers as workers_mod
 
-    monkeypatch.setenv("GIT_TOKEN", "tok")
+    monkeypatch.setattr(workers_mod, "_secret_provider_from_run",
+                        lambda _run: _fake_provider({"tenant/GIT": "tok"}))
     run = {"run_id": "r", "overrides": {
         "git_token_ref": "git-token",
-        "secrets": {"git-token": {"from": "env", "key": "GIT_TOKEN"}}}}
-    assert _resolve_secret(run, "git_token_ref") == "tok"
+        "secrets": {"git-token": {"from": "kubernetes",
+                                  "key": "tenant/GIT"}}}}
+    assert workers_mod._resolve_secret(run, "git_token_ref") == "tok"
 
 
 def test_agent_step_injects_a_ref_keyed_secret(tmp_path, monkeypatch):
@@ -867,23 +898,25 @@ llm:
   api_key_env: TEST_KEY
 secrets:
   kinde-client-secret:
-    from: env
-    key: KINDIE_CLIENT_SECRET
+    from: kubernetes
+    key: tenant/KINDIE
 steps:
   - name: dev
     agent: dev
     secrets: [kinde-client-secret]
     on_pass: success
 """)
-    monkeypatch.setenv("KINDIE_CLIENT_SECRET", "v")
+    import fabriek.cluster.workers as workers_mod
+
+    monkeypatch.setattr(workers_mod, "_secret_provider_from_run",
+                        lambda _run: _fake_provider({"tenant/KINDIE": "v"}))
     cfg = load_config(pipeline)
-    resolved = Worker._resolved_runner_secrets({"run_id": "r", "overrides": {
-        "secrets": {"kinde-client-secret": {"from": "env",
-                                            "key": "KINDIE_CLIENT_SECRET"}}}})
-    # Env/file refs inject under the spec key (existing contract); the point
-    # is that the ref-keyed map still answers the by-ref lookup.
+    resolved = workers_mod.Worker._resolved_runner_secrets(
+        {"run_id": "r", "overrides": {"secrets": {
+            "kinde-client-secret": {"from": "kubernetes",
+                                    "key": "tenant/KINDIE"}}}})
     assert step_secret_env(cfg, cfg.steps[0], resolved) == {
-        "KINDIE_CLIENT_SECRET": "v"}
+        "kinde-client-secret": "v"}
 
 
 class _FakeResponse:
@@ -1122,15 +1155,19 @@ def test_backend_from_run_accepts_a_contained_audit_path(tmp_path,
     assert backend.config.audit_path == audit.resolve()
 
 
-def test_backend_from_run_forwards_manage_namespace(tmp_path, monkeypatch):
+def test_backend_from_run_ignores_submitted_namespace_overrides(
+        tmp_path, monkeypatch):
     from fabriek.cluster.workers import _backend_from_run
 
     monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
     run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
+           "sandbox_namespace": "attacker-ns",
            "overrides": {"isolation": {"image": _DIGEST},
-                         "manage_namespace": False}}
+                         "manage_namespace": False,
+                         "workspace_pvc": "shared"}}
     backend = _backend_from_run(run)
-    assert backend.config.manage_namespace is False
+    assert backend.config.namespace == "fabriek-sandbox"
+    assert backend.config.workspace_pvc == "workspace-run-1"
 
 
 def test_default_report_falls_back_to_the_contained_audit_path(
@@ -1165,8 +1202,8 @@ def test_cleanup_uses_a_non_strict_backend_so_deletion_always_proceeds(
     captured: dict = {}
 
     class Backend:
-        def delete_namespace(self):
-            captured["deleted"] = True
+        def cleanup_run(self):
+            captured["cleaned"] = True
 
         def destroy(self):
             captured["destroyed"] = True
@@ -1178,10 +1215,11 @@ def test_cleanup_uses_a_non_strict_backend_so_deletion_always_proceeds(
     monkeypatch.setattr(workers_mod, "_backend_from_run",
                         fake_backend_from_run)
     run = {"run_id": "run-1", "tenant_id": "t", "owner_id": "o",
-           "overrides": {"audit_path": str(tmp_path / "outside.jsonl")}}
+           "overrides": {"submission_version": 1,
+                         "audit_path": str(tmp_path / "outside.jsonl")}}
     workers_mod.cleanup_run_resources(run)
     assert captured["strict"] is False
-    assert captured["deleted"] is True
+    assert captured["cleaned"] is True
     assert captured["destroyed"] is True
 
 
@@ -1230,25 +1268,243 @@ def test_lease_keeper_skips_annotation_without_a_pod_namespace(monkeypatch):
     assert calls == []
 
 
-def test_cleanup_of_a_shared_namespace_never_deletes_it(tmp_path, monkeypatch):
-    import fabriek.cluster.k8s_backend as backend_mod
+def test_cleanup_removes_run_data_only_after_kubernetes_succeeds(
+        tmp_path, monkeypatch):
     import fabriek.cluster.workers as workers_mod
 
     monkeypatch.setenv("FABRIEK_CLUSTER_WORKSPACES", str(tmp_path))
-    observed: dict = {}
-    real_delete = backend_mod.K8sBackend.delete_namespace
+    run_dir = tmp_path / "run-shared"
+    (run_dir / "repo").mkdir(parents=True)
 
-    def spy(self):
-        observed["manage_namespace"] = self.config.manage_namespace
-        return real_delete(self)
+    class FailingBackend:
+        def cleanup_run(self):
+            raise RuntimeError("pod still terminating")
 
-    def forbid_cluster_call(_self):
-        raise AssertionError("a shared namespace must never be touched")
+        def destroy(self):
+            pass
 
-    monkeypatch.setattr(backend_mod.K8sBackend, "delete_namespace", spy)
-    monkeypatch.setattr(backend_mod.K8sBackend, "_load", forbid_cluster_call)
     run = {"run_id": "run-shared", "tenant_id": "t", "owner_id": "o",
-           "overrides": {"isolation": {"image": _DIGEST},
-                         "manage_namespace": False}}
-    workers_mod.cleanup_run_resources(run)
-    assert observed["manage_namespace"] is False
+           "overrides": {"submission_version": 1}}
+    with pytest.raises(RuntimeError):
+        workers_mod.cleanup_run_resources(
+            run, backend_factory=lambda _run: FailingBackend())
+    assert run_dir.exists()
+
+    class Backend:
+        def cleanup_run(self):
+            pass
+
+        def destroy(self):
+            pass
+
+    workers_mod.cleanup_run_resources(
+        run, backend_factory=lambda _run: Backend())
+    assert not run_dir.exists()
+
+
+_PIPELINE_FOR_VERIFY = """name: verify
+max_attempts: 2
+deps_policy: open
+agents_dir: agents
+llm:
+  model: openai/test-model
+  api_key_env: OPENAI_API_KEY
+  api_key_secret:
+    from: kubernetes
+    key: tenant/OPENAI_API_KEY
+steps:
+  - name: dev
+    command: "true"
+    mounts: [{path: ".", mode: rw}]
+    on_pass: success
+"""
+
+
+def _committed_overrides(tmp_path):
+    from fabriek.cluster.submit import pipeline_overrides
+
+    workspace = tmp_path / "clone"
+    (workspace / "fabriek").mkdir(parents=True)
+    pipeline = workspace / "fabriek" / "pipeline.yaml"
+    pipeline.write_text(_PIPELINE_FOR_VERIFY, encoding="utf-8")
+    return workspace, pipeline_overrides(pipeline, repo_root=workspace)
+
+
+def test_worker_rejects_a_legacy_row_before_any_work(api):
+    store, client = api
+    run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                           git_ref="main",
+                           overrides={"steps": [{"name": "dev",
+                                                 "argv": ["true"]}]})
+    calls: list[object] = []
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _r: calls.append(_r),
+                    workspace_factory=lambda _r: calls.append(_r))
+    result = worker.run_once()
+    assert result["state"] == "FAILED"
+    assert "version-1" in store.events_for_run(run.run_id)[-1]["detail"]
+    assert calls == []
+
+
+def test_worker_rejects_forged_executable_overrides_before_a_pod(
+        api, tmp_path):
+    import copy
+
+    def forge_steps(o):
+        o["steps"][0]["command"] = "rm -rf /"
+        o["steps"][0]["argv"] = ["rm", "-rf", "/"]
+
+    def forge_verdicts(o):
+        o["steps"][0]["verdicts"] = {"pass": "OK", "fail": "NO"}
+
+    mutators = {
+        "steps": forge_steps,
+        "routing": lambda o: o["steps"][0].__setitem__("on_pass", "failure"),
+        "retry": lambda o: o["steps"][0].__setitem__("retry", True),
+        "verdicts": forge_verdicts,
+        "mounts": lambda o: o["steps"][0].__setitem__("mounts", []),
+        "egress": lambda o: o["steps"][0].__setitem__(
+            "egress", {"class": "browser", "targets": []}),
+        "isolation": lambda o: o["isolation"].__setitem__("memory", "8g"),
+        "image": lambda o: o["isolation"].__setitem__(
+            "image", "registry.example/evil@sha256:" + "0" * 64),
+        "cpus": lambda o: o["isolation"].__setitem__("cpus", 8),
+        "action": lambda o: o["steps"][0].__setitem__("action", "commit"),
+        "shell": lambda o: o["steps"][0].__setitem__("shell", True),
+        "timeout": lambda o: o["steps"][0].__setitem__("timeout", 1.0),
+        "secrets": lambda o: o["secrets"].__setitem__(
+            "pat", {"from": "kubernetes", "key": "tenant/GIT_PAT"}),
+        "llm_auth": lambda o: o["llm_auth"]["default"].__setitem__(
+            "api_key_env", "SOMEONE_ELSE"),
+    }
+    store, client = api
+    for label, mutate in mutators.items():
+        workspace, overrides = _committed_overrides(tmp_path / label)
+        forged = copy.deepcopy(overrides)
+        mutate(forged)
+        run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                               git_ref="main", overrides=forged)
+        calls: list[object] = []
+        worker = Worker(client, worker_id=f"w-{label}",
+                        backend_factory=lambda _r: calls.append(_r),
+                        workspace_factory=lambda _r, w=workspace: w)
+        result = worker.run_once()
+        assert result["state"] == "FAILED", label
+        assert "differs from the committed pipeline" in (
+            store.events_for_run(run.run_id)[-1]["detail"]), label
+        assert calls == [], label
+
+
+def test_worker_rejects_submitted_specs_without_a_clone(api, tmp_path):
+    store, client = api
+    _workspace, overrides = _committed_overrides(tmp_path)
+    run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                           git_ref="main", overrides=overrides)
+    calls: list[object] = []
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _r: calls.append(_r))
+    result = worker.run_once()
+    assert result["state"] == "FAILED"
+    assert "worker clone is absent" in (
+        store.events_for_run(run.run_id)[-1]["detail"])
+    assert calls == []
+
+
+def test_worker_honours_a_permitted_max_attempts_override(api, tmp_path,
+                                                          fake_sandbox):
+    from fabriek.cluster.submit import pipeline_overrides
+
+    store, client = api
+    workspace = tmp_path / "clone"
+    (workspace / "fabriek").mkdir(parents=True)
+    pipeline = workspace / "fabriek" / "pipeline.yaml"
+    pipeline.write_text(
+        "name: budget\nmax_attempts: 1\ndeps_policy: open\nagents_dir: agents\n"
+        "llm:\n  model: openai/test-model\n  api_key_env: OPENAI_API_KEY\n"
+        "  api_key_secret:\n    from: kubernetes\n"
+        "    key: tenant/OPENAI_API_KEY\n"
+        "steps:\n  - name: dev\n    command: \"false\"\n"
+        "    mounts: [{path: \".\", mode: rw}]\n"
+        "    on_fail: {goto: dev, retry: true}\n    on_pass: success\n",
+        encoding="utf-8")
+    overrides = pipeline_overrides(pipeline, repo_root=workspace)
+    # A CLI --max-attempts is a permitted execution parameter, not forged
+    # pipeline content: it must run with the overridden budget.
+    overrides["max_attempts"] = 2
+    fake_sandbox.script(lambda _request: (1, "", False))
+    run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                           git_ref="main", overrides=overrides)
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    workspace_factory=lambda _run: workspace)
+    result = worker.run_once()
+    assert result["state"] == "FAILED"
+    assert "exhausted its 2 attempt(s)" in (
+        store.events_for_run(run.run_id)[-1]["detail"])
+
+
+def test_worker_uses_the_committed_budget_when_the_override_is_omitted(
+        api, tmp_path, fake_sandbox):
+    from fabriek.cluster.submit import pipeline_overrides
+
+    store, client = api
+    workspace = tmp_path / "clone"
+    (workspace / "fabriek").mkdir(parents=True)
+    pipeline = workspace / "fabriek" / "pipeline.yaml"
+    pipeline.write_text(
+        "name: budget\nmax_attempts: 2\ndeps_policy: open\n"
+        "agents_dir: agents\n"
+        "llm:\n  model: openai/test-model\n  api_key_env: OPENAI_API_KEY\n"
+        "  api_key_secret:\n    from: kubernetes\n"
+        "    key: tenant/OPENAI_API_KEY\n"
+        "steps:\n  - name: dev\n    command: \"false\"\n"
+        "    mounts: [{path: \".\", mode: rw}]\n"
+        "    on_fail: {goto: dev, retry: true}\n    on_pass: success\n",
+        encoding="utf-8")
+    overrides = pipeline_overrides(pipeline, repo_root=workspace)
+    # A direct API submission may omit max_attempts entirely; the worker must
+    # still apply the committed pipeline's budget, never a silent default of 1.
+    overrides.pop("max_attempts")
+    fake_sandbox.script(lambda _request: (1, "", False))
+    run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                           git_ref="main", overrides=overrides)
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _run: fake_sandbox,
+                    workspace_factory=lambda _run: workspace)
+    result = worker.run_once()
+    assert result["state"] == "FAILED"
+    assert "exhausted its 2 attempt(s)" in (
+        store.events_for_run(run.run_id)[-1]["detail"])
+
+
+def test_worker_rejects_a_committed_pipeline_with_companions(api, tmp_path):
+    from fabriek.cluster.submit import executable_overrides
+    from fabriek.core.config import load_config
+
+    store, client = api
+    workspace = tmp_path / "clone"
+    (workspace / "fabriek").mkdir(parents=True)
+    pipeline = workspace / "fabriek" / "pipeline.yaml"
+    pipeline.write_text(
+        "name: with-companions\ndeps_policy: open\nagents_dir: agents\n"
+        "llm:\n  model: openai/test-model\n  api_key_env: OPENAI_API_KEY\n"
+        "  api_key_secret:\n    from: kubernetes\n"
+        "    key: tenant/OPENAI_API_KEY\n"
+        "companions:\n  platform: {path: /tmp/platform}\n"
+        "steps:\n  - name: dev\n    command: \"true\"\n"
+        "    mounts: [{path: \".\", mode: rw}]\n    on_pass: success\n",
+        encoding="utf-8")
+    # A direct API caller could persist this payload even though the CLI
+    # refuses companions; the worker must reject it before any pod.
+    overrides = executable_overrides(load_config(pipeline))
+    overrides["pipeline_relpath"] = "fabriek/pipeline.yaml" 
+    run = store.submit_run(tenant_id="t", owner_id="o", repo_url="u",
+                           git_ref="main", overrides=overrides)
+    calls: list[object] = []
+    worker = Worker(client, worker_id="w1",
+                    backend_factory=lambda _r: calls.append(_r),
+                    workspace_factory=lambda _run: workspace)
+    result = worker.run_once()
+    assert result["state"] == "FAILED"
+    assert "companions" in store.events_for_run(run.run_id)[-1]["detail"]
+    assert calls == []

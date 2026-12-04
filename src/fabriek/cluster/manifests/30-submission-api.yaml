@@ -16,6 +16,10 @@ spec:
     metadata:
       labels:
         app: fabriek-submission-api
+      annotations:
+        # Rolls the API when the tenant map changes so a startup parse never
+        # leaves a stale map in use.
+        fabriek.io/tenant-map-hash: "__TENANT_MAP_HASH__"
     spec:
       securityContext:
         fsGroup: 1000
@@ -50,10 +54,12 @@ spec:
                 secretKeyRef:
                   name: fabriek-system-tokens
                   key: tokens
-          envFrom:
-            - secretRef:
-                name: fabriek-tenant-secrets
-                optional: true
+            # The non-sensitive tenant -> Secret map (names only).
+            - name: FABRIEK_TENANT_MAP
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-tenant-map
+                  key: map
           volumeMounts:
             # The run store is the API's single-writer RWO claim and is
             # mounted nowhere else.

@@ -36,7 +36,9 @@ def test_unknown_cluster_command_is_loud(capsys):
 
 def test_apply_dry_run_prints_valid_manifests(capsys):
     assert run_cluster(
-        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE]) == 0
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--run-data-storage-class", "local-path",
+         "--run-data-access-mode", "ReadWriteOnce"]) == 0
     output = capsys.readouterr().out
     assert "kind: Namespace" in output
     assert "fabriek-system" in output
@@ -66,7 +68,9 @@ def test_worker_role_is_namespaced_and_least_privilege():
 
 
 def test_bundled_manifests_validate():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     assert documents
     validate_manifests(documents, allowed_unpinned={ENGINE_IMAGE})
 
@@ -85,13 +89,19 @@ def test_manifests_are_digest_pinned_except_the_engine_override():
             assert "@sha256:" in line or "__ENGINE_IMAGE__" in line
 
 
-def test_per_run_template_enforces_psa_and_dual_dns():
-    from fabriek.cluster.deploy import TEMPLATES_DIR
-    text = (TEMPLATES_DIR / "per-run-namespace.yaml").read_text()
-    assert "pod-security.kubernetes.io/enforce: restricted" in text
-    assert "protocol: UDP" in text
-    assert "protocol: TCP" in text
-    assert "k8s-app: kube-dns" in text
+def test_static_sandbox_namespace_enforces_psa_restricted():
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    ns = next(d for d in documents if d.get("kind") == "Namespace"
+              and d["metadata"]["name"] == "fabriek-sandbox")
+    labels = ns["metadata"]["labels"]
+    assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    assert labels["pod-security.kubernetes.io/audit"] == "restricted"
+    assert labels["pod-security.kubernetes.io/warn"] == "restricted"
+    sa = next(d for d in documents if d.get("kind") == "ServiceAccount"
+              and d["metadata"].get("namespace") == "fabriek-sandbox")
+    assert sa["automountServiceAccountToken"] is False
 
 
 def test_validation_rejects_a_load_balancer():
@@ -116,12 +126,16 @@ def test_apply_refuses_without_the_client(monkeypatch):
     if importlib.util.find_spec("kubernetes") is not None:
         pytest.skip("kubernetes is installed in this environment")
     with pytest.raises(ManifestError, match="cloud"):
-        apply_manifests(load_manifests(engine_image=ENGINE_IMAGE),
+        apply_manifests(load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce"),
                         allowed_unpinned={ENGINE_IMAGE})
 
 
 def test_control_plane_deployments_carry_runtime_env():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     by_name = {(d.get("kind"), d.get("metadata", {}).get("name")): d
                for d in documents}
 
@@ -148,7 +162,9 @@ def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
     text = "\n".join(path.read_text() for path in manifest_files())
     assert "ghcr.io/lukedawilson/fabriek/dev@" not in text
     assert "__ENGINE_IMAGE__" in text
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     images = set()
     for doc in documents:
         if doc.get("kind") == "CronJob":
@@ -162,70 +178,165 @@ def test_control_plane_uses_the_engine_image_not_the_sandbox_image():
     assert images == {ENGINE_IMAGE}
 
 
-def test_worker_identity_is_bound_and_cluster_roles_grant_no_secrets():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
-    bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"]
-    subjects = {(s["kind"], s["name"], s["namespace"])
-                for binding in bindings for s in binding["subjects"]}
-    # The worker is the only cluster-scoped workload identity (ID-3): it
-    # provisions per-run namespaces and creates the sandbox Role. The API is
-    # namespaced; the viz has no token.
-    assert ("ServiceAccount", "fabriek-worker", "fabriek-system") in subjects
-    assert ("ServiceAccount", "fabriek-control-plane",
-            "fabriek-system") not in subjects
+def test_no_cluster_scoped_roles_or_bindings_remain():
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    assert not [d for d in documents if d.get("kind") == "ClusterRole"]
+    assert not [d for d in documents
+                if d.get("kind") == "ClusterRoleBinding"]
     by_name = {(d.get("kind"), d.get("metadata", {}).get("name")): d
                for d in documents}
     worker_spec = by_name[("Deployment", "fabriek-workers")]["spec"][
         "template"]["spec"]
     assert worker_spec["serviceAccountName"] == "fabriek-worker"
-    cluster_roles = {d["metadata"]["name"]: d for d in documents
-                     if d.get("kind") == "ClusterRole"}
-    assert cluster_roles
-    for binding in bindings:
-        assert binding["roleRef"]["name"] in cluster_roles
-    # Cluster-wide Secrets access stays absent: the worker reads tenant
-    # Secrets through the namespaced fabriek-system Role instead.
-    granted = {resource
-               for role in cluster_roles.values()
-               for rule in role.get("rules", [])
+    worker_role = by_name[("Role", "fabriek-worker")]
+    assert worker_role["metadata"]["namespace"] == "fabriek-sandbox"
+    granted = {resource for rule in worker_role["rules"]
                for resource in rule.get("resources", [])}
     assert "secrets" not in granted
+    assert "namespaces" not in granted
+    assert "serviceaccounts" not in granted
 
 
-def test_tenant_secrets_read_role_binds_the_worker():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+def test_tenant_secrets_role_is_exact_and_binds_the_worker():
+    documents = load_manifests(
+        engine_image=ENGINE_IMAGE,
+        run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce",
+        tenant_map={"alpha": "tenant-alpha", "beta": "tenant-beta"})
     roles = {(d.get("kind"), d.get("metadata", {}).get("namespace"),
               d.get("metadata", {}).get("name")): d for d in documents}
-    role = roles[("Role", "fabriek-system", "fabriek-secrets-read")]
-    resources = {res for rule in role["rules"] for res in rule["resources"]}
-    assert "secrets" in resources
-    bindings = [d for d in documents if d.get("kind") == "RoleBinding"
-                and d["metadata"].get("namespace") == "fabriek-system"
-                and d["metadata"]["name"] == "fabriek-secrets-read"]
-    assert bindings
+    role = roles[("Role", "fabriek-system", "fabriek-tenant-secrets")]
+    assert role["rules"] == [{
+        "apiGroups": [""], "resources": ["secrets"],
+        "resourceNames": ["tenant-alpha", "tenant-beta"], "verbs": ["get"]}]
+    binding = roles[("RoleBinding", "fabriek-system",
+                     "fabriek-tenant-secrets")]
     subjects = {(s["kind"], s["name"], s["namespace"])
-                for binding in bindings for s in binding["subjects"]}
+                for s in binding["subjects"]}
     assert ("ServiceAccount", "fabriek-worker", "fabriek-system") in subjects
+    config_map = roles[("ConfigMap", "fabriek-system",
+                        "fabriek-tenant-map")]
+    assert config_map["data"]["map"] == '{"alpha":"tenant-alpha","beta":"tenant-beta"}'
 
 
-def test_retention_identity_is_bound_for_namespace_cleanup():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
-    bindings = [d for d in documents if d.get("kind") == "ClusterRoleBinding"
-                and d["metadata"]["name"] == "fabriek-retention"]
-    assert bindings
+def _workload(documents, name):
+    return next(d for d in documents
+                if d.get("kind") in {"Deployment", "CronJob"}
+                and d["metadata"]["name"] == name)
+
+
+def _pod_annotations(doc):
+    spec = doc["spec"]
+    if doc["kind"] == "CronJob":
+        spec = spec["jobTemplate"]["spec"]
+    return spec["template"]["metadata"].get("annotations", {})
+
+
+def test_tenant_map_change_rolls_both_api_and_worker_pod_templates():
+    base = load_manifests(
+        engine_image=ENGINE_IMAGE,
+        run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce",
+        tenant_map={"alpha": "tenant-alpha"})
+    changed = load_manifests(
+        engine_image=ENGINE_IMAGE,
+        run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce",
+        tenant_map={"alpha": "tenant-alpha", "beta": "tenant-beta"})
+    for name in ("fabriek-submission-api", "fabriek-workers"):
+        before = _pod_annotations(_workload(base, name))[
+            "fabriek.io/tenant-map-hash"]
+        after = _pod_annotations(_workload(changed, name))[
+            "fabriek.io/tenant-map-hash"]
+        assert before != after, name
+        # Removing a mapping rolls the pods the same way adding one does.
+    removed = load_manifests(
+        engine_image=ENGINE_IMAGE,
+        run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce",
+        tenant_map={})
+    for name in ("fabriek-submission-api", "fabriek-workers"):
+        assert _pod_annotations(_workload(base, name))[
+            "fabriek.io/tenant-map-hash"] != _pod_annotations(
+                _workload(removed, name))["fabriek.io/tenant-map-hash"]
+
+
+def test_api_and_worker_never_import_every_tenant_secret():
+    documents = load_manifests(
+        engine_image=ENGINE_IMAGE,
+        run_data_storage_class="local-path",
+        run_data_access_mode="ReadWriteOnce",
+        tenant_map={"alpha": "tenant-alpha"})
+    for name in ("fabriek-submission-api", "fabriek-workers"):
+        for container in _workload(
+                documents, name)["spec"]["template"]["spec"]["containers"]:
+            assert "envFrom" not in container
+            env_names = {entry["name"]
+                         for entry in container.get("env", [])}
+            assert "FABRIEK_TENANT_MAP" in env_names
+
+
+def test_apply_rejects_an_ambiguous_tenant_map_with_one_clean_line(capsys):
+    code = run_cluster(
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--run-data-storage-class", "local-path",
+         "--run-data-access-mode", "ReadWriteOnce",
+         "--tenant-secret", "a=shared", "--tenant-secret", "b=shared"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("fabriek: ")
+    assert "more than one tenant" in err
+    assert "Traceback" not in err
+
+
+def test_apply_rejects_an_invalid_tenant_secret_name_with_one_clean_line(
+        capsys):
+    code = run_cluster(
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--run-data-storage-class", "local-path",
+         "--run-data-access-mode", "ReadWriteOnce",
+         "--tenant-secret", "a=Bad_Name"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("fabriek: ")
+    assert "invalid Kubernetes Secret name" in err
+    assert "Traceback" not in err
+
+
+def test_tenant_secrets_role_is_empty_without_mappings():
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    role = next(d for d in documents if d.get("kind") == "Role"
+                and d["metadata"]["name"] == "fabriek-tenant-secrets")
+    assert role["rules"] == []
+
+
+def test_retention_identity_is_bound_to_labelled_cleanup_only():
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
+    role = next(d for d in documents if d.get("kind") == "Role"
+                and d["metadata"]["name"] == "fabriek-retention")
+    assert role["metadata"]["namespace"] == "fabriek-sandbox"
+    resources = {res for rule in role["rules"] for res in rule["resources"]}
+    assert resources == {"pods", "persistentvolumeclaims", "networkpolicies"}
+    assert "namespaces" not in resources
+    for rule in role["rules"]:
+        assert "deletecollection" in rule["verbs"]
+    binding = next(d for d in documents if d.get("kind") == "RoleBinding"
+                   and d["metadata"]["name"] == "fabriek-retention")
     subjects = {(s["kind"], s["name"], s["namespace"])
-                for binding in bindings for s in binding["subjects"]}
+                for s in binding["subjects"]}
     assert ("ServiceAccount", "fabriek-retention", "fabriek-system") in subjects
-    cluster_roles = {d["metadata"]["name"]: d for d in documents
-                     if d.get("kind") == "ClusterRole"}
-    grants = [rule for rule in cluster_roles["fabriek-retention"]["rules"]
-              if "namespaces" in rule.get("resources", [])]
-    assert grants
-    assert {"get", "delete"} <= set(grants[0]["verbs"])
 
 
 def test_retention_cronjob_deletes_through_the_api():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     cron = next(d for d in documents
                 if d.get("kind") == "CronJob"
                 and d["metadata"]["name"] == "fabriek-retention")
@@ -247,7 +358,9 @@ def test_retention_cronjob_deletes_through_the_api():
 
 
 def test_worker_deployment_shares_the_run_data_volume():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     worker = next(d for d in documents
                   if d.get("kind") == "Deployment"
                   and d["metadata"]["name"] == "fabriek-workers")
@@ -262,7 +375,9 @@ def test_worker_deployment_shares_the_run_data_volume():
 
 
 def test_viz_deployment_mounts_run_data_read_only():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     viz = next(d for d in documents
                if d.get("kind") == "Deployment"
                and d["metadata"]["name"] == "fabriek-viz")
@@ -288,7 +403,9 @@ def test_token_request_omits_audiences_for_the_cluster_default():
 
 
 def test_submission_api_deployment_wires_the_worker_autoscaler():
-    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     api = next(doc for doc in docs if doc.get("kind") == "Deployment"
                and doc["metadata"]["name"] == "fabriek-submission-api")
     containers = api["spec"]["template"]["spec"]["containers"]
@@ -299,7 +416,9 @@ def test_submission_api_deployment_wires_the_worker_autoscaler():
 
 
 def test_worker_autoscale_rbac_is_a_namespaced_api_role():
-    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     role = next(doc for doc in docs if doc.get("kind") == "Role"
                 and doc["metadata"]["name"] == "fabriek-api-autoscale")
     assert role["metadata"]["namespace"] == "fabriek-system"
@@ -313,11 +432,14 @@ def test_worker_autoscale_rbac_is_a_namespaced_api_role():
 
 def test_bundled_manifests_require_an_engine_image_override():
     with pytest.raises(ManifestError, match="--engine-image"):
-        load_manifests()
+        load_manifests(run_data_storage_class="local-path",
+                       run_data_access_mode="ReadWriteOnce")
 
 
 def test_engine_image_override_reaches_every_control_plane_workload():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     images = []
     for doc in documents:
         if doc.get("kind") not in {"Deployment", "CronJob"}:
@@ -333,10 +455,14 @@ def test_engine_image_override_reaches_every_control_plane_workload():
 
 
 def test_apply_dry_run_requires_and_substitutes_the_engine_image(capsys):
-    assert run_cluster(["apply", "--dry-run"]) == 1
+    assert run_cluster(
+        ["apply", "--dry-run", "--run-data-storage-class", "local-path",
+         "--run-data-access-mode", "ReadWriteOnce"]) == 1
     assert "--engine-image" in capsys.readouterr().err
     assert run_cluster(
-        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE]) == 0
+        ["apply", "--dry-run", "--engine-image", ENGINE_IMAGE,
+         "--run-data-storage-class", "local-path",
+         "--run-data-access-mode", "ReadWriteOnce"]) == 0
     output = capsys.readouterr().out
     assert ENGINE_IMAGE in output
     assert "__ENGINE_IMAGE__" not in output
@@ -354,7 +480,9 @@ def _env_entries(documents, kind, name):
 
 
 def test_control_plane_mounts_the_token_secrets():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     api_env = _env_entries(documents, "Deployment", "fabriek-submission-api")
     assert api_env["FABRIEK_API_TOKENS"]["valueFrom"]["secretKeyRef"] == {
         "name": "fabriek-viewer-tokens", "key": "tokens"}
@@ -376,7 +504,9 @@ def test_control_plane_mounts_the_token_secrets():
 
 
 def test_control_plane_ingress_network_policy_denies_then_allows_the_namespace():
-    documents = load_manifests(engine_image=ENGINE_IMAGE)
+    documents = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     policies = [d for d in documents if d.get("kind") == "NetworkPolicy"
                 and d["metadata"]["namespace"] == "fabriek-system"]
     assert policies
@@ -560,7 +690,9 @@ def test_a_second_apply_detects_the_already_exists_conflict():
                                             status=403))
 
 def test_submission_api_deployment_uses_recreate_strategy():
-    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     api = next(doc for doc in docs if doc.get("kind") == "Deployment"
                and doc["metadata"]["name"] == "fabriek-submission-api")
     assert api["spec"]["strategy"] == {"type": "Recreate"}
@@ -631,29 +763,27 @@ def test_test_auth_identity_never_collides_with_the_sandbox_identity():
     assert parsed.service_account == test_auth.TEST_AUTH_SERVICE_ACCOUNT
 
 
-def test_test_auth_role_grants_namespaced_rbac_and_secrets():
+def test_test_auth_role_grants_only_the_live_test_resources():
     from fabriek.cluster.test_auth import ROLE_RULES
 
     resources = {res for rule in ROLE_RULES for res in rule["resources"]}
-    assert {"serviceaccounts", "roles", "rolebindings", "networkpolicies",
-            "secrets", "pods/exec"} <= resources
+    assert {"pods", "pods/log", "pods/exec", "persistentvolumeclaims",
+            "networkpolicies", "secrets"} == resources
 
 
-def test_test_auth_role_is_a_verb_for_verb_superset_of_the_sandbox_role():
-    from fabriek.cluster.k8s_backend import build_worker_role
+def test_test_auth_role_never_writes_production_rbac():
     from fabriek.cluster.test_auth import ROLE_RULES
 
-    held = {(res, verb) for rule in ROLE_RULES
-            for res in rule["resources"] for verb in rule["verbs"]}
-    sandbox = build_worker_role(name="fabriek-worker", namespace="ns",
-                                run_id="r1")
-    required = {(res, verb) for rule in sandbox["rules"]
-                for res in rule["resources"] for verb in rule["verbs"]}
-    assert required <= held
+    resources = {res for rule in ROLE_RULES for res in rule["resources"]}
+    forbidden = {"serviceaccounts", "roles", "rolebindings", "jobs",
+                 "configmaps", "namespaces"}
+    assert resources.isdisjoint(forbidden)
 
 
 def test_worker_pod_cost_rbac_is_namespaced_and_binds_the_worker():
-    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     role = next(doc for doc in docs if doc.get("kind") == "Role"
                 and doc["metadata"]["name"] == "fabriek-worker-pod-cost")
     assert role["metadata"]["namespace"] == "fabriek-system"
@@ -668,7 +798,9 @@ def test_worker_pod_cost_rbac_is_namespaced_and_binds_the_worker():
 
 
 def test_worker_deployment_carries_its_pod_namespace():
-    docs = load_manifests(engine_image=ENGINE_IMAGE)
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                        run_data_storage_class="local-path",
+                        run_data_access_mode="ReadWriteOnce")
     env = _env_entries(docs, "Deployment", "fabriek-workers")
     assert env["FABRIEK_POD_NAMESPACE"]["valueFrom"]["fieldRef"] == {
         "fieldPath": "metadata.namespace"}

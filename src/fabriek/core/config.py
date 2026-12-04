@@ -687,8 +687,9 @@ class LlmConfig(BaseModel):
 
     model: str
     base_url: str | None = None
-    # 058 (D3): exactly one host-side key mechanism - an environment variable
-    # (the existing shape) or a file-backed secret spec.
+    # 058 (D3) / 081: a host-side key mechanism - an environment variable (the
+    # existing shape), a secret spec, or both (local env wins, cluster uses
+    # the authorized Secret).
     api_key_env: str | None = None
     api_key_secret: SecretSpec | None = None
     # 058 (D2): extra HTTP headers forwarded verbatim to the SDK LLM
@@ -701,13 +702,14 @@ class LlmConfig(BaseModel):
     reasoning_effort: ReasoningEffort | None = None
 
     @model_validator(mode="after")
-    def _exactly_one_api_key_mechanism(self) -> "LlmConfig":
-        has_env = self.api_key_env is not None
-        has_secret = self.api_key_secret is not None
-        if has_env == has_secret:
+    def _at_least_one_api_key_mechanism(self) -> "LlmConfig":
+        # 081: a dual reference lets one pipeline serve local execution (env
+        # wins) and cluster execution (the authorized Kubernetes Secret wins).
+        # At least one must be present; both is valid during that migration.
+        if self.api_key_env is None and self.api_key_secret is None:
             raise ValueError(
-                "set exactly one of 'api_key_env' or 'api_key_secret' on the "
-                "llm block (neither or both are invalid)")
+                "set at least one of 'api_key_env' or 'api_key_secret' on the "
+                "llm block")
         return self
 
 
@@ -952,13 +954,41 @@ def _custom_prompt_looks_like_path(value: str) -> bool:
     return "/" in value or "\\" in value or Path(value.rstrip(".")).suffix != ""
 
 
-def resolve_custom_prompt(value: str, pipeline_dir: Path, step_name: str) -> str:
+def _require_inside_clone(path: Path, clone_root: Path, *,
+                          label: str) -> None:
+    """Refuse a resolved path that escapes the cluster's worker clone.
+
+    A symlink retargeted after the initial read is caught by resolving the
+    final target, not the lexical path.
+    """
+    root = Path(clone_root).resolve()
+    try:
+        Path(path).resolve().relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} {path!s} escapes the cluster clone {root}") from exc
+
+
+def resolve_custom_prompt(value: str, pipeline_dir: Path, step_name: str, *,
+                          clone_root: Path | None = None) -> str:
     """Resolve a ``custom_prompt`` value (040/D2): an existing file
     (relative to the pipeline's directory, or absolute) is read as the
     prompt; any other value is literal text. A path-shaped value that names
-    no file fails loud, naming the path."""
+    no file fails loud, naming the path.
+
+    With ``clone_root`` (cluster execution) an absolute or escaping value is
+    refused before ``is_file`` or ``read_text`` runs, so no host file can
+    reach ``build_context``.
+    """
     candidate = Path(value)
+    if clone_root is not None and candidate.is_absolute():
+        raise ValueError(
+            f"step {step_name!r}: 'custom_prompt' {value!r} is absolute; "
+            "cluster runs read prompts only from the worker clone")
     path = candidate if candidate.is_absolute() else pipeline_dir / candidate
+    if clone_root is not None:
+        _require_inside_clone(path, Path(clone_root),
+                              label=f"step {step_name!r} custom_prompt")
     if path.is_file():
         return path.read_text(encoding="utf-8")
     if _custom_prompt_looks_like_path(value):
@@ -977,7 +1007,7 @@ def default_state_dir(pipeline_path: Path) -> str:
     return str(Path("~/.fabriek/runs").expanduser() / digest)
 
 
-def load_config(path: Path) -> PipelineConfig:
+def load_config(path: Path, *, clone_root: Path | None = None) -> PipelineConfig:
     path = Path(path)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -994,6 +1024,12 @@ def load_config(path: Path) -> PipelineConfig:
         )
 
         try:
+            from fabriek.core.profiles import _is_path_shaped
+
+            if clone_root is not None and _is_path_shaped(str(profile_ref)):
+                raise ProfileError(
+                    f"profile {profile_ref!r} is a filesystem path; cluster "
+                    "runs may use only a packaged profile name")
             installed = importlib.metadata.version("fabriek")
             reference = resolve_profile_ref(path.parent, str(profile_ref))
             profile = load_profile(reference, installed)
@@ -1008,5 +1044,6 @@ def load_config(path: Path) -> PipelineConfig:
     for step in cfg.steps:
         if step.custom_prompt is not None:
             step.custom_prompt = resolve_custom_prompt(
-                step.custom_prompt, pipeline_dir, step.name)
+                step.custom_prompt, pipeline_dir, step.name,
+                clone_root=clone_root)
     return cfg

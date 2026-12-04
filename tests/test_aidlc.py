@@ -312,3 +312,72 @@ class TestAidlcDocumentLoader:
         assert [l.name for l in reg.document_loaders] == ["ai-dlc"]
         assert reg.cli_option_owners["--aidlc-unit"] == "ai-dlc"
         assert reg.cli_dests["aidlc_unit"] == "ai-dlc"
+
+
+class TestAidlcContainment:
+    def _unit(self, root, slug="unit-3", name="design.md"):
+        unit_dir = root / "aidlc-docs" / "construction" / slug
+        unit_dir.mkdir(parents=True)
+        (unit_dir / name).write_text("# Design", encoding="utf-8")
+        return root / "aidlc-docs"
+
+    def test_local_loading_is_unchanged_without_containment(self, tmp_path):
+        docs_dir = self._unit(tmp_path)
+        docs = resolve_unit_docs(docs_dir, "unit-3")
+        assert docs["design.md"] == "# Design"
+
+    def test_unit_source_symlink_escape_is_rejected(self, tmp_path):
+        docs_dir = self._unit(tmp_path)
+        outside = tmp_path.parent / (tmp_path.name + "-outside.md")
+        outside.write_text("secret", encoding="utf-8")
+        (docs_dir / "construction" / "unit-3" / "leak.md").symlink_to(outside)
+        with pytest.raises(RuntimeError, match="escapes the cluster clone"):
+            resolve_unit_docs(docs_dir, "unit-3",
+                              containment_root=docs_dir.parent)
+
+    def test_inception_source_escape_is_rejected(self, tmp_path):
+        docs_dir = self._unit(tmp_path)
+        inception = docs_dir / "inception" / "application-design"
+        inception.mkdir(parents=True)
+        outside = tmp_path.parent / (tmp_path.name + "-outside.md")
+        outside.write_text("secret", encoding="utf-8")
+        (inception / "leak.md").symlink_to(outside)
+        with pytest.raises(RuntimeError, match="escapes the cluster clone"):
+            resolve_unit_docs(docs_dir, "unit-3",
+                              containment_root=docs_dir.parent)
+
+    def test_plan_source_escape_is_rejected(self, tmp_path):
+        docs_dir = self._unit(tmp_path)
+        plans = docs_dir / "construction" / "plans"
+        plans.mkdir(parents=True)
+        outside = tmp_path.parent / (tmp_path.name + "-outside.md")
+        outside.write_text("secret", encoding="utf-8")
+        (plans / "unit-3-code-generation-plan.md").symlink_to(outside)
+        with pytest.raises(RuntimeError, match="escapes the cluster clone"):
+            resolve_unit_docs(docs_dir, "unit-3",
+                              containment_root=docs_dir.parent)
+
+    def test_state_file_escape_is_rejected(self, tmp_path):
+        docs_dir = tmp_path / "aidlc-docs"
+        docs_dir.mkdir()
+        outside = tmp_path.parent / (tmp_path.name + "-outside.md")
+        outside.write_text("Current Stage: CONSTRUCTION - Unit unit-3",
+                           encoding="utf-8")
+        (docs_dir / "aidlc-state.md").symlink_to(outside)
+        with pytest.raises(RuntimeError, match="escapes the cluster clone"):
+            get_current_unit(docs_dir, containment_root=tmp_path)
+
+    def test_unit_slug_must_be_one_component_in_cluster_mode(self, tmp_path):
+        docs_dir = self._unit(tmp_path)
+        with pytest.raises(RuntimeError, match="one path component"):
+            resolve_unit_docs(docs_dir, "../outside",
+                              containment_root=tmp_path)
+
+    def test_loader_threads_containment_through(self, tmp_path):
+        docs_dir = self._unit(tmp_path)
+        loader = AidlcDocumentLoader(docs_dir=docs_dir,
+                                     containment_root=tmp_path)
+        docs, subject = loader.resolve(
+            argparse.Namespace(aidlc_unit="unit-3"))
+        assert docs["design.md"] == "# Design"
+        assert subject == "unit unit-3"

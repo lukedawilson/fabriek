@@ -13,7 +13,8 @@ from fabriek.cluster.auth import Identity, TokenMap
 from fabriek.cluster.run_store import RunStore
 from fabriek.cluster.submit import (build_submissions, pipeline_overrides,
                                      serialize_step)
-from fabriek.engine.fanout import FanoutEntry, FanoutUsageError, _submit_cluster
+from fabriek.engine.fanout import (FanoutEntry, FanoutUsageError,
+                                   _submit_cluster, run_fanout)
 
 WORKER = Identity("worker", "t", "", "worker")
 TOKENS = TokenMap({WORKER.token: WORKER})
@@ -113,6 +114,7 @@ llm:
   model: openai/test
   base_url: https://example.test
   api_key_env: TEST_KEY
+  api_key_secret: {from: kubernetes, key: tenant/TEST_KEY}
 max_attempts: 3
 steps:
   - name: dev
@@ -125,16 +127,20 @@ steps:
 """
 
 
-def _pipeline(tmp_path):
-    path = tmp_path / "pipeline.yaml"
+def _pipeline(repo):
+    path = repo / "fabriek" / "pipeline.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(PIPELINE)
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-m", "pipeline", cwd=repo)
     return path
 
 
 def test_submit_cluster_creates_one_run_per_entry(api, tmp_path, capsys):
     store, base = api
-    code = _submit_cluster(_entries(), pipeline=_pipeline(tmp_path),
-                           repo_root=_repo(tmp_path), args=_args(base))
+    repo = _repo(tmp_path)
+    code = _submit_cluster(_entries(), pipeline=_pipeline(repo),
+                           repo_root=repo, args=_args(base))
     assert code == 0
     runs = store.list_runs(owner_id="o")
     assert len(runs) == 2
@@ -145,7 +151,7 @@ def test_submit_cluster_creates_one_run_per_entry(api, tmp_path, capsys):
 def test_submitted_runs_carry_the_pipeline_step_graph(api, tmp_path):
     store, base = api
     repo = _repo(tmp_path)
-    _submit_cluster(_entries(), pipeline=_pipeline(tmp_path),
+    _submit_cluster(_entries(), pipeline=_pipeline(repo),
                     repo_root=repo, args=_args(base))
     sha = _git("rev-parse", "HEAD", cwd=repo)
     run = store.list_runs(owner_id="o")[0]
@@ -306,7 +312,7 @@ def test_build_submissions_re_roots_absolute_plan_paths(tmp_path):
 def test_submit_cluster_resolves_head_to_the_checked_out_branch(api, tmp_path):
     store, base = api
     repo = _repo(tmp_path)
-    _submit_cluster(_entries(), pipeline=_pipeline(tmp_path),
+    _submit_cluster(_entries(), pipeline=_pipeline(repo),
                     repo_root=repo, args=_args(base, base_ref="HEAD"))
     run = store.list_runs(owner_id="o")[0]
     assert run.git_ref == "main"
@@ -321,8 +327,9 @@ def test_cluster_dry_run_prints_submissions_and_posts_nothing(
 
     monkeypatch.setattr(submit_mod, "submit_all", must_not_submit)
     args = _args(None, api_url=None, api_token=None, dry_run=True)
-    code = _submit_cluster(_entries(), pipeline=_pipeline(tmp_path),
-                           repo_root=_repo(tmp_path), args=args)
+    repo = _repo(tmp_path)
+    code = _submit_cluster(_entries(), pipeline=_pipeline(repo),
+                           repo_root=repo, args=args)
     assert code == 0
     out = capsys.readouterr().out
     assert "a: pipeline=" in out
@@ -332,3 +339,150 @@ def test_cluster_dry_run_prints_submissions_and_posts_nothing(
     assert "tenant=t" in out
     assert "owner=o" in out
     assert "submitted" not in out
+
+
+ENV_ONLY_PIPELINE = """\
+name: env-only
+agents_dir: sdk_agents
+deps_policy: open
+llm:
+  model: openai/test
+  base_url: https://example.test
+  api_key_env: TEST_KEY
+steps:
+  - name: dev
+    command: "true"
+    on_pass: success
+"""
+
+
+def _write_pipeline(repo, text):
+    path = repo / "fabriek" / "pipeline.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-m", "pipeline", cwd=repo)
+    return path
+
+
+def test_submission_carries_version_one_and_entry_subjects(api, tmp_path):
+    store, base = api
+    repo = _repo(tmp_path)
+    _submit_cluster(_entries(), pipeline=_pipeline(repo), repo_root=repo,
+                    args=_args(base))
+    runs = {run.overrides["entry"]: run for run in store.list_runs(owner_id="o")}
+    assert set(runs) == {"plan a", "plan b"}
+    assert all(run.overrides["submission_version"] == 1
+               for run in runs.values())
+
+
+def test_submit_cluster_forwards_max_attempts(api, tmp_path):
+    store, base = api
+    repo = _repo(tmp_path)
+    _submit_cluster(_entries(), pipeline=_pipeline(repo), repo_root=repo,
+                    args=_args(base, max_attempts=7))
+    assert {run.overrides["max_attempts"]
+            for run in store.list_runs(owner_id="o")} == {7}
+
+
+def test_submit_cluster_rejects_an_outside_repo_pipeline(tmp_path):
+    repo = _repo(tmp_path)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(PIPELINE)
+    with pytest.raises(FanoutUsageError, match="outside the repo root"):
+        _submit_cluster(_entries(), pipeline=outside, repo_root=repo,
+                        args=_args(None, dry_run=True))
+
+
+def test_submit_cluster_rejects_an_untracked_pipeline(tmp_path):
+    repo = _repo(tmp_path)
+    path = repo / "fabriek" / "pipeline.yaml"
+    path.parent.mkdir()
+    path.write_text(PIPELINE)
+    with pytest.raises(FanoutUsageError, match="not tracked"):
+        _submit_cluster(_entries(), pipeline=path, repo_root=repo,
+                        args=_args(None, dry_run=True))
+
+
+def test_submit_cluster_rejects_a_modified_pipeline(tmp_path):
+    repo = _repo(tmp_path)
+    path = _pipeline(repo)
+    path.write_text(PIPELINE + "\n# uncommitted edit\n")
+    with pytest.raises(FanoutUsageError, match="differs from the committed"):
+        _submit_cluster(_entries(), pipeline=path, repo_root=repo,
+                        args=_args(None, dry_run=True))
+
+
+def test_submit_cluster_rejects_an_env_only_llm(tmp_path):
+    repo = _repo(tmp_path)
+    path = _write_pipeline(repo, ENV_ONLY_PIPELINE)
+    with pytest.raises(FanoutUsageError, match="api_key_secret"):
+        _submit_cluster(_entries(), pipeline=path, repo_root=repo,
+                        args=_args(None, dry_run=True))
+
+
+def _cli_repo(tmp_path):
+    repo = _repo(tmp_path)
+    _pipeline(repo)
+    (repo / "plan-a.md").write_text("# A\n")
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-m", "plan", cwd=repo)
+    return repo
+
+
+def _clear_cluster_env(monkeypatch):
+    for name in ("FABRIEK_TENANT_ID", "FABRIEK_OWNER_ID",
+                 "FABRIEK_GIT_AUTHOR_NAME", "FABRIEK_GIT_AUTHOR_EMAIL",
+                 "FABRIEK_API_URL", "FABRIEK_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_cluster_cli_missing_tenant_is_exit_2_without_a_traceback(
+        tmp_path, monkeypatch, capsys):
+    repo = _cli_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    _clear_cluster_env(monkeypatch)
+    code = run_fanout([
+        "fabriek/pipeline.yaml", "--plan", "plan-a.md", "--cluster",
+        "--dry-run", "--repo-url", "https://example.test/repo.git",
+        "--git-author-name", "A", "--git-author-email", "a@example.test"])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("fabriek: ")
+    assert "tenant" in err
+    assert "Traceback" not in err
+
+
+def test_cluster_cli_missing_origin_is_exit_2_without_a_traceback(
+        tmp_path, monkeypatch, capsys):
+    repo = _cli_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    _clear_cluster_env(monkeypatch)
+    code = run_fanout([
+        "fabriek/pipeline.yaml", "--plan", "plan-a.md", "--cluster",
+        "--dry-run", "--tenant", "t", "--owner", "o",
+        "--git-author-name", "A", "--git-author-email", "a@example.test"])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("fabriek: ")
+    assert "repo URL" in err
+    assert "Traceback" not in err
+
+
+def test_cluster_cli_outside_pipeline_is_exit_2_without_a_traceback(
+        tmp_path, monkeypatch, capsys):
+    repo = _cli_repo(tmp_path)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text(PIPELINE)
+    monkeypatch.chdir(repo)
+    _clear_cluster_env(monkeypatch)
+    code = run_fanout([
+        str(outside), "--plan", "plan-a.md", "--cluster", "--dry-run",
+        "--repo-url", "https://example.test/repo.git",
+        "--tenant", "t", "--owner", "o",
+        "--git-author-name", "A", "--git-author-email", "a@example.test"])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("fabriek: ")
+    assert "outside the repo root" in err
+    assert "Traceback" not in err

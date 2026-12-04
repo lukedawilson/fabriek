@@ -14,6 +14,7 @@ and every earlier artifact from the same ``LoopState`` a local run would.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ class EngineStepResult:
     gate_ok: bool = True
     gate_verdict: str | None = None
     decision: str | None = None
+    retry_target: str | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -60,23 +62,29 @@ class EngineStepRunner:
                  secrets: dict[str, str] | None = None,
                  subject: str | None = None,
                  docs: dict[str, str] | None = None,
-                 doc_sources: dict[str, str] | None = None):
+                 doc_sources: dict[str, str] | None = None,
+                 resumed: bool = False,
+                 secret_resolver: Any | None = None,
+                 clone_root: Path | None = None,
+                 max_attempts: int | None = None):
         from fabriek.engine.registry import default_registry, load_extensions
         from fabriek.engine.stages import Runtime
 
         registry = registry if registry is not None else default_registry()
         if cfg.extensions:
             load_extensions(cfg.extensions, registry,
-                            extensions_dir=cfg.extensions_dir,
-                            workspace=workspace)
+                            extensions_dir=None,
+                            workspace=workspace, cluster_only=True)
         if llm is None:
             from fabriek.engine.llm import build_llm
 
-            llm = build_llm(cfg.llm)
+            llm = build_llm(cfg.llm, environ={},
+                            secret_resolver=secret_resolver)
         if llms is None:
             from fabriek.engine.graph import _build_profile_llms
 
-            llms = _build_profile_llms(cfg)
+            llms = _build_profile_llms(
+                cfg, environ={}, secret_resolver=secret_resolver)
         self.cfg = cfg
         self.base = base
         self.workspace = workspace
@@ -86,8 +94,14 @@ class EngineStepRunner:
         self.runtime = Runtime(
             cfg=cfg, registry=registry, llm=llm, llms=llms,
             agents_dir=base / cfg.agents_dir, state_dir=state_dir,
-            workspace=workspace, sandbox=sandbox, secrets=dict(secrets or {}))
+            workspace=workspace, sandbox=sandbox, secrets=dict(secrets or {}),
+            clone_root=clone_root)
         self.subject = subject or cfg.name
+        self.resumed = resumed
+        self._max_attempts_override = max_attempts
+        self.max_attempts = (max_attempts if max_attempts is not None
+                             else cfg.max_attempts)
+        self.secret_resolver = secret_resolver
         self.docs = dict(docs or {})
         self.doc_sources = dict(doc_sources or {})
         self.state_path = Path(state_dir) / STATE_FILE
@@ -96,34 +110,72 @@ class EngineStepRunner:
     def for_run(cls, run: dict[str, Any], *, backend: Sandbox,
                 workspace: Path | None = None,
                 llm: Any | None = None, registry: Any | None = None,
-                secrets: dict[str, str] | None = None) -> "EngineStepRunner":
+                secrets: dict[str, str] | None = None,
+                resumed: bool = False,
+                secret_resolver: Any | None = None) -> "EngineStepRunner":
+        from fabriek.cluster.git_ops import run_workspace_dir
         from fabriek.core.config import load_config
 
         overrides = run.get("overrides") or {}
-        local_root = Path(workspace or overrides.get("workspace") or ".")
-        pipeline = overrides.get("pipeline_path") or run.get("pipeline_path")
-        candidate = Path(pipeline) if pipeline else None
-        relative = overrides.get("pipeline_relpath")
-        if (candidate is None or not candidate.is_file()) and relative:
-            candidate = local_root / relative
-        if candidate is None or not candidate.is_file():
+        # The submission version is the compatibility predicate: a legacy row
+        # must fail before any path derivation, secret resolution, or state
+        # load, never silently resume under the new trust model.
+        if overrides.get("submission_version") != 1:
             raise StepRunnerError(
-                f"run {run.get('run_id')} carries no loadable pipeline path; "
-                "the worker cannot drive agent/action steps")
-        cfg = load_config(candidate)
-        base = candidate.resolve().parent
-        # The worker reads agent files and the pipeline from its local clone,
-        # but the engine's workspace is the path step pods see (the PVC mount).
-        pod_root = Path(overrides.get("pod_workspace") or "/workspace")
-        state_dir = Path(overrides.get("state_dir")
-                         or local_root / ".fabriek-state")
-        docs, sources = _resolve_clone_docs(cfg, base, local_root, overrides)
+                f"run {run.get('run_id')} is not a version-1 submission "
+                f"(got {overrides.get('submission_version')!r}); legacy runs "
+                "are read-only history - preserve them and submit new work as "
+                "a new version-1 run")
+        for key in ("workspace", "state_dir", "pod_workspace",
+                    "manage_namespace"):
+            if key in overrides:
+                raise StepRunnerError(
+                    f"run {run.get('run_id')} carries a privileged {key!r} "
+                    "override; cluster paths are derived by the worker and "
+                    "never taken from a submission")
+        run_id = str(run["run_id"])
+        local_root = Path(
+            workspace if workspace is not None
+            else run_workspace_dir(run_id) / "repo").resolve()
+        relative = overrides.get("pipeline_relpath")
+        if not relative:
+            raise StepRunnerError(
+                f"run {run_id} carries no repo-relative pipeline_relpath")
+        candidate = _contained_clone_path(relative, local_root)
+        if not candidate.is_file():
+            raise StepRunnerError(
+                f"run {run_id} pipeline {relative!r} is not present at "
+                f"{candidate}")
+        cfg = load_config(candidate, clone_root=local_root)
+        if cfg.companions or any(step.companions for step in cfg.steps):
+            raise StepRunnerError(
+                f"run {run_id} declares companions; cluster execution does "
+                "not mount host companion directories - remove companions or "
+                "run locally")
+        base = candidate.parent
+        agents_path = (base / cfg.agents_dir).resolve()
+        try:
+            agents_path.relative_to(local_root)
+        except ValueError as exc:
+            raise StepRunnerError(
+                f"run {run_id} agents_dir {cfg.agents_dir!r} escapes the "
+                f"worker clone {local_root}") from exc
+        # The worker reads agent files and the pipeline from its local clone;
+        # the engine's workspace is the pod's PVC mount.
+        pod_root = Path("/workspace")
+        state_dir = local_root.parent / "state"
+        docs, sources, loader_subject = _resolve_clone_docs(
+            cfg, base, local_root, overrides)
+        subject = (loader_subject or overrides.get("entry")
+                   or run.get("repo_url"))
+        raw_budget = overrides.get("max_attempts")
+        max_attempts = int(raw_budget) if raw_budget is not None else None
         return cls(cfg=cfg, base=base, workspace=pod_root, sandbox=backend,
                    state_dir=state_dir, registry=registry, llm=llm,
-                   secrets=secrets,
-                   subject=overrides.get("subject")
-                   or overrides.get("entry") or run.get("repo_url"),
-                   docs=docs, doc_sources=sources)
+                   secrets=secrets, subject=subject, docs=docs,
+                   doc_sources=sources, resumed=resumed,
+                   secret_resolver=secret_resolver, clone_root=local_root,
+                   max_attempts=max_attempts)
 
     def _initial_state(self) -> dict[str, Any]:
         return {
@@ -132,7 +184,7 @@ class EngineStepRunner:
             "doc_sources": self.doc_sources,
             "artifacts": {},
             "attempt": 1,
-            "max_attempts": self.cfg.max_attempts,
+            "max_attempts": self.max_attempts,
             "notes": [],
             "failed": False,
             "failed_step": None,
@@ -151,23 +203,38 @@ class EngineStepRunner:
             "brief_retries": {},
         }
 
-    def _load_state(self) -> dict[str, Any]:
+    def _load_state(self, *, initial_allowed: bool = True) -> dict[str, Any]:
         if self.state_path.is_file():
             try:
-                return json.loads(self.state_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                return self._initial_state()
-        return self._initial_state()
+                data = json.loads(self.state_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise StepRunnerError(
+                    f"run state file {self.state_path} is unreadable or "
+                    f"invalid: {exc}") from exc
+            if not isinstance(data, dict):
+                raise StepRunnerError(
+                    f"run state file {self.state_path} is not a JSON object")
+            if self._max_attempts_override is not None:
+                # Reapply a CLI --max-attempts override to resumed state, the
+                # same way local graph resume updates the persisted budget.
+                data["max_attempts"] = self.max_attempts
+            return data
+        if initial_allowed and not self.resumed:
+            return self._initial_state()
+        raise StepRunnerError(
+            f"run state file {self.state_path} is missing for a resumed run; "
+            "refusing to start fresh under the store's passed steps")
 
     def _save_state(self, state: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(state, sort_keys=True),
-                                   encoding="utf-8")
+        tmp = self.state_path.with_name(self.state_path.name + ".tmp")
+        tmp.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, self.state_path)
 
     def reset_steps(self, step_names: list[str]) -> None:
         """Retry reset: drop the named steps' artifacts and verdicts."""
         names = set(step_names)
-        state = self._load_state()
+        state = self._load_state(initial_allowed=True)
         for key in ("artifacts", "step_verdicts", "verified_state",
                     "brief_hashes", "brief_retries"):
             bucket = state.get(key) or {}
@@ -196,22 +263,28 @@ class EngineStepRunner:
         else:
             node = make_action_node(runtime, step)
 
-        state = self._load_state()
+        from fabriek.engine.graph import merge_loop_state
+
+        state = self._load_state(initial_allowed=True)
         update = node(state) or {}
-        merged = {**state, **update}
+        merged = merge_loop_state(state, update)
         self._save_state(merged)
-        failed = bool(update.get("failed"))
+        failed = bool(merged.get("failed"))
+        retry_target = update.get("retry_target")
         decision = merged.get("step_verdicts", {}).get(step.name)
-        # ``unverifiable`` advances like ``pass`` (the worker then honours a
-        # declared on_unverifiable route); only an explicit ``fail`` gates.
-        gate_ok = (not failed) and (
-            step.verdicts is None or decision in ("pass", "unverifiable"))
+        # A step passes only when it did not fail, requested no retry, its
+        # decision is not ``fail``, and (when verdicts are configured) the
+        # decision is ``pass`` or ``unverifiable``. An action failure with no
+        # verdict config and a brief/capture retry with no decision both fail.
+        gate_ok = (not failed) and retry_target is None and decision != "fail"
+        if step.verdicts is not None:
+            gate_ok = gate_ok and decision in ("pass", "unverifiable")
         stdout = self._stdout(merged, step.name)
         gate_verdict = self._gate_verdict(step, decision)
         return EngineStepResult(
             exit_code=0 if gate_ok else 1, stdout=stdout, stderr="",
             engine_decided=True, gate_ok=gate_ok, gate_verdict=gate_verdict,
-            decision=decision)
+            decision=decision, retry_target=retry_target)
 
     def _runtime_for(self, step: Any) -> Any:
         """The runtime for one step: a named profile and effort override move
@@ -225,7 +298,9 @@ class EngineStepRunner:
             llm = self.runtime.llms.get(step.llm, llm)
         if step.reasoning_effort is not None:
             llm = build_llm(effective_cfg,
-                            reasoning_effort=step.reasoning_effort)
+                            reasoning_effort=step.reasoning_effort,
+                            environ={},
+                            secret_resolver=self.secret_resolver)
         return replace(self.runtime, llm=llm)
 
     @staticmethod
@@ -249,67 +324,106 @@ class EngineStepRunner:
         return None
 
 
+def _contained_clone_path(raw: str | Path, root: Path) -> Path:
+    """Resolve ``raw`` under ``root`` and require the target stays inside it.
+
+    An absolute submitted path is refused: the submitter's filesystem does not
+    exist in the worker. A lexical ``..`` is allowed only when the resolved
+    target remains inside the clone (the dogfood ``../README.md`` include).
+    """
+    path = Path(raw)
+    if path.is_absolute():
+        raise StepRunnerError(
+            f"submitted path {raw!r} is absolute; cluster paths are "
+            "repo-relative")
+    root = root.resolve()
+    candidate = (root / path).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise StepRunnerError(
+            f"submitted path {raw!r} escapes the worker clone {root}") from exc
+    return candidate
+
+
+def _contained_relative_to(raw: str | Path, base: Path, root: Path, *,
+                            label: str) -> Path:
+    """Resolve ``base / raw`` and require the target stays inside ``root``.
+
+    Used for pipeline-relative reads such as ``additional_files``: the
+    dogfood ``../README.md`` sits above the pipeline file but inside the
+    clone, while an absolute or escaping value is refused.
+    """
+    path = Path(raw)
+    if path.is_absolute():
+        raise StepRunnerError(
+            f"{label} {raw!r} is absolute; cluster paths are repo-relative")
+    candidate = (base / path).resolve()
+    try:
+        candidate.relative_to(root.resolve())
+    except ValueError as exc:
+        raise StepRunnerError(
+            f"{label} {raw!r} escapes the worker clone {root}") from exc
+    return candidate
+
+
 def _resolve_clone_docs(cfg: Any, base: Path, local_root: Path,
                         overrides: dict[str, Any]
-                        ) -> tuple[dict[str, str], dict[str, str]]:
+                        ) -> tuple[dict[str, str], dict[str, str],
+                                   str | None]:
     """Reconstruct the document inputs against the worker's clone.
 
-    ``doc_paths`` are repo-relative (an absolute path is re-rooted under the
-    clone); ``aidlc_unit`` rebuilds the AIDLC loader with
+    ``doc_paths`` are contained under the clone (an absolute or escaping path
+    is refused); ``aidlc_unit`` rebuilds the AIDLC loader with
     ``docs_dir = local_root / "aidlc-docs"`` because the loader's default
-    relative dir would resolve against the worker's CWD, not the clone.
+    relative dir would resolve against the worker's CWD, not the clone. The
+    loader-resolved subject is returned so a fanout entry keeps its plan/unit
+    subject instead of falling back to ``cfg.name``.
     """
     import argparse
 
     from fabriek.engine.loaders import resolve_docs
     from fabriek.engine.registry import default_registry, load_extensions
 
+    for rel in cfg.additional_files:
+        _contained_relative_to(rel, base, local_root,
+                               label="additional_files entry")
     doc_paths = list(overrides.get("doc_paths") or ())
     aidlc_unit = overrides.get("aidlc_unit")
-    if not doc_paths and not aidlc_unit:
-        return {}, {}
     registry = default_registry()
     if cfg.extensions:
         load_extensions(cfg.extensions, registry,
-                        extensions_dir=cfg.extensions_dir,
-                        workspace=local_root)
+                        extensions_dir=None,
+                        workspace=local_root, cluster_only=True)
         for loader in registry.document_loaders:
             if hasattr(loader, "docs_dir"):
                 loader.docs_dir = local_root / "aidlc-docs"
+                loader.containment_root = local_root
     if aidlc_unit is not None:
+        if "/" in str(aidlc_unit) or str(aidlc_unit) in (".", ".."):
+            raise StepRunnerError(
+                f"aidlc_unit {aidlc_unit!r} must be a single path component")
         args = argparse.Namespace(aidlc_unit=aidlc_unit)
     elif doc_paths:
         # Select the plan loader explicitly; otherwise a defaultable loader
         # (the AIDLC extension) would autodetect an unrelated unit.
-        args = argparse.Namespace(plan=_clone_doc_path(doc_paths[0],
-                                                       local_root))
+        first = _contained_clone_path(doc_paths[0], local_root)
+        args = argparse.Namespace(plan=first)
     else:
-        return {}, {}
-    # Fail loudly: a missing unit or additional_files entry must never become
-    # an empty context (the repo's fail-fast rule, matching local mode).
-    _loader, docs, _subject, sources = resolve_docs(cfg, base, registry, args)
+        # Additional-files-only pipeline: run no document loader (a
+        # defaultable loader would autodetect from the worker CWD), but still
+        # reach resolve_docs so additional_files load and a missing file fails.
+        registry.document_loaders = [
+            loader for loader in registry.document_loaders
+            if not getattr(loader, "defaultable", False)]
+        args = argparse.Namespace()
+    _loader, docs, subject, sources = resolve_docs(cfg, base, registry, args)
     for raw in doc_paths:
-        path = _clone_doc_path(raw, local_root)
+        path = _contained_clone_path(raw, local_root)
         if not path.is_file():
             raise StepRunnerError(
                 f"plan doc {raw!r} is not present in the worker clone "
                 f"({path}); the submission carried a stale doc path")
         docs[path.name] = path.read_text(encoding="utf-8")
         sources[path.name] = str(path)
-    return docs, sources
-
-
-def _clone_doc_path(raw: str | Path, local_root: Path) -> Path:
-    """Re-root a submitted doc path under the worker's clone.
-
-    A repo-relative path joins the clone; an absolute path drops its anchor
-    and joins the clone, because the submitter's filesystem does not exist in
-    the worker pod.
-    """
-    path = Path(raw)
-    if path.is_absolute():
-        try:
-            return local_root / path.relative_to(path.anchor)
-        except ValueError:
-            return local_root / path.name
-    return local_root / path
+    return docs, sources, subject

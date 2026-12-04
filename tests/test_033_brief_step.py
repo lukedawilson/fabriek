@@ -606,3 +606,31 @@ class TestBriefPipeline:
         assert "## Environment facts" in brief_msg
         assert _git(repo, "log", "-1", "--pretty=%s") == \
             "feat: construct brief-loop (agent dev loop)"
+
+
+def test_resolved_loader_docs_rechecks_clone_containment(tmp_path):
+    from fabriek.engine.stages import _resolved_loader_docs
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("SECRET HOST CONTENT")
+    link = clone / "plan.md"
+    link.symlink_to(outside)
+
+    with pytest.raises(ValueError, match="escapes the cluster clone"):
+        _resolved_loader_docs({"plan.md": "snapshot"},
+                              {"plan.md": str(link)}, clone_root=clone)
+
+
+def test_resolved_loader_docs_reads_contained_sources(tmp_path):
+    from fabriek.engine.stages import _resolved_loader_docs
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    plan = clone / "plan.md"
+    plan.write_text("PLAN V2")
+
+    resolved = _resolved_loader_docs({"plan.md": "PLAN V1"},
+                                     {"plan.md": str(plan)}, clone_root=clone)
+    assert resolved == {"plan.md": "PLAN V2"}

@@ -149,6 +149,19 @@ def validate_git_sha(git_sha: str) -> str:
     return text
 
 
+def is_legacy_run(overrides: dict[str, Any] | None) -> bool:
+    """A row submitted before version 1 is read-only history.
+
+    ``submission_version == 1`` is the compatibility predicate; its absence
+    marks a legacy row whose old cluster resources retention must not guess at.
+    """
+    return (overrides or {}).get("submission_version") != 1
+
+
+def legacy_resources_retired(overrides: dict[str, Any] | None) -> bool:
+    return bool((overrides or {}).get("legacy_resources_retired"))
+
+
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -595,6 +608,34 @@ class RunStore:
                 "UPDATE runs SET commit_sha = ? WHERE run_id = ?",
                 (commit_sha, run_id))
         return self.get_run(run_id)
+
+    def mark_legacy_resources_retired(self, run_ids: Iterable[str],
+                                      ) -> list[str]:
+        """Operator-only: record verified retirement of named legacy runs.
+
+        The caller has already proved the legacy namespace absent, the PV
+        disposition recorded, and the PVC/log and external-state archives
+        present. This method trusts only the explicit run ids and a fresh read
+        of each row; it never accepts a caller-supplied marker or override
+        block, so a submitter cannot forge retirement.
+        """
+        marked: list[str] = []
+        for run_id in run_ids:
+            run = self.get_run(run_id)
+            if run is None:
+                raise StoreError(f"run {run_id!r} does not exist")
+            if not is_legacy_run(run.overrides):
+                raise StoreError(
+                    f"run {run_id!r} is a version-1 submission; only legacy "
+                    "runs can be marked retired")
+            overrides = dict(run.overrides)
+            overrides["legacy_resources_retired"] = True
+            with self._lock, self._conn:
+                self._conn.execute(
+                    "UPDATE runs SET overrides = ? WHERE run_id = ?",
+                    (json.dumps(overrides), run_id))
+            marked.append(run_id)
+        return marked
 
     def cancel_run(self, run_id: str, detail: str = "cancelled") -> Run:
         return self.transition(run_id, RunState.CANCELLED, detail)

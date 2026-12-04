@@ -120,18 +120,19 @@ def _parse_var(var: str, raw: str,
     allowed_roles = _ROLES_BY_VAR[var]
     default_role = _DEFAULT_ROLE_BY_VAR[var]
     parsed: dict[str, Identity] = {}
-    for token, spec in data.items():
+    for position, (token, spec) in enumerate(data.items(), start=1):
         if not isinstance(token, str) or not token:
             raise TokenConfigError(f"{var}: token keys must be non-empty strings")
         if token in existing or token in parsed:
             raise TokenConfigError(
-                f"{var}: token {token!r} is defined more than once")
+                f"{var}: entry {position} is defined more than once")
         if not isinstance(spec, dict):
-            raise TokenConfigError(f"{var}: entry for {token!r} must be an object")
+            raise TokenConfigError(
+                f"{var}: entry {position} must be an object")
         tenant_id = str(spec.get("tenant_id") or "").strip()
         if not tenant_id:
             raise TokenConfigError(
-                f"{var}: entry for {token!r} is missing tenant_id")
+                f"{var}: entry {position} is missing tenant_id")
         role = str(spec.get("role") or default_role)
         if role not in ROLES:
             raise TokenConfigError(f"{var}: unknown role {role!r}")
@@ -142,13 +143,14 @@ def _parse_var(var: str, raw: str,
         owner_id = str(spec.get("owner_id") or "").strip()
         if role == "viewer" and not owner_id:
             raise TokenConfigError(
-                f"{var}: viewer token {token!r} requires owner_id")
+                f"{var}: entry {position} viewer token requires owner_id")
         scope = str(spec.get("scope") or "tenant")
         if scope not in SCOPES:
             raise TokenConfigError(f"{var}: unknown scope {scope!r}")
         if role == "viewer" and scope != "tenant":
             raise TokenConfigError(
-                f"{var}: viewer token {token!r} cannot use scope {scope!r}")
+                f"{var}: entry {position} viewer token cannot use "
+                f"scope {scope!r}")
         parsed[token] = Identity(token=token, tenant_id=tenant_id,
                                  owner_id=owner_id, role=role, scope=scope)
     return parsed

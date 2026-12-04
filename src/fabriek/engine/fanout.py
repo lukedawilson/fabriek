@@ -1124,7 +1124,6 @@ def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
 
     tenant = getattr(args, "tenant", None) or os.environ.get("FABRIEK_TENANT_ID")
     owner = getattr(args, "owner", None) or os.environ.get("FABRIEK_OWNER_ID")
-    repo_url = args.repo_url or repo_url_from(repo_root)
     author_name = args.git_author_name or os.environ.get(
         "FABRIEK_GIT_AUTHOR_NAME")
     author_email = args.git_author_email or os.environ.get(
@@ -1137,17 +1136,25 @@ def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
         "FABRIEK_TEAMS_WEBHOOK_REF")
 
     def build_submissions_for_dispatch():
-        return build_submissions(
-            entries, pipeline=pipeline, repo_url=repo_url,
-            git_ref=_resolve_branch(repo_root, args.base_ref),
-            git_sha=_resolve_commit(repo_root, args.base_ref),
-            git_author_name=author_name, git_author_email=author_email,
-            tenant_id=tenant, owner_id=owner,
-            git_token_ref=git_token_ref, github_token_ref=github_token_ref,
-            teams_webhook_ref=teams_webhook_ref,
-            pipeline_overrides=pipeline_overrides(pipeline,
-                                                  repo_root=repo_root),
-            repo_root=repo_root)
+        try:
+            repo_url = args.repo_url or repo_url_from(repo_root)
+            git_sha = _resolve_commit(repo_root, args.base_ref)
+            overrides = pipeline_overrides(pipeline, repo_root=repo_root,
+                                           git_sha=git_sha)
+            if getattr(args, "max_attempts", None) is not None:
+                overrides["max_attempts"] = args.max_attempts
+            return build_submissions(
+                entries, pipeline=pipeline, repo_url=repo_url,
+                git_ref=_resolve_branch(repo_root, args.base_ref),
+                git_sha=git_sha,
+                git_author_name=author_name, git_author_email=author_email,
+                tenant_id=tenant, owner_id=owner,
+                git_token_ref=git_token_ref, github_token_ref=github_token_ref,
+                teams_webhook_ref=teams_webhook_ref,
+                pipeline_overrides=overrides,
+                repo_root=repo_root)
+        except ValueError as exc:
+            raise FanoutUsageError(str(exc)) from exc
 
     # A cluster dry run builds the exact submissions a real dispatch would and
     # prints them; it must never POST, so the API requirements live below it.

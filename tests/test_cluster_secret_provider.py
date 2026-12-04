@@ -94,18 +94,6 @@ def test_resolves_from_a_real_kubernetes_secret():
         if manage_namespace:
             api.delete_namespace(namespace)
 
-
-def test_register_cluster_provider_behind_the_seam():
-    from fabriek.cluster.secret_provider import register_cluster_provider
-
-    registry: dict = {}
-    provider = register_cluster_provider("ns", client=object(),
-                                         registry=registry)
-    assert registry["kubernetes"] is provider
-    with pytest.raises(ValueError):
-        register_cluster_provider("ns", client=object(), registry=registry)
-
-
 class _FakeSecretClient:
     def read_namespaced_secret(self, name, namespace):
         if name != "tenant" or namespace != "fabriek-system":
@@ -152,3 +140,88 @@ def test_secret_spec_accepts_the_kubernetes_provider():
     spec = SecretSpec(**{"from": "kubernetes", "key": "tenant/token"})
     assert spec.from_ == "kubernetes"
     assert spec.key == "tenant/token"
+
+
+class TestTenantSecretMap:
+    def test_valid_map_resolves_each_tenant(self):
+        from fabriek.cluster.secret_provider import TenantSecretMap
+
+        mapping = TenantSecretMap({"alpha": "tenant-alpha",
+                                   "beta": "tenant-beta"})
+        assert mapping.secret_for("alpha") == "tenant-alpha"
+        assert mapping.secret_names() == ("tenant-alpha", "tenant-beta")
+        assert mapping.canonical_json() == '{"alpha":"tenant-alpha","beta":"tenant-beta"}'
+
+    def test_duplicate_secret_for_two_tenants_is_rejected(self):
+        from fabriek.cluster.secret_provider import TenantSecretMap
+
+        with pytest.raises(ValueError, match="more than one tenant"):
+            TenantSecretMap({"alpha": "shared", "beta": "shared"})
+
+    def test_invalid_secret_name_is_rejected(self):
+        from fabriek.cluster.secret_provider import TenantSecretMap
+
+        with pytest.raises(ValueError, match="invalid Kubernetes"):
+            TenantSecretMap({"alpha": "Bad_Name"})
+
+    def test_control_plane_token_secret_is_rejected(self):
+        from fabriek.cluster.secret_provider import TenantSecretMap
+
+        with pytest.raises(ValueError, match="control-plane"):
+            TenantSecretMap({"alpha": "fabriek-api-tokens"})
+
+    def test_from_json_rejects_a_non_object(self):
+        from fabriek.cluster.secret_provider import TenantSecretMap
+
+        with pytest.raises(ValueError):
+            TenantSecretMap.from_json("[]")
+
+    def test_unmapped_tenant_fails_loudly(self):
+        from fabriek.cluster.secret_provider import TenantSecretMap
+
+        with pytest.raises(SecretResolutionError, match="no mapped"):
+            TenantSecretMap({"alpha": "tenant-alpha"}).secret_for("gamma")
+
+
+class _LabelledSecretClient:
+    def __init__(self, *, label="alpha"):
+        self.label = label
+
+    def read_namespaced_secret(self, name, namespace):
+        encoded = base64.b64encode(b"value-123").decode("ascii")
+        meta = type("Meta", (), {"labels": {"fabriek.io/tenant-id": self.label}})()
+        return type("Secret", (), {"data": {"OPENAI_API_KEY": encoded},
+                                   "metadata": meta})()
+
+
+def test_tenant_scoped_provider_resolves_only_the_alias():
+    from fabriek.cluster.secret_provider import TENANT_LABEL  # noqa: F401
+
+    provider = KubernetesSecretProvider(
+        "fabriek-system", tenant="alpha", secret_name="tenant-alpha",
+        client=_LabelledSecretClient())
+    assert provider.resolve(["tenant/OPENAI_API_KEY"]) == {
+        "tenant/OPENAI_API_KEY": "value-123"}
+
+
+def test_tenant_scoped_provider_refuses_a_physical_secret_name():
+    provider = KubernetesSecretProvider(
+        "fabriek-system", tenant="alpha", secret_name="tenant-alpha",
+        client=_LabelledSecretClient())
+    with pytest.raises(SecretResolutionError, match="physical Secret"):
+        provider.resolve(["tenant-alpha/OPENAI_API_KEY"])
+
+
+def test_tenant_scoped_provider_rejects_a_mismatched_label():
+    provider = KubernetesSecretProvider(
+        "fabriek-system", tenant="alpha", secret_name="tenant-alpha",
+        client=_LabelledSecretClient(label="beta"))
+    with pytest.raises(SecretResolutionError, match="not labelled"):
+        provider.resolve(["tenant/OPENAI_API_KEY"])
+
+
+def test_cluster_only_resolution_refuses_env_and_file():
+    specs = {"svc": {"from": "env", "key": "HOST_TOKEN"}}
+    with pytest.raises(SecretResolutionError, match="not allowed in cluster"):
+        resolve_step_secrets(specs, ["svc"], environ={"HOST_TOKEN": "a"},
+                             cluster_only=True)

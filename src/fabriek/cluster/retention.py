@@ -14,7 +14,8 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from .run_store import RunStore, TERMINAL_STATES
+from .run_store import (RunStore, TERMINAL_STATES, is_legacy_run,
+                        legacy_resources_retired)
 
 logger = logging.getLogger("fabriek.cluster.retention")
 
@@ -36,10 +37,29 @@ def expired_run_ids(store: RunStore, *, days: int,
     return expired
 
 
+def _legacy_retirement_blocked(run: dict[str, Any]) -> bool:
+    """An unmarked legacy row must never be swept by the new retention pass.
+
+    Its old namespace/PVC may hold the only copy of its artifacts, and the
+    shared sandbox must not be guessed at. Only the operator direct-store
+    marker (written after archive and absence checks) unlocks deletion.
+    """
+    overrides = run.get("overrides") or {}
+    return is_legacy_run(overrides) and not legacy_resources_retired(overrides)
+
+
 def apply_retention(store: RunStore, *, days: int,
                     now: datetime | None = None) -> list[str]:
     removed: list[str] = []
     for run_id in expired_run_ids(store, days=days, now=now):
+        run = store.get_run(run_id)
+        if run is None:
+            continue
+        if _legacy_retirement_blocked({"overrides": run.overrides}):
+            logger.error(
+                "legacy run %s has no verified resource-retirement marker; "
+                "preserving it for the operator direct-store command", run_id)
+            continue
         if store.delete_run(run_id):
             removed.append(run_id)
     return removed
@@ -83,6 +103,11 @@ def apply_retention_via_api(
     by_id = {str(run["run_id"]): run for run in runs}
     removed: list[str] = []
     for run_id in _expired_among(runs, days=days, now=now):
+        if _legacy_retirement_blocked(by_id[run_id]):
+            logger.error(
+                "legacy run %s has no verified resource-retirement marker; "
+                "preserving it for the operator direct-store command", run_id)
+            continue
         if cleanup is not None:
             try:
                 cleanup(by_id[run_id])
@@ -104,13 +129,29 @@ def _main() -> int:
     parser.add_argument(
         "--days", type=int,
         default=int(os.environ.get("FABRIEK_RETENTION_DAYS", "30")))
+    parser.add_argument(
+        "--mark-legacy-retired", action="append", metavar="RUN_ID",
+        default=None,
+        help="operator-only direct-store: mark explicitly named, verified "
+             "legacy runs so retention may collect them")
     args = parser.parse_args()
+    if args.mark_legacy_retired:
+        if args.api_url or not args.store:
+            raise SystemExit(
+                "--mark-legacy-retired is a direct-store operator command; "
+                "pass --store and no --api-url")
+        store = RunStore(args.store)
+        try:
+            marked = store.mark_legacy_resources_retired(
+                args.mark_legacy_retired)
+        finally:
+            store.close()
+        print(f"marked {len(marked)} legacy run(s) retired")
+        return 0
     if args.api_url:
-        from .auth import TokenConfigError, api_token_from_env
         from .workers import cleanup_run_resources
 
-
-        token = os.environ.get("FABRIEK_API_TOKEN")
+        token = (args.api_token or "").strip()
         if not token:
             raise SystemExit(
                 "FABRIEK_API_TOKEN is not set: retention talks to the "
