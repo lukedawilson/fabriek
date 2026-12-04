@@ -8,6 +8,7 @@ from openhands.sdk.llm.utils.model_features import get_features
 
 from fabriek.core.config import LlmConfig
 from fabriek.engine.llm import build_llm
+from fabriek.engine.secrets import SecretResolutionError
 
 KEY = "AGENT_ENGINE_TEST_KEY"
 
@@ -20,7 +21,7 @@ class TestBuildLlm:
     def test_missing_api_key_env_raises_naming_the_var(self, monkeypatch):
         """Fail fast naming the missing var - never fall back to another key."""
         monkeypatch.delenv(KEY, raising=False)
-        with pytest.raises(RuntimeError, match=KEY):
+        with pytest.raises(SecretResolutionError, match=KEY):
             build_llm(_cfg())
 
     def test_builds_llm_from_config(self, monkeypatch):
@@ -251,7 +252,7 @@ class TestFileBackedKeyAndHeaders:
 
     def test_missing_secret_file_names_login_command(self, tmp_path):
         cfg = self._secret_cfg(tmp_path / "missing.json")
-        with pytest.raises(RuntimeError, match="copilot-login"):
+        with pytest.raises(SecretResolutionError, match="copilot-login"):
             build_llm(cfg)
 
     def test_headers_forwarded_verbatim(self, tmp_path):

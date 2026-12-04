@@ -272,14 +272,18 @@ class TestHistoricalFixtures:
         assert rc == 0
         assert "(agent dev loop)" not in _log(consumer_repo)
 
-    def test_empty_unit_dir_fails_fast(self, consumer_repo, fake_agents):
+    def test_empty_unit_dir_fails_fast(self, consumer_repo, fake_agents,
+                                       capsys):
         """U3 (2026-07-19): an empty unit dir silently degraded to
         inception-only context the agents couldn't act on. Fail fast."""
         (consumer_repo / "aidlc-docs" / "construction"
          / "unit-99").mkdir(parents=True)
-        with pytest.raises(RuntimeError, match="yielded no docs"):
-            main([str(consumer_repo / "fabriek" / "pipeline.yaml"),
-                  "--aidlc-unit", "unit-99", "--no-viz"])
+        code = main([str(consumer_repo / "fabriek" / "pipeline.yaml"),
+                     "--aidlc-unit", "unit-99", "--no-viz"])
+        assert code == 1
+        err = capsys.readouterr().err
+        assert "yielded no docs" in err
+        assert "Traceback (most recent call last)" not in err
         assert fake_agents.calls == []
 
 

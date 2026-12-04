@@ -168,13 +168,15 @@ class TestDryRunFailures:
         (repo / "bad.yaml").write_text("steps: [unclosed\n")
         result = run_cli(repo, "bad.yaml", "--dry-run")
         assert result.returncode == 1
-        assert result.stderr.strip()
+        assert "invalid YAML" in result.stderr
+        assert "Traceback (most recent call last)" not in result.stderr
 
     def test_missing_agent_file(self, repo):
         (repo / "sdk_agents" / "dev.agent.md").unlink()
         result = run_cli(repo, "pipeline.yaml", "--dry-run")
         assert result.returncode == 1
         assert "Agent file not found" in result.stderr
+        assert "Traceback (most recent call last)" not in result.stderr
 
     def test_unknown_route_target(self, repo):
         (repo / "route.yaml").write_text(
@@ -182,6 +184,7 @@ class TestDryRunFailures:
         result = run_cli(repo, "route.yaml", "--dry-run")
         assert result.returncode == 1
         assert "unknown route target 'nope'" in result.stderr
+        assert "Traceback (most recent call last)" not in result.stderr
 
     def test_empty_isolation_image_fails_fast(self, repo):
         (repo / "image.yaml").write_text(
@@ -189,6 +192,7 @@ class TestDryRunFailures:
         result = run_cli(repo, "image.yaml", "--dry-run")
         assert result.returncode == 1
         assert "AE-SBX-005" in result.stderr
+        assert "Traceback (most recent call last)" not in result.stderr
 
 
 

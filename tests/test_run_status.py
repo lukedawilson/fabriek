@@ -249,6 +249,16 @@ def test_cli_run_status_prints_no_run(tmp_path, monkeypatch, capsys):
     assert "NO_RUN" in capsys.readouterr().out
 
 
+def test_invalid_yaml_is_a_concise_error(tmp_path, capsys):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("steps: [unclosed\n")
+    code = main(["run-status", str(bad)])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "invalid YAML" in err
+    assert "Traceback (most recent call last)" not in err
+
+
 def test_cli_run_status_install_uses_xdg_config_home(
         tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
