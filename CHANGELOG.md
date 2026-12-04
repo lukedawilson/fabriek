@@ -5,21 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- A live fanout landing page at `/fanout/<id>`: one row per repo or source with its branch, state, age, a Live link to the child graph, and an Analytics link into the filtered run list. Every page-active top-level invocation gets the page, whether it is a cross-repo `fabriek fanout <manifest>` or a normal in-repo run; the terminal prints the Fanout URL first and a single Analytics link, and the page stays reachable until ctrl+c. A multi-entry run opens the landing page; a single-entry run opens its child graph first and keeps the one-row page behind the child's back link. Live links open in the same tab. The navbar logo always reads `fabriek` and is the home link: the landing page for a fanout, the live run for a normal run, and Analytics on a plain report server.
-- History and Stats are merged into one Analytics page with a Runs table and a Repositories table; `/stats` redirects to Analytics.
-- Companion repositories: a pipeline can declare named sibling checkouts under `companions:` and let agent, command, and sandbox-action steps opt in. Each is mounted read-only at `/companions/<name>` and is never synced back; `--dry-run` resolves and prints them as a preflight.
-- A command step marked `rerun_on_resume: true` re-runs first on `--resume` when it sits before the resumed step, so a resumed run rebuilds gitignored build output (for example a virtualenv) before re-entering the interrupted or hard-failed step.
-
-### Changed
-
-- CLI startup and configuration failures now print one actionable error instead of a Python traceback; set `FABRIEK_TRACEBACK=1` to restore the full traceback.
-- Every `fabriek` run now executes in a dedicated git worktree, one per document source (zero, one, or many): the `fanout` subcommand is the run mode, sync-back is conflict-free, and `merge_on_conflict` is removed.
-- The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
-
 ## [1.2.0] - 2026-12-04
 
 ### Changed
@@ -31,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Run one independent pipeline per sibling repository with `fabriek fanout <manifest>`, including one worktree per repo and source, a live `/fanout/<id>` landing page, and Analytics views filtered by fanout.
+- History and Stats are merged into one Analytics page with a Runs table and a Repositories table; `/stats` redirects to Analytics.
 
 ## [1.0.0] - 2026-12-03
 
@@ -46,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LLM backends: any OpenAI-compatible API, the GitHub Copilot subscription, and a Claude Pro or Max subscription, with per-step model and reasoning-effort overrides.
 - Onboarding: init profiles and recipes for Python, dotnet-node and Rust, doctor checks with --fix, engine upgrade, and bundled agent prompt templates.
 - Observability: live pipeline visualization with stage graph and console replay, a historical runs browser with metrics and filters, run-status, and markdown reports.
+- The legacy `agentic-dev-loop` PyPI project is retired to a single release, `0.3.0`: every other release was yanked and deleted, and no deprecation stub was published. A bare `pip install agentic-dev-loop` now resolves `0.3.0`.
 
 ## [1.0.0rc6] - 2026-12-03
 

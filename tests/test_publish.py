@@ -31,8 +31,7 @@ requires-python = ">=3.12"
 
 CHANGELOG_TMPL = """# Changelog
 
-## [Unreleased]
-{unreleased}## [0.2.0] - 2026-10-19
+## [0.2.0] - 2026-10-19
 
 ### Added
 
@@ -53,14 +52,14 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     )
 
 
-def make_repo(tmp_path: Path, version: str = "0.2.0", unreleased: str = "",
+def make_repo(tmp_path: Path, version: str = "0.2.0",
               commits: tuple = ()) -> tuple[Path, Path]:
     """A git repo with pyproject+CHANGELOG committed, a local bare remote,
     and optional extra commits as (filename, content, message) tuples."""
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "pyproject.toml").write_text(PYPROJECT_TMPL.format(version=version))
-    (repo / "CHANGELOG.md").write_text(CHANGELOG_TMPL.format(unreleased=unreleased))
+    (repo / "CHANGELOG.md").write_text(CHANGELOG_TMPL)
     _git(repo, "init", "-b", "main")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "chore: initial")
@@ -229,28 +228,16 @@ class TestVersionClash:
 
 
 class TestChangelog:
-    def test_description_wins_over_unreleased(self, tmp_path):
-        repo, _ = make_repo(tmp_path, unreleased="- Kernel sandbox\n")
+    def test_description_is_inserted_before_newest_release(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
         proc = run_publish(repo, "--minor", "-m", "Ship it")
         assert proc.returncode == 0, proc.stderr
         text = read_changelog(repo)
         section = text[text.index("## [0.3.0]"):text.index("## [0.2.0]")]
+        assert text.index("## [0.3.0]") < text.index("## [0.2.0]")
         assert "- Ship it" in section
-        assert "Kernel sandbox" not in section  # the description replaces it
-        # …but the curated notes survive under Unreleased for the next release
-        unreleased = text[text.index("## [Unreleased]"):text.index("## [0.3.0]")]
-        assert "Kernel sandbox" in unreleased
-        assert text.count("Kernel sandbox") == 1
-
-    def test_unreleased_content_moves_to_new_section(self, tmp_path):
-        repo, _ = make_repo(tmp_path, unreleased="- Kernel sandbox\n")
-        proc = run_publish(repo, "--patch")
-        assert proc.returncode == 0, proc.stderr
-        text = read_changelog(repo)
-        section = text[text.index("## [0.2.1]"):text.index("## [0.2.0]")]
-        assert "- Kernel sandbox" in section
-        assert text.count("- Kernel sandbox") == 1  # moved, not duplicated
-        assert text.index("## [Unreleased]") < text.index("## [0.2.1]")
+        assert "## [Unreleased]" not in text
+        assert read_version(repo) == "0.3.0"
 
     def test_inferred_from_git_history(self, tmp_path):
         repo, _ = make_repo(
@@ -276,15 +263,40 @@ class TestChangelog:
         assert "extra.txt" in _git(repo, "show", "--stat", "--oneline",
                                    "HEAD").stdout
 
-    def test_missing_unreleased_heading_fails(self, tmp_path):
+    def test_changelog_without_release_heading_appends_after_intro(self, tmp_path):
         repo, _ = make_repo(tmp_path)
-        (repo / "CHANGELOG.md").write_text("# Changelog\n\n## [0.2.0] - 2026-10-19\n")
+        (repo / "CHANGELOG.md").write_text("# Changelog\n\nIntro.\n")
         _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "drop unreleased")
+        _git(repo, "commit", "-m", "intro only")
+        proc = run_publish(repo, "--patch", "-m", "First release")
+        assert proc.returncode == 0, proc.stderr
+        text = read_changelog(repo)
+        assert text.startswith("# Changelog\n\nIntro.\n\n## [0.2.1]")
+        assert "## [Unreleased]" not in text
+
+    def test_multiline_description_is_used_as_body(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        body = (
+            "### Changed\n\n"
+            "- add the kernel sandbox\n\n"
+            "### Consumer adoption\n\n"
+            "- add `env: ENV` to every verdict\n"
+        )
+        proc = run_publish(repo, "--patch", "-m", body)
+        assert proc.returncode == 0, proc.stderr
+        text = read_changelog(repo)
+        section = text[text.index("## [0.2.1]"):text.index("## [0.2.0]")]
+        assert "### Changed\n\n- add the kernel sandbox" in section
+        assert "### Consumer adoption\n\n- add `env: ENV` to every verdict" in section
+        assert "- ### Changed" not in section
+        assert section.count("### Changed") == 1
+
+    def test_no_description_and_no_history_fails(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        _git(repo, "tag", "v0.2.0")
         proc = run_publish(repo, "--patch")
         assert proc.returncode != 0
-        assert "Unreleased" in proc.stderr
-        assert read_version(repo) == "0.2.0"
+        assert "pass --description" in proc.stderr
 
     def test_existing_changelog_section_refused(self, tmp_path):
         """A stale section for the target version (an old era's heading)
@@ -364,49 +376,41 @@ class TestReleaseConfirmation:
 
 class TestConsumerAdoption:
     def test_marker_without_adoption_section_fails(self, tmp_path):
-        repo, _ = make_repo(
-            tmp_path,
-            unreleased=(
-                "### Changed\n\n"
-                "- feat: construct plan 031-qa-environmental-verdict.md\n"
-            ),
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(
+            repo, "--patch",
+            "-m", "feat: construct plan 031-qa-environmental-verdict.md",
         )
-        proc = run_publish(repo, "--patch")
         assert proc.returncode != 0
         assert "Consumer adoption" in proc.stderr
         assert read_version(repo) == "0.2.0"
         assert tags(repo) == []
 
     def test_marker_with_adoption_section_passes(self, tmp_path):
-        repo, _ = make_repo(
-            tmp_path,
-            unreleased=(
-                "### Changed\n\n"
-                "- feat: construct plan 031-qa-environmental-verdict.md\n\n"
-                "### Consumer adoption\n\n"
-                "- qa verdict steps must add `env: ENV` to their verdicts map\n"
-            ),
+        repo, _ = make_repo(tmp_path)
+        body = (
+            "### Changed\n\n"
+            "- feat: construct plan 031-qa-environmental-verdict.md\n\n"
+            "### Consumer adoption\n\n"
+            "- qa verdict steps must add `env: ENV` to their verdicts map\n"
         )
-        proc = run_publish(repo, "--patch")
+        proc = run_publish(repo, "--patch", "-m", body)
         assert proc.returncode == 0, proc.stderr
         assert read_version(repo) == "0.2.1"
 
     def test_plan_number_reference_without_marker_passes(self, tmp_path):
         """Number-only plan mentions do not trigger the gate: consumers need
         the concrete list of changes in the subsection, not plan references."""
-        repo, _ = make_repo(
-            tmp_path,
-            unreleased="### Changed\n\n- fix: 056 slug matching in the loader\n",
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(
+            repo, "--patch", "--dry-run",
+            "-m", "fix: 056 slug matching in the loader",
         )
-        proc = run_publish(repo, "--patch", "--dry-run")
         assert proc.returncode == 0, proc.stderr
 
     def test_no_marker_passes_without_section(self, tmp_path):
-        repo, _ = make_repo(
-            tmp_path,
-            unreleased="### Changed\n\n- feat: add kernel sandbox\n",
-        )
-        proc = run_publish(repo, "--patch")
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(repo, "--patch", "-m", "feat: add kernel sandbox")
         assert proc.returncode == 0, proc.stderr
         assert read_version(repo) == "0.2.1"
 
@@ -414,14 +418,11 @@ class TestConsumerAdoption:
         """The dry run is the pre-cut gate: it runs the same refusal checks
         as the real cut, so a violating entry is caught before anything is
         written, committed, or tagged."""
-        repo, _ = make_repo(
-            tmp_path,
-            unreleased=(
-                "### Changed\n\n"
-                "- feat: construct plan 031-qa-environmental-verdict.md\n"
-            ),
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(
+            repo, "--patch", "--dry-run",
+            "-m", "feat: construct plan 031-qa-environmental-verdict.md",
         )
-        proc = run_publish(repo, "--patch", "--dry-run")
         assert proc.returncode != 0
         assert "Consumer adoption" in proc.stderr
         assert read_version(repo) == "0.2.0"
@@ -429,11 +430,10 @@ class TestConsumerAdoption:
         assert last_subject(repo) == "chore: initial"
 
     def test_dry_run_passes_violation_free_entry(self, tmp_path):
-        repo, _ = make_repo(
-            tmp_path,
-            unreleased="### Changed\n\n- feat: add kernel sandbox\n",
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(
+            repo, "--patch", "--dry-run", "-m", "feat: add kernel sandbox",
         )
-        proc = run_publish(repo, "--patch", "--dry-run")
         assert proc.returncode == 0, proc.stderr
         assert read_version(repo) == "0.2.0"
 
@@ -469,7 +469,7 @@ class TestGitOps:
         repo = tmp_path / "plain"
         repo.mkdir()
         (repo / "pyproject.toml").write_text(PYPROJECT_TMPL.format(version="0.2.0"))
-        (repo / "CHANGELOG.md").write_text(CHANGELOG_TMPL.format(unreleased=""))
+        (repo / "CHANGELOG.md").write_text(CHANGELOG_TMPL)
         proc = run_publish(repo, "--patch")
         assert proc.returncode != 0
         assert "git" in proc.stderr.lower()
