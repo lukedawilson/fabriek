@@ -26,7 +26,7 @@ from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from fabriek.core.config import PipelineConfig, Route, route_target
 
@@ -415,7 +415,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                    runs_root: str | None = None,
                    audit_dir: str | None = None,
                    fanout=None,
-                   fanout_url: str | None = None
+                   fanout_url: str | None = None,
+                   fanout_id: str | None = None
                    ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -432,6 +433,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_audit_dir = audit_dir
         viz_fanout = fanout
         viz_fanout_url = fanout_url
+        viz_fanout_id = fanout_id
 
         def log_message(self, *_args) -> None:  # keep test output quiet
             pass
@@ -534,6 +536,11 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                 page = page.replace(
                     '<cds-header-name href="/">',
                     f'<cds-header-name href="{self.viz_fanout_url}">')
+            if self.viz_fanout_id:
+                page = page.replace(
+                    '<a class="hdr-link" href="/history">Analytics</a>',
+                    '<a class="hdr-link" href="/history?fanout='
+                    f'{quote(self.viz_fanout_id)}">Analytics</a>')
             self._send(200, "text/html; charset=utf-8", page)
 
         def _runs_page(self) -> None:
@@ -688,7 +695,8 @@ def serve_viz(bus: VizBus, topology_mermaid: str, subject: str,
               flow: Iterable[dict] | None = None,
               edges: Iterable[dict] | None = None,
               provider: str | None = None,
-              fanout_url: str | None = None
+              fanout_url: str | None = None,
+              fanout_id: str | None = None
               ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Bind a loopback HTTP server on ``port`` and serve it on a daemon
     thread. Returns ``(httpd, thread)`` - the caller reads the real bound
@@ -699,7 +707,8 @@ def serve_viz(bus: VizBus, topology_mermaid: str, subject: str,
     free port. Any other bind error (e.g. ``EACCES`` on a privileged port)
     still fails loud, naming ``--viz-port``."""
     handler = _handler_class(bus, topology_mermaid, subject, nodes,
-                             flow, edges, provider, fanout_url=fanout_url)
+                             flow, edges, provider, fanout_url=fanout_url,
+                             fanout_id=fanout_id)
     return _bind_server(handler, port)
 
 

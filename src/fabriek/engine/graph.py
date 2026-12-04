@@ -411,7 +411,8 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 bus, topology["mermaid"], start_state["subject"],
                 args.viz_port, topology["nodes"], topology["flow"],
                 topology["edges"], provider_name(cfg.llm.base_url),
-                fanout_url=os.environ.get(FANOUT_LANDING_ENV))
+                fanout_url=os.environ.get(FANOUT_LANDING_ENV),
+                fanout_id=os.environ.get(FANOUT_ID_ENV))
             bound = httpd.server_address[1]
             url = f"http://127.0.0.1:{bound}"
             if args.viz_port and bound != args.viz_port:

@@ -695,6 +695,27 @@ class TestServer:
             assert marker in body
         assert "<title>live - fabriek</title>" in body
 
+    def test_index_analytics_link_filters_by_fanout_id(self):
+        fanout_id = "fid 1&2"
+        httpd, thread = serve_viz(
+            VizBus(), MERMAID, "subject", 0, fanout_id=fanout_id)
+        port = httpd.server_address[1]
+        try:
+            status, body = http_get(port, "/")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
+        assert status == 200
+        assert ('<a class="hdr-link" href="/history?fanout=fid%201%262">'
+                'Analytics</a>') in body
+
+    def test_index_analytics_link_plain_without_fanout_id(self, server):
+        _bus, _httpd, _thread, port = server
+        status, body = http_get(port, "/")
+        assert status == 200
+        assert '<a class="hdr-link" href="/history">Analytics</a>' in body
+
     def test_topology_json_round_trip(self, server):
         _bus, _httpd, _thread, port = server
         status, body = http_get(port, "/topology")
