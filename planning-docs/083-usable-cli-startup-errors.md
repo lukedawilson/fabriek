@@ -1,6 +1,6 @@
 # Usable CLI startup errors - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Replace the raw Python traceback a failed `fabriek` startup prints today with one concise, actionable `fabriek: ...` error and a stable exit code, while keeping the full traceback behind `FABRIEK_TRACEBACK=1` for bug reports.
 
