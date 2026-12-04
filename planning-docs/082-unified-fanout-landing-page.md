@@ -45,6 +45,8 @@ Current code facts:
 - `tests/test_repo_fanout.py` (shared progress import, cross-repo regression, single-entry manifest behavior, build child env parity).
 - `tests/test_unit13_runs_viz.py` (serve-history route coverage for the shared startup helper and the one-row snapshot).
 - `tests/test_cli.py` (graph auto-open when `FANOUT_ID_ENV` is set and `FABRIEK_FANOUT_AUTO_OPEN=1`).
+- `qa-e2e.sh` (add `--in-repo` mode: one temp repo, two plan entries, no manifest, bare `fabriek` run, parent Fanout URL printed).
+- `tests/test_qa_e2e.py` (dry-run coverage for the new in-repo mode).
 - `docs/cli.md` (document the unified landing page, single-entry child-first behavior, and the `--viz-port 0` child behavior).
 - `CHANGELOG.md` (one consumer-facing entry for the unified landing page).
 
@@ -161,6 +163,12 @@ The cross-repo path already has a parent page. Update it only for the shared mod
 
 Rejected alternative: leave cross-repo single-entry behavior alone. That would make the same one-entry invocation behave differently depending on whether it came from a manifest.
 
+### 9. qa-e2e in-repo mode
+
+Extend `qa-e2e.sh` with an `--in-repo` mode. It creates one temporary git repo with a committed mechanical pipeline and two plan files, writes no manifest, and runs bare `python -m fabriek --plan <a> --plan <b> --viz-port <port>` from that repo. It prints the parent Fanout URL, keeps the run alive for inspection, and asserts the parent page has two rows and no child tabs auto-opened. The default mode remains the existing two-repo cross-repo demo; the new mode is opt-in so both control paths can be exercised without duplicating the script.
+
+Rejected alternative: replace the cross-repo demo with an in-repo demo. The cross-repo orchestration remains the larger integration path and must stay covered.
+
 ## Dead code to remove
 
 No user-facing feature is removed. Only `FanoutProgress` and the history/browser helpers move out of `repo_fanout.py`. `RepoRun` and `RepoEntry` stay in `repo_fanout.py` because they carry `ResolvedRepo` and execution fields; moving them would pull engine types into a module that must stay stdlib-only.
@@ -202,6 +210,7 @@ The dev agent MUST run its own sweep for the moved symbols: grep for `FanoutProg
 - `tests/test_repo_fanout.py`: shared progress import, multi-entry regression, one-repo/one-entry manifest child-first behavior, runs-present manifest entry count, `build_child_env` parity, repo child argv `--viz-port 0` for page-active multi-entry runs, and the existing `flat_rows` `(orchestrator)` test kept with a separately constructed `RepoRun`.
 - `tests/test_unit13_runs_viz.py`: the one-row snapshot served from `serve_history` and the `/fanout/<id>/data` route.
 - `tests/test_cli.py`: graph auto-open with `FANOUT_ID_ENV` plus `FABRIEK_FANOUT_AUTO_OPEN=1`; add it to the targeted suite.
+- `tests/test_qa_e2e.py`: `--in-repo --dry-run` builds one repo with two plan entries, no manifest, and the expected bare-fabriek invocation.
 - `tests/test_fanout_js.py` and `tests/test_runs_layout.py` remain unchanged because the page assets do not change.
 
 ## Verification plan
