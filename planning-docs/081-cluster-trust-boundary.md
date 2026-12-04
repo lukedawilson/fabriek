@@ -1,5 +1,7 @@
 # Cluster trust boundary and execution fidelity - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Close all thirty findings in Copilot review `6176805272` by making
 submitted run data untrusted at every worker boundary, replacing runtime
 namespace/RBAC provisioning with a restricted shared sandbox, and making cluster

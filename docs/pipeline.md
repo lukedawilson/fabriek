@@ -440,10 +440,12 @@ steps:
   file: `key` is the file path and `json_key` selects one string field (the
   whole file content when absent). A missing file fails fast naming
   `fabriek copilot-login`.
-- **LLM keys.** The `llm:` block takes exactly one of `api_key_env` (the
+- **LLM keys.** The `llm:` block takes at least one of `api_key_env` (the
   existing shape) or `api_key_secret` (a `SecretSpec`, file provider usable).
-  Neither or both fails at load. The resolved LLM key joins the run's
-  redaction set.
+  Supplying both is valid: local execution reads the environment variable
+  first, while cluster execution ignores the env reference and requires the
+  authorized Kubernetes Secret. Neither fails at load. The resolved LLM key
+  joins the run's redaction set.
 - **`.env*` ban.** Before anything else runs, the workspace root is scanned
   for `.env*` files. Any hit fails fast, naming the files, with the remedy
   text ("move these values into `secrets:` refs / host env and delete the

@@ -140,3 +140,114 @@ The test-auth identity is minted under distinct names
 never the sandbox `fabriek-worker` identity. Re-run `fabriek cluster test-auth`
 to re-mint (tokens expire after an hour); an existing namespace and Role are
 tolerated on re-mint.
+
+## Static sandbox and kind apply values
+
+Runs share one statically provisioned `fabriek-sandbox` namespace. The worker
+never creates a namespace, ServiceAccount, Role, or RoleBinding at run time, so
+the operator provisions the sandbox once with `fabriek cluster apply`:
+
+       fabriek cluster apply \
+         --engine-image fabriek-engine:test \
+         --run-data-storage-class local-path \
+         --run-data-access-mode ReadWriteOnce \
+         --tenant-secret alpha=tenant-alpha \
+         --tenant-secret beta=tenant-beta
+
+- Kind uses `local-path` with `ReadWriteOnce` on its single node. A real RWX
+  cluster must name a class that passed the bind/two-pod mount probe; never
+  select a class by name alone.
+- Both flags are mandatory. `apply` refuses a missing class or mode before it
+  creates any object, and refuses an existing run-data claim whose class or
+  access-mode set differs from the requested values (take a backup,
+  delete/recreate, restore; it never deletes the claim automatically).
+- The control plane creates one `workspace-<run_id>` PVC and one
+  `fabriek-<run_id>` NetworkPolicy per run inside `fabriek-sandbox`, both
+  labelled `fabriek.io/run-id`. Two runs in the shared namespace keep separate
+  PVCs, NetworkPolicies, and pod labels; the NetworkPolicy selector prevents
+  cross-run pod traffic.
+
+## Tenant Secrets and the tenant map
+
+The cluster resolves every submitted credential from the authenticated run
+tenant's mapped Secret. Prepare one Secret per tenant and label it with the
+tenant id:
+
+       kubectl -n fabriek-system create secret generic tenant-alpha \
+         --from-literal=OPENAI_API_KEY=... \
+         --from-literal=GIT_PAT=...
+       kubectl -n fabriek-system label secret tenant-alpha \
+         fabriek.io/tenant-id=alpha
+
+       kubectl -n fabriek-system create secret generic tenant-beta \
+         --from-literal=OPENAI_API_KEY=...
+       kubectl -n fabriek-system label secret tenant-beta \
+         fabriek.io/tenant-id=beta
+
+Then map each tenant to its Secret (`--tenant-secret alpha=tenant-alpha`,
+`--tenant-secret beta=tenant-beta`) as in the apply command above.
+
+- The map is names only: it is stored in the `fabriek-tenant-map` ConfigMap and
+  never contains a value. A submitted locator is the logical
+  `tenant/<key>`, never a physical Secret name.
+- One distinct Secret per tenant. `apply` rejects a duplicate tenant, a Secret
+  mapped to two tenants, an invalid Kubernetes Secret name, and a control-plane
+  token Secret, with one `fabriek: ...` line.
+- The `fabriek-tenant-secrets` Role grants `get` only on the mapped Secret
+  names, and its RoleBinding targets the `fabriek-worker` ServiceAccount. The
+  worker never receives every tenant Secret through `envFrom`.
+- The canonical map is hashed into the `fabriek.io/tenant-map-hash` pod-template
+  annotation on the API and workers. After changing a mapping, confirm both
+  Deployments rolled:
+
+       kubectl -n fabriek-system get deploy fabriek-submission-api fabriek-workers \
+         -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.template.metadata.annotations.fabriek\.io/tenant-map-hash}{"\n"}{end}'
+
+## Old-run cleanup after the cutover
+
+`apply` creates/replaces but does not prune. After the preserve-everything
+backup and scratch restore pass, delete the legacy objects explicitly:
+
+       kubectl delete clusterrole fabriek-worker fabriek-retention
+       kubectl delete clusterrolebinding fabriek-worker fabriek-retention
+       kubectl -n fabriek-system delete role,rolebinding fabriek-secrets-read
+
+Verify them gone before restoring workloads:
+
+       kubectl get clusterrole,clusterrolebinding | grep -E 'fabriek-(worker|retention)'
+       kubectl -n fabriek-system get role,rolebinding | grep fabriek-secrets-read
+
+For each preserved legacy `fabriek-run-<run_id>` namespace, delete the
+namespace only after its workspace PVC and pod logs are archived and verified,
+then record the retirement marker through the direct-store command:
+
+       fabriek cluster retention --store <runs.sqlite> --mark-legacy-retired <run_id>
+
+An unmarked legacy row fails retention cleanup and remains; it is never resumed
+under the new trust model. Delete the old run-data PVC only after the full
+backup and scratch restore pass, recreate it with the chosen class, and restore
+every byte.
+
+## Live negative checks
+
+Run these with real ServiceAccount tokens before trusting a deployment:
+
+1. Worker identity cannot create or exec a pod in `default`, `fabriek-system`,
+   or `kube-system`, and cannot write Namespaces, ServiceAccounts, Roles, or
+   RoleBindings.
+2. Worker identity cannot list Secrets, cannot get an unmapped tenant Secret,
+   and cannot get a control-plane token Secret.
+3. Worker identity can create, read, and delete sandbox pods and PVCs and can
+   replace the run NetworkPolicy.
+4. Tenant alpha resolves through its mapped Secret; tenant beta, an unmapped
+   tenant, a wrong tenant label, and a direct physical Secret-name locator all
+   fail loudly.
+5. Two concurrent runs get distinct PVC and NetworkPolicy names, cannot reach
+   each other's pods, and leave no state file in the clone or the commit.
+6. Retention for run alpha deletes only alpha's labelled pods, PVCs, and
+   NetworkPolicies; run beta and unlabelled sandbox objects remain, and a 403,
+   5xx, timeout, or residual resource keeps the store row and run-data for the
+   next pass.
+7. The deployed viz, driven by two viewer identities, forwards each viewer's
+   own bearer token on every list/get/steps/events call and returns only that
+   viewer's permitted runs.

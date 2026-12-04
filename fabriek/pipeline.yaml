@@ -18,6 +18,9 @@ llm:
   model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
+  # Cluster execution ignores the env half and resolves this authorized
+  # Secret through the run tenant's operator mapping.
+  api_key_secret: {from: kubernetes, key: tenant/OPENAI_API_KEY}
   # timeout omitted → opinionated no-timeout default
 
 # 054: named LLM profiles. A step names a profile with `llm: <name>` to move
@@ -36,6 +39,7 @@ llms:
     model: openai/deepseek-flash
     base_url: https://api.deepseek.com
     api_key_env: OPENAI_API_KEY
+    api_key_secret: {from: kubernetes, key: tenant/OPENAI_API_KEY}
     reasoning_effort: medium
 
 max_attempts: 10                     # CLI --max-attempts overrides
