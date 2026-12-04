@@ -41,6 +41,40 @@ def _run(
     )
 
 
+def _write_python_wrapper(path):
+    """Expose an interpreter with this test's dependencies at ``path``.
+
+    A generated bash shim cannot run when pytest's tmp directory is mounted
+    noexec, and a bare symlink to the interpreter loses the venv because
+    Python resolves the symlink target's prefix. When the test interpreter
+    is a venv, mirror the venv layout with symlinks instead: the interpreter
+    in ``bin``, a copy of ``pyvenv.cfg``, and a ``lib`` symlink to the real
+    site-packages. Files under the tmp path are only symlinks and a config
+    copy, so nothing there needs the execute bit.
+    """
+    venv_cfg = Path(sys.prefix) / "pyvenv.cfg"
+    if venv_cfg.is_file():
+        root = path.parent.parent
+        path.parent.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "pyvenv.cfg").write_bytes(venv_cfg.read_bytes())
+        lib = root / "lib"
+        if not lib.exists():
+            lib.symlink_to(Path(sys.prefix) / "lib")
+        if path.is_symlink() or path.exists():
+            path.unlink()
+        path.symlink_to(Path(sys.executable))
+        return
+    search_path = os.pathsep.join(entry for entry in sys.path if entry)
+    path.write_text(
+        "#!/usr/bin/env bash\n"
+        f'export PYTHONPATH="{search_path}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
+        f'exec "{sys.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
 def test_dry_run_builds_two_sibling_repos_and_a_manifest(tmp_path):
     result = _run(tmp_path)
 
@@ -84,12 +118,7 @@ def test_relative_python_override_is_absolute_before_the_workspace_cd(
     bin_dir = tmp_path / "venv" / "bin"
     bin_dir.mkdir(parents=True)
     wrapper = bin_dir / "python"
-    wrapper.write_text(
-        "#!/usr/bin/env bash\n"
-        f'exec "{sys.executable}" "$@"\n',
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
+    _write_python_wrapper(wrapper)
 
     result = _run(tmp_path, env_extra={"PYTHON": "./venv/bin/python"},
                   cwd=tmp_path)
@@ -102,12 +131,7 @@ def test_bare_python_command_name_is_resolved_through_path(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     wrapper = bin_dir / "python3"
-    wrapper.write_text(
-        "#!/usr/bin/env bash\n"
-        f'exec "{sys.executable}" "$@"\n',
-        encoding="utf-8",
-    )
-    wrapper.chmod(0o755)
+    _write_python_wrapper(wrapper)
     path = f"{bin_dir}:{os.environ.get('PATH', '')}"
 
     result = _run(tmp_path, env_extra={"PYTHON": "python3", "PATH": path})

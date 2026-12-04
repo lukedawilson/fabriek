@@ -678,3 +678,24 @@ class TestFanoutIdAutoOpen:
         assert code == 0
         assert opened == []
         assert "Live graph viz: http://127.0.0.1:8321" in capsys.readouterr().out
+
+    def test_auto_open_flag_overrides_fanout_id(self, repo, fake_agents,
+                                                monkeypatch, capsys):
+        fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(
+            "fabriek.viz.serve_viz",
+            lambda *a, **k: (types.SimpleNamespace(
+                server_address=("127.0.0.1", 8321)), object()))
+        opened = []
+        monkeypatch.setattr("webbrowser.open", opened.append)
+        monkeypatch.setenv("FABRIEK_FANOUT_ID", "test-fanout")
+        monkeypatch.setenv("FABRIEK_FANOUT_AUTO_OPEN", "1")
+
+        code = main(["pipeline.yaml", "--plan", "plan.md"], keep_alive=False)
+
+        assert code == 0
+        assert opened == ["http://127.0.0.1:8321"]
+        assert "Live graph viz: http://127.0.0.1:8321" in (
+            capsys.readouterr().out)

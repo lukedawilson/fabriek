@@ -19,7 +19,7 @@ Exit code is `0` on pipeline success, `1` otherwise.
 | `--resume <thread-id>` | Continue the latest checkpoint of a previous run (crash, Ctrl-C) with all accumulated notes intact. Command steps marked `rerun_on_resume: true` run first, before the resumed step. |
 | `--max-attempts <n>` | Override the pipeline's `max_attempts`. |
 | `--env <file>` | Load secrets from a host env file outside the workspace. Optional: the process environment is the default, a named-but-missing file is a loud error, and values already set in the environment win. |
-| `--no-viz` / `--viz-port <port>` | Suppress the live graph view / set a preferred port (default 8321; falls back to a free port when busy). |
+| `--no-viz` / `--viz-port <port>` | Suppress the live graph view and landing page / set a preferred landing-page port (default 8321; `0` picks any free port; page-active children get an ephemeral port of their own). |
 
 ## Other commands
 
@@ -62,10 +62,16 @@ Exit code is `0` on pipeline success, `1` otherwise.
   (PASSED / FAILED / ABORTED / SKIPPED), and children keep serving their viz
   after finishing until one ctrl+c stops the whole group; the exit code is `0`
   only when every entry passed, `1` otherwise, and `2` for usage errors.
-  `--dry-run` prints the computed worktree plan without touching git;
-  `--max-attempts`, `--env`, `--no-viz`, and `--viz-port` are forwarded to
-  every child. Document paths are re-rooted into the worktree, so a plan is
-  read from and stamped in the worktree's own copy; the main checkout is
+  A page-active run (not `--no-viz`, not `--dry-run`) starts one live landing
+  page at `/fanout/<id>` before the first child and prints its Fanout URL
+  first, then an Analytics URL filtered by the fanout id. The parent binds
+  `--viz-port` when given (`0` picks any free port) and otherwise 8321;
+  every child receives `--viz-port 0` so its graph server takes an ephemeral
+  port instead of colliding with the parent. `--dry-run` prints the computed
+  worktree plan without touching git; `--max-attempts`, `--env`, and
+  `--no-viz` are forwarded to every child. Document paths are re-rooted into
+  the worktree, so a plan is read from and stamped in the worktree's own
+  copy; the main checkout is
   never read or written. The engine never merges or pushes: each branch is
   opened as a pull request after the operator commits the worktree's
   tooling-path drift. Merges to `origin/main` are blocked; every change
@@ -141,19 +147,24 @@ repos:
   repo name, validates loader-owned flags and document containment, and
   prints the real per-entry plan. It exits `0` when every plan is valid and
   `2` when any repo reports a usage error.
-- **Fanout page and Analytics.** Unless `--no-viz` is set, the parent
-  starts the history server before spawning children and prints a Fanout URL
-  first (`/fanout/<id>`), then an Analytics URL pre-filtered by the fanout
-  id (`/history?fanout=<id>`). The Fanout URL is opened in the default
-  browser on a background thread so a blocking console browser cannot delay
-  child spawn; if the browser cannot be opened, the terminal keeps the URL
-  and prints a notice. The fanout page is the live landing view: one row per
-  repo or source with its branch, state, age, a Live link to that entry's
+- **Fanout page and Analytics.** Unless `--no-viz` is set, a top-level
+  fanout (the in-repo run or `fabriek fanout <manifest>`) starts the history
+  server before spawning children and prints a Fanout URL first
+  (`/fanout/<id>`), then an Analytics URL pre-filtered by the fanout id
+  (`/history?fanout=<id>`). The fanout page is the live landing view: one row
+  per repo or source with its branch, state, age, a Live link to that entry's
   child graph, and an Analytics link into the filtered run list. It polls
   once a second and stops when the run finishes, then stays reachable until
   the parent exits. Opening the server root redirects to it, and
   `fabriek report` never serves it because a static report has no in-flight
   progress to poll.
+  A multi-entry run opens the landing page in the default browser on a
+  background thread so a blocking console browser cannot delay child spawn;
+  if the browser cannot be opened, the terminal keeps the URL and prints a
+  notice. A single-entry run does not open the landing page: its child graph
+  opens directly (the one-row page still exists and the child header links
+  back to it). Every child of a page-active run carries the fanout id for
+  filtered History and Analytics, and a link back to the landing page.
   The Analytics page adds repeatable `repo` (an exact `fanout_repo_id`, with
   the reserved `(unattributed)` value; values are not comma-split), exact
   `fanout`, and `q` search filters. Groups compose with AND. Repo checkboxes
@@ -168,11 +179,13 @@ repos:
   The per-row Analytics link adds `q=<source>`; `q` is a case-insensitive
   substring match over repo, source, branch, and subject, so the per-row
   link is a best-effort source filter rather than an exact one.
-  Entry child graph pages do not auto-open during a cross-repo fanout; the
+  Entry child graph pages do not auto-open during a multi-entry fanout; the
   Live column is the way in, so one tab per entry cannot steal focus from
-  the landing page. Live links open in the same tab, and the logo on a child
-  graph page links back to the landing page. A normal single-repo fanout has
-  no landing page, so it keeps its auto-open.
+  the landing page. A single-entry run is the exception: the child graph
+  auto-opens and the one-row landing page sits behind its back link. Live
+  links open in the same tab, and the logo on a child graph page links back
+  to the landing page. Nested repo orchestrators never start a page of their
+  own; only the outer top-level invocation owns the landing page.
 - **External state dirs.** Central Analytics discovery keeps reading direct
   children of the default global runs root. A pipeline with an explicit
   `state_dir` outside that root still runs, appears in the CLI table, keeps
