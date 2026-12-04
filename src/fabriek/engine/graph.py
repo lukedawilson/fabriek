@@ -24,7 +24,11 @@ from .agents import validate_agent_contracts
 from .companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
-from .fanout import FANOUT_ID_ENV, FANOUT_LANDING_ENV
+from .fanout import (
+    FANOUT_AUTO_OPEN_ENV,
+    FANOUT_ID_ENV,
+    FANOUT_LANDING_ENV,
+)
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
 from .isolation import isolation_state_dir, startup_sandbox
@@ -407,14 +411,16 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 bus, topology["mermaid"], start_state["subject"],
                 args.viz_port, topology["nodes"], topology["flow"],
                 topology["edges"], provider_name(cfg.llm.base_url),
-                fanout_url=os.environ.get(FANOUT_LANDING_ENV))
+                fanout_url=os.environ.get(FANOUT_LANDING_ENV),
+                fanout_id=os.environ.get(FANOUT_ID_ENV))
             bound = httpd.server_address[1]
             url = f"http://127.0.0.1:{bound}"
             if args.viz_port and bound != args.viz_port:
                 print(f"viz port {args.viz_port} busy - serving on {url}",
                       flush=True)
             print(f"Live graph viz: {url}", flush=True)
-            if not os.environ.get(FANOUT_ID_ENV):
+            if (not os.environ.get(FANOUT_ID_ENV)
+                    or os.environ.get(FANOUT_AUTO_OPEN_ENV) == "1"):
                 webbrowser.open(url)
 
         if bus is not None:

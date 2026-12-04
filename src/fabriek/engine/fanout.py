@@ -37,18 +37,18 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
 from .companions import CompanionError, resolve_companions
+from .fanout_progress import (
+    ABORTED,
+    FAILED,
+    PASSED,
+    SKIPPED,
+    _utc_now,
+)
 from .registry import DocumentLoader, Registry
-
-
-PASSED = "PASSED"
-FAILED = "FAILED"
-ABORTED = "ABORTED"
-SKIPPED = "SKIPPED"
 
 DEFAULT_SOURCE_SLUG = "run"
 
@@ -62,6 +62,7 @@ ENTRY_STARTED_PREFIX = "FABRIEK_FANOUT_ENTRY_STARTED:"
 REPO_OUTCOME_PREFIX = "FABRIEK_FANOUT_REPO_OUTCOME:"
 FANOUT_ID_ENV = "FABRIEK_FANOUT_ID"
 FANOUT_LANDING_ENV = "FABRIEK_FANOUT_LANDING_URL"
+FANOUT_AUTO_OPEN_ENV = "FABRIEK_FANOUT_AUTO_OPEN"
 FANOUT_REPO_ENV = "FABRIEK_FANOUT_REPO"
 FANOUT_REPO_ID_ENV = "FABRIEK_FANOUT_REPO_ID"
 FANOUT_BRANCH_ENV = "FABRIEK_FANOUT_BRANCH"
@@ -550,7 +551,19 @@ def match_outcome_line(line: str, token: str) -> str | None:
 
 
 def _child_env(token: str, *, branch: str | None = None,
-               slug: str | None = None) -> dict[str, str]:
+               slug: str | None = None,
+               fanout_id: str | None = None,
+               landing_url: str | None = None,
+               auto_open: bool | None = None,
+               repo: str | None = None,
+               repo_id: str | None = None) -> dict[str, str]:
+    """The child environment, with ``None`` preserving the inherited value.
+
+    A page-active top-level run passes explicit values (and ``auto_open``
+    ``False`` to suppress an inherited auto-open); a nested repo orchestrator
+    passes ``None`` everywhere so its grandchildren inherit the outer page's
+    id, back link, auto-open flag, and manifest repo alias unchanged.
+    """
     env = {**os.environ}
     env.pop(PARENT_TOKEN_ENV, None)
     env.pop(RUNS_ENV, None)
@@ -558,6 +571,19 @@ def _child_env(token: str, *, branch: str | None = None,
         env[FANOUT_BRANCH_ENV] = branch
     if slug is not None:
         env[FANOUT_SLUG_ENV] = slug
+    if fanout_id is not None:
+        env[FANOUT_ID_ENV] = fanout_id
+    if landing_url is not None:
+        env[FANOUT_LANDING_ENV] = landing_url
+    if auto_open is not None:
+        if auto_open:
+            env[FANOUT_AUTO_OPEN_ENV] = "1"
+        else:
+            env.pop(FANOUT_AUTO_OPEN_ENV, None)
+    if repo is not None:
+        env[FANOUT_REPO_ENV] = repo
+    if repo_id is not None:
+        env[FANOUT_REPO_ID_ENV] = repo_id
     env[TOKEN_ENV] = token
     return env
 
@@ -636,13 +662,20 @@ def _emit_entry_started(slug: str, viz_url: str, token: str) -> None:
 
 
 def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
-          state: _ChildState, token: str) -> None:
+          state: _ChildState, token: str,
+          progress: "FanoutProgress | None" = None,
+          progress_repo: str = "") -> None:
     parent_token = os.environ.get(PARENT_TOKEN_ENV, "")
+
+    def on_viz_url(url: str) -> None:
+        _emit_entry_started(slug, url, parent_token)
+        if progress is not None:
+            progress.entry_started(
+                progress_repo, {"slug": slug, "viz_url": url})
+
     try:
         result = consume_stream(
-            proc.stdout, slug, out, token,
-            on_viz_url=lambda url: _emit_entry_started(
-                slug, url, parent_token))
+            proc.stdout, slug, out, token, on_viz_url=on_viz_url)
         state.viz_url = result.viz_url
         state.finished = result.finished
         state.failed = result.failed
@@ -697,35 +730,87 @@ def _make_sigterm_handler(states):
 
 
 def _should_keep_alive(rows: Sequence[FanoutStatus], *, no_viz: bool,
-                       interrupted: bool, has_children: bool) -> bool:
-    """Only a live viz URL keeps the parent alive after the run table.
+                       interrupted: bool, has_children: bool,
+                       has_page: bool = False) -> bool:
+    """Keep the process alive for a live child graph or an active parent page.
 
-    A failed entry has no viz server, so waiting for ctrl+c would strand the
-    process with nothing to look at. This is the same keep-alive condition the
-    successful path relies on, narrowed to the rows that actually serve.
+    A page-active run must stay up even when every entry failed or was skipped
+    before reporting a viz URL, so the operator can inspect the landing page.
+    A nested repo orchestrator has no page of its own and keeps its document
+    children alive for the outer parent through their viz URLs.
     """
-    return bool(
-        has_children
-        and not no_viz
-        and not interrupted
-        and any(row.viz_url for row in rows)
-    )
+    if no_viz or interrupted:
+        return False
+    if has_page:
+        return True
+    return bool(has_children and any(row.viz_url for row in rows))
+
+
+def _terminate_children(states: dict[str, "_ChildState"]) -> None:
+    """Stop and reap any child still alive, bounded by the SIGTERM grace.
+
+    ``_execute`` owns child cleanup so an interrupt during spawn or any
+    exception cannot leave a child graph server behind.
+    """
+    live = list(states.values())
+    for state in live:
+        if state.proc.poll() is None:
+            try:
+                state.proc.terminate()
+            except OSError:
+                pass
+    deadline = time.monotonic() + _SIGTERM_GRACE_SECONDS
+    while (time.monotonic() < deadline
+           and any(state.proc.poll() is None for state in live)):
+        time.sleep(0.05)
+    for state in live:
+        if state.proc.poll() is None:
+            try:
+                state.proc.kill()
+            except OSError:
+                pass
 
 
 def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
-             err: TextIO | None = None) -> int:
+             err: TextIO | None = None,
+             progress: "FanoutProgress | None" = None,
+             fanout_id: str | None = None,
+             landing_url: str | None = None,
+             auto_open: bool | None = None,
+             repo: str | None = None,
+             repo_id: str | None = None) -> int:
     out = out or sys.stdout
     err = err or sys.stderr
     labels = {item.entry.slug: item.entry.label for item in plan.entries}
     emitted: dict[str, FanoutStatus] = {}
     created: list[FanoutPlanEntry] = []
     started_at: dict[str, str] = {}
+    progress_repo = plan.repo_root.name
 
     def emit(row: FanoutStatus) -> None:
         emitted[row.slug] = row
         _emit_entry_protocol(row, plan.repo_root, labels)
+        if progress is not None:
+            progress.entry_final(progress_repo, {
+                "slug": row.slug,
+                "label": labels.get(row.slug, row.slug),
+                "branch": row.branch,
+                "viz_url": row.viz_url or "",
+                "outcome": row.outcome,
+                "started_at": row.started_at,
+                "finished_at": row.finished_at,
+            })
 
+    if progress is not None:
+        progress.repo_started(progress_repo)
     _emit_planned_protocol(plan)
+    if progress is not None:
+        for item in plan.entries:
+            progress.entry_planned(progress_repo, {
+                "slug": item.entry.slug,
+                "label": item.entry.label,
+                "branch": item.branch,
+            })
     for item in plan.entries:
         slug = item.entry.slug
         started_at[slug] = _utc_now()
@@ -761,7 +846,10 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
             try:
                 proc = subprocess.Popen(
                     list(item.argv), cwd=str(item.worktree),
-                    env=_child_env(token, branch=item.branch, slug=slug),
+                    env=_child_env(
+                        token, branch=item.branch, slug=slug,
+                        fanout_id=fanout_id, landing_url=landing_url,
+                        auto_open=auto_open, repo=repo, repo_id=repo_id),
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace", bufsize=1)
             except OSError as exc:
@@ -774,7 +862,8 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
             state = _ChildState(proc=proc)
             states[slug] = state
             threading.Thread(
-                target=_pump, args=(proc, slug, out, state, token),
+                target=_pump,
+                args=(proc, slug, out, state, token, progress, progress_repo),
                 daemon=True).start()
 
         def emit_finished() -> None:
@@ -813,25 +902,29 @@ def _execute(plan: FanoutPlan, *, no_viz: bool, out: TextIO | None = None,
                 emit(row)
             rows.append(row)
 
+        exit_code = aggregate_exit_code(rows)
+        if progress is not None:
+            progress.repo_outcome(
+                progress_repo, "SUCCESS" if exit_code == 0 else "FAILURE")
+            progress.finish(exit_code, interrupted)
         _emit_repo_outcome(rows)
         print(render_table(rows, plan.repo_root), file=out, end="",
               flush=True)
-        if _should_keep_alive(rows, no_viz=no_viz, interrupted=interrupted,
-                              has_children=bool(states)):
+        if _should_keep_alive(
+                rows, no_viz=no_viz, interrupted=interrupted,
+                has_children=bool(states),
+                has_page=progress is not None):
             print("Fanout finished: press ctrl+c to exit", file=out,
                   flush=True)
             try:
                 _wait_for_interrupt()
             except KeyboardInterrupt:
                 pass
-        return aggregate_exit_code(rows)
+        return exit_code
     finally:
+        _terminate_children(states)
         if previous is not None:
             signal.signal(signal.SIGTERM, previous)
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _emit_planned_protocol(plan: FanoutPlan) -> None:
@@ -972,17 +1065,50 @@ def _run_fanout(argv: list[str]) -> int:
     repo_root = resolve_repo_root(Path.cwd())
     if PARENT_TOKEN_ENV in os.environ:
         validate_entry_containment(entries, repo_root)
+    page_active = (not args.no_viz and not args.dry_run
+                   and PARENT_TOKEN_ENV not in os.environ)
     worktree_root = args.worktree_root or repo_root.parent
     plan = plan_fanout(entries, pipeline=pipeline, repo_root=repo_root,
                        base_ref=args.base_ref, worktree_root=worktree_root,
-                       shared_flags=_shared_flags(args),
+                       shared_flags=_child_shared_flags(
+                           args, page_active=page_active),
                        worktree_prefix=args.worktree_prefix)
     if args.dry_run:
         check_plan_conflicts(plan)
         print(render_plan(plan))
         _print_companion_preflight(cfg, pipeline, repo_root)
         return 0
-    return _execute(plan, no_viz=args.no_viz)
+    if not page_active:
+        return _execute(plan, no_viz=args.no_viz)
+
+    from .fanout_progress import (
+        FanoutProgress,
+        ProgressRepo,
+        new_fanout_id,
+        start_fanout_browser,
+        start_history,
+    )
+    fanout_id = new_fanout_id()
+    progress = FanoutProgress(
+        fanout_id, [ProgressRepo(repo_root.name, repo_root)])
+    parent_port = args.viz_port if args.viz_port is not None else 8321
+    history = start_history(parent_port, fanout=progress)
+    try:
+        httpd, _thread = history
+        port = httpd.server_address[1]
+        fanout_url = f"http://127.0.0.1:{port}/fanout/{fanout_id}"
+        print(f"Fanout: {fanout_url}")
+        print(f"Analytics: http://127.0.0.1:{port}/history?fanout={fanout_id}")
+        auto_open = len(plan.entries) == 1
+        if not auto_open:
+            start_fanout_browser(fanout_url)
+        return _execute(
+            plan, no_viz=args.no_viz, progress=progress,
+            fanout_id=fanout_id, landing_url=fanout_url,
+            auto_open=auto_open, repo=repo_root.name,
+            repo_id=str(repo_root))
+    finally:
+        history[0].shutdown()
 
 
 def _fanout_parser() -> argparse.ArgumentParser:
@@ -1009,11 +1135,12 @@ def _fanout_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-attempts", type=int, default=None,
                         help="forwarded to every child run")
     parser.add_argument("--no-viz", action="store_true",
-                        help="forwarded to every child run; children then "
-                             "exit on their own")
+                        help="start no landing page; forwarded to every "
+                             "child run so children exit on their own")
     parser.add_argument("--viz-port", type=int, default=None,
-                        help="preferred live graph view port, forwarded to "
-                             "every child run")
+                        help="preferred landing-page port (0 picks any free "
+                             "port); page-active children get an ephemeral "
+                             "port of their own")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every child run")
     return parser
@@ -1030,6 +1157,29 @@ def _shared_flags(args: argparse.Namespace) -> tuple[str, ...]:
     if getattr(args, "viz_port", None) is not None:
         flags.extend(["--viz-port", str(args.viz_port)])
     return tuple(flags)
+
+
+def _child_shared_flags(args: argparse.Namespace, *,
+                        page_active: bool) -> tuple[str, ...]:
+    """The flags forwarded to every entry child.
+
+    A page-active parent hands each child ``--viz-port 0`` so the child graph
+    server takes an ephemeral port instead of colliding with the parent's
+    landing page or falling back through the listener sweep.
+    """
+    flags = list(_shared_flags(args))
+    if not page_active:
+        return tuple(flags)
+    stripped: list[str] = []
+    index = 0
+    while index < len(flags):
+        if flags[index] == "--viz-port":
+            index += 2
+            continue
+        stripped.append(flags[index])
+        index += 1
+    stripped.extend(["--viz-port", "0"])
+    return tuple(stripped)
 
 
 def _refuse_non_capable(registry: Registry, loader: DocumentLoader,

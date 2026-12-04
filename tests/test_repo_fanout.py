@@ -26,6 +26,7 @@ from fabriek.engine.repo_fanout import (
     RUNNING,
     STARTING,
     FanoutProgress,
+    ProgressRepo,
     RepoFanoutUsageError,
     RepoEntry,
     RepoRun,
@@ -47,9 +48,9 @@ from fabriek.engine.repo_fanout import (
     _pump_repo,
 )
 from fabriek.engine.fanout import (
-    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_LANDING_ENV,
-    PARENT_TOKEN_ENV, PLANNED_PREFIX, REPO_OUTCOME_PREFIX, RUNS_ENV,
-    SKIPPED, TOKEN_ENV, PASSED, FAILED, ABORTED,
+    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_AUTO_OPEN_ENV,
+    FANOUT_LANDING_ENV, PARENT_TOKEN_ENV, PLANNED_PREFIX,
+    REPO_OUTCOME_PREFIX, RUNS_ENV, SKIPPED, TOKEN_ENV, PASSED, FAILED, ABORTED,
 )
 
 
@@ -543,7 +544,8 @@ def _resolved(name: str) -> ResolvedRepo:
 
 def _progress(*names: str) -> FanoutProgress:
     return FanoutProgress("20261203T163341Z-82300",
-                          [_resolved(name) for name in names])
+                          [ProgressRepo(name, "/" + name)
+                           for name in names])
 
 
 class TestFanoutProgressRows:
@@ -558,7 +560,7 @@ class TestFanoutProgressRows:
         assert all(row["state"] == "starting" for row in snapshot["rows"])
         assert snapshot["summary"]["repos"] == 2
         assert snapshot["summary"]["runs"] == 0
-        assert [run.repo.name for run in progress.runs] == ["api", "web"]
+        assert [repo.name for repo in progress.repos] == ["api", "web"]
 
     def test_repo_started_moves_top_state_only(self):
         progress = _progress("api")
@@ -581,8 +583,6 @@ class TestFanoutProgressRows:
         assert row["age"] != "-"
         assert snapshot["summary"]["runs"] == 1
         assert snapshot["summary"]["passed"] == 0
-        # Planned rows stay out of the final CLI entry store.
-        assert progress.runs[0].entries == []
 
     def test_final_line_updates_the_planned_row_once(self):
         progress = _progress("api")
@@ -655,7 +655,7 @@ class TestFanoutProgressRows:
         progress.repo_outcome("api", "FAILURE")
         # Planned rows never enter the final CLI entry store, so flat_rows
         # still synthesizes the orchestrator failure row for the crash.
-        run = progress.runs[0]
+        run = RepoRun(repo=_resolved("api"), token="")
         run.outcome = "FAILURE"
         assert run.entries == []
         cli_rows = flat_rows([run])
@@ -936,7 +936,8 @@ class TestProgressExecution:
         repo = _resolved("api")
         repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
                             pipeline="fabriek/pipeline.yaml")
-        progress = FanoutProgress("fid", [repo])
+        progress = FanoutProgress("fid",
+                                  [ProgressRepo("api", tmp_path)])
         script = (
             "import json, os\n"
             "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
@@ -987,6 +988,15 @@ class TestRunProgressWiring:
 repos:
   api:
     path: api
+  web:
+    path: web
+""")
+
+    def _single_manifest(self, root):
+        return _write_manifest(root, """\
+repos:
+  api:
+    path: api
 """)
 
     def _script(self):
@@ -1028,6 +1038,32 @@ repos:
         fanout_url = links[0].split("Fanout: ", 1)[1]
         assert fanout_url.endswith("/fanout/" + fanout_url.rsplit("/", 1)[1])
         assert opened == [fanout_url]
+
+    def test_single_entry_keeps_the_page_but_opens_the_child(
+            self, siblings, monkeypatch, capsys):
+        root, _api, _web = siblings
+        manifest = self._single_manifest(root)
+        opened = []
+        monkeypatch.setattr(repo_fanout, "_start_fanout_browser",
+                            opened.append)
+        captured = {}
+
+        def spy_execute(*args, **kwargs):
+            captured.update(kwargs)
+            return [], 0, [], False
+
+        monkeypatch.setattr(repo_fanout, "execute_repos", spy_execute)
+        monkeypatch.setattr(repo_fanout, "_wait_for_interrupt", lambda: None)
+
+        code = repo_fanout._run_repo_fanout(
+            [str(manifest), "--viz-port", "0"])
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "Fanout:" in out
+        assert "Analytics:" in out
+        assert opened == []
+        assert captured["auto_open"] is True
+        assert captured["landing_url"].startswith("http://127.0.0.1:")
 
     def test_no_viz_prints_no_fanout_url(self, siblings, monkeypatch,
                                          capsys):
@@ -1305,3 +1341,80 @@ def test_parent_sigterm_handler_reaps_child_and_grandchild(tmp_path):
     else:
         os.kill(gp, signal.SIGKILL)
         pytest.fail("grandchild survived the parent SIGTERM")
+
+
+def test_build_child_env_sets_and_clears_auto_open(tmp_path, monkeypatch):
+    repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                        pipeline="fabriek/pipeline.yaml")
+    monkeypatch.setenv(FANOUT_AUTO_OPEN_ENV, "1")
+    env = build_child_env(repo, fanout_id="id", token="tok", auto_open=False)
+    assert FANOUT_AUTO_OPEN_ENV not in env
+    env = build_child_env(repo, fanout_id="id", token="tok", auto_open=True)
+    assert env[FANOUT_AUTO_OPEN_ENV] == "1"
+
+
+def test_child_shared_flags_force_port_zero_only_when_page_active(tmp_path):
+    args = repo_fanout._parser().parse_args(
+        [str(tmp_path / "fanout.yaml"), "--viz-port", "8123"])
+    active = repo_fanout._child_shared_flags(args, page_active=True)
+    assert active[active.index("--viz-port") + 1] == "0"
+    assert "8123" not in active
+    inactive = repo_fanout._child_shared_flags(args, page_active=False)
+    assert inactive[inactive.index("--viz-port") + 1] == "8123"
+
+
+def test_manifest_entry_count_counts_each_runs_item(siblings):
+    root, _api, _web = siblings
+    manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+    runs:
+      - plan: a.md
+      - plan: b.md
+  web:
+    path: web
+""")
+    repos = load_manifest(manifest)
+    assert repo_fanout._manifest_entry_count(repos) == 3
+
+
+def test_manifest_entry_count_defaults_to_one_per_repo(siblings):
+    root, _api, _web = siblings
+    manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+  web:
+    path: web
+""")
+    assert repo_fanout._manifest_entry_count(load_manifest(manifest)) == 2
+
+
+def test_page_active_multi_entry_children_get_port_zero(siblings, monkeypatch):
+    root, _api, _web = siblings
+    manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+  web:
+    path: web
+""")
+    script = (
+        "import os\n"
+        "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+        "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', flush=True)\n")
+    captured = []
+
+    def spy_argv(repo, *, base_ref, worktree_root, shared_flags):
+        captured.append(shared_flags)
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(repo_fanout, "build_child_argv", spy_argv)
+    monkeypatch.setattr(repo_fanout, "_wait_for_interrupt", lambda: None)
+    monkeypatch.setattr(repo_fanout, "_start_fanout_browser", lambda url: None)
+
+    repo_fanout._run_repo_fanout([str(manifest), "--viz-port", "8321"])
+    assert len(captured) == 2
+    for flags in captured:
+        assert flags[flags.index("--viz-port") + 1] == "0"

@@ -221,6 +221,7 @@ class TestViz:
 
         fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
         monkeypatch.delenv("FABRIEK_FANOUT_LANDING_URL", raising=False)
+        monkeypatch.delenv("FABRIEK_FANOUT_ID", raising=False)
         captured = {}
         order = []
         sweep_calls = []
@@ -231,7 +232,7 @@ class TestViz:
 
         def fake_serve_viz(bus, topology, subject, port, nodes=(),
                            flow=(), edges=(), provider=None,
-                           fanout_url=None):
+                           fanout_url=None, fanout_id=None):
             captured["bus"] = bus
             captured["topology"] = topology
             captured["subject"] = subject
@@ -241,6 +242,7 @@ class TestViz:
             captured["edges"] = edges
             captured["provider"] = provider
             captured["fanout_url"] = fanout_url
+            captured["fanout_id"] = fanout_id
             order.append("serve")
             return types.SimpleNamespace(server_address=("127.0.0.1", port)), \
                 object()
@@ -267,6 +269,7 @@ class TestViz:
         assert captured["port"] == 8321
         assert captured["provider"] == "OpenAI"
         assert captured["fanout_url"] is None
+        assert captured["fanout_id"] is None
         assert opened == ["http://127.0.0.1:8321"]
         assert sweep_calls == [(8321, "fabriek", repo.resolve())]
         assert order == ["sweep", "serve"]
@@ -665,10 +668,14 @@ class TestFanoutIdAutoOpen:
         fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
         monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
                             lambda *a, **k: None)
-        monkeypatch.setattr(
-            "fabriek.viz.serve_viz",
-            lambda *a, **k: (types.SimpleNamespace(
-                server_address=("127.0.0.1", 8321)), object()))
+        captured = {}
+
+        def fake_serve_viz(*args, **kwargs):
+            captured.update(kwargs)
+            return (types.SimpleNamespace(
+                server_address=("127.0.0.1", 8321)), object())
+
+        monkeypatch.setattr("fabriek.viz.serve_viz", fake_serve_viz)
         opened = []
         monkeypatch.setattr("webbrowser.open", opened.append)
         monkeypatch.setenv("FABRIEK_FANOUT_ID", "test-fanout")
@@ -676,5 +683,27 @@ class TestFanoutIdAutoOpen:
         code = main(["pipeline.yaml", "--plan", "plan.md"], keep_alive=False)
 
         assert code == 0
+        assert captured["fanout_id"] == "test-fanout"
         assert opened == []
         assert "Live graph viz: http://127.0.0.1:8321" in capsys.readouterr().out
+
+    def test_auto_open_flag_overrides_fanout_id(self, repo, fake_agents,
+                                                monkeypatch, capsys):
+        fake_agents.set("dev", [("write", "implementation-summary.md", "done")])
+        monkeypatch.setattr("fabriek.engine.graph.kill_listeners_on_port",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(
+            "fabriek.viz.serve_viz",
+            lambda *a, **k: (types.SimpleNamespace(
+                server_address=("127.0.0.1", 8321)), object()))
+        opened = []
+        monkeypatch.setattr("webbrowser.open", opened.append)
+        monkeypatch.setenv("FABRIEK_FANOUT_ID", "test-fanout")
+        monkeypatch.setenv("FABRIEK_FANOUT_AUTO_OPEN", "1")
+
+        code = main(["pipeline.yaml", "--plan", "plan.md"], keep_alive=False)
+
+        assert code == 0
+        assert opened == ["http://127.0.0.1:8321"]
+        assert "Live graph viz: http://127.0.0.1:8321" in (
+            capsys.readouterr().out)

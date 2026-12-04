@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from fabriek.engine.fanout_progress import FanoutProgress, ProgressRepo
 from fabriek.viz import VizBus, serve_history, serve_viz
 from fabriek.viz import runs_view
 from fabriek.viz.page import FANOUT_PAGE, PAGE, RUNS_PAGE
@@ -591,6 +592,45 @@ def fanout_server():
     yield httpd.server_address[1]
     httpd.shutdown()
     thread.join(timeout=5)
+
+
+class TestRealProgressRoutes:
+    """The shared in-repo progress store renders through the same routes."""
+
+    def test_one_row_snapshot_is_served(self):
+        progress = FanoutProgress(
+            "20261203T163341Z-82300", [ProgressRepo("api", "/repos/api")])
+        progress.repo_started("api")
+        progress.entry_planned("api", {"slug": "plan-a", "label": "plan a",
+                                       "branch": "loop/fanout/plan-a"})
+        progress.entry_started("api", {"slug": "plan-a",
+                                       "viz_url": "http://127.0.0.1:9001"})
+        progress.entry_final("api", {
+            "slug": "plan-a", "branch": "loop/fanout/plan-a",
+            "viz_url": "http://127.0.0.1:9001", "outcome": "PASSED",
+            "started_at": "2026-12-03T16:33:41+00:00",
+            "finished_at": "2026-12-03T16:34:41+00:00"})
+        progress.repo_outcome("api", "SUCCESS")
+        progress.finish(0, False)
+
+        httpd, thread = serve_history(0, fanout=progress)
+        try:
+            port = httpd.server_address[1]
+            base = f"/fanout/{progress.fanout_id}"
+            status, _headers, body = _request(port, base)
+            assert status == 200
+            assert body.decode("utf-8") == FANOUT_PAGE
+            status, payload = _json(port, base + "/data")
+            assert status == 200
+            assert payload == progress.snapshot()
+            assert payload["state"] == "finished"
+            assert len(payload["rows"]) == 1
+            assert payload["rows"][0]["source"] == "plan-a"
+            assert payload["rows"][0]["live"] == "http://127.0.0.1:9001"
+            assert payload["summary"]["passed"] == 1
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
 
 
 class TestFanoutRoutes:

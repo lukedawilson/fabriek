@@ -21,7 +21,8 @@ from fabriek.engine.fanout import (
     FanoutEntry, FanoutPlan, FanoutPlanEntry,
     FanoutStatus, FanoutUsageError, _ChildState, _child_env, _execute, _pump,
     _emit_planned_protocol, _emit_repo_protocol, _shared_flags,
-    _should_keep_alive, aggregate_exit_code, build_fanout_parser,
+    _child_shared_flags, _should_keep_alive, aggregate_exit_code,
+    build_fanout_parser,
     classify_outcome, collect_fanout_entries, consume_stream, create_worktree,
     default_slug, extract_viz_url, in_loop_worktree, match_outcome_line,
     plan_fanout, render_plan, render_table, resolve_default_entries,
@@ -510,8 +511,16 @@ class TestExecuteSignalHandler:
         seen = {}
 
         class FakeProc:
+            alive = True
+
             def poll(self):
-                return None
+                return None if self.alive else 0
+
+            def terminate(self):
+                self.alive = False
+
+            def kill(self):
+                self.alive = False
 
         class ImmediateThread:
             def __init__(self, target, args, daemon=None):
@@ -521,7 +530,7 @@ class TestExecuteSignalHandler:
             def start(self):
                 self.target(*self.args)
 
-        def fake_pump(proc, slug, out, state, token):
+        def fake_pump(proc, slug, out, state, token, *args, **kwargs):
             state.viz_url = "http://127.0.0.1:9000"
             state.outcome = PASSED
             state.done.set()
@@ -1214,7 +1223,7 @@ class TestPlannedProtocol:
             def start(self):
                 self.target(*self.args)
 
-        def fake_pump(proc, slug, out, state, token):
+        def fake_pump(proc, slug, out, state, token, *args, **kwargs):
             state.outcome = "PASSED"
             state.done.set()
 
@@ -1531,7 +1540,7 @@ class _ImmediateThread:
 
 
 def _fake_pump(PASSED):
-    def pump(proc, slug, out, state, token):
+    def pump(proc, slug, out, state, token, *args, **kwargs):
         state.outcome = PASSED
         state.done.set()
     return pump
@@ -1619,3 +1628,461 @@ def test_handler_installed_before_first_spawn(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(fanout_module.signal, "signal", fake_signal)
     assert _execute(_two_entry_plan(repo, tmp_path), no_viz=True) == 0
     assert installed
+
+
+class _FakeBoundServer:
+    def __init__(self, bound_port=45123):
+        self.server_address = ("127.0.0.1", bound_port)
+        self.shutdown_called = False
+
+    def shutdown(self):
+        self.shutdown_called = True
+
+
+def _page_plan(repo, tmp_path, *, count=2):
+    entries = []
+    for index in range(count):
+        slug = chr(ord("a") + index)
+        entry = FanoutEntry(slug, f"plan {slug}", ())
+        entries.append(FanoutPlanEntry(
+            entry=entry, branch=f"loop/fanout/{slug}",
+            worktree=tmp_path / "wt" / slug,
+            pipeline=repo / "fabriek" / "pipeline.yaml",
+            argv=(sys.executable, "-c", "pass")))
+    return FanoutPlan(repo_root=repo, base_ref="HEAD", base_commit="0" * 40,
+                      worktree_root=tmp_path / "wt", entries=tuple(entries))
+
+
+class TestInRepoLandingPage:
+    def _patch_history(self, monkeypatch, bound_port=45123):
+        from fabriek.engine import fanout_progress
+
+        calls = {}
+
+        def fake_start_history(port, *, fanout=None):
+            calls["port"] = port
+            calls["fanout"] = fanout
+            httpd = _FakeBoundServer(bound_port)
+            calls["server"] = httpd
+            return httpd, object()
+
+        monkeypatch.setattr(fanout_progress, "start_history",
+                            fake_start_history)
+        monkeypatch.setattr(fanout_progress, "start_fanout_browser",
+                            lambda url: None)
+        return calls
+
+    def test_prints_fanout_and_analytics_and_serves_before_execute(
+            self, repo, monkeypatch, capsys):
+        monkeypatch.chdir(repo)
+        calls = self._patch_history(monkeypatch)
+        order = []
+
+        def fake_execute(plan, **kwargs):
+            order.append("execute")
+            return 0
+
+        monkeypatch.setattr(fanout_module, "_execute", fake_execute)
+
+        code = run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                           "--plan", "plan-b.md"])
+        assert code == 0
+        out = capsys.readouterr().out
+        links = [line for line in out.splitlines()
+                 if line.startswith(("Fanout:", "Analytics:"))]
+        assert [line.split(":")[0] for line in links] == ["Fanout", "Analytics"]
+        fanout_url = links[0].split("Fanout: ", 1)[1]
+        assert fanout_url == (
+            f"http://127.0.0.1:45123/fanout/{calls['fanout'].fanout_id}")
+        assert calls["server"].shutdown_called is True
+
+    def test_omitting_viz_port_binds_8321(self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        calls = self._patch_history(monkeypatch)
+        monkeypatch.setattr(fanout_module, "_execute",
+                            lambda plan, **kwargs: 0)
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                    "--plan", "plan-b.md"])
+        assert calls["port"] == 8321
+
+    def test_explicit_viz_port_zero_is_preserved(self, repo, monkeypatch,
+                                                 capsys):
+        monkeypatch.chdir(repo)
+        calls = self._patch_history(monkeypatch, bound_port=45124)
+        monkeypatch.setattr(fanout_module, "_execute",
+                            lambda plan, **kwargs: 0)
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                    "--plan", "plan-b.md", "--viz-port", "0"])
+        assert calls["port"] == 0
+        assert "http://127.0.0.1:45124/fanout/" in capsys.readouterr().out
+
+    def test_multi_entry_opens_parent_and_suppresses_child_auto_open(
+            self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        self._patch_history(monkeypatch)
+        opened = []
+        from fabriek.engine import fanout_progress
+        monkeypatch.setattr(fanout_progress, "start_fanout_browser",
+                            opened.append)
+        captured = {}
+
+        def fake_execute(plan, **kwargs):
+            captured.update(kwargs)
+            return 0
+
+        monkeypatch.setattr(fanout_module, "_execute", fake_execute)
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                    "--plan", "plan-b.md"])
+        assert len(opened) == 1
+        assert opened[0].startswith("http://127.0.0.1:45123/fanout/")
+        assert captured["auto_open"] is False
+        assert captured["progress"] is not None
+
+    def test_single_entry_does_not_open_parent_and_auto_opens_child(
+            self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        self._patch_history(monkeypatch)
+        opened = []
+        from fabriek.engine import fanout_progress
+        monkeypatch.setattr(fanout_progress, "start_fanout_browser",
+                            opened.append)
+        captured = {}
+
+        def fake_execute(plan, **kwargs):
+            captured.update(kwargs)
+            return 0
+
+        monkeypatch.setattr(fanout_module, "_execute", fake_execute)
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md"])
+        assert opened == []
+        assert captured["auto_open"] is True
+        assert captured["progress"] is not None
+        assert captured["fanout_id"]
+        assert captured["landing_url"].startswith("http://127.0.0.1:45123/")
+
+    def test_nested_orchestrator_starts_no_page(self, repo, monkeypatch,
+                                                capsys):
+        monkeypatch.chdir(repo)
+        from fabriek.engine import fanout_progress
+        monkeypatch.setattr(
+            fanout_progress, "start_history",
+            lambda *a, **k: pytest.fail("nested run started a page"))
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "outer-token")
+        captured = {}
+
+        def fake_execute(plan, **kwargs):
+            captured.update(kwargs)
+            return 0
+
+        monkeypatch.setattr(fanout_module, "_execute", fake_execute)
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                    "--plan", "plan-b.md"])
+        out = capsys.readouterr().out
+        assert "Fanout:" not in out and "Analytics:" not in out
+        assert "progress" not in captured
+        assert "fanout_id" not in captured
+
+    def test_no_viz_starts_no_page(self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        from fabriek.engine import fanout_progress
+        monkeypatch.setattr(
+            fanout_progress, "start_history",
+            lambda *a, **k: pytest.fail("--no-viz started a page"))
+        captured = {}
+
+        def fake_execute(plan, **kwargs):
+            captured.update(kwargs)
+            return 0
+
+        monkeypatch.setattr(fanout_module, "_execute", fake_execute)
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                    "--no-viz"])
+        assert captured == {"no_viz": True}
+
+    def test_dry_run_starts_no_page(self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        from fabriek.engine import fanout_progress
+        monkeypatch.setattr(
+            fanout_progress, "start_history",
+            lambda *a, **k: pytest.fail("--dry-run started a page"))
+        run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                    "--dry-run"])
+
+    def test_interrupt_shuts_down_the_server(self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        calls = self._patch_history(monkeypatch)
+
+        def crash(plan, **kwargs):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(fanout_module, "_execute", crash)
+        try:
+            run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                        "--plan", "plan-b.md"])
+        except KeyboardInterrupt:
+            pass
+        assert calls["server"].shutdown_called is True
+
+class TestChildEnvPageState:
+    def test_explicit_values_and_false_clears_inherited(self, monkeypatch):
+        monkeypatch.setenv("FABRIEK_FANOUT_AUTO_OPEN", "1")
+        env = _child_env(
+            "tok", fanout_id="fid",
+            landing_url="http://127.0.0.1:9000/fanout/fid",
+            auto_open=False, repo="dir", repo_id="/repos/dir")
+        assert env["FABRIEK_FANOUT_ID"] == "fid"
+        assert env[FANOUT_LANDING_ENV] == "http://127.0.0.1:9000/fanout/fid"
+        assert "FABRIEK_FANOUT_AUTO_OPEN" not in env
+        assert env["FABRIEK_FANOUT_REPO"] == "dir"
+        assert env["FABRIEK_FANOUT_REPO_ID"] == "/repos/dir"
+        assert env[TOKEN_ENV] == "tok"
+
+    def test_none_preserves_inherited_page_state(self, monkeypatch):
+        monkeypatch.setenv("FABRIEK_FANOUT_ID", "outer")
+        monkeypatch.setenv(FANOUT_LANDING_ENV,
+                           "http://outer/fanout/outer")
+        monkeypatch.setenv("FABRIEK_FANOUT_AUTO_OPEN", "1")
+        monkeypatch.setenv("FABRIEK_FANOUT_REPO", "manifest-alias")
+        monkeypatch.setenv("FABRIEK_FANOUT_REPO_ID", "/outer/alias")
+        env = _child_env("tok")
+        assert env["FABRIEK_FANOUT_ID"] == "outer"
+        assert env[FANOUT_LANDING_ENV] == "http://outer/fanout/outer"
+        assert env["FABRIEK_FANOUT_AUTO_OPEN"] == "1"
+        assert env["FABRIEK_FANOUT_REPO"] == "manifest-alias"
+        assert env["FABRIEK_FANOUT_REPO_ID"] == "/outer/alias"
+
+
+class TestExecuteProgress:
+    def _progress(self, repo):
+        from fabriek.engine.fanout_progress import FanoutProgress, ProgressRepo
+        return FanoutProgress("fid", [ProgressRepo(repo.name, repo)])
+
+    def _run_child_plan(self, repo, tmp_path, script):
+        pipeline = repo / "fabriek" / "pipeline.yaml"
+        entry = FanoutEntry("a", "plan a", ())
+        item = FanoutPlanEntry(
+            entry=entry, branch="loop/fanout/a", worktree=tmp_path,
+            pipeline=pipeline,
+            argv=(sys.executable, "-c", script))
+        return FanoutPlan(repo_root=repo, base_ref="HEAD",
+                          base_commit="0" * 40, worktree_root=tmp_path,
+                          entries=(item,))
+
+    def test_feeds_progress_and_finishes_before_keep_alive(
+            self, repo, tmp_path, monkeypatch):
+        progress = self._progress(repo)
+        calls = []
+        real_outcome = progress.repo_outcome
+
+        def spy_outcome(name, outcome):
+            calls.append((name, outcome))
+            real_outcome(name, outcome)
+
+        monkeypatch.setattr(progress, "repo_outcome", spy_outcome)
+        pre_finish = {}
+        real_finish = progress.finish
+
+        def spy_finish(exit_code, interrupted):
+            pre_finish["state"] = progress.snapshot()["state"]
+            real_finish(exit_code, interrupted)
+
+        monkeypatch.setattr(progress, "finish", spy_finish)
+        pid_file = tmp_path / "child.pid"
+        script = (
+            "import os, time\n"
+            f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+            "print('Live graph viz: http://127.0.0.1:9001', flush=True)\n"
+            "tok = os.environ['FABRIEK_FANOUT_TOKEN']\n"
+            f"print('{OUTCOME_PREFIX}' + tok + ':SUCCESS', flush=True)\n"
+            "time.sleep(30)\n")
+        monkeypatch.setattr(fanout_module, "create_worktree",
+                            lambda *a, **k: None)
+        seen = {}
+
+        def fake_wait():
+            seen["snapshot"] = progress.snapshot()
+
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt", fake_wait)
+        plan = self._run_child_plan(repo, tmp_path, script)
+
+        code = _execute(plan, no_viz=False, progress=progress,
+                        fanout_id="fid",
+                        landing_url="http://127.0.0.1:9000/fanout/fid",
+                        auto_open=True, repo=repo.name,
+                        repo_id=str(repo))
+        assert code == 0
+        assert "snapshot" in seen
+        snapshot = seen["snapshot"]
+        assert snapshot["state"] == "finished"
+        assert snapshot["rows"][0]["source"] == "a"
+        assert snapshot["rows"][0]["state"] == "passed"
+        assert snapshot["rows"][0]["live"] == "http://127.0.0.1:9001"
+        assert snapshot["summary"]["passed"] == 1
+        assert calls == [(repo.name, "SUCCESS")]
+        assert pre_finish["state"] == "running"
+
+        child_pid = int(pid_file.read_text(encoding="utf-8"))
+        import time
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            try:
+                os.kill(child_pid, 9)
+            except ProcessLookupError:
+                pass
+            pytest.fail("child survived _execute's finally")
+
+    def test_failed_child_maps_to_failure_outcome(self, repo, tmp_path,
+                                                  monkeypatch):
+        progress = self._progress(repo)
+        calls = []
+        real_outcome = progress.repo_outcome
+
+        def spy_outcome(name, outcome):
+            calls.append((name, outcome))
+            real_outcome(name, outcome)
+
+        monkeypatch.setattr(progress, "repo_outcome", spy_outcome)
+        script = (
+            "import os\n"
+            "tok = os.environ['FABRIEK_FANOUT_TOKEN']\n"
+            f"print('{OUTCOME_PREFIX}' + tok + ':FAILURE', flush=True)\n")
+        monkeypatch.setattr(fanout_module, "create_worktree",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt", lambda: None)
+        plan = self._run_child_plan(repo, tmp_path, script)
+        code = _execute(plan, no_viz=False, progress=progress,
+                        fanout_id="fid",
+                        landing_url="http://127.0.0.1:9000/fanout/fid",
+                        auto_open=False, repo=repo.name, repo_id=str(repo))
+        assert code == 1
+        assert calls == [(repo.name, "FAILURE")]
+
+    def test_skipped_worktree_emits_skipped_row(self, repo, tmp_path,
+                                                monkeypatch):
+        progress = self._progress(repo)
+
+        def fail(*args, **kwargs):
+            raise FanoutUsageError("foreign directory refused")
+
+        monkeypatch.setattr(fanout_module, "create_worktree", fail)
+        waited = []
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt",
+                            lambda: waited.append(True))
+        plan = self._run_child_plan(repo, tmp_path, "pass")
+        code = _execute(plan, no_viz=False, progress=progress,
+                        fanout_id="fid",
+                        landing_url="http://127.0.0.1:9000/fanout/fid",
+                        auto_open=False, repo=repo.name, repo_id=str(repo))
+        assert code == 1
+        rows = progress.snapshot()["rows"]
+        assert rows[0]["source"] == "a"
+        assert rows[0]["state"] == "skipped"
+        assert waited == [True]
+
+    def test_nested_no_page_keeps_child_viz_alive(self, repo, tmp_path,
+                                                  monkeypatch):
+        script = (
+            "import os, time\n"
+            "print('Live graph viz: http://127.0.0.1:9002', flush=True)\n"
+            "tok = os.environ['FABRIEK_FANOUT_TOKEN']\n"
+            f"print('{OUTCOME_PREFIX}' + tok + ':SUCCESS', flush=True)\n"
+            "time.sleep(30)\n")
+        monkeypatch.setattr(fanout_module, "create_worktree",
+                            lambda *a, **k: None)
+        waited = []
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt",
+                            lambda: waited.append(True))
+        plan = self._run_child_plan(repo, tmp_path, script)
+        code = _execute(plan, no_viz=False)
+        assert code == 0
+        assert waited == [True]
+
+    def test_page_active_keeps_alive_without_child_viz(self, repo, tmp_path,
+                                                       monkeypatch):
+        progress = self._progress(repo)
+        script = (
+            "import os\n"
+            "tok = os.environ['FABRIEK_FANOUT_TOKEN']\n"
+            f"print('{OUTCOME_PREFIX}' + tok + ':FAILURE', flush=True)\n")
+        monkeypatch.setattr(fanout_module, "create_worktree",
+                            lambda *a, **k: None)
+        waited = []
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt",
+                            lambda: waited.append(True))
+        plan = self._run_child_plan(repo, tmp_path, script)
+        code = _execute(plan, no_viz=False, progress=progress,
+                        fanout_id="fid",
+                        landing_url="http://127.0.0.1:9000/fanout/fid",
+                        auto_open=False, repo=repo.name, repo_id=str(repo))
+        assert code == 1
+        assert waited == [True]
+
+    def test_auto_open_true_sets_flag_and_keeps_fanout_id(self, monkeypatch):
+        monkeypatch.delenv("FABRIEK_FANOUT_AUTO_OPEN", raising=False)
+        env = _child_env(
+            "tok", fanout_id="fid",
+            landing_url="http://127.0.0.1:9000/fanout/fid",
+            auto_open=True, repo="dir", repo_id="/repos/dir")
+        assert env["FABRIEK_FANOUT_AUTO_OPEN"] == "1"
+        assert env["FABRIEK_FANOUT_ID"] == "fid"
+        assert env[FANOUT_LANDING_ENV] == "http://127.0.0.1:9000/fanout/fid"
+
+
+    def test_execute_passes_page_state_in_the_child_env(
+            self, repo, tmp_path, monkeypatch):
+        progress = self._progress(repo)
+        captured = {}
+
+        class FakeProc:
+            def poll(self):
+                return 0
+
+        def fake_popen(argv, cwd=None, env=None, **kwargs):
+            captured["env"] = env
+            return FakeProc()
+
+        def fake_pump(proc, slug, out, state, token, *args, **kwargs):
+            state.outcome = "FAILED"
+            state.done.set()
+
+        monkeypatch.setattr(fanout_module.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(fanout_module, "_pump", fake_pump)
+        monkeypatch.setattr(fanout_module, "create_worktree",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(fanout_module, "_wait_for_interrupt", lambda: None)
+        monkeypatch.delenv("FABRIEK_FANOUT_AUTO_OPEN", raising=False)
+        plan = self._run_child_plan(repo, tmp_path, "pass")
+
+        _execute(plan, no_viz=False, progress=progress, fanout_id="fid",
+                 landing_url="http://h/fanout/fid", auto_open=False,
+                 repo=repo.name, repo_id=str(repo))
+        env = captured["env"]
+        assert env["FABRIEK_FANOUT_ID"] == "fid"
+        assert env[FANOUT_LANDING_ENV] == "http://h/fanout/fid"
+        assert env["FABRIEK_FANOUT_REPO"] == repo.name
+        assert env["FABRIEK_FANOUT_REPO_ID"] == str(repo)
+        assert "FABRIEK_FANOUT_AUTO_OPEN" not in env
+
+
+
+class TestInRepoChildPort:
+    def test_page_active_children_get_port_zero(self):
+        args = build_fanout_parser(
+            _registry_with(), ["pipeline.yaml"]).parse_args(
+                ["pipeline.yaml", "--viz-port", "8123"])
+        flags = _child_shared_flags(args, page_active=True)
+        assert flags[flags.index("--viz-port") + 1] == "0"
+        assert "8123" not in flags
+
+    def test_non_page_run_keeps_requested_port(self):
+        args = build_fanout_parser(
+            _registry_with(), ["pipeline.yaml"]).parse_args(
+                ["pipeline.yaml", "--viz-port", "8123"])
+        flags = _child_shared_flags(args, page_active=False)
+        assert flags[flags.index("--viz-port") + 1] == "8123"

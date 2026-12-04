@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
 #
-# qa-e2e.sh - real cross-repo fanout demo.
+# qa-e2e.sh - real fanout demo.
 #
-# Builds two sibling git repositories under a temporary workspace, each with
-# a tiny mechanical pipeline (no LLM), commits them, writes a fanout manifest,
-# and runs the real `fabriek fanout` parent against both. Each repo's child
-# creates its own worktree and live graph page; the parent serves a live fanout
-# landing page plus flat history and stats for the whole fanout.
+# Two modes:
 #
-# The demo deliberately uses command steps only, so it needs Docker but no
-# API key. Ctrl+c stops the parent; the temporary workspace is removed unless
-# --keep is passed. Use --dry-run to build the workspace and print the plan
-# without starting Docker or any run.
+# Cross-repo (default) builds two sibling git repositories under a temporary
+# workspace, each with a tiny mechanical pipeline (no LLM), commits them,
+# writes a fanout manifest, and runs the real `fabriek fanout` parent against
+# both. Each repo's child creates its own worktree and live graph page; the
+# parent serves a live fanout landing page plus flat history and stats for the
+# whole fanout.
+#
+# In-repo (--in-repo) builds one git repository with the same mechanical
+# pipeline and two committed plan docs, then runs the bare in-repo fanout
+# (`python -m fabriek --plan ... --plan ...`) so one parent serves the live
+# fanout landing page over two planned entries from the same repo.
+#
+# Both modes use command steps only, so they need Docker but no API key.
+# Ctrl+c stops the parent; the temporary workspace is removed unless --keep
+# is passed. Use --dry-run to build the workspace and print the plan without
+# starting Docker or any run.
 #
 # Usage:
-#   ./qa-e2e.sh [--port N] [--keep] [--dry-run] [--workdir PATH]
+#   ./qa-e2e.sh [--in-repo] [--port N] [--keep] [--dry-run] [--workdir PATH]
 #
 # Environment:
 #   PYTHON   Python interpreter with fabriek dependencies
 #            (default: ./.venv/bin/python, then ./.venv-sandbox/bin/python,
 #             then python3)
 #   QA_E2E_WORKDIR  temporary workspace path (same as --workdir)
-#   QA_E2E_SECONDS  total demo duration per repo in seconds (default: 180)
+#   QA_E2E_SECONDS  total demo duration per child run in seconds (default: 180)
 
 set -euo pipefail
 
@@ -30,10 +38,11 @@ PORT=8321
 DEMO_SECONDS="${QA_E2E_SECONDS:-180}"
 DRY_RUN=0
 KEEP=0
+IN_REPO=0
 WORK_OVERRIDE=""
 
 usage() {
-  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -42,6 +51,10 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "--port needs a value" >&2; exit 2; }
       PORT="$2"
       shift 2
+      ;;
+    --in-repo)
+      IN_REPO=1
+      shift
       ;;
     --keep)
       KEEP=1
@@ -99,7 +112,6 @@ if [[ -e "$WORK" && -n "$(ls -A "$WORK" 2>/dev/null || true)" ]]; then
   echo "Choose an empty path with --workdir or unset QA_E2E_WORKDIR." >&2
   exit 2
 fi
-mkdir -p "$WORK/repos"
 
 cleanup() {
   local status=$?
@@ -140,6 +152,10 @@ export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 # value. No request is ever made.
 export QA_E2E_UNUSED="${QA_E2E_UNUSED:-demo-no-llm-key}"
 export OPENHANDS_SUPPRESS_BANNER="${OPENHANDS_SUPPRESS_BANNER:-1}"
+# This script is a top-level driver. A child token or runs list inherited from
+# the caller would make the bare in-repo invocation run in place instead of
+# orchestrating its two entries, so clear the parent-child protocol variables.
+unset FABRIEK_FANOUT_TOKEN FABRIEK_FANOUT_PARENT_TOKEN FABRIEK_FANOUT_RUNS
 
 if ! "$PYTHON" -c "import fabriek" >/dev/null 2>&1; then
   echo "Cannot import fabriek with $PYTHON." >&2
@@ -160,13 +176,15 @@ fi
 
 write_repo() {
   local name="$1"
-  local repo="$WORK/repos/$name"
+  local repo="$2"
+  local description="$3"
+  shift 3
   mkdir -p "$repo/fabriek" "$repo/planning-docs" "$repo/agents"
 
   cat > "$repo/README.md" <<EOF
 # $name
 
-Tiny repository used by qa-e2e.sh to exercise cross-repo fanout.
+Tiny repository used by qa-e2e.sh to exercise $description.
 EOF
 
   cat > "$repo/fabriek/pipeline.yaml" <<YAML
@@ -190,13 +208,16 @@ steps:
     on_pass: success
 YAML
 
-  cat > "$repo/planning-docs/demo.md" <<EOF
+  local plan
+  for plan in "$@"; do
+    cat > "$repo/$plan" <<EOF
 # Demo plan for $name
 
 Status: IN PROGRESS
 
-This plan exists so the cross-repo fanout has a real document source.
+This plan exists so the $description has a real document source.
 EOF
+  done
 
   (
     cd "$repo"
@@ -208,10 +229,25 @@ EOF
   )
 }
 
-write_repo alpha
-write_repo beta
+if [[ "$IN_REPO" -eq 1 ]]; then
+  write_repo in-repo "$WORK/repo" "in-repo fanout" \
+    planning-docs/demo.md planning-docs/demo-two.md
 
-cat > "$WORK/fanout.yaml" <<'YAML'
+  echo "QA_E2E workspace: $WORK"
+  echo "In-repo fanout: $WORK/repo"
+  echo "Duration: about ${DEMO_SECONDS}s per entry (${STEP_SECONDS}s per step)"
+
+  cd "$WORK/repo"
+  fanout_args=(--plan planning-docs/demo.md --plan planning-docs/demo-two.md
+               --viz-port "$PORT")
+else
+  mkdir -p "$WORK/repos"
+  write_repo alpha "$WORK/repos/alpha" "cross-repo fanout" \
+    planning-docs/demo.md
+  write_repo beta "$WORK/repos/beta" "cross-repo fanout" \
+    planning-docs/demo.md
+
+  cat > "$WORK/fanout.yaml" <<'YAML'
 repos:
   alpha:
     path: repos/alpha
@@ -223,13 +259,15 @@ repos:
       - plan: planning-docs/demo.md
 YAML
 
-echo "QA_E2E workspace: $WORK"
-echo "Repos: $WORK/repos/alpha, $WORK/repos/beta"
-echo "Manifest: $WORK/fanout.yaml"
-echo "Duration: about ${DEMO_SECONDS}s per repo (${STEP_SECONDS}s per step)"
+  echo "QA_E2E workspace: $WORK"
+  echo "Repos: $WORK/repos/alpha, $WORK/repos/beta"
+  echo "Manifest: $WORK/fanout.yaml"
+  echo "Duration: about ${DEMO_SECONDS}s per repo (${STEP_SECONDS}s per step)"
 
-cd "$WORK"
-fanout_args=(fanout "$WORK/fanout.yaml" --viz-port "$PORT")
+  cd "$WORK"
+  fanout_args=(fanout "$WORK/fanout.yaml" --viz-port "$PORT")
+fi
+
 if [[ "$DRY_RUN" -eq 1 ]]; then
   fanout_args+=(--dry-run)
 fi
