@@ -1764,3 +1764,14 @@ view read model, dependency guard, property tests, documentation, and full
 verification. Part 2 generation remains blocked until explicit approval of this
 plan. No application code was generated.
 **Status**: Awaiting code-generation plan approval
+
+## Unit-7 Code Generation plan approval
+
+**Timestamp**: 2026-12-05T20:05:02Z
+**User Input**: "approve code generation plan, but I'll run it through fabriek"
+**Action**: Recorded Code Generation Part 1 plan approval. The user will run the
+approved plan through the fabriek dev loop; the planning agent must not start
+implementation. Updated the code-generation plan status and AIDLC state. No
+application code was generated, committed, or pushed. The documentation branch
+is prepared for a pull request.
+**Status**: Approved; Part 2 delegated

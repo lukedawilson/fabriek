@@ -1,7 +1,7 @@
 # Unit-7 Code Generation Plan - shared core, local backend seam
 
 **Stage**: CONSTRUCTION - Code Generation, Part 1 (Planning)
-**Status**: DRAFT - awaiting user approval
+**Status**: APPROVED (2026-12-05T20:05:02Z). User: "approve code generation plan, but I'll run it through fabriek". Part 2 generation is delegated to the fabriek dev loop and has not started.
 **Date**: 2026-12-05
 **Single source of truth**: this plan controls Code Generation for unit 7. Part 2
 generation starts only after explicit approval of this plan.

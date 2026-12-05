@@ -24,7 +24,7 @@
 - **Total Stages**: 12 phase gates (Inception 7, Construction 6, Operations placeholder)
 - **Stages to Execute**: Application Design, Functional Design, NFR Requirements, Code Generation, Build and Test
 - **Stages to Skip**: User Stories (internal refactor), Units Generation (unit 7 is already one defined unit), NFR Design (project precedent: no perf/HA work), Infrastructure Design (no new infrastructure or deployment target)
-- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (withdrawn) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements, Workflow Planning, and Application Design approved; Functional Design approved; NFR Requirements approved; Code Generation Part 1 planning awaiting approval; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
+- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (withdrawn) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements, Workflow Planning, and Application Design approved; Functional Design approved; NFR Requirements approved; Code Generation Part 1 approved; Part 2 generation delegated to the fabriek dev loop; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
 
 ## Extension Configuration
 - **Domain Standards**: Yes - enabled (Requirements Analysis, 2026-10-17)
@@ -43,7 +43,8 @@
 - [x] Functional Design - approved 2026-12-05T19:27:25Z (plan at `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`; Domain Exposition complete; artifacts under `construction/unit-7/functional-design/`)
 - [x] NFR Requirements - approved 2026-12-05T20:03:40Z (plan at `aidlc-docs/construction/plans/unit-7-nfr-requirements-plan.md`; `nfr-requirements.md` and `tech-stack-decisions.md` generated)
 - [ ] Units Generation - SKIP (unit 7 is already one defined unit of work; implementation slices belong in the code-generation plan)
-- [ ] Code Generation - PART 1 PLANNING AWAITING APPROVAL (plan at `aidlc-docs/construction/plans/unit-7-code-generation-plan.md`, created 2026-12-05T20:04:09Z)
+- [x] Code Generation - PART 1 APPROVED 2026-12-05T20:05:02Z (plan at `aidlc-docs/construction/plans/unit-7-code-generation-plan.md`)
+- [ ] Code Generation - PART 2 generation via the fabriek dev loop (not started; planning agent will not implement inline)
 
 ---
 
