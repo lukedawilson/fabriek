@@ -5,8 +5,8 @@ git clone git@github.com:lukedawilson/fabriek.git
 cd fabriek
 pipx install --pip-args="--pre" fabriek # engine venv OUTSIDE the workspace (self-check)
 export OPENAI_API_KEY=...                     # set your LLM key in the host env (no .env in the repo)
-python -m pytest tests/ -q                    # fast suite (in-repo .venv is for tests only)
-python -m pytest tests/ -q -m "not docker"    # skip engine-dependent tests
+python -m pytest tests/ -q                    # full suite; Docker tests make real LLM calls
+python -m pytest tests/ -q -m "not docker"    # fast suite (in-repo .venv is for tests only)
 fabriek fabriek/pipeline.yaml --dry-run   # run the shipped pipeline
 .venv-sandbox/bin/python tests/smoke/viz_demo.py  # viz demo - scripted replay, no pipeline needed
 .venv-sandbox/bin/python tests/smoke/viz_demo.py --fanout  # history + stats pages over fixture runs
@@ -39,10 +39,11 @@ history for the whole fanout; Ctrl+c stops it.
 `--dry-run` builds the workspace and prints the plans without Docker, the API
 key, or any run. The `tests/test_qa_e2e.py` dry-run tests load each generated
 pipeline and validate the generated agent files directly, because the fanout
-dry-run path only renders plans. The real tests are marked `docker`, so the
-default test command skips them. `--keep` preserves the workspace and
-worktrees; the script clears any inherited `FABRIEK_RUNS_ROOT` so history
-discovery uses the default runs root.
+dry-run path only renders plans. The real tests are marked `docker`, but the
+marker only excludes them when the run passes `-m "not docker"`, so they make
+billable LLM requests when Docker and the key are available. `--keep`
+preserves the workspace and worktrees; the script clears any inherited
+`FABRIEK_RUNS_ROOT` so history discovery uses the default runs root.
 
 ## Branching and merges
 

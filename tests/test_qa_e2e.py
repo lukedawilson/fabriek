@@ -500,14 +500,29 @@ class _RealRun:
 
     def close(self) -> None:
         if self.proc.poll() is None:
+            child = self._python_child()
+            if child is not None:
+                # SIGTERM lets the fanout terminate its repo children and
+                # close their sandboxes; the shell trap then cleans the
+                # workspace. SIGKILL is only the bounded fallback.
+                try:
+                    os.kill(child, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                wait_timeout = 90
+            else:
+                wait_timeout = 10
             try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                self.proc.wait(timeout=30)
+                self.proc.wait(timeout=wait_timeout)
             except subprocess.TimeoutExpired:
-                pass
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    pass
         self._log.close()
 
 
@@ -623,17 +638,15 @@ def test_real_cross_repo_fanout_runs_docker_and_llm(tmp_path, real_run_prereqs):
     run = _RealRun(tmp_path)
     workspace = run.workspace
     try:
+        # The script logs this after every repository and agent file is
+        # written and committed; file existence alone is a partial state.
+        workspace_match = run.wait_log(r"QA_E2E workspace: (\S+)", 120)
+        assert Path(workspace_match.group(1)) == workspace
         token_paths = {
             name: workspace / "repos" / name / "fabriek" / "agents"
             / "write.agent.md"
             for name in ("alpha", "beta")
         }
-        # The workspace is built before the parent starts execution.
-        deadline = time.monotonic() + 120
-        while not all(path.is_file() for path in token_paths.values()):
-            assert time.monotonic() < deadline, (
-                f"agent files not generated before timeout\n{run.tail()}")
-            time.sleep(0.2)
         tokens = {
             name: _extract_write_token(path)
             for name, path in token_paths.items()
@@ -663,13 +676,10 @@ def test_real_in_repo_fanout_runs_docker_and_llm(tmp_path, real_run_prereqs):
     run = _RealRun(tmp_path, "--in-repo", "--keep")
     workspace = run.workspace
     try:
+        workspace_match = run.wait_log(r"QA_E2E workspace: (\S+)", 120)
+        assert Path(workspace_match.group(1)) == workspace
         write_agent = (
             workspace / "repo" / "fabriek" / "agents" / "write.agent.md")
-        deadline = time.monotonic() + 120
-        while not write_agent.is_file():
-            assert time.monotonic() < deadline, (
-                f"agent file not generated before timeout\n{run.tail()}")
-            time.sleep(0.2)
         token = _extract_write_token(write_agent)
         tokens = {"in-repo": token}
 
