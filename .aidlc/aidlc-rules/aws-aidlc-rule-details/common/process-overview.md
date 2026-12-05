@@ -17,7 +17,7 @@
 
 ## How It Works:
 • **AI analyzes** your request, workspace, and complexity to determine which stages are needed
-• **These stages always execute**: Workspace Detection, Requirements Analysis (adaptive depth), Workflow Planning, Code Generation (per-unit), Build and Test
+• **These stages always execute**: Workspace Detection, Requirements Analysis (adaptive depth), Workflow Planning, Keep it DRY (per-unit), Code Generation (per-unit), Build and Test
 • **All other stages are conditional**: Reverse Engineering, User Stories, Application Design, Units Generation, per-unit design stages (Functional Design, NFR Requirements, NFR Design, Infrastructure Design)
 • **No fixed sequences**: Stages execute in the order that makes sense for your specific task
 
@@ -46,6 +46,7 @@ flowchart TD
     
     subgraph CONSTRUCTION["🟢 CONSTRUCTION PHASE"]
         FD["Functional Design<br/><b>CONDITIONAL</b>"]
+        KID["Keep it DRY<br/><b>ALWAYS</b>"]
         NFRA["NFR Requirements<br/><b>CONDITIONAL</b>"]
         NFRD["NFR Design<br/><b>CONDITIONAL</b>"]
         ID["Infrastructure Design<br/><b>CONDITIONAL</b>"]
@@ -70,12 +71,13 @@ flowchart TD
     WP -.-> UnitsG
     AppDesign -.-> UnitsG
     UnitsG --> FD
-    FD -.-> NFRA
+    FD -.-> KID
+    KID -.-> NFRA
     NFRA -.-> NFRD
     NFRD -.-> ID
     
-    WP --> CG
-    FD --> CG
+    WP --> KID
+    KID --> CG
     NFRA --> CG
     NFRD --> CG
     ID --> CG
@@ -97,6 +99,7 @@ flowchart TD
 
     style UnitsG fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
     style FD fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
+    style KID fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
     style NFRA fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
     style NFRD fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
     style ID fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
@@ -108,6 +111,8 @@ flowchart TD
     
     linkStyle default stroke:#333,stroke-width:2px
 ```
+
+**Every path into Code Generation runs through Keep it DRY**: when Functional Design is skipped, Workflow Planning leads straight to Keep it DRY, and when NFR Requirements, NFR Design and Infrastructure Design are skipped, Keep it DRY leads straight to Code Generation. No edge connects Workflow Planning or Functional Design directly to Code Generation.
 
 **Stage Descriptions:**
 
@@ -122,6 +127,7 @@ flowchart TD
 
 **🟢 CONSTRUCTION PHASE** - Design, Implementation, Build and Test
 - Functional Design: Detailed business logic design per unit (CONDITIONAL, per-unit)
+- Keep it DRY: Capability inventory and reuse decisions per unit (ALWAYS, per-unit)
 - NFR Requirements: Determine NFRs and select tech stack (CONDITIONAL, per-unit)
 - NFR Design: Incorporate NFR patterns and logical components (CONDITIONAL, per-unit)
 - Infrastructure Design: Map to actual infrastructure services (CONDITIONAL, per-unit)

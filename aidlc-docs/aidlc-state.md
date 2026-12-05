@@ -34,6 +34,9 @@
 - **External Surfaces Validation**: Yes - enabled (rule set from the unit-10 postmortem, 2026-11-06; applies whenever the design depends on an SDK, external API, or auth flow)
 - **Evidence-First Infrastructure**: Yes - enabled (all rules blocking; EVI-03 applies when the repository terraform-provisions Coolify, N/A otherwise; effective from the next Infrastructure Design stage; 2026-11-30)
 
+## Workflow Extension: Keep it DRY
+- **Keep it DRY (2026-12-06, user directive)**: the core AI-DLC workflow now inserts a Keep it DRY reuse-analysis stage immediately after Functional Design and before NFR Requirements and Code Generation (`construction/reuse-analysis.md`, rules DRY-01..DRY-04). Every unit gets `aidlc-docs/construction/unit-<n>/reuse-analysis.md` from `aidlc-docs/construction/reuse-analysis-template.md`, with a recorded reuse, extend, generalize, new, or delete/merge decision for every component and a blocking review before NFR Requirements and Code Generation. This applies to new units from 2026-12-06 onward; existing units keep their approved stage paths and are not retrofitted.
+
 ### INCEPTION PHASE (unit-7 entry, 2026-12-05)
 
 - [x] Requirements Analysis - approved 2026-12-05T16:40:20Z; amended 2026-12-05 for a v2 release (v1 zero-breaking-change constraint withdrawn; FR-7.2 and NFR-7.13 replaced)
@@ -70,7 +73,7 @@
 
 ###  CONSTRUCTION PHASE
 
-Per-unit construction stages (5 stages per unit: Functional Design, NFR Requirements, NFR Design, Infrastructure Design, Code Generation; Build and Test is the global final step).
+Per-unit construction stages (6 stages per unit for new units from 2026-12-06: Functional Design, Keep it DRY, NFR Requirements, NFR Design, Infrastructure Design, Code Generation; Build and Test is the global final step).
 
 - Unit 1: output-passing fix + file-tool removal - Functional Design [x]
 - Unit 1: output-passing fix + file-tool removal - NFR Requirements [x]

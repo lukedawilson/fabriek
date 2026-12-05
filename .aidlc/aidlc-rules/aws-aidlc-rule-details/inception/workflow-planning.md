@@ -198,11 +198,13 @@ Identify for each affected module:
 Create Mermaid flowchart showing:
 - All phases in sequence
 - EXECUTE or SKIP decision for each conditional phase
+- Keep it DRY on every path into Code Generation: when Functional Design is skipped, Workflow Planning leads to Keep it DRY; when the NFR stages are skipped, Keep it DRY leads to Code Generation. Never draw Workflow Planning or Functional Design directly to Code Generation
 - Proper styling for each phase state
 
 **Styling rules** (add after flowchart):
 ```
 style WD fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
+style KID fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
 style CG fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
 style BT fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
 style US fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
@@ -266,6 +268,7 @@ flowchart TD
     
     subgraph CONSTRUCTION["🟢 CONSTRUCTION PHASE"]
         FD["Functional Design<br/><b>STATUS</b>"]
+        KID["Keep it DRY<br/><b>STATUS</b>"]
         NFRA["NFR Requirements<br/><b>STATUS</b>"]
         NFRD["NFR Design<br/><b>STATUS</b>"]
         ID["Infrastructure Design<br/><b>STATUS</b>"]
@@ -280,15 +283,20 @@ flowchart TD
     Start --> WD
     WD --> RA
     RA --> WP
-    WP --> CG
+    WP --> KID
+    KID --> CG
     CG --> BT
     BT --> End(["Complete"])
     
     %% Replace STATUS with COMPLETED, SKIP, EXECUTE as appropriate
     %% Apply styling based on status
+    %% Keep it DRY is on every path into Code Generation: when Functional
+    %% Design executes, draw UnitsG or WP into FD and FD into KID; when the
+    %% NFR stages execute, chain KID into NFRA and on to CG. Never draw an
+    %% edge from WP or FD directly to CG.
 ```
 
-**Note**: Replace STATUS placeholders with actual phase status (COMPLETED/SKIP/EXECUTE) and apply appropriate styling
+**Note**: Replace STATUS placeholders with actual phase status (COMPLETED/SKIP/EXECUTE) and apply appropriate styling. Keep it DRY stays in the path whatever the other stages do: when Functional Design and the NFR stages are skipped, it is the stage that leads into Code Generation.
 
 ## Phases to Execute
 
@@ -306,6 +314,8 @@ flowchart TD
 ### 🟢 CONSTRUCTION PHASE
 - [ ] Functional Design - [EXECUTE/SKIP]
   - **Rationale**: [Why executing or skipping]
+- [ ] Keep it DRY - EXECUTE (ALWAYS)
+  - **Rationale**: Reuse inventory and decisions are required before NFR Requirements and Code Generation
 - [ ] NFR Requirements - [EXECUTE/SKIP]
   - **Rationale**: [Why executing or skipping]
 - [ ] NFR Design - [EXECUTE/SKIP]
@@ -368,6 +378,7 @@ Update `aidlc-docs/aidlc-state.md`:
 
 ### 🟢 CONSTRUCTION PHASE
 - [ ] Functional Design - [EXECUTE/SKIP]
+- [ ] Keep it DRY - EXECUTE
 - [ ] NFR Requirements - [EXECUTE/SKIP]
 - [ ] NFR Design - [EXECUTE/SKIP]
 - [ ] Infrastructure Design - [EXECUTE/SKIP]

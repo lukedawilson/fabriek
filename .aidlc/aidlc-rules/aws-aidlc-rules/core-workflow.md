@@ -297,6 +297,7 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 **Stages in CONSTRUCTION PHASE**:
 - Per-Unit Loop (executes for each unit):
   - Functional Design (CONDITIONAL, per-unit)
+  - Keep it DRY (ALWAYS, per-unit)
   - NFR Requirements (CONDITIONAL, per-unit)
   - NFR Design (CONDITIONAL, per-unit)
   - Infrastructure Design (CONDITIONAL, per-unit)
@@ -329,6 +330,26 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 4. **MANDATORY**: Present standardized 2-option completion message as defined in functional-design.md - DO NOT use emergent 3-option behavior
 5. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
 6. **MANDATORY**: Log user's response in audit.md with complete raw input
+
+### Keep it DRY (ALWAYS, per-unit)
+
+**Always executes for each unit, immediately after Functional Design and before NFR Requirements.**
+
+**Purpose**: Build a capability inventory from the unit's intent, requirements and Functional Design, search the tree for existing implementations, and record an explicit reuse, extend, generalize, new, or delete/merge decision for every component before design continues. Duplicate implementations are Critical findings.
+
+**Execution**:
+1. **MANDATORY**: Log any user input during this stage in audit.md
+2. Load all steps from `construction/reuse-analysis.md`
+3. Read the original intent, approved requirements and approved Functional Design for the unit (when Functional Design was skipped, read the intent and requirements and record the skip in the reuse analysis)
+4. Build the capability inventory from the intent onward and search the tree for every capability (classes, modules, scripts, frontend components, route or command handlers, tests and infrastructure)
+5. Record one decision for every component; every new item must name the existing candidates examined and why they do not fit
+6. Write `aidlc-docs/construction/unit-<n>/reuse-analysis.md` from `aidlc-docs/construction/reuse-analysis-template.md`
+7. Update the execution plan's package sequence and the Functional Design Files section with the reuse points
+8. **MANDATORY**: Present standardized 2-option completion message as defined in reuse-analysis.md - DO NOT use emergent behavior. When unresolved findings exist, present only "Request Changes".
+9. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
+10. **MANDATORY**: Log user's response in audit.md with complete raw input
+
+**Review gate**: A reviewer checks the inventory against the tree. Code Generation cannot start until every component has a decision and every new item is justified. The stage is always blocking.
 
 ### NFR Requirements (CONDITIONAL, per-unit)
 
@@ -521,8 +542,10 @@ The Operations stage will eventually include:
 │   │   └── application-design/
 │   ├── construction/               # 🟢 CONSTRUCTION PHASE
 │   │   ├── plans/
+│   │   ├── reuse-analysis-template.md
 │   │   ├── {unit-name}/
 │   │   │   ├── functional-design/
+│   │   │   ├── reuse-analysis.md
 │   │   │   ├── nfr-requirements/
 │   │   │   ├── nfr-design/
 │   │   │   ├── infrastructure-design/

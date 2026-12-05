@@ -15,7 +15,7 @@
 - Stages can be ALWAYS-EXECUTE or CONDITIONAL
 
 **Usage Examples**:
-- ✅ "The CONSTRUCTION phase contains 7 stages"
+- ✅ "The CONSTRUCTION phase contains 8 stages"
 - ✅ "The Code Generation stage is always executed"
 - ✅ "We're in the INCEPTION phase, executing the Requirements Assessment stage"
 - ❌ "The Requirements Assessment phase" (should be "stage")
@@ -46,13 +46,14 @@
 
 **Stages**:
 - Functional Design (CONDITIONAL, per-unit)
+- Keep it DRY (ALWAYS, per-unit)
 - NFR Requirements (CONDITIONAL, per-unit)
 - NFR Design (CONDITIONAL, per-unit)
 - Infrastructure Design (CONDITIONAL, per-unit)
 - Code Generation (ALWAYS) - includes Part 1: Planning and Part 2: Generation
 - Build and Test (ALWAYS)
 
-**Outputs**: Design artifacts, NFR implementations, code, tests
+**Outputs**: Reuse analysis, design artifacts, NFR implementations, code, tests
 
 ### OPERATIONS PHASE
 **Purpose**: Deployment and operational readiness  
@@ -72,6 +73,7 @@
 - **Workspace Detection**: Initial analysis of workspace state and project type
 - **Requirements Analysis**: Gathering requirements (depth varies based on complexity)
 - **Workflow Planning**: Creating execution plan for which phases to run
+- **Keep it DRY**: Capability inventory and reuse decisions (per-unit, blocking)
 - **Code Generation**: Single stage with two parts - Part 1 (Planning) creates detailed implementation plans, Part 2 (Generation) generates actual code based on plans and prior artifacts
 - **Build and Test**: Building all units and executing comprehensive testing
 

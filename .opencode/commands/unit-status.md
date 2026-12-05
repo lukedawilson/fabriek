@@ -12,12 +12,12 @@ Render a unit-level ASCII ticket board showing construction progress.
 **Data sources:**
 - Unit definitions & stories: `aidlc-docs/inception/application-design/unit-of-work.md`
 - Construction progress: `aidlc-docs/aidlc-state.md` under `## Stage Progress > 🟢 CONSTRUCTION PHASE`
-- The construction stages for each unit follow the pattern: `Unit N: Name - StageName`. There are 5 stages per unit: Functional Design, NFR Requirements, NFR Design, Infrastructure Design, Code Generation. `Build and Test` is a global final step tracked separately.
+- The construction stages for each unit follow the pattern: `Unit N: Name - StageName`. Units created before 2026-12-06 have 5 stages: Functional Design, NFR Requirements, NFR Design, Infrastructure Design, Code Generation. New units have 6 stages: Functional Design, Keep it DRY, NFR Requirements, NFR Design, Infrastructure Design, Code Generation. `Build and Test` is a global final step tracked separately.
 
 **Rules for status per unit:**
-- A unit with 0/5 stages completed → **To Do**
-- A unit with some but not all 5 stages completed → **In Progress**
-- A unit with all 5 stages completed → **Done**
+- A unit with 0 stages completed → **To Do**
+- A unit with some but not all of its stages completed → **In Progress**
+- A unit with all its stages completed → **Done**
 
 **When showing a single unit**, expand to show each construction stage with its checkbox state.
 
