@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: CONSTRUCTION - unit 6 COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). Unit 7 intent drafted for the shared-core/pluggable-backend direction; no unit-7 construction started.
+- **Current Stage**: INCEPTION - unit 7 local shared-core requirements drafted and awaiting approval with an internally pluggable backend registry; unit 14 public backend plugin API intent drafted; unit 15 Kubernetes/AKS external plugin intent drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No construction has started for unit 7, unit 14, or unit 15.
 
 ## Workspace State
 - **Existing Code**: Yes
@@ -24,7 +24,7 @@
 - **Total Stages**: 12 planned
 - **Stages to Execute**: Application Design, Units Generation, Functional Design, NFR Requirements, Infrastructure Design, Code Generation, Build and Test
 - **Stages to Skip**: User Stories (user confirmed), NFR Design (no perf/HA work; container infra covered by Infrastructure Design)
-- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 shared core + pluggable local/cloud backends (intent only; local fanout and viz for now)
+- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements drafted, awaiting approval; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
 
 ## Extension Configuration
 - **Domain Standards**: Yes - enabled (Requirements Analysis, 2026-10-17)
@@ -138,13 +138,31 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Closeout record: `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`.
 - Historical design intent: the unit was retargeted on 2026-11-30 from a simple cloud deployment to the cloud-native direction in planning-docs/068. The construction docs are retained as proof-of-concept history and carry a PoC status banner.
 
-### unit-7 (shared core + pluggable local/cloud backends) - INTENT (2026-12-05)
+### unit-7 (shared core with a local backend seam) - REQUIREMENTS DRAFTED (2026-12-05)
 
 - Intent document: `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`.
-- Direction: one shared product core, with local Docker and Kubernetes/AKS as pluggable backends that can be extracted into separate packages later. Shared orchestration, run state, fanout model, and view model; backend-only concerns remain Kubernetes, storage, egress, credentials, deployment, and worker scaling.
-- Scope for this unit: keep fanout and viz on the local machine for now. A later unit moves fanout and serving into the cloud.
+- Direction: one shared local product core, with Docker as the only supported production backend. Backend selection is an internally pluggable named registry and factory: another Fabriek-shipped backend can be added by implementing the internal contract and registering it, without editing orchestration. A test-only host-process backend proves factory selection. The contract is shaped so a public plugin API and external Kubernetes/AKS plugin can be added later without moving orchestration into them.
+- Scope for this unit: preserve the pipeline format, CLI, local fanout and viz experience, local history, and SQLite/checkpoint storage. No Kubernetes/AKS adapter, distributed store, persisted fanout, auth, tenancy, public plugin API, or external package discovery.
+- Requirements: `aidlc-docs/inception/requirements/unit-7-requirements.md` (draft awaiting user approval) and `unit-7-requirement-verification-questions.md` (answered).
 - Supersedes the earlier unit-7 Linux-native intent, which is archived at `aidlc-docs/unit-7-intent-linux-native-sandboxing.md`.
 - No unit-7 construction has started.
+
+### unit-14 (public backend plugin API) - INTENT (2026-12-05)
+
+- Intent document: `aidlc-docs/unit-14-intent-public-plugin-api.md`.
+- Direction: turn the unit-7 internal backend extension point into a supported public contract for separately installed backend packages. The public surface covers versioned request, result, capability, error, cancellation, and cleanup types; package entry-point discovery; compatibility and deprecation policy; public documentation and a conformance suite; and an explicit trust model for external code that receives workspaces, credentials, and execution authority.
+- Scope for this unit: backend plugins only. Docker remains built in and the default. No marketplace, auto-install or auto-update service, untrusted plugin sandbox, or public extension points for loaders, actions, agents, or LLM providers.
+- Unit 15 is the first external consumer and must not require Kubernetes code in fabriek core.
+- No unit-14 construction has started.
+
+### unit-15 (Kubernetes/AKS external plugin and cloud orchestration) - INTENT (2026-12-05)
+
+- Intent document: `aidlc-docs/unit-15-intent-kubernetes-aks-backend.md`.
+- Direction: deliver the Kubernetes/AKS backend as an external plugin distribution that implements the unit-14 public contract. The plugin begins with topology B: a local operator process uses the operator's AKS credentials through the CLI or Kubernetes API to launch and observe ephemeral cluster execution resources. No long-lived Kubernetes control plane is required in the first version.
+- Topology A remains a later replacement through the same contract: a deployed execution plane with submission API, durable queue, workers, and remote run store, only if topology B proves insufficient.
+- Scope for this unit: one backend per fanout, local fanout parent and local viz remain the operator experience, and local storage remains authoritative. Cloud fanout, cloud-served viz, mixed local/cloud fanout, multi-tenancy, and hosting are deferred. Kubernetes code, manifests, and client dependencies live in the plugin distribution, not in fabriek core.
+- The full unit-6 proof-of-concept Keep/Adapt/Retire reuse matrix moved here from the unit-7 intent.
+- No unit-15 construction has started.
 
 ### unit-9 (viz redesign) - COMPLETE (2026-11-04)
 
@@ -415,4 +433,6 @@ runs as an OpenAI-compatible endpoint on the existing OpenHands runtime.
 - [x] Closeout record added: `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`.
 - [x] Unit-6 intent, construction docs, plans, and requirements carry the PoC status.
 - [x] The implementation remains on `loop/fanout/unit-6` (PR #3); it is not merged and will not be deployed.
-- [x] Unit 7 intent drafted: shared core with pluggable local and cloud backends; local fanout and viz remain local for now.
+- [x] Unit 7 rescoped to the local shared-core refactor with an internally pluggable named backend registry and factory; requirements drafted 2026-12-05 and awaiting approval. Docker is the only supported production backend. A test-only host-process backend runs a minimal real pipeline through the real factory to prove selection and the seam without Docker.
+- [x] Unit 14 intent drafted for the public backend plugin API: external package discovery, versioned contract, compatibility and deprecation policy, documentation and conformance, and the trust boundary for installed plugin code.
+- [x] Unit 15 intent drafted for the Kubernetes/AKS backend as an external plugin that consumes the unit-14 contract; it carries the unit-6 reuse matrix, and local fanout and viz remain local for now.

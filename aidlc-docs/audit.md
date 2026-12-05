@@ -1476,3 +1476,27 @@ Where is unit 12?"
 **User Input**: "Ok, let's consider this branch as a proof-of-concept, not a candidate for a production release. So re-word unit 6 to be a proof of concept for AKS, and mark it as complete and successful. Commit the unit 6 docs changes to main, but NOT the branch itself (that branch will remain a PoC and never get deployed). Then draft a unit 7 intent (in main) based on the architecture I just described (for now running fanout and serving the viz from the local machine is fine, a future unit will move it all to the cloud)."
 **AI Response**: Unit 6 closed as COMPLETE AND SUCCESSFUL AS AN AKS PROOF OF CONCEPT. Added `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`; added PoC status to the unit-6 intent, construction docs, plans, and requirements; updated `aidlc-docs/aidlc-state.md`; archived the earlier unit-7 Linux-native intent and drafted `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md` for the shared-core/pluggable-backend direction. The unit-6 implementation remains on `loop/fanout/unit-6` (PR #3), not merged or deployed. No code changed on main.
 **Context**: UNIT-6 closeout and UNIT-7 intent; docs only.
+
+---
+
+## Unit-7 local refactor and unit-14 AKS follow-up intent split
+**Timestamp**: 2026-12-05T17:20:00Z
+**User Input**: "Now we've reduced the scope, create a follow-up unit intent for the AKS part, and move all the relavent context there (the architecture, the re-use matrix, etc.)"
+**AI Response**: Rescoped `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md` to the local shared-core refactor with a Docker backend seam. Created `aidlc-docs/unit-14-intent-kubernetes-aks-backend.md` with the deferred Kubernetes/AKS architecture, topology B first (local orchestration using the operator's AKS credentials, with topology A as a later seam replacement), one backend per fanout, local fanout and viz preserved, local storage authoritative, and the full unit-6 Keep/Adapt/Retire reuse matrix moved from the unit-7 intent. Updated `aidlc-docs/aidlc-state.md` Current Stage, Unit Order, unit-7 section, unit-14 section, and progress. Unit 7 requirements references now point to unit 14 for the deferred work. No code changed; no commit or push.
+**Context**: INCEPTION - unit 7 requirements draft; unit 14 intent only.
+
+---
+
+## Unit-7 test-only host backend and internal backend registry
+**Timestamp**: 2026-12-05T15:11:38Z
+**User Input**: "PArt of unit 7's testing should be a simple throwaway backend adapter to test the seam - can just be 'run locally on this laptop'" and "Also, how much extra effort would it be to make the backend pluggable? We already have pluggable docs loaders"
+**AI Response**: Unit 7 now includes an internal backend registry and factory, Docker as the only supported production backend, and a test-only host-process backend that runs a minimal real pipeline through shared orchestration without Docker. Requirements FR-7.17, NFR-7.6, NFR-7.7, FR-7.13, and the key summary were updated, and the unit-7 intent and unit-14 relationship were updated. No code changed.
+**Context**: INCEPTION - unit 7 requirements draft; backend seam effort analysis.
+
+---
+
+## Internal backend pluggability, public plugin API, and AKS external plugin split
+**Timestamp**: 2026-12-05T15:20:49Z
+**User Input**: "Ok, make the backend internally pluggable / Record a public plugin api intent as the next follow-up unit / Amend the AKS intent so that it would be an external plugin"
+**AI Response**: Strengthened unit 7 so backend selection is a first-class internal extension point: a named registry and factory, Docker as the only supported production backend, a test-only host-process backend proving factory selection, and no orchestration edits to add another Fabriek-shipped backend. FR-7.13, FR-7.17, NFR-7.6, NFR-7.7, the key summary, and the unit-7 intent were updated. Created aidlc-docs/unit-14-intent-public-plugin-api.md for the public backend plugin API: versioned external contract, installed-package discovery, compatibility and deprecation policy, documentation and conformance, and the trust boundary for plugin code. Renamed the Kubernetes/AKS intent from unit 14 to aidlc-docs/unit-15-intent-kubernetes-aks-backend.md and amended it to ship as an external plugin distribution consuming unit 14's public contract, with no Kubernetes code in fabriek core. Updated aidlc-docs/aidlc-state.md Current Stage, Unit Order, unit-7, unit-14, unit-15, and progress. No code changed; no commit or push.
+**Context**: INCEPTION - unit 7 requirements draft; unit 14 public plugin API intent only; unit 15 Kubernetes/AKS external plugin intent only.
