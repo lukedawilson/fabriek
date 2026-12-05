@@ -198,7 +198,7 @@ Identify for each affected module:
 Create Mermaid flowchart showing:
 - All phases in sequence
 - EXECUTE or SKIP decision for each conditional phase
-- Keep it DRY on every path into Code Generation: when Functional Design is skipped, Workflow Planning leads to Keep it DRY; when the NFR stages are skipped, Keep it DRY leads to Code Generation. Never draw Workflow Planning or Functional Design directly to Code Generation
+- Keep it DRY on every path into Code Generation: when Functional Design is skipped, Workflow Planning leads to Keep it DRY. After Keep it DRY, enter the next executing stage from the approved plan: NFR Requirements, Infrastructure Design, or Code Generation. Never draw Workflow Planning or Functional Design directly to Code Generation
 - Proper styling for each phase state
 
 **Styling rules** (add after flowchart):
@@ -292,11 +292,13 @@ flowchart TD
     %% Apply styling based on status
     %% Keep it DRY is on every path into Code Generation: when Functional
     %% Design executes, draw UnitsG or WP into FD and FD into KID; when the
-    %% NFR stages execute, chain KID into NFRA and on to CG. Never draw an
-    %% edge from WP or FD directly to CG.
+    %% NFR stages execute, chain KID into NFRA and on to CG. When the NFR
+    %% stages are skipped, chain KID into ID when Infrastructure Design
+    %% executes, otherwise into CG. Never draw an edge from WP or FD directly
+    %% to CG.
 ```
 
-**Note**: Replace STATUS placeholders with actual phase status (COMPLETED/SKIP/EXECUTE) and apply appropriate styling. Keep it DRY stays in the path whatever the other stages do: when Functional Design and the NFR stages are skipped, it is the stage that leads into Code Generation.
+**Note**: Replace STATUS placeholders with actual phase status (COMPLETED/SKIP/EXECUTE) and apply appropriate styling. Keep it DRY stays in the path whatever the other stages do. When Functional Design and the NFR stages are skipped, it leads to Infrastructure Design when that stage executes, otherwise Code Generation.
 
 ## Phases to Execute
 

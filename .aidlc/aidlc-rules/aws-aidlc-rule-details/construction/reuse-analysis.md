@@ -5,15 +5,17 @@
 
 Keep it DRY is the construction stage immediately after Functional Design,
 ahead of NFR Requirements when that stage executes and always ahead of Code
-Generation. It turns the unit's intent, requirements and functional design
-into a capability inventory, searches the repository for what already
-implements those capabilities, and records a decision for every component
-before implementation begins.
+Generation. It turns the unit's intent, requirements and, when that stage
+executed, functional design into a capability inventory, searches the
+repository for what already implements those capabilities, and records a
+decision for every component before implementation begins.
 
-Functional Design has already proposed components by this point, so the stage
-does not assume a blank design. The reuse analysis confirms, amends, or
-replaces those proposals, and any change it makes is written back into the
-Functional Design artifact.
+When Functional Design executed, it has already proposed components by this
+point, so the stage does not assume a blank design. The reuse analysis
+confirms, amends, or replaces those proposals, and any change it makes is
+written back into the Functional Design artifact. When Functional Design was
+skipped, the stage works from the intent and approved requirements and records
+the skip.
 
 The stage exists because starting from the new component rather than from the
 tree is how a codebase grows a second implementation of a capability it
@@ -21,12 +23,13 @@ already has. A written inventory and decision table make reuse checkable at
 review time instead of a matter of memory or good intentions.
 
 ## Prerequisites
-- Functional Design must be complete and approved for the unit. When the
-  execution plan recorded Functional Design as skipped (a simple change with
-  no design work), the stage executes from the approved intent and
-  requirements, and the artifact records the skip and its reason.
-- The unit's original intent, approved requirements, and approved Functional
-  Design artifacts must be available.
+- When Functional Design executes, it must be complete and approved for the
+  unit. When the execution plan recorded Functional Design as skipped (a
+  simple change with no design work), the stage executes from the approved
+  intent and requirements, and the artifact records the skip and its reason.
+- The unit's original intent and approved requirements must be available.
+  The approved Functional Design artifacts are also required when that stage
+  executed.
 - The unit's execution plan must be available; the stage updates its package
   sequence.
 - The stage is always executed per unit and its review gate is always
@@ -40,20 +43,25 @@ review time instead of a matter of memory or good intentions.
 3. Record one decision per component: reuse, extend, generalize, new, or
    delete/merge.
 4. Write the artifact from the template.
-5. Update the execution plan and the Functional Design with the reuse points.
-6. Pass the review gate before the next construction stage: NFR Requirements
-   when it executes, otherwise Code Generation.
+5. Update the execution plan, and the Functional Design when that stage
+   executed, with the reuse points.
+6. Pass the review gate before the next executing construction stage in the
+   approved execution plan: NFR Requirements, Infrastructure Design, or Code
+   Generation.
 
 ## Steps to Execute
 
 ### Step 1: Read the source intent and design
 - Read the unit's original intent and approved requirements.
-- Read the approved Functional Design artifacts:
+- When Functional Design executed, read its approved artifacts:
   - `business-logic-model.md`
   - `business-rules.md`
   - `domain-entities.md`
   - `frontend-components.md` (when the unit has frontend work)
   - `user-journeys.md` (when the User Journeys extension applies)
+- When Functional Design was skipped, record the approved skip and use the
+  unit intent and approved requirements as the source. Do not require a
+  Functional Design artifact or a Functional Design update.
 - List every capability the unit adds or changes. A capability is a named
   behaviour or responsibility (for example "load documents for a pipeline",
   "execute a prepared step through the backend contract", or "render run
@@ -127,18 +135,26 @@ stage.
 - Save the result as
   `aidlc-docs/construction/unit-<n>/reuse-analysis.md`.
 - Fill the Search Log, the capability and component table, the findings, and
-  the plan and FD updates.
+  the plan update. Fill the FD update only when Functional Design executed;
+  otherwise record `N/A - Functional Design skipped`.
 - Do not leave placeholder rows or empty cells. Where a category does not
   apply, write `N/A - <reason>`.
 
-### Step 6: Update the execution plan and the Functional Design
+### Step 6: Update the execution plan and, when it executed, the Functional Design
 - **Execution plan**: update the package change sequence so every package
-  names the existing file or flow it builds on. Do not reorder packages
-  unless the reuse analysis changes a dependency; when it does, record why.
-- **Functional Design**: update the Files section (or the equivalent artifact
-  section) with the reuse points, exact files and flows.
+  names the existing file or flow it builds on. For a `new` decision, name the
+  search-backed justification instead: the candidates examined and why none
+  fits. Do not reorder packages unless the reuse analysis changes a
+  dependency; when it does, record why.
+- **Functional Design** (only when that stage executed): update the Files
+  section (or the equivalent artifact section) with the reuse points, exact
+  files and flows.
+- If Functional Design was skipped, record
+  `N/A - Functional Design skipped` in the artifact and do not require a
+  Functional Design update.
 - If a reuse decision changes a design decision, amend the Functional Design
-  artifact and record the amendment in the artifact and in `audit.md`.
+  artifact when it executed and record the amendment in the artifact and in
+  `audit.md`.
 
 ### Step 7: Pass the review gate
 A reviewer checks the inventory against the tree:
@@ -149,13 +165,15 @@ A reviewer checks the inventory against the tree:
   and flow.
 - Every cited `path:line` resolves and shows the claimed capability.
 - No duplicate implementation remains.
-- The execution plan's package sequence and the FD Files section carry the
-  reuse points.
+- The execution plan's package sequence carries the reuse points, and the FD
+  Files section carries them when Functional Design executed. When Functional
+  Design was skipped, the artifact records the approved skip and the gate does
+  not require an FD update.
 
 The gate fails on any missing decision, unjustified new item, unresolved
-duplicate, or missing plan/FD update. List the findings in the artifact under
-**Reuse Findings**, each with its rule ID (DRY-01 to DRY-04) and the offending
-row or statement.
+duplicate, missing plan update, or missing FD update when Functional Design
+executed. List the findings in the artifact under **Reuse Findings**, each
+with its rule ID (DRY-01 to DRY-04) and the offending row or statement.
 
 Code Generation cannot start until every component has a decision and every
 new item is justified. The stage is always blocking.
@@ -176,11 +194,13 @@ Present the completion message in this structure:
 Reuse analysis has produced a capability inventory and a recorded decision
 for every component:
 
-- [n] capabilities inventoried from the intent, requirements and functional design
+- [n] capabilities inventoried from the intent, requirements, and functional
+  design when it executed
 - [n] reuse, [n] extend, [n] generalize, [n] new (each justified), [n] delete/merge
 - Duplicate implementations: [none | list]
 - Execution plan package sequence updated at [path]
-- Functional Design Files section updated at [path]
+- Functional Design Files section updated at [path], or
+  `N/A - Functional Design skipped`
 - Reuse Findings: [none | list with rule IDs]
 ```
 
@@ -196,7 +216,7 @@ for every component:
 >
 > **Request Changes** - Ask for modifications to the reuse analysis based on your review
 >
-> **Continue to Next Stage** - Approve the reuse analysis and proceed to the next executing stage in the unit's execution plan: **NFR Requirements**, or **Code Generation** when the NFR stages are skipped
+> **Continue to Next Stage** - Approve the reuse analysis and proceed to the next executing stage in the unit's execution plan: **NFR Requirements**, **Infrastructure Design**, or **Code Generation**
 ```
 
 When unresolved findings exist, the message MUST NOT present **Continue to
@@ -206,7 +226,7 @@ Next Stage**; only **Request Changes** is available.
 - Do not proceed until the user explicitly approves the reuse analysis.
 - Approval must be clear and unambiguous.
 - If the user requests changes, update the artifact, the execution plan, and
-  the Functional Design, then repeat the approval process.
+  the Functional Design when it executed, then repeat the approval process.
 - Log the approval in `aidlc-docs/audit.md` with an ISO 8601 timestamp.
 - Record the user's approval response in `aidlc-docs/audit.md` with complete
   raw input.
@@ -218,7 +238,8 @@ Next Stage**; only **Request Changes** is available.
 2. The completion message MUST NOT present **Continue to Next Stage** while
    unresolved findings exist. Only **Request Changes** is available.
 3. Findings are resolved by amending the artifact, the execution plan, or the
-   Functional Design, not by adding justifications in chat.
+   Functional Design when it executed, not by adding justifications in
+   chat.
 4. Every finding and its resolution is logged in `audit.md`.
 5. Where a rule genuinely does not apply, the artifact states
    `N/A - <reason>` rather than omitting the rule.
@@ -227,18 +248,23 @@ Next Stage**; only **Request Changes** is available.
 
 ### DRY-01: Inventory from intent
 The capability inventory is derived from the unit's original intent, approved
-requirements, and approved Functional Design. Every capability cites its
-source. The inventory is written before implementation begins. Components
-already proposed in Functional Design are not confirmed by their inclusion
-there: each one carries a reuse decision, and that decision may amend the
-component's design in the Functional Design artifact.
+requirements, and approved Functional Design when that stage executed. Every
+capability cites its source. The inventory is written before implementation
+begins. Components already proposed in Functional Design are not confirmed by
+their inclusion there: each one carries a reuse decision, and that decision
+may amend the component's design in the Functional Design artifact. When
+Functional Design was skipped, there are no FD proposals to confirm and the
+inventory is derived from the intent and requirements.
 
 **Verification:**
 - Every capability row has a source citation (intent, requirement ID, or FD
-  artifact section).
-- The capability list covers every behaviour and component the FD proposes.
+  artifact section when Functional Design executed).
+- The capability list covers every behaviour and component the FD proposes
+  when Functional Design executed.
 - Every component proposed in Functional Design carries a decision; none is
   treated as settled by its presence in the FD.
+- When Functional Design was skipped, the artifact records the approved skip
+  and the inventory cites the intent and requirements.
 - No capability is defined by a component name alone.
 
 ### DRY-02: Explicit decision for every component
@@ -255,17 +281,22 @@ file and flow.
   a named flow, not just a class name.
 - The Search Log records the searches behind every "no existing match".
 
-### DRY-03: Update the execution plan and the Functional Design
-The unit's execution plan package sequence and the Functional Design Files
-section carry the reuse points before the completion message is presented.
-Design changes discovered by the reuse analysis are amended into the
-Functional Design and recorded in `audit.md`.
+### DRY-03: Update the execution plan and, when it executed, the Functional Design
+The unit's execution plan package sequence carries the reuse points before
+the completion message is presented. When Functional Design executed, its
+Files section also carries the reuse points. Design changes discovered by the
+reuse analysis are amended into the Functional Design when it executed and
+recorded in `audit.md`.
 
 **Verification:**
 - The execution plan's package sequence names the existing file or flow for
-  every package.
-- The Functional Design Files section names the reuse points and exact files.
-- Any design amendment is present in the FD artifact and in `audit.md`.
+  every package, or the search-backed new-implementation justification for a
+  `new` decision.
+- The Functional Design Files section names the reuse points and exact files
+  when Functional Design executed. When it was skipped, the artifact records
+  `N/A - Functional Design skipped`.
+- Any design amendment is present in the FD artifact when it executed, and in
+  `audit.md`.
 
 ### DRY-04: Review gate and duplicates
 A reviewer checks the inventory against the tree. Code Generation cannot

@@ -15,7 +15,7 @@ Date: <YYYY-MM-DD>. Stage: CONSTRUCTION / Keep it DRY.
 - Unit: unit-<n> - <unit-name>
 - Intent: <path to the intent or requirements document>
 - Requirements: <path to the approved requirements>
-- Functional Design: <path to the approved functional design artifacts>
+- Functional Design: <path to the approved functional design artifacts, or `N/A - Functional Design skipped`>
 - Execution plan: <path to the unit's execution plan>
 - Template: `aidlc-docs/construction/reuse-analysis-template.md`
 <!-- Copy to here -->
@@ -35,10 +35,12 @@ Date: <YYYY-MM-DD>. Stage: CONSTRUCTION / Keep it DRY.
    new document loader reuses, not "reuse the loader registry".
 4. **One decision per component.** Allowed decisions are reuse, extend,
    generalize, new, and delete/merge. No blanks, "TBD", or "decide later".
-5. **Update the execution plan and the Functional Design.** The package
-   sequence names each package's reuse points, and the FD Files section names
-   the exact files and flows. Do this before presenting the completion
-   message.
+5. **Update the execution plan and, when it executed, the Functional Design.**
+   The package sequence names each package's reuse points, or the
+   search-backed justification for a `new` package. When Functional Design
+   executed, its Files section names the exact files and flows. When it was
+   skipped, record `N/A - Functional Design skipped`. Do this before
+   presenting the completion message.
 6. **A duplicate implementation is Critical.** A second implementation of an
    existing capability blocks the stage until it is resolved by reuse,
    generalization, or delete/merge.
@@ -92,9 +94,11 @@ chosen resolution. A remaining duplicate is a Critical finding.
 ## Plan and Functional Design Updates
 
 - **Execution plan**: `<path>` - package sequence updated with the reuse
-  points; packages reordered: `<none | list and why>`.
+  points, or the search-backed justification for a `new` package; packages
+  reordered: `<none | list and why>`.
 - **Functional Design**: `<path>` - Files section updated with the reuse
-  points; design amendments: `<none | list>`.
+  points; design amendments: `<none | list>`. When Functional Design was
+  skipped, write `N/A - Functional Design skipped`.
 - **Audit**: `<audit entry or path>`.
 
 ## Approval

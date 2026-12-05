@@ -335,7 +335,7 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 
 **Always executes for each unit, immediately after Functional Design and before NFR Requirements.**
 
-**Purpose**: Build a capability inventory from the unit's intent, requirements and Functional Design, search the tree for existing implementations, and record an explicit reuse, extend, generalize, new, or delete/merge decision for every component before design continues. Duplicate implementations are Critical findings.
+**Purpose**: Build a capability inventory from the unit's intent, requirements and, when that stage executed, Functional Design, search the tree for existing implementations, and record an explicit reuse, extend, generalize, new, or delete/merge decision for every component before design continues. Duplicate implementations are Critical findings.
 
 **Execution**:
 1. **MANDATORY**: Log any user input during this stage in audit.md
@@ -344,7 +344,7 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 4. Build the capability inventory from the intent onward and search the tree for every capability (classes, modules, scripts, frontend components, route or command handlers, tests and infrastructure)
 5. Record one decision for every component; every new item must name the existing candidates examined and why they do not fit
 6. Write `aidlc-docs/construction/unit-<n>/reuse-analysis.md` from `aidlc-docs/construction/reuse-analysis-template.md`
-7. Update the execution plan's package sequence and the Functional Design Files section with the reuse points
+7. Update the execution plan's package sequence, and the Functional Design Files section when that stage executed, with the reuse points. When Functional Design was skipped, record `N/A - Functional Design skipped`.
 8. **MANDATORY**: Present standardized 2-option completion message as defined in reuse-analysis.md - DO NOT use emergent behavior. When unresolved findings exist, present only "Request Changes".
 9. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
 10. **MANDATORY**: Log user's response in audit.md with complete raw input

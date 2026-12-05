@@ -7,7 +7,7 @@ Render a unit-level ASCII ticket board showing construction progress.
 **Resolving what to display (`$ARGUMENTS`):**
 - If a **path** is given (contains `/`), read unit-of-work from that file.
 - If a **unit id** is given (e.g. `U1`, `U4`), show detailed status for only that unit.
-- If **no argument**, resolve the current unit: read `aidlc-docs/aidlc-state.md`, find the first unit under `🟢 CONSTRUCTION PHASE` that is NOT fully complete (5/5 stages) and show that unit. If all units are done, show all units.
+- If **no argument**, resolve the current unit: read `aidlc-docs/aidlc-state.md`, find the first unit under `🟢 CONSTRUCTION PHASE` that is NOT fully complete against that unit's full stage list, and show that unit. A unit created before 2026-12-06 has five stages; a unit created on or after 2026-12-06 has six stages (Functional Design, Keep it DRY, NFR Requirements, NFR Design, Infrastructure Design, Code Generation). Never infer completion from a fixed 5/5 count. If all units are done, show all units.
 
 **Data sources:**
 - Unit definitions & stories: `aidlc-docs/inception/application-design/unit-of-work.md`
