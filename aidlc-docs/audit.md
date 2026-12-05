@@ -1790,3 +1790,12 @@ history reads to v2 runs; exempted existing core config/profile dependencies
 from the stdlib-only guard; marked the superseded question-file answers; and
 corrected the unit-15 non-goal. No code, commit, push, deploy, or merge.
 **Status**: Recorded
+
+## [Workflow change - Keep it DRY construction stage]
+
+### 2026-12-05T23:16:01Z - Keep it DRY AIDLC extension ported
+User input: "Bring in this extension from https://github.com/yosk-ai/site-builder/pull/4" / "do it in the main worktree, then raise a pr" / "done, continue"
+AI response: Ported the Keep it DRY reuse-analysis stage into the core AI-DLC workflow. Added .aidlc/aidlc-rules/aws-aidlc-rule-details/construction/reuse-analysis.md (DRY-01..DRY-04, blocking review gate, duplicate implementations are Critical) and aidlc-docs/construction/reuse-analysis-template.md. Updated the common process overview and terminology, the welcome message per-unit loop, Workflow Planning phase checklist and diagram guidance, and core-workflow construction stage list, per-unit stage section and directory layout. Adapted the upstream rule to this repository: fabriek search areas, git grep commands, and document-loader examples. Recorded the workflow directive in aidlc-state.md. Applies to new units from 2026-12-06; existing units are not retrofitted. No application code changed; no commit or push.
+Context: User direction to bring the reuse-analysis stage into this repository and open a pull request.
+Status: Recorded
+---
