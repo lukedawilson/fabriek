@@ -242,6 +242,9 @@ def test_worker_egress_policy_allows_only_control_plane_and_proxy():
         if rule["to"][0].get("ipBlock"):
             cidrs.append(rule["to"][0]["ipBlock"]["cidr"])
     assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+    api_rule = egress[1]
+    assert api_rule["to"][0]["podSelector"]["matchLabels"] == {
+        "app": "fabriek-submission-api"}
     # No broad public egress rule is present.
     assert "0.0.0.0/0" not in cidrs
     proxy_rule = egress[-1]
@@ -330,14 +333,13 @@ def test_run_egress_creates_one_named_policy():
     assert stored["metadata"]["labels"][MANAGED_BY_LABEL] == API_MANAGER
 
 
-def test_run_egress_replaces_an_existing_policy():
+def test_run_egress_creates_without_requiring_networkpolicy_update():
     name = run_policy_name("run-a")
     fake = _FakeNetworking(existing={name: build_run_network_policy(
         "run-a", "old")})
     RunEgress(client=fake).ensure_run("run-a", "pkg")
-    assert fake.replaced == [name]
-    assert fake.stored[name]["spec"]["egress"][1]["to"][0][
-        "podSelector"]["matchLabels"][PROFILE_LABEL] == "pkg"
+    assert fake.replaced == []
+    assert name in fake.stored
 
 
 def test_run_egress_creation_failure_is_loud():

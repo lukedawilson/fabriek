@@ -617,11 +617,16 @@ def test_allow_public_permits_a_public_host_outside_any_allowlist():
     empty = EgressPolicy(targets=())
     worker = EgressProxy(policy=empty, cluster_filter=True, allow_public=True,
                          resolver=lambda host: ["93.184.216.34"])
+
+    async def no_upstream(*args, **kwargs):
+        return None
+
+    worker._open = no_upstream
     worker.start()
     try:
         resp = _send_raw(worker._port,
                          b"CONNECT public.example:443 HTTP/1.1\r\n\r\n")
-        assert b"200" in resp or b"502" in resp
+        assert b"502" in resp
     finally:
         worker.stop()
     locked = EgressProxy(policy=empty, cluster_filter=True,

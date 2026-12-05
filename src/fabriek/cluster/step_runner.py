@@ -96,7 +96,8 @@ class EngineStepRunner:
             cfg=cfg, registry=registry, llm=llm, llms=llms,
             agents_dir=base / cfg.agents_dir, state_dir=state_dir,
             workspace=workspace, sandbox=sandbox, secrets=dict(secrets or {}),
-            clone_root=clone_root, egress_profile=egress_profile)
+            clone_root=clone_root, egress_profile=egress_profile,
+            secret_resolver=secret_resolver)
         self.subject = subject or cfg.name
         self.resumed = resumed
         self._max_attempts_override = max_attempts

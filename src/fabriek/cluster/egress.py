@@ -514,12 +514,21 @@ def build_worker_proxy_network_policy() -> dict[str, Any]:
 
 def build_worker_egress_network_policy(
         *, submission_api_ip: str, kubernetes_api_ip: str,
+        kubernetes_endpoint_ip: str = "",
         submission_api_port: int = SUBMISSION_API_PORT,
         kubernetes_api_port: int = KUBERNETES_API_PORT) -> dict[str, Any]:
     """The fail-closed worker policy: only DNS, the two control-plane
     Services, and the worker proxy are reachable; every other egress
     (RFC1918, cluster Services, link-local, metadata) is denied."""
     egress: list[dict[str, Any]] = [dns_egress_rule()]
+    # Service ClusterIP egress is not reliable on every CNI: the policy may be
+    # evaluated after DNAT. Allow the API pod directly as well as its Service.
+    egress.append({
+        "to": [{
+            "podSelector": {"matchLabels": {"app": "fabriek-submission-api"}}
+        }],
+        "ports": [{"protocol": "TCP", "port": submission_api_port}],
+    })
     for address, port in ((submission_api_ip, submission_api_port),
                           (kubernetes_api_ip, kubernetes_api_port)):
         if not address:
@@ -528,6 +537,12 @@ def build_worker_egress_network_policy(
         egress.append({
             "to": [{"ipBlock": {"cidr": cidr}}],
             "ports": [{"protocol": "TCP", "port": port}],
+        })
+    if kubernetes_endpoint_ip and kubernetes_endpoint_ip != kubernetes_api_ip:
+        egress.append({
+            "to": [{"ipBlock": {
+                "cidr": f"{kubernetes_endpoint_ip}/32"}}],
+            "ports": [{"protocol": "TCP", "port": kubernetes_api_port}],
         })
     egress.append({
         "to": [{
@@ -596,7 +611,8 @@ def build_run_network_policy(run_id: str, profile: str | None, *,
 def render_egress_documents(
         profiles: Iterable[EgressProfile], *, engine_image: str,
         submission_api_ip: str = "",
-        kubernetes_api_ip: str = "") -> list[dict[str, Any]]:
+        kubernetes_api_ip: str = "",
+        kubernetes_endpoint_ip: str = "") -> list[dict[str, Any]]:
     """Every generated object the apply path adds to the static manifests."""
     profiles = tuple(profiles)
     documents: list[dict[str, Any]] = [build_egress_config(profiles)]
@@ -613,7 +629,8 @@ def render_egress_documents(
         build_worker_proxy_network_policy(),
         build_worker_egress_network_policy(
             submission_api_ip=submission_api_ip,
-            kubernetes_api_ip=kubernetes_api_ip),
+            kubernetes_api_ip=kubernetes_api_ip,
+            kubernetes_endpoint_ip=kubernetes_endpoint_ip),
     ])
     return documents
 
@@ -670,14 +687,15 @@ class RunEgress:
             egress_namespace=self._egress_namespace)
         name = manifest["metadata"]["name"]
         networking = self._networking()
+        # The API Role deliberately has no NetworkPolicy update verb. Create
+        # first; a same-name object can only be an idempotent retry for this
+        # server-generated run id, so 409 is treated as already present.
         try:
-            networking.replace_namespaced_network_policy(
-                name, self._namespace, manifest)
-        except Exception as exc:  # noqa: BLE001 - 404 then create
-            if _status(exc) != 404:
-                raise
             networking.create_namespaced_network_policy(
                 self._namespace, manifest)
+        except Exception as exc:  # noqa: BLE001 - 409 is idempotent
+            if _status(exc) != 409:
+                raise
         return name
 
     def delete_run(self, run_id: str) -> bool:

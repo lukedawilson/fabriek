@@ -163,6 +163,9 @@ class Runtime:
     # 084: cluster run-scoped operator profile. Set only by the cluster step
     # runner; local mode leaves it None and keeps local egress semantics.
     egress_profile: str | None = None
+    # Cluster run-scoped secret resolver. A per-step reasoning profile rebuild
+    # must use this same authorized resolver, never the worker environment.
+    secret_resolver: Any | None = None
 
     def run_agent(self, agent_name: str, message: str,
                   max_iterations: int = DEFAULT_MAX_ITERATIONS,
@@ -224,8 +227,16 @@ class Runtime:
                 if step.llm is not None:
                     llm = self.llms.get(step.llm, self.llm)
                 if step.reasoning_effort is not None:
-                    llm = build_llm(effective_cfg,
-                                    reasoning_effort=step.reasoning_effort)
+                    if self.secret_resolver is None:
+                        llm = build_llm(
+                            effective_cfg,
+                            reasoning_effort=step.reasoning_effort)
+                    else:
+                        llm = build_llm(
+                            effective_cfg,
+                            reasoning_effort=step.reasoning_effort,
+                            environ={},
+                            secret_resolver=self.secret_resolver)
             if step is not None and step.kind == "brief":
                 agent = load_brief_agent(
                     agent_name, step.brief_inputs.sections, llm)

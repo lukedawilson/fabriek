@@ -110,6 +110,18 @@ def test_per_step_llm_profile_is_selected(tmp_path, fake_sandbox):
     assert runner._runtime_for(step).llm is sentinel
 
 
+def test_runtime_carries_the_run_scoped_secret_resolver(tmp_path, fake_sandbox):
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(PIPELINE)
+    cfg = load_config(path)
+    resolver = object()
+    runner = EngineStepRunner(
+        cfg=cfg, base=tmp_path, workspace=tmp_path / "workspace",
+        sandbox=fake_sandbox, state_dir=tmp_path / "state", llm=object(),
+        secret_resolver=resolver)
+    assert runner.runtime.secret_resolver is resolver
+
+
 def test_reasoning_effort_rebuild_uses_the_run_scoped_resolver(
         tmp_path, fake_sandbox, monkeypatch):
     import fabriek.engine.llm as llm_mod

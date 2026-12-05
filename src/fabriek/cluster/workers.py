@@ -665,6 +665,9 @@ class Worker:
                              outcome=RunState.COMPLETED.value)
                 return completed
         except Exception as exc:  # noqa: BLE001 - the run fails loud
+            # Keep the full stack in worker logs; the store records only the
+            # class and message so a later retry can be triaged.
+            logger.exception("run %s failed", run_id)
             self._notify(run, "run_failed", outcome=RunState.FAILED.value)
             try:
                 return self._transition(

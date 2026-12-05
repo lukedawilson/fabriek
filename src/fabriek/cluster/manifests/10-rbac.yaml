@@ -50,7 +50,9 @@ rules:
     verbs: ["create", "get", "list", "watch", "delete", "deletecollection"]
   - apiGroups: [""]
     resources: ["pods/exec"]
-    verbs: ["create"]
+    # The Kubernetes exec client uses a GET upgrade request; create alone
+    # passes the pod creation path but fails at workspace export.
+    verbs: ["create", "get"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]

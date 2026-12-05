@@ -68,6 +68,18 @@ def test_worker_role_is_namespaced_and_least_privilege():
     assert binding["roleRef"]["kind"] == "Role"
 
 
+def test_bundled_worker_role_allows_exec_get_and_create():
+    docs = load_manifests(engine_image=ENGINE_IMAGE,
+                          run_data_storage_class="local-path",
+                          run_data_access_mode="ReadWriteOnce")
+    role = next(doc for doc in docs
+                if doc.get("kind") == "Role"
+                and doc.get("metadata", {}).get("name") == "fabriek-worker")
+    exec_rule = next(rule for rule in role["rules"]
+                     if rule.get("resources") == ["pods/exec"])
+    assert {"create", "get"} <= set(exec_rule["verbs"])
+
+
 def test_bundled_manifests_validate():
     documents = load_manifests(engine_image=ENGINE_IMAGE,
                         run_data_storage_class="local-path",
@@ -874,7 +886,8 @@ def test_generated_egress_stack_and_worker_proxy():
     documents = load_manifests(
         engine_image=ENGINE_IMAGE, run_data_storage_class="local-path",
         run_data_access_mode="ReadWriteOnce", egress_profiles=profiles,
-        submission_api_ip="10.96.0.10", kubernetes_api_ip="10.96.0.1")
+        submission_api_ip="10.96.0.10", kubernetes_api_ip="10.96.0.1",
+        kubernetes_endpoint_ip="57.169.5.7")
     by = {(d.get("kind"), d["metadata"]["name"]): d for d in documents}
     assert ("ConfigMap", "fabriek-egress-config") in by
     assert ("ConfigMap", "fabriek-egress-policy-package-registries") in by
@@ -907,7 +920,7 @@ def test_generated_egress_stack_and_worker_proxy():
     cidrs = [rule["to"][0]["ipBlock"]["cidr"]
              for rule in worker_egress["spec"]["egress"]
              if rule["to"][0].get("ipBlock")]
-    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32", "57.169.5.7/32"]
 
 
 def test_profile_target_change_rolls_proxy_annotation():
@@ -995,6 +1008,12 @@ class _ServiceReader:
         return SimpleNamespace(
             spec=SimpleNamespace(cluster_ip=self.addresses[key]))
 
+    def read_namespaced_endpoints(self, name, namespace):
+        if name != "kubernetes":
+            raise _MissingService()
+        return SimpleNamespace(subsets=[SimpleNamespace(
+            addresses=[SimpleNamespace(ip="57.169.5.7")])])
+
 
 def test_run_cluster_apply_discovers_control_plane_ips(tmp_path):
     from fabriek.cluster.deploy import run_cluster_apply
@@ -1027,7 +1046,7 @@ def test_run_cluster_apply_discovers_control_plane_ips(tmp_path):
     cidrs = [rule["to"][0]["ipBlock"]["cidr"]
              for rule in policy["spec"]["egress"]
              if rule["to"][0].get("ipBlock")]
-    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32", "57.169.5.7/32"]
     worker = next(doc for doc in docs if doc.get("kind") == "Deployment"
                   and doc["metadata"]["name"] == "fabriek-workers")
     no_proxy = next(entry["value"] for entry in
@@ -1074,7 +1093,7 @@ def test_run_cluster_apply_reapplies_worker_after_service_is_created(tmp_path):
     cidrs = [rule["to"][0]["ipBlock"]["cidr"]
              for rule in policy["spec"]["egress"]
              if rule["to"][0].get("ipBlock")]
-    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32"]
+    assert cidrs == ["10.96.0.10/32", "10.96.0.1/32", "57.169.5.7/32"]
 
 
 def test_apply_waits_for_generated_proxies_before_rolling_workloads(monkeypatch):

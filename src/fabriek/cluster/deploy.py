@@ -46,7 +46,8 @@ def load_manifests(directory: str | Path | None = None, *,
                    tenant_map: Any = None,
                    egress_profiles: Any = None,
                    submission_api_ip: str = "",
-                   kubernetes_api_ip: str = "") -> list[dict[str, Any]]:
+                   kubernetes_api_ip: str = "",
+                   kubernetes_endpoint_ip: str = "") -> list[dict[str, Any]]:
     """Load and substitute the bundled manifests.
 
     The shared run-data claim requires an explicit storage class and access
@@ -80,13 +81,15 @@ def load_manifests(directory: str | Path | None = None, *,
         documents.extend(_generated_egress_documents(
             egress_profiles, engine_image=engine_image,
             submission_api_ip=submission_api_ip,
-            kubernetes_api_ip=kubernetes_api_ip))
+            kubernetes_api_ip=kubernetes_api_ip,
+            kubernetes_endpoint_ip=kubernetes_endpoint_ip))
     return documents
 
 
 def _generated_egress_documents(profiles: Any, *, engine_image: str | None,
                                 submission_api_ip: str,
-                                kubernetes_api_ip: str
+                                kubernetes_api_ip: str,
+                                kubernetes_endpoint_ip: str = ""
                                 ) -> list[dict[str, Any]]:
     from .egress import render_egress_documents
 
@@ -97,7 +100,8 @@ def _generated_egress_documents(profiles: Any, *, engine_image: str | None,
     return render_egress_documents(
         profiles, engine_image=engine_image,
         submission_api_ip=submission_api_ip,
-        kubernetes_api_ip=kubernetes_api_ip)
+        kubernetes_api_ip=kubernetes_api_ip,
+        kubernetes_endpoint_ip=kubernetes_endpoint_ip)
 
 
 def _substitute_service_ips(documents: Iterable[dict[str, Any]], *,
@@ -566,7 +570,7 @@ def run_cluster_apply(argv: list[str], *, api: Any | None = None,
                else set())
     env = os.environ if environ is None else environ
     client_api = client_reader = None
-    submission_api_ip = kubernetes_api_ip = ""
+    submission_api_ip = kubernetes_api_ip = kubernetes_endpoint_ip = ""
     try:
         tenant_map = _parse_tenant_secrets(args.tenant_secret)
         if args.egress_profile_file is not None:
@@ -584,13 +588,15 @@ def run_cluster_apply(argv: list[str], *, api: Any | None = None,
             client_api, client_reader = _ensure_clients(api, reader)
             submission_api_ip, kubernetes_api_ip = discover_control_plane_ips(
                 client_reader, environ=env)
+            kubernetes_endpoint_ip = discover_kubernetes_endpoint(client_reader)
         documents = load_manifests(
             args.manifests, engine_image=args.engine_image,
             run_data_access_mode=args.run_data_access_mode,
             run_data_storage_class=args.run_data_storage_class,
             tenant_map=tenant_map, egress_profiles=profiles,
             submission_api_ip=submission_api_ip,
-            kubernetes_api_ip=kubernetes_api_ip)
+            kubernetes_api_ip=kubernetes_api_ip,
+            kubernetes_endpoint_ip=kubernetes_endpoint_ip)
         validate_manifests(documents, allowed_unpinned=allowed)
     except ManifestError as exc:
         print(f"fabriek: {exc}", file=__import__("sys").stderr)
@@ -612,7 +618,8 @@ def run_cluster_apply(argv: list[str], *, api: Any | None = None,
                     run_data_storage_class=args.run_data_storage_class,
                     tenant_map=tenant_map, egress_profiles=profiles,
                     submission_api_ip=submission_api_ip,
-                    kubernetes_api_ip=kubernetes_api_ip)
+                    kubernetes_api_ip=kubernetes_api_ip,
+                    kubernetes_endpoint_ip=kubernetes_endpoint_ip)
                 ip_docs = [doc for doc in refreshed
                            if _is_worker_ip_document(doc)]
                 if ip_docs:
@@ -672,6 +679,28 @@ def _read_service_ip(reader: Any, namespace: str, name: str) -> str:
         return ""
     spec = getattr(service, "spec", None)
     return str(getattr(spec, "cluster_ip", "") or "")
+
+
+def discover_kubernetes_endpoint(reader: Any) -> str:
+    """Return the Endpoints address for the Kubernetes API, if published.
+
+    A Service ClusterIP is only a virtual address. NetworkPolicy egress is
+    evaluated against the endpoint after DNAT, so the worker policy needs the
+    actual API endpoint address. AKS publishes the public API address here; in
+    kind the endpoint may equal the node address.
+    """
+    try:
+        endpoints = reader.read_namespaced_endpoints("kubernetes", "default")
+    except Exception as exc:  # noqa: BLE001 - absent endpoint is not fatal
+        if getattr(exc, "status", None) == 404:
+            return ""
+        raise
+    for subset in getattr(endpoints, "subsets", None) or []:
+        for address in getattr(subset, "addresses", None) or []:
+            value = str(getattr(address, "ip", "") or "")
+            if value:
+                return value
+    return ""
 
 
 def _is_worker_ip_document(doc: dict[str, Any]) -> bool:
