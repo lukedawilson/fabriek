@@ -1508,3 +1508,11 @@ Where is unit 12?"
 **User Input**: "Commit all docs to this local branch, then continue"
 **AI Response**: Committed the seven unit-7/14/15 documentation files as `4ed7647` on local branch `docs/unit-7-14` (not pushed). Marked the unit-7 requirements complete and awaiting approval, and presented the Requirements Analysis completion gate with Request Changes, Add User Stories, and Approve & Continue. No code changed.
 **Context**: INCEPTION - unit 7 requirements complete; explicit approval required before Workflow Planning.
+
+---
+
+## Unit-7 zero breaking changes requirement
+**Timestamp**: 2026-12-05T16:39:28Z
+**User Input**: "Make sure you record the zero breaking changes requirement - users should be able to upgrade and their supported setups will still work"
+**AI Response**: Strengthened FR-7.2 into an explicit zero-breaking-change upgrade requirement covering every setup documented in `docs/setup.md`, unchanged pipeline/agent/profile/recipe/env/CLI configuration, and no data migration. Added NFR-7.13 upgrade compatibility gate, updated the key requirements summary and unit-7 intent, and recorded the requirement in the audit trail. No code changed.
+**Context**: INCEPTION - unit 7 requirements complete and awaiting approval.

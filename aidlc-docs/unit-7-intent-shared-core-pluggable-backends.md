@@ -56,10 +56,15 @@ external plugin behind that contract.
 4. **Extractable packaging remains possible.** The dependency direction between
    shared core and backend code is enforced now, so a future package split does
    not have to unwind orchestration hidden inside a backend.
-5. **No storage, compatibility, auth, or public plugin changes.** SQLite run
-   state and loop checkpoints remain authoritative. Existing local history stays
-   in place. There is no new service boundary, external package discovery, or
-   public extension API.
+5. **No storage, auth, or public plugin changes.** SQLite run state and loop
+   checkpoints remain authoritative. Existing local history stays in place.
+   There is no new service boundary, external package discovery, or public
+   extension API.
+6. **Zero breaking changes on upgrade.** Users on every setup documented in
+   `docs/setup.md` can run `fabriek upgrade` and keep their existing pipeline,
+   profile or recipe, agent, env, and CLI usage unchanged. Existing local
+   history and checkpoints remain readable. Dropping or changing a supported
+   setup is a release blocker.
 
 ## Current local shape
 

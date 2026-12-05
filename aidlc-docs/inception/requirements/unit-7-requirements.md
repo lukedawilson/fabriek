@@ -41,12 +41,22 @@ answers in `unit-7-requirement-verification-questions.md`.
   execution path into a shared core with a local Docker backend. It shall not
   port, merge, rebuild, or support the Kubernetes/AKS backend. The unit-6 PoC
   branch remains unmerged reference code and is not a dependency.
-- **FR-7.2 Behavioral compatibility**: Existing `pipeline.yaml` files,
-  existing CLI invocations, current local fanout behavior, current local graph
-  and stage UI, current exit codes, current console output contracts, and
-  current release behavior shall remain compatible. Internal backend selection
-  may be additive, but the only supported backend in this unit is the existing
-  Docker path.
+- **FR-7.2 Zero breaking changes on upgrade**: Unit 7 shall be a
+  zero-breaking-change release. A user upgrading from the current supported
+  release with `fabriek upgrade` shall be able to keep running every supported
+  setup without editing `pipeline.yaml`, agent files, profile or recipe files,
+  env files, `.engine-version` semantics, or CLI invocations, and without any
+  data migration. Supported setups are the host and Docker combinations
+  documented in `docs/setup.md`: macOS with Docker Desktop; Windows with WSL2
+  and Docker; and Linux with Docker Engine, OrbStack, Colima, or a podman
+  docker-compat machine, each with Engine API >= 1.43 and a Linux OSType.
+  Existing CLI invocations, exit codes, console output contracts, local fanout,
+  graph and stage UI, environment overrides, and current release behavior shall
+  remain compatible. Internal backend selection may be additive, but the only
+  supported production backend in this unit is the existing Docker path.
+  Dropping or changing a supported setup, user configuration surface, or
+  default behavior is a release blocker and requires an explicit approved scope
+  change.
 - **FR-7.3 No storage or data migration**: The existing SQLite run state and
   loop checkpoints remain the authoritative local persistence. The refactor
   shall not introduce a distributed store, change the checkpoint schema,
@@ -214,6 +224,14 @@ answers in `unit-7-requirement-verification-questions.md`.
   artifacts shall name the shared-core and backend boundary, the dependency
   direction, and the deferred Kubernetes work. Public docs shall not promise a
   plugin API or a Kubernetes backend that this unit does not deliver.
+- **NFR-7.13 Upgrade compatibility gate**: Release verification shall install
+  the latest released fabriek, run a representative supported pipeline and
+  fanout/viz journey, upgrade in place with `fabriek upgrade`, and rerun the
+  same journey without editing user files or migrating data. The gate shall
+  cover every supported setup that the test environment can exercise, and any
+  setup that cannot run in CI shall have recorded manual release evidence. Any
+  required file edit, configuration change, or behavior break is a release
+  blocker.
 
 ## Key Requirements Summary
 
@@ -224,7 +242,10 @@ ships a test-only host-process backend that runs a minimal pipeline on the
 developer's laptop to prove factory selection and the backend seam without
 Docker. It preserves the pipeline format, CLI, local fanout and viz experience,
 existing run history, SQLite checkpoints, current concurrency behavior, and all
-existing safety boundaries. It adds no Kubernetes adapter, AKS verification,
+existing safety boundaries. It is a zero-breaking-change release: every setup
+documented in `docs/setup.md` upgrades with `fabriek upgrade` and keeps its
+existing pipeline, profile or recipe, agent, env, and CLI configuration
+without data migration. It adds no Kubernetes adapter, AKS verification,
 distributed storage, fanout persistence, authentication, remote access, or
 public plugin API. Unit 14 publishes the public plugin contract, and unit 15
 ships the Kubernetes/AKS backend as its first external plugin. The output is a
