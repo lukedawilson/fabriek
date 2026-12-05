@@ -1,5 +1,7 @@
 # Cluster egress trust boundary - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Remove egress authority from cluster-submitted pipelines and workers. A
 cluster submission selects one operator-owned, hostname-based egress profile for
 its run; the API owns the per-run NetworkPolicy and one trusted L7 proxy per

@@ -5,11 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Cluster-submitted pipelines no longer carry egress authority: a submission selects one operator-published, hostname-based egress profile for the whole run, the submission API owns the per-run NetworkPolicy, and a trusted per-profile L7 proxy enforces the allowlist in the isolated `fabriek-egress` namespace. A separate trusted worker egress proxy keeps submitted repository and LLM endpoints away from cluster-internal and cloud-metadata addresses. `fabriek cluster apply` takes an optional `--egress-profile-file`; local execution keeps its existing `egress:` declaration, proxy, loopback, and dial-rewrite behavior, and a local `profile:` name resolves only against the built-in presets. Cluster submissions are version 2, profile-only, and require an API-generated run id; version 1 and absent or unknown versions are read-only history and are never claimed by a version-2 worker.
+
 ## [1.2.1] - 2026-12-04
 
 ### Changed
 
-- CLI startup and configuration failures now print one actionable error instead of a Python traceback; set FABRIEK_TRACEBACK=1 to restore the full traceback.
+- CLI startup and configuration failures now print one actionable error instead of a Python traceback; set `FABRIEK_TRACEBACK=1` to restore the full traceback.
 
 ## [1.2.0] - 2026-12-04
 

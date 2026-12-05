@@ -89,7 +89,7 @@ steps:
     rerun_on_resume: true            # a resume rebuilds the gitignored venv before re-entering
     mounts: [{ path: ".", mode: rw }]   # .venv-sandbox is a gitignored dir in the export
     network: true                    # one-time bootstrap fetch: PyPI
-    egress: { presets: [package-registries] }
+    egress: { profile: package-registries }
     # No on_fail: a committed manifest that cannot install is an operator
     # problem, so a failure here halts the run loudly.
     on_pass: dev
@@ -139,7 +139,7 @@ steps:
     timeout: 600
     network: true
     mounts: [{path: ".", mode: rw}]
-    egress: { presets: [package-registries] }   # BR-9: one preset, all toolchains
+    egress: { profile: package-registries }   # BR-9: one operator profile, all toolchains
     on_pass: test
     on_fail: { goto: dev, retry: true }
 
