@@ -1,5 +1,10 @@
 # Unit 6 - K8s Client Library: Phase 5 Integration Test Plan
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Selection: kubernetes client library for the K8sBackend (NFR-Q1).
 Workflow: /software-selection. Working doc: `k8s-client-selection.md` (this dir).
 This file mirrors the command's `spikes/<name>-test-plan.md` output; the

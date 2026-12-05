@@ -1,5 +1,10 @@
 # Validated model: AKS external surfaces (unit 6)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 EXTSRF-04 record. Every fact below was established by a probe against the live
 fabriek-probe AKS cluster (free tier, eastus, Kubernetes v1.36, Azure Network
 Policy Manager) or against GHCR/ACR directly. Facts marked unverified are

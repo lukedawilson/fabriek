@@ -1468,3 +1468,11 @@ Where is unit 12?"
 **Decision**: Infra provisioning is operator-owned and host-side; the loop never provisions clusters. New runbook aidlc-docs/construction/unit-6/dev-cluster-prep-runbook.md documents T2 kind prep (pinned port 6443, certSANs host.docker.internal, TLS-verified container probe, base64 kubeconfig into the --env file) and T3 AKS prep (test-auth emits single-line base64; API FQDN not CIDR; tokens expire 1h; the construction run reports AKS checks UNVERIFIABLE and the next prepared run closes them).
 **Files changed**: code-generation-plan.md (tiering gains the no-provisioning rule + k8s-marker skip; Step 3 kubeconfig from FABRIEK_KUBECONFIG_B64 base64 via load_kube_config_from_dict; Step 8 test-auth emits single-line base64); fabriek/pipeline.yaml (top-level secret kind-kubeconfig from env key FABRIEK_KUBECONFIG_B64; dev/test/qa gain network: true + egress host.docker.internal:6443 + the secret ref). All edits ASCII-clean; tests/test_repo_ascii.py passes; YAML parses.
 **Context**: CONSTRUCTION - unit 6, design amendment during Code Generation hold; pipeline config changed, no src/ code.
+
+---
+
+## Unit-6 proof-of-concept closeout and unit-7 intent
+**Timestamp**: 2026-12-05
+**User Input**: "Ok, let's consider this branch as a proof-of-concept, not a candidate for a production release. So re-word unit 6 to be a proof of concept for AKS, and mark it as complete and successful. Commit the unit 6 docs changes to main, but NOT the branch itself (that branch will remain a PoC and never get deployed). Then draft a unit 7 intent (in main) based on the architecture I just described (for now running fanout and serving the viz from the local machine is fine, a future unit will move it all to the cloud)."
+**AI Response**: Unit 6 closed as COMPLETE AND SUCCESSFUL AS AN AKS PROOF OF CONCEPT. Added `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`; added PoC status to the unit-6 intent, construction docs, plans, and requirements; updated `aidlc-docs/aidlc-state.md`; archived the earlier unit-7 Linux-native intent and drafted `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md` for the shared-core/pluggable-backend direction. The unit-6 implementation remains on `loop/fanout/unit-6` (PR #3), not merged or deployed. No code changed on main.
+**Context**: UNIT-6 closeout and UNIT-7 intent; docs only.

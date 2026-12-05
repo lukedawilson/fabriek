@@ -1,5 +1,10 @@
 # Unit 6 NFR Requirements (Non-Functional Requirements)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Stage: CONSTRUCTION - NFR Requirements. Date: 2026-11-30. Source: unit-6-requirements.md NFR-6.1..NFR-6.7, unit-6 Functional Design artifacts, EXTSRF probes V1-V17 (validated-model.md), NFR plan (unit-6-nfr-requirements-plan.md, NFR-Q1..Q7 all answered).
 
 ## Baseline (carried from Requirements Analysis)

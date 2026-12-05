@@ -1,5 +1,10 @@
 # Unit-6 Functional Design Plan (cloud-native direction)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Unit definition: aidlc-docs/unit-6-intent-cloud-deployment.md retargeted by
 planning-docs/068 (three-mode direction); requirements aidlc-docs/inception/requirements/unit-6-requirements.md
 (FR-6.1..FR-6.11, NFR-6.1..NFR-6.7), approved 2026-11-30.

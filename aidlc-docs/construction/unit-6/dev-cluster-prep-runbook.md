@@ -1,5 +1,10 @@
 # Dev cluster prep runbook (unit 6)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Operator-side and host-side. Run this BEFORE starting a loop that needs cluster
 access (unit 6 construction, or any later run that exercises K8sBackend). The
 loop never provisions infrastructure: it only consumes what this runbook

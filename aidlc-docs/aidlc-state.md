@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: CONSTRUCTION - unit 6 Code Generation (plan approved-part pending; PART 2 ON HOLD per user "Plan only, hold code"). Licensing Decision gate resolved 2026-11-30: B (AGPLv3 + dual licensing); LICENSE flipped to AGPL-3.0 2026-12-01 (commit 8b77cb1, pushed). Infrastructure Design APPROVED 2026-12-01.
+- **Current Stage**: CONSTRUCTION - unit 6 COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). Unit 7 intent drafted for the shared-core/pluggable-backend direction; no unit-7 construction started.
 
 ## Workspace State
 - **Existing Code**: Yes
@@ -24,7 +24,7 @@
 - **Total Stages**: 12 planned
 - **Stages to Execute**: Application Design, Units Generation, Functional Design, NFR Requirements, Infrastructure Design, Code Generation, Build and Test
 - **Stages to Skip**: User Stories (user confirmed), NFR Design (no perf/HA work; container infra covered by Infrastructure Design)
-- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) -> Unit 5 workspace egress isolation (per-step mount granularity + egress allowlists; intent drafted 2026-10-24) -> Unit 6 cloud deployment (intent recorded 2026-10-25; comes first - the cloud Linux box is the test environment for the native path) -> Unit 7 Linux-native sandboxing + egress protection (intent recorded 2026-10-25)
+- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 shared core + pluggable local/cloud backends (intent only; local fanout and viz for now)
 
 ## Extension Configuration
 - **Domain Standards**: Yes - enabled (Requirements Analysis, 2026-10-17)
@@ -128,21 +128,23 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Code Generation: plans/unit-5-code-generation-plan.md (Part 1 APPROVED 2026-10-25, user: "Ok, approved, continue"; 15 TDD steps incl. the folded-in ERD-review step 15: run_agent onto Runtime); implemented by the dogfood loop - commits f9231ba "feat: construct unit unit-5 (agent dev loop)", a1dee63 "release: v1.0.0a17", 2e7ea1f "docs(planning): add 027 artifact-injection plan; QA probe-plan rules"; tooling paths (pipeline.yaml mounts/egress declarations, README unit-5 docs, version pins) committed by the human as 77f8c86
 - Build and Test: 80 unit-5 tests green locally; 244-test regression sweep green; docker-marked integration tests green on CI Linux; QA verdict PASS (run 6cb529022644 - QA probes found and got fixed a real defect: malformed egress targets now fail load with value-naming messages)
 - Post-QA hardening (2026-10-25): fail-closed-on-proxy-death test added and implemented (EgressProxy.is_alive + AE-SBX-018 in _run_profile; BR-11.3 - no networked execution runs without egress enforcement)
-- Next: Unit 6 (cloud deployment) - intent only; deferred amendments still open (requirements.md / unit-of-work.md opt-in wording, story-map rows for units 5-7)
+- Next: Unit 6 (now complete as an AKS proof of concept; see the unit-6 section below) - deferred amendments still open (requirements.md / unit-of-work.md opt-in wording, story-map rows for units 5-7)
 
-### unit-6 (cloud deployment) - RETARGETED to cloud-native direction (2026-11-30)
+### unit-6 (AKS proof of concept) - COMPLETE AND SUCCESSFUL (2026-12-05)
 
-- Intent document: aidlc-docs/unit-6-intent-cloud-deployment.md (split from the combined unit-6 intent by user directive 2026-10-25)
-- Original scope (per user): a simple deployment path (e.g. Hetzner VPS or Render-like) with viz accessible to the author - plans built locally, loop run in the cloud
-- Ordering rationale (user, 2026-10-25, verbatim): "that comes before the linux native unit (we need it to test the linux native stuff since I have a mac)" - the cloud Linux box is the test environment for the unit-7 native path
-- RETARGETED 2026-11-30: the user brainstormed a pivot ("Brainstorm a change of direction where we make it cloud-native instead (e.g. kubernetes, ECS, any similar provider, Azure, whatever)"). Direction record: planning-docs/068-cloud-native-three-mode-direction.md (approved by the user, committed 0bdab63). Unit 6 now covers the cloud-native control plane: three modes (local unchanged / hosted SaaS multi-tenant / enterprise self-host single-tenant), one codebase, one Sandbox interface with a K8sBackend (pod-per-step), submission API, in-cluster workers, central viz service, tenancy seam designed now. Unit 6 re-enters the AI-DLC workflow at Requirements Analysis (INCEPTION).
+- Status: COMPLETE AND SUCCESSFUL AS AN AKS PROOF OF CONCEPT. NOT a production release. The implementation is on `loop/fanout/unit-6` (PR #3) and will not be deployed or merged.
+- What was proved: real AKS control-plane apply, submission API and worker execution, Kubernetes-backed sandbox steps, real model calls, private repository clone and branch push, tenant secrets, egress profiles, and an authenticated central run browser.
+- What was not proved: cloud fanout, a deployed version of the local live graph and stage UI, a shared orchestration model, multi-tenancy, or any production service claim.
+- Closeout record: `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`.
+- Historical design intent: the unit was retargeted on 2026-11-30 from a simple cloud deployment to the cloud-native direction in planning-docs/068. The construction docs are retained as proof-of-concept history and carry a PoC status banner.
 
-### unit-7 (Linux-native sandboxing + egress protection) - SUPERSEDED (2026-11-30)
+### unit-7 (shared core + pluggable local/cloud backends) - INTENT (2026-12-05)
 
-- Intent document: aidlc-docs/unit-7-intent-linux-native-sandboxing.md (split from the combined unit-6 intent by user directive 2026-10-25)
-- Original scope (per user): Linux-native sandboxing (no Docker); Linux-native egress protection (the kernel-level enforcement deferred from unit-5)
-- Ordering rationale (user, 2026-10-25): after unit-6 - built and tested on the unit-6 cloud box
-- SUPERSEDED 2026-11-30 by planning-docs/068 (approved by the user): the cloud-native direction's pod-per-step backend plus deny-all NetworkPolicy achieves no-Docker step isolation and kernel-level egress protection without a separate unit. Residual item R-2 folds into the unit-6 K8sBackend. Unit 7 will not be constructed; its intent doc remains as history.
+- Intent document: `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`.
+- Direction: one shared product core, with local Docker and Kubernetes/AKS as pluggable backends that can be extracted into separate packages later. Shared orchestration, run state, fanout model, and view model; backend-only concerns remain Kubernetes, storage, egress, credentials, deployment, and worker scaling.
+- Scope for this unit: keep fanout and viz on the local machine for now. A later unit moves fanout and serving into the cloud.
+- Supersedes the earlier unit-7 Linux-native intent, which is archived at `aidlc-docs/unit-7-intent-linux-native-sandboxing.md`.
+- No unit-7 construction has started.
 
 ### unit-9 (viz redesign) - COMPLETE (2026-11-04)
 
@@ -152,7 +154,7 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Code Generation: plans/unit-9-code-generation-plan.md (14 steps, all complete); implemented user-driven outside AI-DLC sessions with TDD; summary in aidlc-docs/construction/unit-9/code/README.md
 - Key deviations (user directives): Carbon runtime removed entirely - hand-written skin authoritative (R30/R60 restated in the viz register); resize divider dropped (sections scroll); auto expand/collapse dropped; fail edges light amber when used; thread-id click-to-copy with feedback; build tool embeds the normative reference (single-run consistency)
 - Build and Test: full suite green at close: 1292 passed, 1 skipped; browser-verified (desktop + mobile emulation, theme toggle, fail-edge amber lighting, thread-id copy feedback)
-- Next: units 6-8 remain intent-only
+- Next: unit 6 is complete as an AKS proof of concept; unit 7 intent is drafted; unit 8 remains superseded history
 
 ### unit-10 (multi-provider runtime: OpenHands + Claude Agent + Copilot) - WONTSHIP/WONTDO (2026-11-06)
 
@@ -407,3 +409,10 @@ runs as an OpenAI-compatible endpoint on the existing OpenHands runtime.
 
 ### unit-6 License flip (2026-12-01, ahead of generation)
 - [x] FR-6.11 executed early at user request: LICENSE = AGPL-3.0 text, pyproject license = "AGPL-3.0". Commit 8b77cb1, pushed. Published PyPI/GHCR artifacts stay Apache-2.0 (prospective).
+
+### unit-6 Proof-of-Concept closeout (2026-12-05)
+- [x] Unit 6 marked COMPLETE AND SUCCESSFUL as an AKS proof of concept.
+- [x] Closeout record added: `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`.
+- [x] Unit-6 intent, construction docs, plans, and requirements carry the PoC status.
+- [x] The implementation remains on `loop/fanout/unit-6` (PR #3); it is not merged and will not be deployed.
+- [x] Unit 7 intent drafted: shared core with pluggable local and cloud backends; local fanout and viz remain local for now.

@@ -1,5 +1,10 @@
 # Unit 6 Infrastructure Design Plan
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Plan for the Infrastructure Design stage of unit 6 (cloud-native control plane), per the execution plan (stage EXECUTE; NFR Design SKIPPED per global precedent).
 
 ## Steps

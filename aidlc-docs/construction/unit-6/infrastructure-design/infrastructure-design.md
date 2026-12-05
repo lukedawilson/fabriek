@@ -1,5 +1,10 @@
 # Unit 6 Infrastructure Design - cloud-native control plane
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 ## Positioning
 
 Map the unit-6 logical components (submission API, workers, central viz, per-run sandbox namespaces, retention cron) onto Azure infrastructure for the first slice: personal free-tier AKS for development, employer internal AKS as the target. Local mode (Docker backend + egress proxy) is unchanged by this design. Every factual claim below carries a provenance line naming a replayable artifact; design decisions are marked (design).
