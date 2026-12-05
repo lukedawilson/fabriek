@@ -1,5 +1,10 @@
 # Execution Plan - Unit 7 (Shared Core with a Local Backend Seam)
 
+> **Status: APPROVED (2026-12-05T16:44:06Z).** User: "approved, continue to app design".
+> **Amendment 2026-12-05:** Unit 7 now targets a v2 release. The v1
+> zero-breaking-change constraint is withdrawn; the upgrade-compatibility gate
+> is replaced by the v2 release gate in the requirements.
+
 ## Detailed Analysis Summary
 
 ### Transformation Scope (Brownfield)
@@ -57,15 +62,14 @@
 ### Risk Assessment
 
 - **Risk Level**: High. The refactor touches central, heavily tested modules and
-  changes internal ownership across the whole local path, with a zero-breaking-
-  change requirement.
+  changes internal ownership across the whole local path, with no v1
+  compatibility requirement.
 - **Rollback Complexity**: Moderate. There is no data migration or deployment,
   and the existing release/version process is the rollback path; however a broad
   internal refactor is harder to partially revert than an isolated feature.
 - **Testing Complexity**: Complex. The proof requires the full existing suite,
   Docker integration, a real Docker plus real LLM end-to-end journey, import-
-  direction guards, property-based model checks, and an upgrade-compatibility
-  gate.
+  direction guards, property-based model checks, and the v2 release gate.
 
 ## Workflow Visualization
 
@@ -157,7 +161,7 @@ the authoritative baseline.
 - [ ] NFR Requirements - EXECUTE
   - **Rationale**: Resolve the internal async contract shape and compatibility
     strategy, dependency/import guard mechanism, property-based test generators,
-    observability compatibility, and zero-breaking-change verification details.
+    observability compatibility, and v2 release verification details.
 - [ ] NFR Design - SKIP
   - **Rationale**: Project precedent. There is no new performance, HA, or
     deployment design. NFR patterns are folded into Functional Design and NFR
@@ -184,14 +188,14 @@ the authoritative baseline.
   runnable product.
 - **Critical Path**: Value types and contracts -> shared run model -> backend
   registry and Docker adapter -> orchestration unification -> fanout and view
-  projections -> compatibility cleanup and release gate.
+  projections -> v2 cleanup and release gate.
 - **Coordination Points**: Pipeline/CLI/UI contracts are frozen; checkpoint and
   run-history shapes are frozen; safety and egress behavior is frozen; public
   plugin API and Kubernetes are explicitly out of scope.
 - **Testing Checkpoints**: Every slice runs its focused suites plus the relevant
   regression suites; the final gate runs the full non-Docker suite, Docker
   integration suite, real Docker plus real LLM end-to-end test, import-direction
-  guards, property-based tests, and the upgrade-compatibility check.
+  guards, property-based tests, and the v2 release gate.
 
 Proposed module sequence:
 
@@ -227,10 +231,10 @@ Proposed module sequence:
   local fanout/viz; dependency guard tests; property-based model tests; updated
   architecture and AI-DLC docs.
 - **Quality Gates**: Full suite green without test weakening; Docker-marked tests
-  green; real Docker plus real LLM end-to-end green; upgrade from the latest
-  release with no file edits or data migration; existing local history and
-  checkpoints readable in place; import-direction guards pass; no new runtime
-  dependency; repository ASCII and em-dash checks pass.
+  green; real Docker plus real LLM end-to-end green; v2 release acceptance
+  checks pass; data preservation checks match the Functional Design decision;
+  import-direction guards pass; no new runtime dependency; repository ASCII and
+  em-dash checks pass.
 - **Integration Testing**: Existing local pipeline, fanout, live graph, and
   history journeys, plus the new host-backend seam proof and the Docker
   production-backend regression.

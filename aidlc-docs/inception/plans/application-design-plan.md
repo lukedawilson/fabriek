@@ -1,78 +1,278 @@
-# Application Design Plan - Guardrails & Sandboxing
+# Application Design Plan - Unit 7 (Shared Core with a Local Backend Seam)
 
 **Stage**: INCEPTION - Application Design
-**Inputs**: requirements.md (approved), execution-plan.md (approved), reverse-engineering artifacts
-**Scope note**: Domain Standards extension is blocking → this stage runs Domain Exposition before proposing component models, and Phase-2 Domain Validation at approval. `services.md` is generated as a **descent audit** (helper → VO → entity method → new entity → domain service → app service), not a service-layer proposal. No persistence abstractions (no Repository/DAO types).
+**Status**: APPROVED (2026-12-05T18:49:06Z). User: "approve and continue".
+**Inputs**: approved `aidlc-docs/inception/requirements/unit-7-requirements.md`, approved `aidlc-docs/inception/plans/execution-plan.md`, reverse-engineering artifacts, current code in `src/fabriek/`
+
+**Scope note**: Domain Standards is blocking. This stage runs Domain Exposition before proposing component models. `services.md` is generated as a descent audit (helper -> value object -> entity method -> new entity -> domain service -> application service), not a service-layer proposal. No Repository, DAO, generic persistence abstraction, or new deployment topology is proposed. Detailed business rules and the ERD belong to Functional Design.
+
+## Artifact Handling
+
+The prior Oct 25 Application Design artifacts are archived at
+`aidlc-docs/inception/application-design/archive/unit-1-3/`. The prior plan is
+archived at
+`aidlc-docs/inception/plans/application-design-plan-unit-1-3-archived.md`.
+They are historical context only.
 
 ## Design Plan Checklist
 
-- [ ] Analyze requirements + RE artifacts for component boundaries
-- [ ] Domain Exposition Q&A (questions below, inline chat per AGENTS.md override; answers written back here)
-- [ ] Generate `components.md` - component definitions + high-level responsibilities
-- [ ] Generate `component-methods.md` - method signatures (business rules in FD)
-- [ ] Generate `services.md` - descent audit (Domain Standards Phase 2)
-- [ ] Generate `component-dependency.md` - dependency matrix + communication patterns
-- [ ] Generate `application-design.md` - consolidated
-- [ ] Validate completeness + consistency (requirements traceability)
+- [x] Read the Application Design rules, approved requirements, approved execution plan, and current architecture
+- [x] Inspect and archive the prior unit-1-3 Application Design artifacts and plan
+- [x] Domain Exposition Q&A (questions below, answers recorded here)
+- [x] Analyze answers for ambiguity, contradictions, missing decisions, or merged options; ask follow-ups if needed
+- [x] Generate `components.md` - component definitions and responsibilities
+- [x] Generate `component-methods.md` - signatures and high-level purpose (business rules remain in Functional Design)
+- [x] Generate `services.md` - descent audit under Domain Standards
+- [x] Generate `component-dependency.md` - dependency matrix, allowed direction, communication patterns
+- [x] Generate `application-design.md` - consolidated design and requirements traceability
+- [x] Validate completeness and consistency, including every FR-7.x and NFR-7.x requirement
+- [x] Present the Application Design approval gate
+- [x] Application Design approved by the user 2026-12-05T18:49:06Z
 
 ## Domain Exposition Questions (Phase 1)
 
-### Q-AD1 - Component Identification: response-capture ownership (Unit 1)
+### Q-AD1 - Shared-core ownership and package boundary
 
-The pipeline must capture the agent's final SDK response and produce the artifacts (summary + verdicts). Which component boundary?
+Unit 7 needs one shared core that owns orchestration, run state, fanout, and
+view projections without importing a backend. Choose where those components
+live and how the dependency direction is made clear.
 
-- A) New component (`outputs.py`-style): capture + verdict parsing live together as the feedback domain
-- B) Extend existing components: capture in `stages.py` Runtime, parsing stays in `verdicts.py`
-- X) Other (describe)
+A) Expand `fabriek/core` into the dependency-safe shared layer, with focused
+submodules for backend contract, orchestration, run model, fanout, and view
+projections. `fabriek/engine` keeps the Docker adapter and concrete stage
+implementations but imports the shared contract; `fabriek/viz` consumes the
+shared view projections. (Recommended)
 
-[Answer]: A - new component (e.g. outputs.py): capture + verdict parsing together as the feedback domain
+B) Create a new top-level package such as `fabriek/runtime` for the shared
+components, leaving `fabriek/core` as configuration and value objects only.
 
-### Q-AD2 - Component Methods: inter-stage medium for findings
+C) Keep the shared abstractions inside `fabriek/engine` and enforce the
+dependency direction with import tests, without introducing a new package
+boundary.
 
-After capture, how do findings reach downstream agents (review/qa)?
+D) Other (please describe after [Answer]: tag below)
 
-- A) Pipeline writes the captured response to the existing artifact file path (`implementation-summary.md`) - swap the writer from agent to pipeline; `build_context` and file-based context stay as-is
-- B) Pass findings in-memory via `LoopState`; drop file artifacts for summaries entirely
-- X) Other (describe)
+[Answer]: A, with one refinement: the Docker adapter lives in its own
+internal package, for example `fabriek.backends.docker`, loaded and registered
+by the engine. It is not a public plugin API yet, but the package boundary and
+loader shape should be ready for entry-point discovery later. Every backend is
+a sibling at the same adapter boundary and goes through the same engine loader
+and registry. A future external distribution uses entry points or an explicit
+module override, and tests must be able to monkey-patch an external provider
+in through that loader without core knowing about it.
 
-[Answer]: A - pipeline writes the captured response to the existing artifact path (implementation-summary.md); swap the writer agent→pipeline; build_context untouched
+### Q-AD2 - Backend lifecycle and async contract shape
 
-### Q-AD3 - Component Identification: tool-restriction config surface (Unit 2)
+Requirements Q5 selects one asynchronous backend contract with a thin shim
+for the existing synchronous Docker path. Choose what a backend instance owns.
 
-Where does per-agent tool restriction live once the SDK knobs are exposed?
+A) A run-scoped backend session created by the factory. The session exposes
+asynchronous prepare, execute, export, cancel, and close operations; the
+Docker adapter implements them as a thin shim over the current per-run sandbox
+and startup path. (Recommended)
 
-- A) `.agent.md` frontmatter only (SDK-native: `tools`, `filter_tools_regex`, `include_default_tools`) - pipeline YAML stays config-light
-- B) Also add per-step overrides in `pipeline.yaml`
-- X) Other (describe)
+B) A stateless backend with async operations per step; the orchestration layer
+creates and disposes any runtime resources around each step.
 
-[Answer]: A - .agent.md frontmatter only (SDK-native tools/filter_tools_regex/include_default_tools); pipeline YAML stays config-light
+C) Keep the current `Sandbox` lifecycle as the contract and put async,
+cancellation, and export orchestration in a separate adapter above it.
 
-### Q-AD4 - Component Identification: isolation backend boundary (Unit 3)
+D) Other (please describe after [Answer]: tag below)
 
-Unit 3 sandboxes terminal tool + command steps behind the Docker Engine API. What's the component boundary?
+[Answer]: A, with one addition: the session lifecycle also keeps a per-step
+`provision` phase alongside prepare, execute, export, cancel, and close, so the
+existing setup semantics stay behavior-preserving.
 
-- A) New `isolation` component: `IsolationBackend` protocol + `DockerBackend` implementation; stages request execution through it
-- B) Fold docker-client usage directly into `Runtime`/stages (no separate protocol)
-- X) Other (describe)
+### Q-AD3 - Backend registry and selection surface
 
-[Answer]: A - new isolation component. AMENDED (DDD rules): single concrete `Sandbox` type speaking the Docker Engine API - no protocol (single-impl interfaces forbidden); platform variance (daemon detection, mount translation, CRLF) is internal behavior; shared interface extracted only when a second backend (e.g. native Linux namespaces) is implemented.
+Requirements FR-7.17 and Q8 require an internal registry, Docker as the
+default, and additive selection without changing existing invocations.
 
-### Q-AD5 - Design Patterns: isolation testability seam
+A) A named registry and factory in the shared core. Docker is registered as
+the built-in default; an additive CLI flag and environment override select a
+registered backend by name; unknown or duplicate names fail loudly; the
+test-only host backend is registered only in test support. No external plugin
+discovery. (Recommended)
 
-How are container tests kept runnable without a running daemon?
+B) The same internal registry and factory, but selection stays code-only for
+unit 7; the additive user-facing selector is deferred.
 
-- A) The `IsolationBackend` protocol is the seam - tests use a `FakeBackend`; real Docker covered by opt-in integration tests
-- B) Tests require a real ephemeral container (CI provisioned)
-- X) Other (describe)
+C) Select the backend in pipeline configuration rather than an invocation
+flag or environment override.
 
-[Answer]: AMENDED (DDD rules) - no FakeBackend protocol seam (no testability-driven structure): unit-test the pure parts (request building, result mapping, path translation); real Docker covered by opt-in integration tests.
+D) Other (please describe after [Answer]: tag below)
 
-### Q-AD6 - Component Dependencies: verdict parser shape
+[Answer]: B. Keep the internal registry and factory, and keep backend
+selection code-only for unit 7. The engine composition takes an explicit
+registry and backend name so tests can register and select the host backend
+through the real factory. The CLI flag and environment selector are deferred.
 
-The captured-response parsing redesign is flagged for FD ("we've had bugs in this area"). At the component level:
+### Q-AD4 - Shared run model and persistence projection
 
-- A) Parsing is a source-agnostic pure component: `parse(text) -> Verdict` - file and response are just inputs (PBT-friendly)
-- B) Keep parsing embedded in stage logic, reading whichever source is configured
-- X) Other (describe)
+Requirements FR-7.8 requires a shared run model that serializes to the
+existing checkpoint and history without loss, while FR-7.3 keeps the current
+SQLite checkpoint and run history authoritative.
 
-[Answer]: A, AMENDED (DDD rules) - source-agnostic pure parser returning a typed RESULT object: Verdict.from_text(text) -> Result[Verdict] with typed error codes (NO_VERDICT / AMBIGUOUS); no exceptions for expected conditions.
+A) Add immutable shared run and step-result value objects in the shared core.
+The existing `LoopState` and checkpoint schema remain the persistence
+projection; explicit mappers prove lossless round trips in both directions.
+Historical readers and the view model consume the shared model through those
+mappers. (Recommended)
+
+B) Move `LoopState` and the checkpoint schema into the shared run model so
+there is one model rather than a model plus projection.
+
+C) Define only a shared protocol over the existing per-surface records and
+leave all concrete run models where they are.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Add immutable shared run and step-result value objects in the
+shared core. Keep LoopState and the checkpoint schema as the authoritative
+persistence projection, with explicit lossless mappers in both directions.
+Historical readers and the view model consume the shared model through those
+mappers.
+
+### Q-AD5 - One step execution path
+
+Requirements FR-7.7 requires command, action, agent, and brief steps to use one
+execution path, while retries, routing, and verdicts stay in the shared
+orchestration layer.
+
+A) Add a shared `StepExecutor` that all stage-node kinds call with a common
+prepared execution request. The graph and stage nodes keep traversal,
+routing, retry, and verdict semantics; the backend only executes the prepared
+request; agent and brief terminal paths use the same executor. (Recommended)
+
+B) Move the command, action, agent, and brief stage implementations into the
+shared orchestration package, leaving only graph wiring in `engine`.
+
+C) Share only the request and result value objects and keep the current
+per-step-kind execution branches.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Add a shared StepExecutor called by every stage-node kind with a
+common prepared execution request. Traversal, routing, retries, and verdicts
+stay in the shared orchestration and stage layer. The backend only executes
+the prepared request, and the agent and brief terminal paths use the same
+executor.
+
+### Q-AD6 - Fanout model and local launcher ownership
+
+Requirements FR-7.9 requires one shared fanout model and a local
+parent/child launcher, with one backend selected for the whole fanout. The
+codebase already has a stdlib-only thread-safe `FanoutProgress` model.
+
+A) Promote `FanoutProgress` into the shared fanout component and add a small
+`FanoutOrchestrator` for launch, child observation, cancellation, and final
+result assembly. The existing local parent/child process launcher becomes an
+adapter behind that component; all entries use the backend selected once at
+fanout start. (Recommended)
+
+B) Keep `repo_fanout` and `FanoutProgress` where they are and define only an
+internal fanout interface for a future backend.
+
+C) Build a new fanout model and orchestrator and leave the existing progress
+model as a compatibility view.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Promote FanoutProgress into the shared fanout component. Add a
+small FanoutOrchestrator for launch, child observation, cancellation, and
+final result assembly. The local parent/child process launcher becomes an
+adapter behind it, and one backend is selected for the whole fanout at launch.
+
+### Q-AD7 - Shared view-model boundary
+
+Requirements FR-7.10 requires a shared view model behind the current local
+graph, stage, fanout, and history experience, without a UI redesign.
+
+A) Add a shared read-model component that produces the existing page payloads
+from injected run and fanout sources. The viz server and page adapters consume
+it; existing `runs_view` projections move behind the same component where they
+fit; the UI markup and asset pipeline stay unchanged. (Recommended)
+
+B) Keep `viz/runs_view.py` as the shared view layer, adding only the fanout
+projection needed for the shared fanout model.
+
+C) Define a new shared UI contract and adapt each current view separately,
+allowing markup changes where necessary.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Add a shared read-model component that produces the existing
+page payloads from injected run and fanout sources. The viz server and page
+adapters consume it, existing runs_view projections move behind it where they
+fit, and the UI markup and asset pipeline stay unchanged.
+
+### Q-AD8 - Test-only host backend placement
+
+Requirements FR-7.17 and NFR-7.7 require a non-production host-process backend
+that proves the real factory and shared orchestration without Docker and
+without monkeypatching `startup_sandbox`.
+
+A) Put the adapter under `tests/support/`, register it through the real
+internal registry in tests, and run a minimal real pipeline through the real
+orchestration and factory. It is never exported from the runtime package and
+is not user-selectable. (Recommended)
+
+B) Ship it in the runtime package under an explicit development-only backend
+name that is absent from production help and defaults.
+
+C) Provide it as a standalone example script that constructs the shared
+components directly and does not use the production factory.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Put the host-process adapter under `tests/support/`, register
+it through the real internal registry in tests, and run a minimal real
+pipeline through the real orchestration and factory. It is never exported
+from the runtime package and is not user-selectable.
+
+### Q-AD9 - Dependency enforcement and removal sequencing
+
+Requirements FR-7.6 and FR-7.16 require an enforced dependency direction and
+reversible slices, while FR-7.2 requires zero user-facing breakage. Internal
+module movement may still require temporary adapters.
+
+A) Add import-direction tests and an explicit allowed-dependency matrix. In
+each slice, prove the new shared path while the old path is still present,
+switch the production call site, remove the duplicate path, and keep no
+long-lived compatibility shims. (Recommended)
+
+B) Allow internal compatibility shims and deprecation windows across releases
+to reduce short-term churn, then remove them later.
+
+C) Replace the old paths in one change after the full shared suite passes,
+with no intermediate compatibility adapters.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Add import-direction tests and an explicit allowed-dependency
+matrix. In each slice, prove the new shared path while the old path is still
+present, switch the production call site, remove the duplicate path, and keep
+no long-lived compatibility shims.
+
+### Q-AD10 - Domain model and ERD staging
+
+Application Design must name components and signatures; Functional Design
+owns the detailed domain model and ERD.
+
+A) Application Design defines only the value objects and ports needed to make
+component signatures precise. Functional Design then produces the domain
+model, invariants, relationships, and ERD for run, step, fanout, and backend
+session concepts. (Recommended)
+
+B) Define the full domain model and ERD in Application Design so Functional
+Design only records business rules.
+
+C) Keep all domain concepts in Functional Design, including the value objects
+used by Application Design signatures.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Application Design defines only the value objects and ports
+needed to make component signatures precise. Functional Design produces the
+domain model, invariants, relationships, and ERD for run, step, fanout, and
+backend session concepts.

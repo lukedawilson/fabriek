@@ -1,6 +1,13 @@
 # Unit-7 Requirements (shared core, local backend)
 
 > **Status: REQUIREMENTS APPROVED (2026-12-05T16:40:20Z).**
+> **Amendment 2026-12-05 (v2 scope):** The user withdrew the zero-breaking-change
+> constraint: "Ok, let's drop the backwards compatibility constraint, this will
+> be a v2 release". Unit 7 targets a v2 release and does not carry a v1
+> compatibility guarantee. FR-7.2 and NFR-7.13 are replaced below. Data
+> preservation and storage migration remain under FR-7.3 and FR-7.8 until a
+> separate decision changes them. The user then answered "C": v2 may start
+> fresh and does not need to read or migrate v1 run history or checkpoints.
 > Unit 7 is a behavior-preserving local refactor. It establishes the shared
 > orchestration, run/state, fanout, and view seams around the existing local
 > Docker backend and makes backend selection internally pluggable. The public
@@ -23,11 +30,11 @@
   while preserving all current local behavior.
 - **Scope estimate**: System-wide within the local execution path. Touches
   orchestration, stage dispatch, run state, fanout, view data access, CLI
-  wiring, and tests. It does not touch the unmerged unit-6 PoC branch, add a
-  Kubernetes adapter, or change the pipeline format.
+  wiring, and tests. It does not touch the unmerged unit-6 PoC branch or add a
+  Kubernetes adapter.
 - **Complexity estimate**: Medium-high. The affected modules are central and
-  heavily tested, but the change is constrained by strict behavioral
-  compatibility, no storage migration, and no Kubernetes scope.
+  heavily tested, with no v1 compatibility constraint, no required storage
+  migration, and no Kubernetes scope.
 
 The requirements consolidate the intent and salvage matrix in
 `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md` and the fifteen
@@ -41,29 +48,18 @@ answers in `unit-7-requirement-verification-questions.md`.
   execution path into a shared core with a local Docker backend. It shall not
   port, merge, rebuild, or support the Kubernetes/AKS backend. The unit-6 PoC
   branch remains unmerged reference code and is not a dependency.
-- **FR-7.2 Zero breaking changes on upgrade**: Unit 7 shall be a
-  zero-breaking-change release. A user upgrading from the current supported
-  release with `fabriek upgrade` shall be able to keep running every supported
-  setup without editing `pipeline.yaml`, agent files, profile or recipe files,
-  env files, `.engine-version` semantics, or CLI invocations, and without any
-  data migration. Supported setups are the host and Docker combinations
-  documented in `docs/setup.md`: macOS with Docker Desktop; Windows with WSL2
-  and Docker; and Linux with Docker Engine, OrbStack, Colima, or a podman
-  docker-compat machine, each with Engine API >= 1.43 and a Linux OSType.
-  Existing CLI invocations, exit codes, console output contracts, local fanout,
-  graph and stage UI, environment overrides, and current release behavior shall
-  remain compatible. Internal backend selection may be additive, but the only
-  supported production backend in this unit is the existing Docker path.
-  Dropping or changing a supported setup, user configuration surface, or
-  default behavior is a release blocker and requires an explicit approved scope
-  change.
-- **FR-7.3 No storage or data migration**: The existing SQLite run state and
-  loop checkpoints remain the authoritative local persistence. The refactor
-  shall not introduce a distributed store, change the checkpoint schema,
-  rewrite existing run history, or require an operator migration. Existing
-  local runs and checkpoints shall remain readable in place. If a genuine
-  incompatibility is discovered, the unit stops and asks before discarding any
-  data.
+- **FR-7.2 V2 release and compatibility**: Unit 7 targets a v2 release.
+  Backwards compatibility with v1 user configuration, CLI invocations, pipeline
+  format, local fanout behavior, persisted run state, or other v1 surfaces is
+  not a requirement. Breaking changes are permitted where they serve the
+  shared-core refactor, must be documented in release notes, and must not
+  weaken the existing safety, security, or correctness boundaries.
+- **FR-7.3 V2 data boundary**: V2 is not required to read, migrate, or
+  preserve v1 local run history or loop checkpoints. It may ignore existing v1
+  data and start with a fresh store for v2 runs. It shall not automatically
+  delete or overwrite user files; cleanup of v1 data is an explicit operator
+  action. A new local run store or a changed checkpoint schema is permitted if
+  selected in Functional Design.
 
 ### Shared orchestration and backend boundary (FR-7.4 - FR-7.7)
 
@@ -93,12 +89,14 @@ answers in `unit-7-requirement-verification-questions.md`.
 
 ### Run state, fanout, and view models (FR-7.8 - FR-7.11)
 
-- **FR-7.8 Shared run model without storage change**: The shared core shall
-  expose one internal run model for identity, subject, status, attempts,
-  failure class, step verdicts, artifacts, verified facts, retry state,
-  timestamps, and terminal outcome. The model shall serialize to and from the
-  existing local checkpoint and run-history shapes without loss. No new
-  database or schema migration is permitted.
+- **FR-7.8 Shared run model and v2 persistence**: The shared core shall expose
+  one internal run model for identity, subject, status, attempts, failure
+  class, step verdicts, artifacts, verified facts, retry state, timestamps, and
+  terminal outcome. The existing SQLite run state and loop-checkpoint shape is
+  the persisted store for v2-created runs. The shared `Run` is an in-memory
+  aggregate that maps to and from that shape. V1 run history and checkpoints
+  are ignored, not migrated.
+
 - **FR-7.9 Shared fanout model and local launcher**: Fanout shall use one
   shared model for repos, entries, planned and started states, progress,
   outcomes, aggregation, and display rows. The current local parent/child
@@ -171,13 +169,14 @@ answers in `unit-7-requirement-verification-questions.md`.
 
 ## Non-Functional Requirements
 
-- **NFR-7.1 Compatibility gate**: The full existing test suite, including
+- **NFR-7.1 Regression gate**: The full existing test suite, including
   Docker-marked integration tests and the real local end-to-end test, shall
-  pass without test weakening. Any test changed to fit the refactor must prove
-  the same externally observable behavior.
-- **NFR-7.2 State durability**: Checkpoint writes, resume, cancellation, and
-  process interruption shall preserve the existing crash-resumable guarantees.
-  A refactor defect shall not silently lose, duplicate, or corrupt run state,
+  pass without test weakening, except where a test asserts a v1 compatibility
+  behavior that v2 deliberately replaces. Any such change must be documented
+  and replaced by a v2 behavior test.
+- **NFR-7.2 State durability**: V2 run-state writes, resume, cancellation, and
+  process interruption shall preserve crash-resumable guarantees for v2-created
+  runs. A defect shall not silently lose, duplicate, or corrupt run state,
   artifacts, verdicts, or attempt history.
 - **NFR-7.3 Correctness under failure**: Existing bounded retries, timeouts,
   failure classification, cancellation behavior, and loud error handling shall
@@ -224,34 +223,29 @@ answers in `unit-7-requirement-verification-questions.md`.
   artifacts shall name the shared-core and backend boundary, the dependency
   direction, and the deferred Kubernetes work. Public docs shall not promise a
   plugin API or a Kubernetes backend that this unit does not deliver.
-- **NFR-7.13 Upgrade compatibility gate**: Release verification shall install
-  the latest released fabriek, run a representative supported pipeline and
-  fanout/viz journey, upgrade in place with `fabriek upgrade`, and rerun the
-  same journey without editing user files or migrating data. The gate shall
-  cover every supported setup that the test environment can exercise, and any
-  setup that cannot run in CI shall have recorded manual release evidence. Any
-  required file edit, configuration change, or behavior break is a release
-  blocker.
+- **NFR-7.13 V2 release gate**: Release verification shall run the full test
+  suite, the Docker integration suite, the real Docker plus real LLM end-to-end
+  journey, import-direction guards, and the v2 acceptance checks. Because v1
+  compatibility is not required, the gate does not include upgrade-without-edit
+  verification. Release notes shall list every intentional breaking change.
 
 ## Key Requirements Summary
 
-Unit 7 is a local, behavior-preserving refactor that turns the current local
-engine and fanout path into a shared core with one internal backend contract,
-an internally pluggable backend registry, and a Docker implementation. It also
+Unit 7 is a local architecture refactor that turns the current local engine and
+fanout path into a shared core with one internal backend contract, an
+internally pluggable backend registry, and a Docker implementation. It also
 ships a test-only host-process backend that runs a minimal pipeline on the
 developer's laptop to prove factory selection and the backend seam without
-Docker. It preserves the pipeline format, CLI, local fanout and viz experience,
-existing run history, SQLite checkpoints, current concurrency behavior, and all
-existing safety boundaries. It is a zero-breaking-change release: every setup
-documented in `docs/setup.md` upgrades with `fabriek upgrade` and keeps its
-existing pipeline, profile or recipe, agent, env, and CLI configuration
-without data migration. It adds no Kubernetes adapter, AKS verification,
-distributed storage, fanout persistence, authentication, remote access, or
-public plugin API. Unit 14 publishes the public plugin contract, and unit 15
-ships the Kubernetes/AKS backend as its first external plugin. The output is a
-stronger module boundary and a five-model core: orchestration, run state,
-fanout, view, and backend execution, with the existing real Docker plus real LLM
-end-to-end test as the primary regression proof.
+Docker. It targets a v2 release and does not carry a v1 compatibility
+guarantee: v1 user configuration, CLI behavior, pipeline format, and persisted
+run state may change, with every intentional break documented in release notes.
+The local single-operator model, existing safety boundaries, and real Docker
+plus real LLM end-to-end regression remain required. It adds no Kubernetes
+adapter, AKS verification, distributed storage, fanout persistence,
+authentication, remote access, or public plugin API. Unit 14 publishes the
+public plugin contract, and unit 15 ships the Kubernetes/AKS backend as its
+first external plugin. The output is a stronger module boundary and a five-model
+core: orchestration, run state, fanout, view, and backend execution.
 
 ## Security Compliance
 
@@ -337,11 +331,11 @@ Out of scope for unit 7:
   or smoke test.
 - Porting, merging, or deploying the unit-6 PoC branch.
 - Mixed-backend fanout or per-entry backend selection.
-- Distributed run storage, a new central store, or a checkpoint schema change.
+- A distributed or multi-user central run store.
 - Persisted or resumable fanout parent state.
 - Authentication, remote access, multi-user tenancy, or a public plugin API.
 - Redesigning the local fanout page, graph UI, stage view, history, or charts.
-- Changing `pipeline.yaml` or non-additive CLI behavior.
+- Undocumented breaking changes to `pipeline.yaml`, CLI behavior, or persisted data.
 - A package split into separately published distributions.
 
 Deferred to unit 14

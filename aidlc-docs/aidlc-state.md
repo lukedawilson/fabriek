@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: INCEPTION - unit 7 requirements approved and Workflow Planning complete, awaiting execution-plan approval. Unit 14 public backend plugin API intent and unit 15 Kubernetes/AKS external plugin intent are drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No construction has started for unit 7, unit 14, or unit 15.
+- **Current Stage**: CONSTRUCTION - unit 7 NFR Requirements in progress (started 2026-12-05T19:27:57Z; NFR-Q1 through NFR-Q3 answered, NFR-Q4 pending). Functional Design approved 2026-12-05T19:27:25Z. Application Design approved 2026-12-05T18:49:06Z; Domain Exposition complete; domain, business-rule, business-logic, and frontend-component artifacts generated. Requirements and the execution plan are approved. Unit 14 public backend plugin API intent and unit 15 Kubernetes/AKS external plugin intent are drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No construction has started for unit 7, unit 14, or unit 15.
 
 ## Workspace State
 - **Existing Code**: Yes
@@ -24,7 +24,7 @@
 - **Total Stages**: 12 phase gates (Inception 7, Construction 6, Operations placeholder)
 - **Stages to Execute**: Application Design, Functional Design, NFR Requirements, Code Generation, Build and Test
 - **Stages to Skip**: User Stories (internal refactor), Units Generation (unit 7 is already one defined unit), NFR Design (project precedent: no perf/HA work), Infrastructure Design (no new infrastructure or deployment target)
-- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (withdrawn) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements approved; Workflow Planning awaiting approval; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
+- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (withdrawn) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements, Workflow Planning, and Application Design approved; Functional Design approved; NFR Requirements approved; Code Generation Part 1 planning awaiting approval; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
 
 ## Extension Configuration
 - **Domain Standards**: Yes - enabled (Requirements Analysis, 2026-10-17)
@@ -36,11 +36,14 @@
 
 ### INCEPTION PHASE (unit-7 entry, 2026-12-05)
 
-- [x] Requirements Analysis - approved 2026-12-05T16:40:20Z (unit-7 requirements approved; zero-breaking-change upgrade requirement recorded as FR-7.2 and NFR-7.13)
+- [x] Requirements Analysis - approved 2026-12-05T16:40:20Z; amended 2026-12-05 for a v2 release (v1 zero-breaking-change constraint withdrawn; FR-7.2 and NFR-7.13 replaced)
 - [ ] User Stories - SKIP (internal architecture refactor; single operator; no new user-facing behavior)
-- [x] Workflow Planning - plan written 2026-12-05, awaiting approval (execution plan at `aidlc-docs/inception/plans/execution-plan.md`; unit-6 plan archived as `execution-plan-unit-6-archived.md`; stages: Application Design EXECUTE, Units Generation SKIP, Functional Design EXECUTE, NFR Requirements EXECUTE, NFR Design SKIP, Infrastructure Design SKIP, Code Generation and Build and Test EXECUTE)
-- [ ] Application Design - EXECUTE (next after plan approval)
+- [x] Workflow Planning - approved 2026-12-05T16:44:06Z (execution plan at `aidlc-docs/inception/plans/execution-plan.md`; unit-6 plan archived as `execution-plan-unit-6-archived.md`; stages: Application Design EXECUTE, Units Generation SKIP, Functional Design EXECUTE, NFR Requirements EXECUTE, NFR Design SKIP, Infrastructure Design SKIP, Code Generation and Build and Test EXECUTE)
+- [x] Application Design - approved 2026-12-05T18:49:06Z (plan and answers at `aidlc-docs/inception/plans/application-design-plan.md`; artifacts generated under `application-design/`; prior unit-1-3 artifacts archived under `application-design/archive/unit-1-3/`)
+- [x] Functional Design - approved 2026-12-05T19:27:25Z (plan at `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`; Domain Exposition complete; artifacts under `construction/unit-7/functional-design/`)
+- [x] NFR Requirements - approved 2026-12-05T20:03:40Z (plan at `aidlc-docs/construction/plans/unit-7-nfr-requirements-plan.md`; `nfr-requirements.md` and `tech-stack-decisions.md` generated)
 - [ ] Units Generation - SKIP (unit 7 is already one defined unit of work; implementation slices belong in the code-generation plan)
+- [ ] Code Generation - PART 1 PLANNING AWAITING APPROVAL (plan at `aidlc-docs/construction/plans/unit-7-code-generation-plan.md`, created 2026-12-05T20:04:09Z)
 
 ---
 
@@ -148,15 +151,16 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Closeout record: `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`.
 - Historical design intent: the unit was retargeted on 2026-11-30 from a simple cloud deployment to the cloud-native direction in planning-docs/068. The construction docs are retained as proof-of-concept history and carry a PoC status banner.
 
-### unit-7 (shared core with a local backend seam) - REQUIREMENTS APPROVED; WORKFLOW PLANNING AWAITING APPROVAL (2026-12-05)
+### unit-7 (shared core with a local backend seam) - FUNCTIONAL DESIGN APPROVED (2026-12-05T19:27:25Z)
 
 - Intent document: `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`.
 - Direction: one shared local product core, with Docker as the only supported production backend. Backend selection is an internally pluggable named registry and factory: another Fabriek-shipped backend can be added by implementing the internal contract and registering it, without editing orchestration. A test-only host-process backend proves factory selection. The contract is shaped so a public plugin API and external Kubernetes/AKS plugin can be added later without moving orchestration into them.
-- Scope for this unit: preserve the pipeline format, CLI, local fanout and viz experience, local history, and SQLite/checkpoint storage. No Kubernetes/AKS adapter, distributed store, persisted fanout, auth, tenancy, public plugin API, or external package discovery.
+- Scope for this unit: a v2 release with no v1 compatibility guarantee. Preserve the local fanout and viz experience, the local single-operator model, safety boundaries, and the existing SQLite/checkpoint shape for v2-created runs. V1 run history and checkpoints are not migrated. No Kubernetes/AKS adapter, distributed store, persisted fanout, auth, tenancy, public plugin API, or external package discovery.
 - Requirements: `aidlc-docs/inception/requirements/unit-7-requirements.md` (approved 2026-12-05T16:40:20Z) and `unit-7-requirement-verification-questions.md` (answered).
-- Workflow Planning: `aidlc-docs/inception/plans/execution-plan.md` (awaiting execution-plan approval).
+- Workflow Planning: `aidlc-docs/inception/plans/execution-plan.md` (approved 2026-12-05T16:44:06Z).
+- Application Design: approved 2026-12-05T18:49:06Z. Plan and recorded answers at `aidlc-docs/inception/plans/application-design-plan.md`. Artifacts under `aidlc-docs/inception/application-design/`: `components.md`, `component-methods.md`, `services.md`, `component-dependency.md`, `application-design.md`. Prior unit-1-3 artifacts archived under `aidlc-docs/inception/application-design/archive/unit-1-3/`.
 - Supersedes the earlier unit-7 Linux-native intent, which is archived at `aidlc-docs/unit-7-intent-linux-native-sandboxing.md`.
-- No unit-7 construction has started.
+- Functional Design: approved 2026-12-05T19:27:25Z. Plan at `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`; Q-FD1 through Q-FD6 answered; artifacts at `aidlc-docs/construction/unit-7/functional-design/`. No code has been generated.
 
 ### unit-14 (public backend plugin API) - INTENT (2026-12-05)
 

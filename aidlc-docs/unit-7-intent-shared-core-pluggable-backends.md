@@ -56,15 +56,16 @@ external plugin behind that contract.
 4. **Extractable packaging remains possible.** The dependency direction between
    shared core and backend code is enforced now, so a future package split does
    not have to unwind orchestration hidden inside a backend.
-5. **No storage, auth, or public plugin changes.** SQLite run state and loop
-   checkpoints remain authoritative. Existing local history stays in place.
-   There is no new service boundary, external package discovery, or public
-   extension API.
-6. **Zero breaking changes on upgrade.** Users on every setup documented in
-   `docs/setup.md` can run `fabriek upgrade` and keep their existing pipeline,
-   profile or recipe, agent, env, and CLI usage unchanged. Existing local
-   history and checkpoints remain readable. Dropping or changing a supported
-   setup is a release blocker.
+5. **No auth or public plugin changes.** V2 uses the existing local SQLite
+   run store and loop-checkpoint shape for v2-created runs. V1 run history and
+   loop checkpoints are not required to be read or migrated. There is no new
+   service boundary, external package discovery, or public extension API.
+6. **V2 release.** Unit 7 targets a v2 release. Backwards compatibility with
+   v1 configuration, CLI usage, pipeline format, or persisted run state is not
+   a requirement. Breaking changes are permitted when they serve the shared
+   core refactor, must be documented, and must not weaken safety, security, or
+   correctness. V2 may start fresh and does not need to read or migrate v1 run
+   history or checkpoints.
 
 ## Current local shape
 
@@ -176,7 +177,8 @@ backend contract must leave room for them.
    the internal registry so a second Fabriek-shipped backend can be added
    without orchestration edits?
 2. Which module owns the shared run lifecycle, and how does it delegate changes
-   without changing checkpoint compatibility or resume behavior?
+   without changing checkpoint compatibility or resume behavior, or should
+   v2 adopt a new authoritative run store?
 3. How do command, action, agent, and brief nodes converge on one stage path
    without changing their existing outputs?
 4. What is the shared fanout model, and how does the current local parent map
