@@ -24,6 +24,26 @@ fabriek fabriek/pipeline.yaml --dry-run   # run the shipped pipeline
 - Pre-publish tooling can point `FABRIEK_DEV_IMAGE` at a locally
   built dev image.
 
+## Real end-to-end run
+
+`./qa-e2e.sh` runs the real fanout against generated repositories. It needs a
+running Docker daemon and a non-empty `OPENAI_API_KEY` for the DeepSeek
+endpoint. The default mode builds two sibling repositories and a fanout
+manifest; `--in-repo` builds one repository with two plan documents.
+
+Each entry runs a write stage and a verify stage. `QA_E2E_SECONDS` is the total
+duration per entry and is split evenly across both stages, which sleep so the
+live pages have time to update. The parent serves a live fanout page and a flat
+history for the whole fanout; Ctrl+c stops it.
+
+`--dry-run` builds the workspace and prints the plans without Docker, the API
+key, or any run. The `tests/test_qa_e2e.py` dry-run tests load each generated
+pipeline and validate the generated agent files directly, because the fanout
+dry-run path only renders plans. The real tests are marked `docker`, so the
+default test command skips them. `--keep` preserves the workspace and
+worktrees; the script clears any inherited `FABRIEK_RUNS_ROOT` so history
+discovery uses the default runs root.
+
 ## Branching and merges
 
 `origin/main` is protected. Every change lands through a pull request;

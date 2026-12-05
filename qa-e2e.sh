@@ -5,21 +5,22 @@
 # Two modes:
 #
 # Cross-repo (default) builds two sibling git repositories under a temporary
-# workspace, each with a tiny mechanical pipeline (no LLM), commits them,
-# writes a fanout manifest, and runs the real `fabriek fanout` parent against
-# both. Each repo's child creates its own worktree and live graph page; the
-# parent serves a live fanout landing page plus flat history and stats for the
-# whole fanout.
+# workspace, each with a two-step pipeline whose write and verify stages are
+# real agents, commits them, writes a fanout manifest, and runs the real
+# `fabriek fanout` parent against both. Each repo's child creates its own
+# worktree and live graph page; the parent serves a live fanout landing page
+# plus flat history and stats for the whole fanout.
 #
-# In-repo (--in-repo) builds one git repository with the same mechanical
-# pipeline and two committed plan docs, then runs the bare in-repo fanout
+# In-repo (--in-repo) builds one git repository with the same pipeline and
+# two committed plan docs, then runs the bare in-repo fanout
 # (`python -m fabriek --plan ... --plan ...`) so one parent serves the live
 # fanout landing page over two planned entries from the same repo.
 #
-# Both modes use command steps only, so they need Docker but no API key.
-# Ctrl+c stops the parent; the temporary workspace is removed unless --keep
-# is passed. Use --dry-run to build the workspace and print the plan without
-# starting Docker or any run.
+# Both modes run Docker and a real LLM. Each stage sleeps so the live pages
+# have time to update, and the verify agent records a verdict from the
+# artifact the write agent produced. Ctrl+c stops the parent; the temporary
+# workspace is removed unless --keep is passed. Use --dry-run to build the
+# workspace and print the plan without an API key, Docker, or any run.
 #
 # Usage:
 #   ./qa-e2e.sh [--in-repo] [--port N] [--keep] [--dry-run] [--workdir PATH]
@@ -29,7 +30,10 @@
 #            (default: ./.venv/bin/python, then ./.venv-sandbox/bin/python,
 #             then python3)
 #   QA_E2E_WORKDIR  temporary workspace path (same as --workdir)
-#   QA_E2E_SECONDS  total demo duration per child run in seconds (default: 180)
+#   QA_E2E_SECONDS  total demo duration per entry in seconds (default: 180,
+#                   split evenly across the two stages)
+#   OPENAI_API_KEY  API key for the DeepSeek endpoint (required unless
+#                   --dry-run is passed)
 
 set -euo pipefail
 
@@ -42,7 +46,7 @@ IN_REPO=0
 WORK_OVERRIDE=""
 
 usage() {
-  sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -147,19 +151,23 @@ if [[ "$PYTHON" == */* && "$PYTHON" != /* ]]; then
 fi
 
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
-# The demo has no agent steps, but PipelineConfig still requires an LLM
-# block. build_llm resolves its configured key eagerly, so provide a dummy
-# value. No request is ever made.
-export QA_E2E_UNUSED="${QA_E2E_UNUSED:-demo-no-llm-key}"
 export OPENHANDS_SUPPRESS_BANNER="${OPENHANDS_SUPPRESS_BANNER:-1}"
 # This script is a top-level driver. A child token or runs list inherited from
 # the caller would make the bare in-repo invocation run in place instead of
 # orchestrating its two entries, so clear the parent-child protocol variables.
+# A runs root inherited from the caller could point history discovery away
+# from the default root, so clear that too.
 unset FABRIEK_FANOUT_TOKEN FABRIEK_FANOUT_PARENT_TOKEN FABRIEK_FANOUT_RUNS
+unset FABRIEK_RUNS_ROOT
 
 if ! "$PYTHON" -c "import fabriek" >/dev/null 2>&1; then
   echo "Cannot import fabriek with $PYTHON." >&2
   echo "Set PYTHON to a Python that has this checkout's dependencies." >&2
+  exit 2
+fi
+
+if [[ "$DRY_RUN" -eq 0 && -z "${OPENAI_API_KEY:-}" ]]; then
+  echo "OPENAI_API_KEY is required for the real run; use --dry-run to skip the LLM." >&2
   exit 2
 fi
 
@@ -179,7 +187,9 @@ write_repo() {
   local repo="$2"
   local description="$3"
   shift 3
-  mkdir -p "$repo/fabriek" "$repo/planning-docs" "$repo/agents"
+  local token
+  token="qa-e2e-$name-$(date +%s)-$RANDOM$RANDOM"
+  mkdir -p "$repo/fabriek/agents" "$repo/planning-docs"
 
   cat > "$repo/README.md" <<EOF
 # $name
@@ -192,21 +202,60 @@ name: qa-e2e-$name
 max_attempts: 1
 deps_policy: open
 llm:
-  model: unused-by-mechanical-demo
-  api_key_env: QA_E2E_UNUSED
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: OPENAI_API_KEY
+  reasoning_effort: medium
 agents_dir: agents
 steps:
   - name: write
-    command: >-
-      python -c "import pathlib, time; pathlib.Path('artifact.txt').write_text('$name'); time.sleep($STEP_SECONDS)"
+    agent: write
+    max_iterations: 8
+    terminal_timeout: $((STEP_SECONDS + 120))
     mounts: [{path: ".", mode: rw}]
     on_pass: verify
   - name: verify
-    command: >-
-      python -c "import pathlib, time; time.sleep($STEP_SECONDS); assert pathlib.Path('artifact.txt').read_text() == '$name'"
+    agent: verify
+    max_iterations: 8
+    terminal_timeout: $((STEP_SECONDS + 120))
+    artifact: verification.md
+    verdicts: {pass: PASS, fail: FAIL}
     mounts: [{path: ".", mode: ro}]
     on_pass: success
+    on_fail: failure
 YAML
+
+  cat > "$repo/fabriek/agents/write.agent.md" <<EOF
+---
+name: write
+tools: [terminal]
+---
+Run the terminal tool exactly once with this command:
+
+\`\`\`bash
+python -c "import pathlib, time; time.sleep($STEP_SECONDS); pathlib.Path('artifact.txt').write_text('$token')"
+\`\`\`
+
+After the command succeeds, call the finish tool with a one-sentence summary.
+Do not read the artifact yourself and do not run any other command.
+EOF
+
+  cat > "$repo/fabriek/agents/verify.agent.md" <<EOF
+---
+name: verify
+tools: [terminal, record_verdict]
+---
+Run the terminal tool exactly once with this command:
+
+\`\`\`bash
+python -c "import pathlib, time; time.sleep($STEP_SECONDS); print(pathlib.Path('artifact.txt').read_text())"
+\`\`\`
+
+If the command prints a non-empty value, call record_verdict with verdict PASS.
+If it prints nothing or the command fails, call record_verdict with verdict FAIL.
+Then call finish with a one-sentence summary that includes the exact value the
+command printed. Do not run any other command.
+EOF
 
   local plan
   for plan in "$@"; do
@@ -235,10 +284,12 @@ if [[ "$IN_REPO" -eq 1 ]]; then
 
   echo "QA_E2E workspace: $WORK"
   echo "In-repo fanout: $WORK/repo"
-  echo "Duration: about ${DEMO_SECONDS}s per entry (${STEP_SECONDS}s per step)"
+  echo "Worktrees: $WORK/worktrees"
+  echo "Duration: about ${DEMO_SECONDS}s per entry (${STEP_SECONDS}s per stage)"
 
   cd "$WORK/repo"
   fanout_args=(--plan planning-docs/demo.md --plan planning-docs/demo-two.md
+               --worktree-root "$WORK/worktrees"
                --viz-port "$PORT")
 else
   mkdir -p "$WORK/repos"
@@ -262,10 +313,12 @@ YAML
   echo "QA_E2E workspace: $WORK"
   echo "Repos: $WORK/repos/alpha, $WORK/repos/beta"
   echo "Manifest: $WORK/fanout.yaml"
-  echo "Duration: about ${DEMO_SECONDS}s per repo (${STEP_SECONDS}s per step)"
+  echo "Worktrees: $WORK/worktrees"
+  echo "Duration: about ${DEMO_SECONDS}s per repo (${STEP_SECONDS}s per stage)"
 
   cd "$WORK"
-  fanout_args=(fanout "$WORK/fanout.yaml" --viz-port "$PORT")
+  fanout_args=(fanout "$WORK/fanout.yaml" --worktree-root "$WORK/worktrees"
+               --viz-port "$PORT")
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
