@@ -1476,3 +1476,317 @@ Where is unit 12?"
 **User Input**: "Ok, let's consider this branch as a proof-of-concept, not a candidate for a production release. So re-word unit 6 to be a proof of concept for AKS, and mark it as complete and successful. Commit the unit 6 docs changes to main, but NOT the branch itself (that branch will remain a PoC and never get deployed). Then draft a unit 7 intent (in main) based on the architecture I just described (for now running fanout and serving the viz from the local machine is fine, a future unit will move it all to the cloud)."
 **AI Response**: Unit 6 closed as COMPLETE AND SUCCESSFUL AS AN AKS PROOF OF CONCEPT. Added `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`; added PoC status to the unit-6 intent, construction docs, plans, and requirements; updated `aidlc-docs/aidlc-state.md`; archived the earlier unit-7 Linux-native intent and drafted `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md` for the shared-core/pluggable-backend direction. The unit-6 implementation remains on `loop/fanout/unit-6` (PR #3), not merged or deployed. No code changed on main.
 **Context**: UNIT-6 closeout and UNIT-7 intent; docs only.
+
+---
+
+## Unit-7 local refactor and unit-14 AKS follow-up intent split
+**Timestamp**: 2026-12-05T17:20:00Z
+**User Input**: "Now we've reduced the scope, create a follow-up unit intent for the AKS part, and move all the relavent context there (the architecture, the re-use matrix, etc.)"
+**AI Response**: Rescoped `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md` to the local shared-core refactor with a Docker backend seam. Created `aidlc-docs/unit-14-intent-kubernetes-aks-backend.md` with the deferred Kubernetes/AKS architecture, topology B first (local orchestration using the operator's AKS credentials, with topology A as a later seam replacement), one backend per fanout, local fanout and viz preserved, local storage authoritative, and the full unit-6 Keep/Adapt/Retire reuse matrix moved from the unit-7 intent. Updated `aidlc-docs/aidlc-state.md` Current Stage, Unit Order, unit-7 section, unit-14 section, and progress. Unit 7 requirements references now point to unit 14 for the deferred work. No code changed; no commit or push.
+**Context**: INCEPTION - unit 7 requirements draft; unit 14 intent only.
+
+---
+
+## Unit-7 test-only host backend and internal backend registry
+**Timestamp**: 2026-12-05T15:11:38Z
+**User Input**: "PArt of unit 7's testing should be a simple throwaway backend adapter to test the seam - can just be 'run locally on this laptop'" and "Also, how much extra effort would it be to make the backend pluggable? We already have pluggable docs loaders"
+**AI Response**: Unit 7 now includes an internal backend registry and factory, Docker as the only supported production backend, and a test-only host-process backend that runs a minimal real pipeline through shared orchestration without Docker. Requirements FR-7.17, NFR-7.6, NFR-7.7, FR-7.13, and the key summary were updated, and the unit-7 intent and unit-14 relationship were updated. No code changed.
+**Context**: INCEPTION - unit 7 requirements draft; backend seam effort analysis.
+
+---
+
+## Internal backend pluggability, public plugin API, and AKS external plugin split
+**Timestamp**: 2026-12-05T15:20:49Z
+**User Input**: "Ok, make the backend internally pluggable / Record a public plugin api intent as the next follow-up unit / Amend the AKS intent so that it would be an external plugin"
+**AI Response**: Strengthened unit 7 so backend selection is a first-class internal extension point: a named registry and factory, Docker as the only supported production backend, a test-only host-process backend proving factory selection, and no orchestration edits to add another Fabriek-shipped backend. FR-7.13, FR-7.17, NFR-7.6, NFR-7.7, the key summary, and the unit-7 intent were updated. Created aidlc-docs/unit-14-intent-public-plugin-api.md for the public backend plugin API: versioned external contract, installed-package discovery, compatibility and deprecation policy, documentation and conformance, and the trust boundary for plugin code. Renamed the Kubernetes/AKS intent from unit 14 to aidlc-docs/unit-15-intent-kubernetes-aks-backend.md and amended it to ship as an external plugin distribution consuming unit 14's public contract, with no Kubernetes code in fabriek core. Updated aidlc-docs/aidlc-state.md Current Stage, Unit Order, unit-7, unit-14, unit-15, and progress. No code changed; no commit or push.
+**Context**: INCEPTION - unit 7 requirements draft; unit 14 public plugin API intent only; unit 15 Kubernetes/AKS external plugin intent only.
+
+---
+
+## Unit-7 requirements approval gate
+**Timestamp**: 2026-12-05T16:24:39Z
+**User Input**: "Commit all docs to this local branch, then continue"
+**AI Response**: Committed the seven unit-7/14/15 documentation files as `4ed7647` on local branch `docs/unit-7-14` (not pushed). Marked the unit-7 requirements complete and awaiting approval, and presented the Requirements Analysis completion gate with Request Changes, Add User Stories, and Approve & Continue. No code changed.
+**Context**: INCEPTION - unit 7 requirements complete; explicit approval required before Workflow Planning.
+
+---
+
+## Unit-7 zero breaking changes requirement
+**Timestamp**: 2026-12-05T16:39:28Z
+**User Input**: "Make sure you record the zero breaking changes requirement - users should be able to upgrade and their supported setups will still work"
+**AI Response**: Strengthened FR-7.2 into an explicit zero-breaking-change upgrade requirement covering every setup documented in `docs/setup.md`, unchanged pipeline/agent/profile/recipe/env/CLI configuration, and no data migration. Added NFR-7.13 upgrade compatibility gate, updated the key requirements summary and unit-7 intent, and recorded the requirement in the audit trail. No code changed.
+**Context**: INCEPTION - unit 7 requirements complete and awaiting approval.
+
+---
+
+## Unit-7 requirements approval
+**Timestamp**: 2026-12-05T16:40:20Z
+**AI Prompt**: "Requirements Analysis is complete. Review `aidlc-docs/inception/requirements/unit-7-requirements.md` and choose Request Changes, Add User Stories, or Approve & Continue."
+**User Response**: "approved"
+**Status**: Approved
+**Context**: INCEPTION - unit 7 requirements approved. The requirements status was marked APPROVED and the lifecycle advanced to Workflow Planning. No code changed.
+
+---
+
+## Unit-7 workflow plan presented
+**Timestamp**: 2026-12-05T16:40:20Z
+**AI Prompt**: "Ready to proceed with this plan?"
+**User Response**: "approved, continue to app design"
+**Status**: Approved 2026-12-05T16:44:06Z
+**Context**: Workflow Planning created `aidlc-docs/inception/plans/execution-plan.md` for the local shared-core refactor. The previous unit-6 plan was archived as `execution-plan-unit-6-archived.md`. Five stages execute after planning: Application Design, Functional Design, NFR Requirements, Code Generation, and Build and Test.
+
+---
+
+## Unit-7 execution plan approval and Application Design start
+**Timestamp**: 2026-12-05T16:44:06Z
+**User Input**: "approved, continue to app design"
+**AI Response**: Recorded the unit-7 execution-plan approval, marked Workflow Planning complete, and advanced the lifecycle to INCEPTION - Application Design. The prior Oct 25 unit-1-3 Application Design artifacts were archived under `aidlc-docs/inception/application-design/archive/unit-1-3/`, and the prior plan was archived as `aidlc-docs/inception/plans/application-design-plan-unit-1-3-archived.md`. Replaced the plan with the unit-7 Application Design plan and questions. No code changed.
+**Context**: INCEPTION - unit 7 Application Design.
+
+---
+
+## Unit-7 Application Design artifacts and approval gate
+**Timestamp**: 2026-12-05T18:44:35Z
+**User Input**: Domain Exposition answers Q-AD1 through Q-AD10, recorded verbatim in `aidlc-docs/inception/plans/application-design-plan.md`. The final answer was: "A". The decisions cover the expanded `fabriek.core` shared layer, the `fabriek.backends.docker` adapter package, run-scoped async backend lifecycle with per-step provision, code-only backend selection, immutable shared run model with lossless LoopState mapping, one StepExecutor, shared fanout model and orchestrator with the local launcher adapter, shared ViewReadModel, test-only host backend through the real registry, dependency guards with slice-by-slice removal, and Functional Design ownership of the ERD.
+**AI Response**: Generated `components.md`, `component-methods.md`, `services.md`, `component-dependency.md`, and `application-design.md` under `aidlc-docs/inception/application-design/`. `services.md` is a Domain Standards descent audit, not a service-layer proposal. Added the allowed dependency matrix and import rules, including sibling backend adapters and the requirement that core never imports an adapter. Validated ASCII, zero em dash, zero trailing whitespace, and coverage of every FR-7.x and NFR-7.x requirement. No code changed, nothing committed, and nothing pushed.
+**Context**: INCEPTION - unit 7 Application Design complete and awaiting user approval.
+
+---
+
+## Unit-7 Application Design approval
+**Timestamp**: 2026-12-05T18:49:06Z
+**AI Prompt**: "Application Design is complete. Review the artifacts and choose Request Changes, Add Units Generation, or Approve & Continue."
+**User Response**: "approve and continue"
+**Status**: Approved
+**Context**: Application Design approved. The lifecycle advances to CONSTRUCTION - Functional Design. No code changed, nothing committed, and nothing pushed.
+
+---
+
+## Unit-7 Functional Design start
+**Timestamp**: 2026-12-05T18:49:06Z
+**User Input**: "approve and continue"
+**AI Response**: Recorded Application Design approval, advanced the lifecycle to CONSTRUCTION - Functional Design, and created `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`. The plan covers Domain Exposition Q-FD1 through Q-FD6 before any domain model or ERD is proposed. No code changed, nothing committed, and nothing pushed.
+**Context**: CONSTRUCTION - unit 7 Functional Design, Domain Exposition pending.
+
+## Unit-7 v2 release scope amendment
+
+**Timestamp**: 2026-12-05T19:15:56Z
+**User Input**: "Ok, let's drop the backwards compatibility constraint, this will be a v2 release"
+**Action**: Recorded the v2 scope change. Withdrew the v1 zero-breaking-change
+constraint in the unit-7 requirements and intent, replaced FR-7.2 and NFR-7.13
+with the v2 release and compatibility requirements, updated the execution plan
+and application-design traceability, and marked the functional-design state as
+pending the data-preservation decision. No code, commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 v2 fresh-start data decision
+
+**Timestamp**: 2026-12-05T19:17:11Z
+**User Input**: "C" (v2 may start fresh; existing local run history and loop checkpoints need not be preserved)
+**Action**: Recorded the v2 data boundary. Replaced FR-7.3 with a fresh-start
+policy that permits a new local run store or changed checkpoint schema and
+forbids automatic deletion of user files. Replaced FR-7.8 with a shared v2 run
+model whose persistence representation is selected in Functional Design, with
+no v1 compatibility requirement. Updated NFR-7.1, NFR-7.2, scope boundaries,
+intent, application-design traceability, functional-design Q-FD2, and AIDLC
+state. Q-FD2 remains open with revised options.
+**Status**: Recorded
+
+## Unit-7 Q-FD2 authoritative run state answer
+
+**Timestamp**: 2026-12-05T19:18:45Z
+**User Input**: "A"
+**Action**: Recorded Q-FD2 A. The existing SQLite run state and loop-checkpoint
+shape stay authoritative for v2-created runs; the shared Run is an in-memory
+aggregate that maps to and from that shape; v1 data is ignored, not migrated.
+Updated FR-7.8 to reflect the selected persistence, recorded the answer in the
+functional-design plan, and updated AIDLC state. No code, commit, push, deploy,
+or merge.
+**Status**: Recorded
+
+## Unit-7 Q-FD3 backend session lifecycle answer
+
+**Timestamp**: 2026-12-05T19:20:09Z
+**User Input**: "A"
+**Action**: Recorded Q-FD3 A. The backend session is a run-scoped execution
+handle with typed prepare, provision, execute, export, cancel, and close
+operations. The run aggregate and engine drive lifecycle transitions; the
+backend owns no run state transitions. Recorded the answer in the
+functional-design plan and updated AIDLC state. No code, commit, push, deploy,
+or merge.
+**Status**: Recorded
+
+## Unit-7 Q-FD4 step outcome authority answer
+
+**Timestamp**: 2026-12-05T19:20:37Z
+**User Input**: "A"
+**Action**: Recorded Q-FD4 A. A step attempt owns its outcome and backend
+result; stage nodes and the graph decide routing, retries, and verdicts; the
+run aggregate records the resulting step outcome; the backend decides none of
+them. Recorded the answer in the functional-design plan and updated AIDLC
+state. No code, commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 Q-FD5 fanout aggregation answer
+
+**Timestamp**: 2026-12-05T19:21:51Z
+**User Input**: "A" plus a question about how current in-memory fanout progress works
+**Action**: Recorded Q-FD5 A. One fanout aggregate owns entries and the final
+outcome; one backend choice applies to every entry; a child failure does not
+abort its siblings unless the operator cancels; progress is in memory and is
+lost on process exit. Recorded the answer in the functional-design plan and
+updated AIDLC state. Explained the current FanoutProgress implementation. No
+code, commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 Q-FD6 actors and authority answer
+
+**Timestamp**: 2026-12-05T19:22:59Z
+**User Input**: "A"
+**Action**: Recorded Q-FD6 A. The single local operator acts through the
+existing CLI and local UI. The engine owns orchestration. The backend executes
+only prepared work and cannot route, retry, cancel other runs, or change the
+view shape. Recorded the answer in the functional-design plan, marked Domain
+Exposition complete, and updated AIDLC state. No code, commit, push, deploy, or
+merge.
+**Status**: Recorded
+
+## Unit-7 Functional Design artifacts generated
+
+**Timestamp**: 2026-12-05T19:25:53Z
+**Inputs**: approved unit-7 requirements, approved application design, and Domain Exposition answers Q-FD1 through Q-FD6.
+**Action**: Generated `domain-entities.md`, `business-rules.md`,
+`business-logic-model.md`, and `frontend-components.md` under
+`aidlc-docs/construction/unit-7/functional-design/`. The domain model defines
+`Run` and `Fanout` aggregates, dependent `StepAttempt` and `FanoutEntry`
+entities, the run-scoped `BackendSession` port, value objects, the ERD,
+checkpoint projection, and the descent audit. Domain Standards DOMAIN-01
+through DOMAIN-08 were validated with no unresolved findings. Every FR-7.x and
+NFR-7.x is traced. The v2 fresh-start decision and Q-FD1 through Q-FD6 answers
+are recorded. No code, commit, push, deploy, or merge.
+**Status**: Complete, awaiting user approval.
+
+## Unit-7 Functional Design approval
+
+**Timestamp**: 2026-12-05T19:27:25Z
+**User Input**: "approved"
+**Action**: Recorded explicit approval of the unit-7 Functional Design artifacts.
+Marked the functional-design plan approved, marked the Functional Design stage
+complete in AIDLC state, and advanced the current stage to NFR Requirements.
+No code, commit, push, deploy, or merge.
+**Status**: Approved
+
+## Unit-7 NFR Requirements started
+
+**Timestamp**: 2026-12-05T19:27:57Z
+**Action**: Created the unit-7 NFR Requirements plan at
+`aidlc-docs/construction/plans/unit-7-nfr-requirements-plan.md` with four
+context questions: async backend contract implementation, dependency-direction
+guard, v1 data encounter behavior, and performance evidence. Updated AIDLC
+state. No code, commit, push, deploy, or merge.
+**Status**: Questions pending
+
+## Unit-7 NFR-Q1 async contract answer
+
+**Timestamp**: 2026-12-05T19:29:07Z
+**User Input**: "A"
+**Action**: Recorded NFR-Q1 A. The backend contract methods are async; the
+Docker session wraps the existing synchronous sandbox with asyncio.to_thread;
+the local CLI and graph keep a synchronous public entry point with one small
+asyncio.run bridge; no new runtime dependency. Updated the NFR plan and AIDLC
+state. No code, commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 NFR-Q2 dependency guard answer
+
+**Timestamp**: 2026-12-05T19:59:23Z
+**User Input**: "A"
+**Action**: Recorded NFR-Q2 A. Add an AST-based pytest guard that scans
+imports against an explicit allowed-dependency matrix. No new dependency; the
+matrix and failure messages stay reviewable in the test suite. Updated the NFR
+plan and AIDLC state. No code, commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 NFR-Q3 v1 data encounter answer
+
+**Timestamp**: 2026-12-05T19:59:46Z
+**User Input**: "B"
+**Action**: Recorded NFR-Q3 B. V2 ignores v1 data but prints one clear warning
+naming the v1 checkpoint or run directory, stating that it is not migrated and
+will not be used. V1 files are left untouched. Updated the NFR plan and AIDLC
+state. No code, commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 NFR-Q4 performance evidence answer
+
+**Timestamp**: 2026-12-05T20:01:07Z
+**User Input**: "A"
+**Action**: Recorded NFR-Q4 A. Keep the unit-5 precedent: practical targets
+measured during development and the real Docker plus real LLM end-to-end run,
+with no CI wall-clock gate. Updated the NFR plan and AIDLC state. No code,
+commit, push, deploy, or merge.
+**Status**: Recorded
+
+## Unit-7 NFR Requirements artifacts generated
+
+**Timestamp**: 2026-12-05T20:02:05Z
+**User Input**: "A" for NFR-Q1, followed by NFR-Q2 A, NFR-Q3 B, and NFR-Q4 A
+**Action**: Created
+`aidlc-docs/construction/unit-7/nfr-requirements/nfr-requirements.md` and
+`tech-stack-decisions.md`. The artifacts record the async contract with
+`asyncio.to_thread` and one `asyncio.run` bridge, the AST import guard, the v1
+data warning, the existing SQLite/checkpoint persistence for v2-created runs,
+the internal registry and test-only host backend, practical performance
+evidence, and the security, resiliency, and PBT compliance dispositions. NFR
+plan status is draft awaiting approval; AIDLC state updated. No code, commit,
+push, deploy, or merge.
+**Status**: Awaiting user approval
+
+## Unit-7 NFR Requirements approval
+
+**Timestamp**: 2026-12-05T20:03:40Z
+**User Input**: "approved"
+**Action**: Recorded NFR Requirements approval. Marked the NFR plan approved,
+recorded that NFR Design and Infrastructure Design remain skipped, and updated
+AIDLC state. Next stage: Code Generation Part 1 planning. No code, commit,
+push, deploy, or merge yet.
+**Status**: Approved
+
+## Unit-7 Code Generation plan created and approval prompt
+
+**Timestamp**: 2026-12-05T20:04:09Z
+**User Input**: "approved Continue to the code gate, commit and push everything"
+**Action**: Recorded NFR Requirements approval and created
+`aidlc-docs/construction/plans/unit-7-code-generation-plan.md`. The plan
+defines twelve TDD steps for the shared backend contract and registry, run
+model, Docker package, host seam proof, step executor, run coordinator, fanout,
+view read model, dependency guard, property tests, documentation, and full
+verification. Part 2 generation remains blocked until explicit approval of this
+plan. No application code was generated.
+**Status**: Awaiting code-generation plan approval
+
+## Unit-7 Code Generation plan approval
+
+**Timestamp**: 2026-12-05T20:05:02Z
+**User Input**: "approve code generation plan, but I'll run it through fabriek"
+**Action**: Recorded Code Generation Part 1 plan approval. The user will run the
+approved plan through the fabriek dev loop; the planning agent must not start
+implementation. Updated the code-generation plan status and AIDLC state. No
+application code was generated, committed, or pushed. The documentation branch
+is prepared for a pull request.
+**Status**: Approved; Part 2 delegated
+
+## Unit-7 PR #17 review remediation
+
+**Timestamp**: 2026-12-05T20:27:08Z
+**User Input**: "Drop the UI cancellation, it's out-of-scope. I don't think the cli supports it either. Otherwise agree"
+**Action**: Applied the accepted PR #17 review findings. Updated the AIDLC
+current stage; versioned the v2 checkpoint path; moved the full pipeline seam
+proof after graph integration; kept host-side built-in actions in the stage
+layer; aligned the code plan with the Functional Design aggregate model;
+removed UI/CLI cancellation claims and limited cancellation to internal
+interruption cleanup; separated retry attempts from resume replay; limited
+history reads to v2 runs; exempted existing core config/profile dependencies
+from the stdlib-only guard; marked the superseded question-file answers; and
+corrected the unit-15 non-goal. No code, commit, push, deploy, or merge.
+**Status**: Recorded
