@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: INCEPTION - unit 7 local shared-core requirements complete and awaiting approval with an internally pluggable backend registry; unit 14 public backend plugin API intent drafted; unit 15 Kubernetes/AKS external plugin intent drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No construction has started for unit 7, unit 14, or unit 15.
+- **Current Stage**: INCEPTION - unit 7 requirements approved and Workflow Planning complete, awaiting execution-plan approval. Unit 14 public backend plugin API intent and unit 15 Kubernetes/AKS external plugin intent are drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No construction has started for unit 7, unit 14, or unit 15.
 
 ## Workspace State
 - **Existing Code**: Yes
@@ -21,10 +21,10 @@
   2. Kernel-level sandboxing - kernel-enforced sandboxing for guardrails (namespaces/cgroups/seccomp via Docker)
 
 ## Execution Plan Summary
-- **Total Stages**: 12 planned
-- **Stages to Execute**: Application Design, Units Generation, Functional Design, NFR Requirements, Infrastructure Design, Code Generation, Build and Test
-- **Stages to Skip**: User Stories (user confirmed), NFR Design (no perf/HA work; container infra covered by Infrastructure Design)
-- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (pipeline model + viz; no Docker sandboxing from Claude Code) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements drafted, awaiting approval; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
+- **Total Stages**: 12 phase gates (Inception 7, Construction 6, Operations placeholder)
+- **Stages to Execute**: Application Design, Functional Design, NFR Requirements, Code Generation, Build and Test
+- **Stages to Skip**: User Stories (internal refactor), Units Generation (unit 7 is already one defined unit), NFR Design (project precedent: no perf/HA work), Infrastructure Design (no new infrastructure or deployment target)
+- **Unit Order**: Unit 1 output-passing fix + file-tool removal -> Unit 2 SDK hardening -> Unit 3 kernel-level sandboxing (vertical slices) -> Unit 4 Claude Dynamic Workflows driver (withdrawn) -> Unit 5 workspace egress isolation (complete) -> Unit 6 AKS proof of concept (complete 2026-12-05; branch only, never deployed) -> Unit 7 local shared core + internally pluggable Docker backend seam (requirements approved; Workflow Planning awaiting approval; local fanout and viz) -> Unit 14 public backend plugin API (intent only; follows unit 7) -> Unit 15 Kubernetes/AKS external plugin and cloud orchestration (intent only; follows unit 14)
 
 ## Extension Configuration
 - **Domain Standards**: Yes - enabled (Requirements Analysis, 2026-10-17)
@@ -33,6 +33,16 @@
 - **Property-Based Testing**: Yes (Partial) - pure functions + serialization round-trips only (Requirements Analysis, 2026-10-17)
 - **External Surfaces Validation**: Yes - enabled (rule set from the unit-10 postmortem, 2026-11-06; applies whenever the design depends on an SDK, external API, or auth flow)
 - **Evidence-First Infrastructure**: Yes - enabled (all rules blocking; EVI-03 applies when the repository terraform-provisions Coolify, N/A otherwise; effective from the next Infrastructure Design stage; 2026-11-30)
+
+### INCEPTION PHASE (unit-7 entry, 2026-12-05)
+
+- [x] Requirements Analysis - approved 2026-12-05T16:40:20Z (unit-7 requirements approved; zero-breaking-change upgrade requirement recorded as FR-7.2 and NFR-7.13)
+- [ ] User Stories - SKIP (internal architecture refactor; single operator; no new user-facing behavior)
+- [x] Workflow Planning - plan written 2026-12-05, awaiting approval (execution plan at `aidlc-docs/inception/plans/execution-plan.md`; unit-6 plan archived as `execution-plan-unit-6-archived.md`; stages: Application Design EXECUTE, Units Generation SKIP, Functional Design EXECUTE, NFR Requirements EXECUTE, NFR Design SKIP, Infrastructure Design SKIP, Code Generation and Build and Test EXECUTE)
+- [ ] Application Design - EXECUTE (next after plan approval)
+- [ ] Units Generation - SKIP (unit 7 is already one defined unit of work; implementation slices belong in the code-generation plan)
+
+---
 
 ###  INCEPTION PHASE (unit-6 re-entry, 2026-11-30)
 
@@ -138,12 +148,13 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Closeout record: `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md`.
 - Historical design intent: the unit was retargeted on 2026-11-30 from a simple cloud deployment to the cloud-native direction in planning-docs/068. The construction docs are retained as proof-of-concept history and carry a PoC status banner.
 
-### unit-7 (shared core with a local backend seam) - REQUIREMENTS DRAFTED (2026-12-05)
+### unit-7 (shared core with a local backend seam) - REQUIREMENTS APPROVED; WORKFLOW PLANNING AWAITING APPROVAL (2026-12-05)
 
 - Intent document: `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`.
 - Direction: one shared local product core, with Docker as the only supported production backend. Backend selection is an internally pluggable named registry and factory: another Fabriek-shipped backend can be added by implementing the internal contract and registering it, without editing orchestration. A test-only host-process backend proves factory selection. The contract is shaped so a public plugin API and external Kubernetes/AKS plugin can be added later without moving orchestration into them.
 - Scope for this unit: preserve the pipeline format, CLI, local fanout and viz experience, local history, and SQLite/checkpoint storage. No Kubernetes/AKS adapter, distributed store, persisted fanout, auth, tenancy, public plugin API, or external package discovery.
-- Requirements: `aidlc-docs/inception/requirements/unit-7-requirements.md` (draft awaiting user approval) and `unit-7-requirement-verification-questions.md` (answered).
+- Requirements: `aidlc-docs/inception/requirements/unit-7-requirements.md` (approved 2026-12-05T16:40:20Z) and `unit-7-requirement-verification-questions.md` (answered).
+- Workflow Planning: `aidlc-docs/inception/plans/execution-plan.md` (awaiting execution-plan approval).
 - Supersedes the earlier unit-7 Linux-native intent, which is archived at `aidlc-docs/unit-7-intent-linux-native-sandboxing.md`.
 - No unit-7 construction has started.
 

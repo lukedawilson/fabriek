@@ -1,6 +1,6 @@
 # Unit-7 Requirements (shared core, local backend)
 
-> **Status: REQUIREMENTS COMPLETE - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: REQUIREMENTS APPROVED (2026-12-05T16:40:20Z).**
 > Unit 7 is a behavior-preserving local refactor. It establishes the shared
 > orchestration, run/state, fanout, and view seams around the existing local
 > Docker backend and makes backend selection internally pluggable. The public
