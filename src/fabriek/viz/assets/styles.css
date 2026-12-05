@@ -312,6 +312,25 @@ cds-accordion-item::part(content) { padding: 0; }
   #pipeline-panel { overflow-x: auto; }
 }
 
+/* Cluster control-plane views ---------------------------------------- */
+.login-panel { width: min(420px, calc(100% - 32px)); margin: 10vh auto 0; }
+.login-panel .panel-h h1 { margin: 0; font-size: 13px; font-weight: 600; }
+.login-form { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; }
+.login-form button {
+  align-self: flex-start; padding: 8px 16px; cursor: pointer;
+  border: 1px solid var(--cds-interactive);
+  background: var(--cds-interactive); color: var(--cds-background);
+  font-family: inherit; font-size: 13px;
+}
+.login-form button:hover { filter: brightness(1.1); }
+.run-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.run-card { padding-bottom: 10px; }
+.run-card .panel-h { margin-bottom: 10px; }
+.run-card .hdr-link { padding-left: 0; }
+
 /* History view ------------------------------------------------------- */
 .hdr-link {
   color: var(--cds-link-primary); text-decoration: none; font-size: 12px;

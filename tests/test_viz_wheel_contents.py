@@ -33,9 +33,10 @@ def test_wheel_contains_viz_vendor_files(tmp_path: Path) -> None:
         for p in VENDOR_DIR.iterdir()
         if p.is_file()
     }
-    # The login shim is served from disk at runtime (cluster_views local
-    # assets), so it too must ship inside the wheel.
+    # The login shim and the shared stylesheet are served from disk at
+    # runtime (cluster_views local assets), so they must ship inside the wheel.
     expected.add("fabriek/viz/assets/text-input.js")
+    expected.add("fabriek/viz/assets/styles.css")
     assert expected, "source-tree vendor/ is empty; run tools/vendor_carbon_wc.py"
 
     # --no-build-isolation keeps the suite offline: an isolated build env

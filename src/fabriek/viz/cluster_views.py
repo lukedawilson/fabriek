@@ -307,6 +307,7 @@ def _state_chip(state: RunState) -> str:
 
 
 _THEMES_CSS: str | None = None
+_VIZ_CSS: str | None = None
 
 
 def _themes_css() -> str:
@@ -316,6 +317,15 @@ def _themes_css() -> str:
                   encoding="ascii") as handle:
             _THEMES_CSS = handle.read()
     return _THEMES_CSS
+
+
+def _viz_css() -> str:
+    global _VIZ_CSS
+    if _VIZ_CSS is None:
+        with open(os.path.join(_ASSET_DIR, "styles.css"),
+                  encoding="ascii") as handle:
+            _VIZ_CSS = handle.read()
+    return _VIZ_CSS
 
 
 def _page(title: str, body: str, viewer_id: str) -> str:
@@ -331,18 +341,20 @@ def _page(title: str, body: str, viewer_id: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_esc(title)}</title>
-<style>{_themes_css()}</style>
+<style>{_themes_css()}{_viz_css()}</style>
 {scripts}
 {local}
 </head>
 <body class="cds-theme-zone-g100">
-<header data-testid="viz-header">
+<header class="hdr" data-testid="viz-header">
 <span data-testid="viewer-identity">{_esc(viewer_id or "anonymous viewer")}</span>
-<a href="/reporting" data-testid="reporting-link">Reporting</a>
-<form method="post" action="/logout"><button type="submit" data-testid="logout-button">Sign out</button></form>
+<div class="hdr-right">
+<a class="hdr-link" href="/reporting" data-testid="reporting-link">Reporting</a>
+<form method="post" action="/logout"><button class="hdr-link" type="submit" data-testid="logout-button">Sign out</button></form>
 <cds-button data-testid="theme-toggle" kind="ghost" size="sm">Theme</cds-button>
+</div>
 </header>
-<main>{body}</main>
+<main class="runs-shell">{body}</main>
 <script>
 (function () {{
   var button = document.querySelector('[data-testid="theme-toggle"]');
@@ -363,34 +375,39 @@ def _page(title: str, body: str, viewer_id: str) -> str:
 def render_login(*, error: str = "") -> str:
     message = (f'<p data-testid="login-error" role="alert">{_esc(error)}</p>'
                if error else "")
-    body = f"""<section data-testid="login-panel">
-<h1>Sign in</h1>
-<form method="post" action="/login" data-testid="login-form">
+    body = f"""<section class="panel login-panel" data-testid="login-panel">
+<div class="panel-h"><h1>Sign in</h1></div>
+<div class="aggregate-body">
+<form class="login-form" method="post" action="/login" data-testid="login-form">
 <cds-text-input data-testid="token-input" name="token" type="password"
  label="Access token" required></cds-text-input>
 <button type="submit" data-testid="login-submit">Sign in</button>
 </form>
 {message}
+</div>
 </section>"""
     return _page("fabriek sign in", body, "")
 
 
 def render_run_card(run: Run) -> str:
     progress = "completed" if run.state is RunState.COMPLETED else "in progress"
-    return f"""<article class="run-card" data-testid="run-card">
-<div data-testid="run-repo">{_esc(run.repo_url)}</div>
+    return f"""<article class="panel run-card" data-testid="run-card">
+<div class="panel-h" data-testid="run-repo">{_esc(run.repo_url)}</div>
+<div class="aggregate-body">
 <div data-testid="run-ref">{_esc(run.git_ref)}</div>
 {_state_chip(run.state)}
 <div data-testid="run-age">{_esc(age(run.created_at))}</div>
 <div data-testid="run-progress">{progress}</div>
-<a href="/runs/{quote(run.run_id)}" data-testid="run-link">Open run</a>
+<a class="hdr-link" href="/runs/{quote(run.run_id)}" data-testid="run-link">Open run</a>
+</div>
 </article>"""
 
 
 def render_landing(viewer_id: str, runs: Iterable[Run]) -> str:
     cards = "".join(render_run_card(run) for run in runs)
-    body = f"""<section data-testid="run-list">{cards or '<p>No runs yet.</p>'}</section>
-<aside data-testid="submit-hint"><code>fabriek &lt;pipeline.yaml&gt; --cluster</code></aside>"""
+    body = f"""<h1>Runs</h1>
+<section class="run-list" data-testid="run-list">{cards or '<p>No runs yet.</p>'}</section>
+<aside class="panel aggregate-body" data-testid="submit-hint"><code>fabriek &lt;pipeline.yaml&gt; --cluster</code></aside>"""
     return _page("fabriek runs", body, viewer_id)
 
 

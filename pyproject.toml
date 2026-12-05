@@ -113,7 +113,7 @@ fabriek = ["py.typed"]
 # The viz page loads Carbon web-component modules from /vendor/* at runtime;
 # server.py serves them from this directory on disk (see
 # tests/test_viz_wheel_contents.py).
-"fabriek.viz" = ["vendor/*", "assets/text-input.js"]
+"fabriek.viz" = ["vendor/*", "assets/text-input.js", "assets/styles.css"]
 "fabriek.cluster" = ["manifests/*.yaml"]
 
 [tool.pytest.ini_options]

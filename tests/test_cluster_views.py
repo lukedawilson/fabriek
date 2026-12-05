@@ -118,6 +118,15 @@ def test_login_page_wires_the_vendored_text_input():
     assert "HttpOnly" not in html
 
 
+def test_login_page_uses_the_shared_viz_stylesheet_and_layout():
+    html = render_login()
+    assert ".login-panel" in html
+    assert ".login-form" in html
+    assert 'class="hdr"' in html
+    assert 'class="runs-shell"' in html
+    assert 'class="panel login-panel"' in html
+
+
 def test_per_run_view_has_all_panels(store):
     run = _run(store, owner="o1")
     store.record_step(run_id=run.run_id, step_name="test",
@@ -260,6 +269,10 @@ def test_cluster_page_loads_vendored_carbon(store):
     assert "cds-theme-zone-g100" in html
     assert "--cds-" in html
     assert 'data-testid="theme-toggle"' in html
+    assert 'class="hdr"' in html
+    assert 'class="runs-shell"' in html
+    assert 'class="run-list"' in html
+    assert 'class="panel run-card"' in html
 
 
 def test_vendor_assets_are_served(store):
