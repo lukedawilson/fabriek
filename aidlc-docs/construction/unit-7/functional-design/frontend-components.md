@@ -1,6 +1,6 @@
 # Unit-7 Functional Design - Frontend Components
 
-> **Status: DRAFT - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: APPROVED (2026-12-05T19:27:25Z).**
 > Unit 7 is a data-source refactor for the existing local UI. It adds no new
 > page, component, visual style, or interaction. This file records the current
 > component boundaries so the implementing agent does not redesign them.
@@ -37,7 +37,7 @@
 
 ### History and stats
 
-- Input: existing history records and reporting metrics.
+- Input: v2 history records and reporting metrics. V1 files are not exposed.
 - Displayed state: filters, run list, status, duration, verdicts, artifacts,
   and charts.
 - The view read model returns the same payload keys. It does not recompute
@@ -49,7 +49,7 @@
 - Open the local page through the existing automatic browser path.
 - Poll the existing data routes.
 - Click a run or fanout row to open its existing detail page.
-- Cancel through the existing local cancellation path.
+- Stop through the existing Ctrl+C/SIGINT process path. No cancel control or route is added.
 
 No new button, form, route, or keyboard interaction is introduced.
 

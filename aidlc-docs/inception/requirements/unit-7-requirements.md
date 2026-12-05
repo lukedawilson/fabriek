@@ -8,6 +8,9 @@
 > preservation and storage migration remain under FR-7.3 and FR-7.8 until a
 > separate decision changes them. The user then answered "C": v2 may start
 > fresh and does not need to read or migrate v1 run history or checkpoints.
+> **Review remediation 2026-12-05:** FR-7.7 now distinguishes backend-executed
+> steps from trusted host-side built-in actions. V2 writes a distinct
+> `loop-checkpoints-v2.sqlite`; v1 history is not exposed.
 > Unit 7 is a behavior-preserving local refactor. It establishes the shared
 > orchestration, run/state, fanout, and view seams around the existing local
 > Docker backend and makes backend selection internally pluggable. The public
@@ -81,11 +84,13 @@ answers in `unit-7-requirement-verification-questions.md`.
   shall not import orchestration traversal, routing, retry, verdict, fanout, or
   view logic. Unit 7 remains one `fabriek` distribution, but the module
   boundary shall be enforceable so packages can be separated later.
-- **FR-7.7 One step execution path**: Command, action, agent, brief, and any
-  other supported local step kind shall use the same shared stage dispatch and
-  the same backend execution contract. The backend receives a prepared
-  execution request and returns a result; it does not choose stages, parse
-  verdicts, decide retries, or alter run outcomes.
+- **FR-7.7 One step execution path**: Command, sandbox action, agent, brief,
+  and any other backend-executed local step kind shall use the same shared
+  stage dispatch and the same backend execution contract. Trusted host-side
+  built-in actions (currently `commit`) remain stage-layer functions and do
+  not enter the backend. The backend receives a prepared execution request and
+  returns a result; it does not choose stages, parse verdicts, decide retries,
+  or alter run outcomes.
 
 ### Run state, fanout, and view models (FR-7.8 - FR-7.11)
 

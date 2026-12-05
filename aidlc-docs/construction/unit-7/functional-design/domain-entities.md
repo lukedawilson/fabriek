@@ -1,6 +1,6 @@
 # Unit-7 Functional Design - Domain Entities
 
-> **Status: DRAFT - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: APPROVED (2026-12-05T19:27:25Z).**
 > This model is derived from the approved unit-7 requirements, the approved
 > application design, and the six Domain Exposition answers in
 > `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`.
@@ -40,8 +40,8 @@ One `Run` represents one local pipeline execution for one subject.
 | `subject` | The loader-resolved or configured subject for the run. |
 | `pipeline` | The pipeline definition followed by the run. |
 | `status` | `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, or `CANCELLED`. |
-| `attempt` | Current pipeline attempt number, starting at 1. |
-| `max_attempts` | Attempt ceiling from pipeline config or the CLI override. |
+| `attempt` | Current retry-budget attempt number, starting at 1. It does not count resume-prelude replay. |
+| `max_attempts` | Retry-budget ceiling from pipeline config or the CLI override. Resume replay does not consume it. |
 | `step_attempts` | Ordered `StepAttempt` entities created in the active process; the checkpoint persists the attempt number, verdicts, artifacts, notes, and retries that are the existing attempt record. |
 | `verdicts` | Per-step verdict map: `pass`, `fail`, or `unverifiable`. |
 | `artifacts` | Per-step captured artifact values. |
@@ -71,8 +71,9 @@ Behaviour:
 - `fail(step_name, failure_class)` moves the run to `FAILED`.
 - `succeed()` moves the run to `SUCCEEDED` only when the graph reaches the
   success terminal.
-- `cancel(reason)` moves a non-terminal run to `CANCELLED`; terminal runs are
-  unchanged.
+- `cancel(reason)` moves a non-terminal run to `CANCELLED` for process
+  interruption cleanup; terminal runs are unchanged. It is not a CLI or UI
+  cancellation feature.
 - `resume_from(checkpoint)` rebuilds the aggregate from a v2 checkpoint and
   records the resume entry point. A missing checkpoint for a resumed run is a
   loud error, not a fresh run.
@@ -91,7 +92,9 @@ One `StepAttempt` represents one attempt at one pipeline step.
 | Field | Meaning |
 | --- | --- |
 | `step_name` | Pipeline step name. |
-| `attempt_no` | Per-step attempt number, starting at 1. |
+| `attempt_no` | Per-step retry-budget attempt number, starting at 1. |
+| `invocation_no` | Monotonic per-run invocation number, incremented for every step execution including resume-prelude replay. |
+| `is_replay` | True when this invocation is a resume-prelude replay; it does not consume `max_attempts`. |
 | `outcome` | `PASSED`, `FAILED`, `CANCELLED`, or `UNVERIFIABLE`. |
 | `backend_result` | `BackendResult` returned by the session, nullable before execution. |
 | `failure_class` | Structural failure classification, when the attempt failed. |
@@ -103,7 +106,8 @@ Behaviour:
 
 - `complete(result, outcome)` records the backend result and the stage-node
   outcome. It does not choose routing or retries.
-- `cancel(reason)` moves an active attempt to `CANCELLED`.
+- `cancel(reason)` moves an active attempt to `CANCELLED` during interruption
+  cleanup.
 - `to_step_result()` returns the immutable step result used by snapshots,
   checkpoint projection, and view payloads.
 - `is_terminal()` reports whether the attempt can accept another result.
@@ -132,8 +136,9 @@ Behaviour:
   transition to the `FanoutEntry`.
 - `repo_finished(repo_name, outcome)` records the repository outcome and marks
   any still-active entries in that repository as aborted.
-- `cancel(reason)` marks the fanout cancelled and marks every active entry
-  cancelled. It is the only operation that aborts siblings.
+- `cancel(reason)` marks the fanout interrupted and cancels active entries
+  during parent-process interruption cleanup. It is the only operation that
+  aborts siblings.
 - `finish(exit_code, interrupted)` records the terminal state and outcome.
 - `exit_code()` returns 0 only when every entry passed and every repository
   reported success.

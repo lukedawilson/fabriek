@@ -1,6 +1,6 @@
 # Unit-7 NFR Requirements (shared core, local backend seam)
 
-> **Status: NFR REQUIREMENTS DRAFT - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: NFR REQUIREMENTS APPROVED (2026-12-05T20:03:40Z).**
 
 Stage: CONSTRUCTION - NFR Requirements. Date: 2026-12-05. Sources:
 `aidlc-docs/inception/requirements/unit-7-requirements.md`, the approved

@@ -1,5 +1,14 @@
 # Components - Unit 7 Shared Core with a Local Backend Seam
 
+
+> **Functional Design refinement (2026-12-05):** `RunCoordinator` and
+> `FanoutOrchestrator` are not retained as separate v2 services. Run
+> lifecycle is realized by the `Run` aggregate plus the existing
+> `run_pipeline` entry point and `GraphRunner` port. Fanout lifecycle is
+> realized by the `Fanout` aggregate plus the `FanoutLauncher` port. The
+> names below are retained as Application Design history; Code Generation
+> follows the approved Functional Design aggregate model. Backend/session cancel operations are internal interruption cleanup, not a CLI or UI feature.
+
 **Status**: Application Design artifact, generated 2026-12-05.
 **Scope**: local, behavior-preserving refactor. No Kubernetes/AKS code, no
 storage migration, no public plugin API, and no UI redesign.
@@ -17,11 +26,9 @@ third sibling, loaded through the same engine composition path when it exists.
 | --- | --- | --- | --- | --- |
 | **BackendContract** | `src/fabriek/core/backend/` | Dependency-free backend contract | Define provider, session, capability, request, result, export, cancellation, and error value types. Define the lifecycle order. Define no Docker or Kubernetes concept. | `BackendProvider`, `BackendSession`, `BackendCapabilities`, `BackendOpenRequest`, `PreparedWorkspace`, `ExecutionRequest`, `ExecutionResult`, `ExportRequest`, `ExportReport`, `BackendError` |
 | **BackendRegistry** | `src/fabriek/core/backend/registry.py` | Internal named provider registry | Register providers by name, reject duplicate names, reject unknown names, expose the registered names, and create providers through the registry. It never imports an adapter. | `BackendRegistry.register`, `BackendRegistry.get`, `BackendRegistry.names` |
-| **RunModel** | `src/fabriek/core/run/` | Immutable shared run and step-result value objects | Represent the run identity, status, attempt, timestamps, artifacts, notes, verified state, and step outcomes. Provide explicit lossless mappers to and from the existing `LoopState` and checkpoint projection. | `RunSnapshot`, `StepResult`, `RunProjection`, `run_snapshot_from_loop_state`, `loop_state_from_run_snapshot` |
-| **RunCoordinator** | `src/fabriek/core/orchestration/` | Shared run lifecycle authority | Own run start, backend session creation, the pipeline-runner call, finalization, cancellation, and checkpoint projection. It does not parse the pipeline, route steps, or decide retries. | `RunCoordinator.start`, `RunCoordinator.run`, `RunCoordinator.cancel`, `RunCoordinator.finish` |
+| **RunModel** | `src/fabriek/core/run/` | Shared run aggregate and immutable snapshots | Own run start, backend session scope, the pipeline-runner call, finalization, interruption cleanup, checkpoint projection, and the immutable run/step snapshots. It does not parse the pipeline, route steps, or decide retries. | `Run`, `RunSnapshot`, `StepResult`, `RunProjection`, `run_snapshot_from_loop_state`, `loop_state_from_run_snapshot` |
 | **StepExecutor** | `src/fabriek/core/orchestration/step_executor.py` | Single execution path for prepared steps | Call `provision` and `execute` on the active session, normalize the shared result, and return the backend outcome. It does not decide the next step, retry policy, or verdict. | `StepExecutor.provision`, `StepExecutor.execute` |
-| **FanoutModel** | `src/fabriek/core/fanout/` | Shared fanout state and progress model | Promote the existing thread-safe `FanoutProgress` behavior into the shared core. Represent the fanout, entries, child states, cancellation, and final aggregation. Keep progress in memory only. | `FanoutSnapshot`, `FanoutEntry`, `FanoutProgress` |
-| **FanoutOrchestrator** | `src/fabriek/core/fanout/orchestrator.py` | Shared fanout coordination | Select one backend for the whole fanout, launch entries through a launcher port, observe children, cancel the group, and assemble the final result. It does not own a UI or a process-spawning implementation. | `FanoutOrchestrator.start`, `FanoutOrchestrator.snapshot`, `FanoutOrchestrator.cancel`, `FanoutOrchestrator.finish` |
+| **FanoutModel** | `src/fabriek/core/fanout/` | Shared fanout aggregate and progress model | Promote the existing thread-safe `FanoutProgress` behavior into the shared core. Own the fanout entries, interruption transitions, and final aggregation; use the `FanoutLauncher` port for launch and observation. Keep progress in memory only. | `Fanout`, `FanoutSnapshot`, `FanoutEntry`, `FanoutProgress` |
 | **FanoutLauncher** | `src/fabriek/core/fanout/launcher.py` | Launcher port | Define launch, observation, and cancellation operations for a fanout execution. The local parent/child process launcher implements it. | `FanoutLauncher.launch`, `FanoutLauncher.observe`, `FanoutLauncher.cancel` |
 | **ViewReadModel** | `src/fabriek/core/view/` | Shared read model for the current local UI | Build the existing page payloads for graph, stage, fanout, stats, and history from injected run and fanout sources. Return data only. It does not render markup, serve HTTP, or compute metrics. | `ViewReadModel.run_page`, `ViewReadModel.fanout_page`, `ViewReadModel.history_page`, `ViewReadModel.stats_page` |
 | **DockerBackendPackage** | `src/fabriek/backends/docker/` | Built-in backend adapter package | Implement the backend provider and session over the existing Docker run-scoped sandbox. Own Docker-specific helpers. Depend on `fabriek.core` only. | `DockerBackendProvider`, `DockerBackendSession` |
@@ -33,11 +40,11 @@ third sibling, loaded through the same engine composition path when it exists.
 
 | Component | Location | Change |
 | --- | --- | --- |
-| **GraphRunner** | `src/fabriek/engine/graph.py` | Keep the LangGraph state graph and SQLite checkpointer. Use `RunModel` mappers when reading and writing checkpoint state. Expose the pipeline-runner operation used by `RunCoordinator`. Keep traversal, routing, retry, and verdict semantics in the stage layer. |
+| **GraphRunner** | `src/fabriek/engine/graph.py` | Keep the LangGraph state graph and SQLite checkpointer. Use `RunModel` mappers when reading and writing checkpoint state. Expose the pipeline-runner operation used by the `Run` aggregate. Keep traversal, routing, retry, and verdict semantics in the stage layer. |
 | **StageNodes** | `src/fabriek/engine/stages.py` | Keep the agent, brief, command, action, router, and bump nodes. Replace each direct backend call with `StepExecutor`. Keep all traversal, retry, routing, verdict, artifact, and note semantics here. |
 | **AgentExecution** | `src/fabriek/engine/agents.py` | Keep SDK agent loading and the terminal tool. Route the terminal command path through `StepExecutor` so agent steps use the same execution path as other step kinds. |
 | **SandboxSurface** | `src/fabriek/engine/isolation.py` | Move the Docker implementation and Docker-specific helpers to `fabriek.backends.docker`. Keep only shared low-level pieces that do not belong to the backend contract. Remove long-lived re-export shims as each slice lands. |
-| **FanoutEntryPoint** | `src/fabriek/engine/fanout.py` | Keep fanout argument handling and local composition. Use `FanoutOrchestrator` and `LocalFanoutLauncher`. Preserve current CLI behavior and console output. |
+| **FanoutEntryPoint** | `src/fabriek/engine/fanout.py` | Keep fanout argument handling and local composition. Use the `Fanout` aggregate and `LocalFanoutLauncher`. Preserve current CLI behavior and console output. |
 | **Cli** | `src/fabriek/engine/cli.py` | Compose the engine through `EngineComposition`. Keep the existing CLI options and exit behavior. Do not add a backend flag or environment selector in unit 7. |
 | **VizServer** | `src/fabriek/viz/server.py` | Serve the existing pages from `ViewReadModel` outputs. Keep the current routes, HTML, assets, and fanout page behavior. |
 | **RunsView** | `src/fabriek/viz/runs_view.py` | Move reusable history projections behind `ViewReadModel` where they fit. Keep compatibility for existing payload tests during the slice, then remove duplicate logic. |
@@ -79,11 +86,11 @@ component signatures precise.
 | Requirement | Components |
 | --- | --- |
 | FR-7.1, FR-7.2 | EngineComposition, Cli, ViewReadModel; no pipeline or CLI surface changes |
-| FR-7.3, FR-7.8 | RunModel, RunCoordinator, GraphRunner, SQLite checkpoint projection |
-| FR-7.4, FR-7.7 | RunCoordinator, StepExecutor, StageNodes, BackendContract |
+| FR-7.3, FR-7.8 | RunModel, Run aggregate, GraphRunner, SQLite checkpoint projection |
+| FR-7.4, FR-7.7 | Run aggregate, StepExecutor, StageNodes, BackendContract |
 | FR-7.5, FR-7.17 | BackendContract, BackendRegistry, EngineComposition, DockerBackendPackage, HostProcessBackend |
 | FR-7.6 | Component dependency rules and import tests |
-| FR-7.9, FR-7.11 | FanoutModel, FanoutOrchestrator, FanoutLauncher, LocalFanoutLauncher |
+| FR-7.9, FR-7.11 | FanoutModel, Fanout aggregate, FanoutLauncher, LocalFanoutLauncher |
 | FR-7.10 | ViewReadModel, VizServer, RunsView |
 | FR-7.12 | EngineComposition, existing config and credential handling |
 | FR-7.13 | BackendContract kept internal; no public plugin API in unit 7 |

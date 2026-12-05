@@ -1,5 +1,14 @@
 # Services - Unit 7 Shared Core with a Local Backend Seam
 
+
+> **Functional Design refinement (2026-12-05):** `Run` and
+> `Fanout` are not retained as separate v2 services. Run
+> lifecycle is realized by the `Run` aggregate plus the existing
+> `run_pipeline` entry point and `GraphRunner` port. Fanout lifecycle is
+> realized by the `Fanout` aggregate plus the `FanoutLauncher` port. The
+> names below are retained as Application Design history; Code Generation
+> follows the approved Functional Design aggregate model. Backend/session cancel operations are internal interruption cleanup, not a CLI or UI feature.
+
 **Status**: Application Design artifact, generated 2026-12-05.
 **Domain Standards note**: this document is a descent audit, not a service-layer
 proposal. It records where behavior already belongs and what, if anything, must
@@ -13,8 +22,8 @@ are in-process objects:
 
 | Collaborator | Kind | Boundary |
 | --- | --- | --- |
-| `RunCoordinator` | In-process application service | Owns one local run lifecycle and backend session scope |
-| `FanoutOrchestrator` | In-process application service | Owns one fanout group and child observation |
+| `Run` aggregate | Aggregate root | Owns one local run lifecycle and backend session scope |
+| `Fanout` aggregate | Aggregate root | Owns one fanout group and interruption transitions |
 | `StepExecutor` | In-process execution service | Executes one prepared step through the active backend session |
 | `ViewReadModel` | In-process read-model service | Builds existing page payloads from injected sources |
 | `EngineComposition` | Composition root | Registers and selects a backend; not a domain service |
@@ -32,13 +41,13 @@ own the behavior without weakening the model.
 | Capability | Helper | Value object | Entity method | New entity | Domain service | Application service |
 | --- | --- | --- | --- | --- | --- | --- |
 | Validate and load a pipeline | Existing `core.config` loader | `PipelineConfig`, `StepConfig` | None | None | None | Existing CLI and config loader |
-| Start a run and open a backend session | Existing CLI argument handling | `RunStartRequest`, `BackendOpenRequest` | None | None at Application Design; Functional Design decides run identity | None | `RunCoordinator.start` |
-| Prepare and execute one step | Existing workspace and mount helpers | `ExecutionRequest`, `ExecutionResult` | None | None | `StepExecutor` | `RunCoordinator` through the pipeline runner |
-| Run the pipeline graph | Existing `engine.graph` | `RunSnapshot` | None | None | `GraphRunner` through the `PipelineRunner` port | `RunCoordinator.run` |
-| Persist and resume a run | Existing `SqliteSaver` and state files | `RunSnapshot`, `StepResult` | None | None | `RunProjection` mappers | `RunCoordinator.finish` and `GraphRunner` |
+| Start a run and open a backend session | Existing CLI argument handling | `RunStartRequest`, `BackendOpenRequest` | None | None at Application Design; Functional Design decides run identity | None | `Run.start` |
+| Prepare and execute one step | Existing workspace and mount helpers | `ExecutionRequest`, `ExecutionResult` | None | None | `StepExecutor` | `Run` through the pipeline runner |
+| Run the pipeline graph | Existing `engine.graph` | `RunSnapshot` | None | None | `GraphRunner` through the `PipelineRunner` port | `Run.run` |
+| Persist and resume a run | Existing `SqliteSaver` and state files | `RunSnapshot`, `StepResult` | None | None | `RunProjection` mappers | `Run.finish` and `GraphRunner` |
 | Select one backend for a run | Existing configuration and registry lookup | `BackendCapabilities` | None | None | `BackendRegistry` | `EngineComposition` |
-| Launch a fanout group | Existing manifest loader | `FanoutRequest`, `FanoutEntry` | None | None | `FanoutOrchestrator` | `FanoutOrchestrator.start` |
-| Observe and cancel fanout children | Existing process helpers | `FanoutObservation`, `FanoutSnapshot` | None | None | `FanoutOrchestrator` | `FanoutOrchestrator` and `LocalFanoutLauncher` |
+| Launch a fanout group | Existing manifest loader | `FanoutRequest`, `FanoutEntry` | None | None | `Fanout` | `Fanout.plan` |
+| Observe and cancel fanout children | Existing process helpers | `FanoutObservation`, `FanoutSnapshot` | None | None | `Fanout` | `Fanout` and `LocalFanoutLauncher` |
 | Build local page payloads | Existing reporting sources and metrics | `ViewPayload`, `ViewReadModel` inputs | None | None | `ViewReadModel` | Local viz server |
 | Serve the local pages | Existing HTTP handlers and assets | None | None | None | None | Existing `viz.server` |
 
@@ -55,9 +64,9 @@ ports required by component signatures.
    configuration.
 2. `EngineComposition` builds the internal registry and selects the Docker
    provider by name. Unit 7 has no CLI backend selector.
-3. `RunCoordinator.start` asks the provider to open a run-scoped
+3. `Run.start` asks the provider to open a run-scoped
    `BackendSession` and creates the initial `RunSnapshot`.
-4. `RunCoordinator.run` invokes the `PipelineRunner` port. `GraphRunner`
+4. `Run.run` invokes the `PipelineRunner` port. `GraphRunner`
    traverses the existing LangGraph state graph and keeps the current routing,
    retry, verdict, and checkpoint behavior.
 5. Each stage-node kind prepares an `ExecutionRequest` and calls
@@ -66,18 +75,18 @@ ports required by component signatures.
    `BackendSession.execute` and returns an `ExecutionResult`.
 7. The stage node interprets the result, updates the shared run view, and
    hands control back to the graph.
-8. `RunCoordinator.finish` asks the session to export when required, closes
+8. `Run.finish` asks the session to export when required, closes
    the session, and returns the final `RunSnapshot`.
 
 ### Local fanout
 
 1. `cli` and `engine.fanout` keep the existing fanout invocation and manifest
    loading.
-2. `FanoutOrchestrator.start` selects one backend for the whole fanout and
+2. `Fanout.plan` selects one backend for the whole fanout and
    creates the shared `FanoutSnapshot`.
 3. `LocalFanoutLauncher` starts the existing child processes and reports
    observations into the shared progress model.
-4. `FanoutOrchestrator` handles cancellation and final assembly. It does not
+4. `Fanout` handles cancellation and final assembly. It does not
    spawn processes itself.
 5. The existing console output and local fanout page consume the same live
    state through `ViewReadModel`.

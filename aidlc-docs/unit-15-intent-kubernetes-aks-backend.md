@@ -214,7 +214,7 @@ a clear diagnostic.
 - A distributed run store or remote transaction protocol unless topology A is
   explicitly selected.
 - Changing the pipeline format or existing local CLI behavior.
-- A separate published Kubernetes distribution.
+- Bundling Kubernetes code in the core distribution.
 
 ## Open questions for Functional Design
 

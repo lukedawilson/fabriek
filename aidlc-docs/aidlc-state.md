@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: CONSTRUCTION - unit 7 NFR Requirements in progress (started 2026-12-05T19:27:57Z; NFR-Q1 through NFR-Q3 answered, NFR-Q4 pending). Functional Design approved 2026-12-05T19:27:25Z. Application Design approved 2026-12-05T18:49:06Z; Domain Exposition complete; domain, business-rule, business-logic, and frontend-component artifacts generated. Requirements and the execution plan are approved. Unit 14 public backend plugin API intent and unit 15 Kubernetes/AKS external plugin intent are drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No construction has started for unit 7, unit 14, or unit 15.
+- **Current Stage**: CONSTRUCTION - unit 7 Code Generation Part 1 approved (2026-12-05T20:05:02Z); Part 2 delegated to the fabriek dev loop and not started. NFR Requirements approved 2026-12-05T20:03:40Z. Functional Design approved 2026-12-05T19:27:25Z. Application Design approved 2026-12-05T18:49:06Z; Domain Exposition complete; domain, business-rule, business-logic, and frontend-component artifacts generated. Requirements and the execution plan are approved. Unit 14 public backend plugin API intent and unit 15 Kubernetes/AKS external plugin intent are drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No code generation has started for unit 7, unit 14, or unit 15.
 
 ## Workspace State
 - **Existing Code**: Yes

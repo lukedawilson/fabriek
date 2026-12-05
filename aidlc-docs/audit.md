@@ -1775,3 +1775,18 @@ implementation. Updated the code-generation plan status and AIDLC state. No
 application code was generated, committed, or pushed. The documentation branch
 is prepared for a pull request.
 **Status**: Approved; Part 2 delegated
+
+## Unit-7 PR #17 review remediation
+
+**Timestamp**: 2026-12-05T20:27:08Z
+**User Input**: "Drop the UI cancellation, it's out-of-scope. I don't think the cli supports it either. Otherwise agree"
+**Action**: Applied the accepted PR #17 review findings. Updated the AIDLC
+current stage; versioned the v2 checkpoint path; moved the full pipeline seam
+proof after graph integration; kept host-side built-in actions in the stage
+layer; aligned the code plan with the Functional Design aggregate model;
+removed UI/CLI cancellation claims and limited cancellation to internal
+interruption cleanup; separated retry attempts from resume replay; limited
+history reads to v2 runs; exempted existing core config/profile dependencies
+from the stdlib-only guard; marked the superseded question-file answers; and
+corrected the unit-15 non-goal. No code, commit, push, deploy, or merge.
+**Status**: Recorded

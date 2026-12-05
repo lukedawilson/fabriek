@@ -1,13 +1,19 @@
 # Unit-7 Requirement Verification Questions
 
-Scope note: the direction is fixed by `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`
-and its Keep / Adapt / Retire salvage matrix: one shared core, local Docker and
-Kubernetes/AKS as backend adapters, shared orchestration/run/fanout/view models,
-local fanout and viz for now, and a later unit for cloud fanout and serving. These
-questions cover only requirements-level gaps that remain after that intent. They do
-not re-open the architecture, the salvage matrix, or the extraction rule that a
-backend must never own pipeline traversal, routing, retries, verdicts, fanout
-grouping, or the view model.
+Scope note: the direction is fixed by
+`aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`: one shared core,
+local Docker only, shared orchestration/run/fanout/view models, and local fanout
+and viz. Kubernetes/AKS is deferred to unit 15; the public plugin API is unit 14.
+These questions cover only requirements-level gaps that remain after that intent.
+They do not re-open the architecture or the extraction rule that a backend must
+never own pipeline traversal, routing, retries, verdicts, fanout grouping, or the
+view model.
+
+> **Amendment 2026-12-05:** Unit 7 is now a v2 release with no v1 compatibility
+> requirement. The Kubernetes adapter and salvage matrix are moved to unit 15.
+> V1 run history and loop checkpoints may be ignored and are not migrated. The
+> original Q8 and Q9 answers below are retained as history but are superseded by
+> FR-7.2 and FR-7.3.
 
 Extension opt-ins: already resolved in `aidlc-docs/aidlc-state.md` under Extension
 Configuration. No opt-in questions are repeated here.
@@ -106,6 +112,9 @@ D) Other (please describe after [Answer]: tag below)
 ## Question 8
 How strict is local-mode compatibility for unit 7?
 
+> **Superseded 2026-12-05:** The approved v2 requirements withdraw the v1
+> compatibility guarantee. This answer is retained as historical record only.
+
 A) `pipeline.yaml` format unchanged and existing CLI invocations unchanged; backend selection is additive; current local fanout and viz behavior and appearance preserved
 
 B) `pipeline.yaml` format unchanged, but the CLI may be reorganized as long as the local journey remains available
@@ -118,6 +127,10 @@ D) Other (please describe after [Answer]: tag below)
 
 ## Question 9
 What should happen to data produced by the current local implementation and by the unit-6 PoC?
+
+> **Superseded 2026-12-05:** The approved v2 boundary allows existing local run
+> history and checkpoints to be ignored, not migrated, and not exposed through
+> the v2 view. This answer is retained as historical record only.
 
 A) The shared model reads existing local run history and checkpoints; no unit-6 PoC data migration is required because that branch was never deployed and its test data may be discarded
 

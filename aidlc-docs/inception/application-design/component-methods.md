@@ -1,5 +1,14 @@
 # Component Methods - Unit 7 Shared Core with a Local Backend Seam
 
+
+> **Functional Design refinement (2026-12-05):** `RunCoordinator` and
+> `FanoutOrchestrator` are not retained as separate v2 services. Run
+> lifecycle is realized by the `Run` aggregate plus the existing
+> `run_pipeline` entry point and `GraphRunner` port. Fanout lifecycle is
+> realized by the `Fanout` aggregate plus the `FanoutLauncher` port. The
+> names below are retained as Application Design history; Code Generation
+> follows the approved Functional Design aggregate model. Backend/session cancel operations are internal interruption cleanup, not a CLI or UI feature.
+
 **Status**: Application Design artifact, generated 2026-12-05.
 **Boundary**: this file defines signatures and high-level purpose. Detailed
 business rules, invariants, and lifecycle edge cases belong to Functional
@@ -50,18 +59,18 @@ unit 7. The engine composition owns registration.
 The mappers must be tested in both directions. They must not drop unknown
 `LoopState` keys that the current checkpoint or history can contain.
 
-## RunCoordinator
+## Run aggregate lifecycle
 
 | Method | Purpose | Input | Output |
 | --- | --- | --- | --- |
-| `RunCoordinator.start(request)` | Validate and initialize one run without starting traversal | `RunStartRequest` | `RunSnapshot` |
-| `RunCoordinator.run(request)` | Start the run and invoke the pipeline runner to completion | `RunRequest` | `RunSnapshot` |
-| `RunCoordinator.cancel(run_id, reason)` | Request cancellation and session cleanup | run id, reason | `None` |
-| `RunCoordinator.finish(run_id)` | Finalize the run, export if needed, and close the session | run id | `RunSnapshot` |
-| `RunCoordinator.snapshot(run_id)` | Return the current shared run view | run id | `RunSnapshot` |
+| `Run.start(request)` | Validate and initialize one run without starting traversal | `RunStartRequest` | `RunSnapshot` |
+| `Run.run(request)` | Start the run and invoke the pipeline runner to completion | `RunRequest` | `RunSnapshot` |
+| `Run.cancel(reason)` | Request interruption cleanup and close the session | reason | `None` |
+| `Run.finish()` | Finalize the run, export if needed, and close the session | None | `RunSnapshot` |
+| `Run.snapshot()` | Return the current shared run view | None | `RunSnapshot` |
 
-`RunCoordinator` delegates traversal to a `PipelineRunner` port. It does not
-parse stage routing, decide retries, or interpret verdicts.
+`Run` delegates traversal to a `PipelineRunner` port. It does not parse stage
+routing, decide retries, or interpret verdicts.
 
 ## PipelineRunner port
 
@@ -96,17 +105,17 @@ to do with the result, including retries, routing, and verdict handling.
 The existing thread-safety and state transitions are preserved. Progress is
 in memory only.
 
-## FanoutOrchestrator and FanoutLauncher
+## Fanout aggregate and FanoutLauncher
 
 | Method | Purpose | Input | Output |
 | --- | --- | --- | --- |
-| `FanoutOrchestrator.start(request, launcher, backend_name)` | Start one fanout with one backend selected for all entries | `FanoutRequest`, `FanoutLauncher`, backend name | `FanoutSnapshot` |
-| `FanoutOrchestrator.snapshot()` | Return the current fanout view | None | `FanoutSnapshot` |
-| `FanoutOrchestrator.cancel(reason)` | Cancel the fanout and all live children | reason | `None` |
-| `FanoutOrchestrator.finish()` | Assemble the final result and stop observation | None | `FanoutSnapshot` |
+| `Fanout.plan(request, backend_name)` | Start one fanout with one backend selected for all entries | `FanoutRequest`, backend name | `FanoutSnapshot` |
+| `Fanout.snapshot()` | Return the current fanout view | None | `FanoutSnapshot` |
+| `Fanout.cancel(reason)` | Mark active entries interrupted during cleanup | reason | `None` |
+| `Fanout.finish()` | Assemble the final result and stop observation | None | `FanoutSnapshot` |
 | `FanoutLauncher.launch(request)` | Start child runs | `FanoutLaunchRequest` | `FanoutHandle` |
 | `FanoutLauncher.observe(handle)` | Observe child progress and completion | `FanoutHandle` | `FanoutObservation` |
-| `FanoutLauncher.cancel(handle, reason)` | Cancel child runs | `FanoutHandle`, reason | `None` |
+| `FanoutLauncher.cancel(handle, reason)` | Cancel child runs for interruption cleanup | `FanoutHandle`, reason | `None` |
 
 The local launcher implements this port with the existing parent and child
 process model. The orchestrator does not spawn processes itself.

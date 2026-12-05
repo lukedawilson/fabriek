@@ -1,6 +1,6 @@
 # Unit-7 Functional Design - Business Logic Model
 
-> **Status: DRAFT - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: APPROVED (2026-12-05T19:27:25Z).**
 > The model is technology-agnostic. It names the existing local modules only
 > where the application design already binds a component, so the implementing
 > agent can map the model to code without inventing a new architecture.
@@ -23,6 +23,10 @@ The run is not marked successful at startup. Startup failures are loud and
 close the session.
 
 ### 2. Execute one step
+
+This flow covers sandbox execution. A host-side built-in action, currently
+`commit`, runs its trusted stage-layer function instead; it never builds an
+`ExecutionRequest` and never enters the backend.
 
 1. The stage node resolves its step config, mount set, egress policy,
    companions, timeout, environment, and command.
@@ -51,16 +55,17 @@ The backend never sees the verdict or the next-step decision.
 4. A resumed run reads the latest v2 checkpoint. If the checkpoint is missing
    or unreadable, the runner raises a loud error naming the path. It does not
    create a fresh run.
-5. Existing rerun-on-resume steps remain graph concerns; the aggregate records
-   their attempt outcomes.
+5. Existing rerun-on-resume steps remain graph concerns. Replay is recorded
+   separately and does not consume the `max_attempts` retry budget.
 
-### 4. Finish, cancel, and close
+### 4. Finish, interrupt, and close
 
 1. On success, the graph reaches the success terminal and `Run.succeed()`.
 2. On hard failure, the failing node records the failure class and
    `Run.fail()`.
-3. On operator cancellation, `Run.cancel()` records the cancellation and the
-   engine requests `session.cancel`.
+3. On Ctrl+C/SIGINT interruption, `Run.cancel()` records `CANCELLED` and the
+   engine requests `session.cancel` for cleanup. There is no separate CLI or UI
+   cancel command.
 4. The engine calls `session.export` when the run contract requires an export,
    then `session.close` exactly once. Close is idempotent.
 5. The final `RunSnapshot` feeds the view read model and the local history.
@@ -74,8 +79,8 @@ The backend never sees the verdict or the next-step decision.
    started, final, and repository-outcome events.
 4. `FanoutEntry` methods record each entry transition.
 5. A child failure marks that entry and repository failed. Siblings continue.
-6. Operator cancellation calls `Fanout.cancel()`, which aborts active entries
-   and requests launcher cancellation.
+6. Ctrl+C/SIGINT interruption calls `Fanout.cancel()`, which aborts active
+   entries and requests launcher cancellation for cleanup.
 7. `Fanout.finish()` computes the final outcome and exit code.
 8. The page reads `Fanout.snapshot()`. The aggregate is in memory only and is
    lost on process exit.
@@ -163,10 +168,10 @@ migrated.
 2. For every repository: no entries or a non-success repository outcome means
    failure.
 3. For every entry: any state other than `PASSED` means failure.
-4. A cancelled fanout is `CANCELLED`, not `SUCCEEDED`.
+4. An interrupted fanout is `CANCELLED`, not `SUCCEEDED`.
 5. Exit code is 0 only when the fanout is successful and not cancelled.
-6. Child failures do not change the sibling entries; only operator
-   cancellation does.
+6. Child failures do not change the sibling entries; only interruption of the
+   parent process does.
 
 ### Fanout snapshot
 
@@ -256,7 +261,7 @@ flowchart LR
 | Step outcome invariants | `StepAttempt.complete()` and outcome calculation | Generate exit codes, timeout flags, verdict values, and retry targets; assert `PASSED` only under the approved conditions |
 | Attempt identity | `Run.begin_step()` | Generate step names and attempt numbers; assert duplicate `(step, attempt)` is rejected |
 | Fanout final outcome | `Fanout.exit_code()` | Generate entry and repo outcomes; assert 0 only when all entries passed and all repos succeeded |
-| Cancellation isolation | `Fanout.cancel()` and child failure | Generate mixed entry sets; assert child failure leaves siblings unchanged and cancellation aborts active entries |
+| Interruption isolation | `Fanout.cancel()` and child failure | Generate mixed entry sets; assert child failure leaves siblings unchanged and parent interruption aborts active entries |
 | Snapshot consistency | `Fanout.snapshot()` | Generate concurrent event sequences; assert the snapshot is internally consistent and immutable |
 | Registry name invariants | `BackendRegistry.register()` and `get()` | Generate names and duplicate sequences; assert duplicate and unknown names fail loudly |
 | View payload stability | `ViewReadModel` | Generate run and fanout snapshots; assert the existing payload keys and values are stable for the same input |

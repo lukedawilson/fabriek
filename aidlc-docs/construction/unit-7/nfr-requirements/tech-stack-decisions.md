@@ -1,6 +1,6 @@
 # Unit-7 Tech Stack Decisions
 
-> **Status: NFR REQUIREMENTS DRAFT - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: NFR REQUIREMENTS APPROVED (2026-12-05T20:03:40Z).**
 
 Stage: CONSTRUCTION - NFR Requirements. Date: 2026-12-05. Sources: the
 answers in `aidlc-docs/construction/plans/unit-7-nfr-requirements-plan.md`, the

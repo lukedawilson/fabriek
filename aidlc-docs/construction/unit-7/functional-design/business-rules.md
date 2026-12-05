@@ -1,6 +1,6 @@
 # Unit-7 Functional Design - Business Rules
 
-> **Status: DRAFT - AWAITING USER APPROVAL (2026-12-05).**
+> **Status: APPROVED (2026-12-05T19:27:25Z).**
 > Each rule rests on an approved requirement, an Application Design decision,
 > or a Domain Exposition answer recorded in
 > `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`.
@@ -22,17 +22,21 @@
   records `failed_step` and `failure_class` when known. A retryable stage
   failure does not move the run to `FAILED`; it records the retry target and
   the next attempt.
-- **BR-RUN-6 Cancellation**: The single local operator may cancel a run through
-  the existing CLI or local UI. Cancellation is idempotent, stops new step
-  attempts, closes the backend session, and leaves already-written artifacts
-  and checkpoint state intact.
+- **BR-RUN-6 Process interruption**: Unit 7 adds no user-facing cancel command
+  or UI control. The existing Ctrl+C/SIGINT interruption path remains the only
+  operator stop path. It stops new step attempts, requests backend session
+  cancellation for cleanup, and leaves already-written artifacts and checkpoint
+  state intact.
 - **BR-RUN-7 Resume**: Resume reads the latest v2 checkpoint and restores the
   recorded run state. A missing checkpoint for an explicitly resumed run is a
   `StepRunnerError`-equivalent loud failure naming the path. It is never
   treated as a fresh run.
-- **BR-RUN-8 Attempt count**: `max_attempts` comes from the pipeline config or
-  the CLI override. A step attempt number cannot exceed the configured
-  ceiling. The graph decides retries; the aggregate only records the result.
+- **BR-RUN-8 Retry budget and replay**: `max_attempts` comes from the pipeline
+  config or the CLI override and bounds the graph's retry cycles. It does not
+  bound resume-prelude replay or total step invocations. A resumed run may
+  re-run `rerun_on_resume` steps without incrementing the retry budget. Replay
+  is recorded separately from `attempt_no`; the graph decides retries and the
+  aggregate only records the result.
 - **BR-RUN-9 Checkpoint projection**: `Run.to_checkpoint_state()` writes the
   existing `LoopState` shape, including subject, attempt, max attempts,
   artifacts, notes, verdicts, verified state, failure class, failed step,
@@ -68,6 +72,11 @@
   remain in the active process attempt history; the checkpoint persists the
   attempt number, verdicts, artifacts, notes, and retries that are the
   existing attempt record. V2 does not add an attempt-history table.
+- **BR-STEP-10 Trusted host built-ins**: A host-side built-in action (currently
+  `commit`) executes as a trusted stage-layer function and never enters
+  `StepExecutor`. It keeps its existing safety gates and never runs in the
+  sandbox. Only sandbox action scripts, commands, agent calls, and brief calls
+  use the shared executor.
 - **BR-STEP-7 Failure classification**: Structural failures keep the existing
   `FailureClass` vocabulary. A step attempt records the class it was given; it
   does not invent a new class.
@@ -117,9 +126,10 @@
 - **BR-FAN-4 Child failure**: A child failure marks that entry failed and that
   repository unsuccessful. It does not abort sibling entries, sibling
   repositories, or the fanout. Siblings continue to completion.
-- **BR-FAN-5 Operator cancellation**: The operator may cancel the whole
-  fanout. Cancellation marks active entries `CANCELLED` or `ABORTED`, requests
-  launcher cancellation, and finishes the aggregate as `CANCELLED`.
+- **BR-FAN-5 Operator interruption**: Unit 7 adds no fanout cancel command or UI
+  control. Ctrl+C/SIGINT interruption of the parent process marks active
+  entries `CANCELLED` or `ABORTED`, requests launcher cancellation for cleanup,
+  and finishes the aggregate as `CANCELLED`.
 - **BR-FAN-6 Final outcome**: `Fanout.exit_code()` is 0 only when every entry
   passed and every repository reported success. Any failed, aborted, skipped,
   or missing entry yields exit code 1.
@@ -147,8 +157,9 @@
   It reads the shared run snapshot and fanout snapshot.
 - **BR-VIEW-4 No metrics computation**: Reporting metrics remain in the
   reporting layer. The view read model only assembles the payload.
-- **BR-VIEW-5 History**: Existing local run history remains readable through
-  the existing history sources. V2 does not rewrite v1 history.
+- **BR-VIEW-5 V2 history only**: History reads only v2-created runs. V1 run
+  history and checkpoints are not exposed through the v2 view and are not
+  rewritten. V1 files remain untouched for explicit operator cleanup.
 - **BR-VIEW-6 Failure**: A missing run, missing fanout, or invalid filter
   returns the existing error shape; the view does not fabricate a run.
 
@@ -187,8 +198,9 @@
 ## Data and safety boundaries
 
 - **BR-DATA-1 V2 store**: The existing SQLite run state and loop-checkpoint
-  shape is the persisted store for v2-created runs. A new database or schema
-  migration is not part of v2.
+  shape is the persisted store for v2-created runs. V2 writes only
+  `loop-checkpoints-v2.sqlite` under `state_dir` and never opens the legacy
+  `loop-checkpoints.sqlite`. No v1 migration is part of v2.
 - **BR-DATA-2 V1 boundary**: V1 run history and checkpoints are ignored. They
   are not migrated, rewritten, or automatically deleted.
 - **BR-DATA-3 Safety preservation**: Existing sandbox isolation, egress
@@ -208,9 +220,9 @@
   asserted a v1 compatibility behavior replaced by v2 must be rewritten to
   assert the v2 behavior, not deleted to hide a regression.
 - **BR-NFR-2 State durability**: V2 checkpoint writes are atomic enough to
-  survive process interruption. Resume, cancellation, and failure paths do not
-  silently lose, duplicate, or corrupt run state, artifacts, verdicts, or the
-  persisted attempt record.
+  survive process interruption. Resume, interruption cleanup, and failure paths
+  do not silently lose, duplicate, or corrupt run state, artifacts, verdicts,
+  or the persisted attempt record.
 - **BR-NFR-3 Correctness under failure**: Bounded retries, timeouts, failure
   classification, cancellation, and loud errors remain. No new silent fallback
   is introduced.

@@ -6,6 +6,12 @@
 **Single source of truth**: this plan controls Code Generation for unit 7. Part 2
 generation starts only after explicit approval of this plan.
 
+**Review remediation (2026-12-05)**: This plan was amended after the PR #17
+review to resolve the v2 checkpoint path, slice sequencing, host-side action
+handling, aggregate ownership, interruption scope, replay identity, v2 history
+scope, dependency-guard exemption, superseded-question notice, and unit-15
+non-goal inconsistency. The approved design remains the single source of truth.
+
 ## Unit context
 
 Unit 7 is a local v2 refactor. It makes the shared core own orchestration, run
@@ -85,7 +91,7 @@ Unit boundaries:
   duplicate-name rejection, loud unknown-name rejection, and a `names()` surface.
 - [ ] No adapter import is permitted in this step.
 
-### Step 2 - Shared run model and checkpoint projection (red then green)
+### Step 2 - Shared run model and versioned v2 checkpoint projection (red then green)
 
 - [ ] CREATE `src/fabriek/core/run/__init__.py`, `model.py`, `projection.py`,
   and `legacy.py`.
@@ -95,9 +101,16 @@ Unit boundaries:
 - [ ] Implement `run_snapshot_from_loop_state` and
   `loop_state_from_run_snapshot` against the current checkpoint shape. The
   mapper accepts a mapping, not an engine type.
-- [ ] Implement one-shot v1-state detection that returns a warning naming the
-  legacy checkpoint or run directory. It does not read content into v2 state and
-  does not delete files.
+- [ ] Define the v2 checkpoint location as
+  `state_dir / "loop-checkpoints-v2.sqlite"`. V2 must never open the legacy
+  `loop-checkpoints.sqlite`. Add a single shared constant so graph startup and
+  history discovery cannot drift.
+- [ ] Implement one-shot v1 detection from the legacy filename and legacy run
+  directory shape. It returns a warning naming the legacy path and never reads
+  v1 content into v2 state.
+- [ ] Add mixed-version tests: v1 file present, v2 file absent; v1 file present,
+  v2 file present; v1 file only and v2 resume. Assert v1 content and mtime are
+  unchanged and v2 history reads only v2 runs.
 
 ### Step 3 - Docker backend package and engine composition (red then green)
 
@@ -120,67 +133,83 @@ Unit boundaries:
   `engine/agents.py`, and affected tests to the new package or composition
   module.
 
-### Step 4 - Test-only host backend and seam proof (red then green)
+### Step 4 - Test-only host backend provider and session (red then green)
 
 - [ ] CREATE `tests/support/__init__.py` and `tests/support/host_backend.py`.
 - [ ] CREATE `tests/test_host_backend.py`.
 - [ ] Implement a host-process provider and session with the same async contract,
   using temporary directories and the existing host command execution helpers.
   It stays under `tests/support/` and is never exported from the runtime package.
-- [ ] Run one minimal real pipeline through the real `EngineComposition`,
-  `BackendRegistry`, `RunCoordinator`, and shared stage path. The test must not
-  monkeypatch `startup_sandbox`.
-- [ ] Prove the host backend is not selected by default and is not user-selectable.
+- [ ] Test provider registration, session lifecycle, prepare, provision,
+  execute, export, cancel cleanup, and close through the real
+  `BackendRegistry`.
+- [ ] Prove the host backend is not selected by default and is not
+  user-selectable.
+- [ ] Do not run a full pipeline in this slice. The full pipeline seam proof is
+  scheduled after Step 6, when the run aggregate and shared stage path are
+  integrated.
 
 ### Step 5 - StepExecutor and one step execution path (red then green)
 
 - [ ] CREATE `src/fabriek/core/orchestration/__init__.py`,
   `step_executor.py`, and `ports.py`.
 - [ ] CREATE `tests/test_step_executor.py`.
-- [ ] Define a `PipelineRunner` port for the run coordinator and a shared
+- [ ] Define a `PipelineRunner` port for the run aggregate and a shared
   `StepExecutor` that calls `provision` and `execute` on the active backend
   session, normalizes `ExecutionResult`, and returns the step outcome.
-- [ ] MODIFY `src/fabriek/engine/stages.py`: agent, brief, command, and action
-  nodes call `StepExecutor` instead of constructing backend calls directly.
-  Keep traversal, retry, routing, verdict, artifact, and note semantics in the
-  stage layer.
+- [ ] MODIFY `src/fabriek/engine/stages.py`: agent, brief, command, and
+  sandbox-action nodes call `StepExecutor` instead of constructing backend calls
+  directly. Host-side built-in actions (currently `commit`) remain trusted
+  stage-layer functions; they never enter `StepExecutor` and never run in the
+  sandbox. Keep traversal, retry, routing, verdict, artifact, and note semantics
+  in the stage layer.
 - [ ] MODIFY `src/fabriek/engine/agents.py`: route the sandbox terminal command
   path through `StepExecutor`.
 - [ ] Extend `tests/test_stages.py`, `tests/test_agents.py`, and
-  `tests/test_graph.py` to prove all four step kinds use the same executor and
-  keep their current outcomes.
+  `tests/test_graph.py` to prove command, agent, brief, and sandbox-action
+  execution use the same executor, while the host-side `commit` action still
+  runs in the stage layer with its existing safety gates.
 
-### Step 6 - RunCoordinator, graph integration, and v2 data warning (red then green)
+### Step 6 - Run aggregate lifecycle, graph integration, and v2 data warning (red then green)
 
-- [ ] CREATE `src/fabriek/core/orchestration/run_coordinator.py`.
-- [ ] CREATE `tests/test_run_coordinator.py`.
+- [ ] CREATE `tests/test_run_lifecycle.py`.
 - [ ] Implement run start, backend session creation, pipeline-runner call,
-  finalization, cancellation, and checkpoint projection through `RunModel`.
-  The coordinator does not parse pipelines or decide retries.
-- [ ] MODIFY `src/fabriek/engine/graph.py`: use the coordinator and run-model
-  mappers while preserving the LangGraph graph and SQLite checkpointer.
+  finalization, process-interruption cleanup, and checkpoint projection on the
+  `Run` aggregate. Do not create a separate `RunCoordinator` service; the
+  existing `run_pipeline` entry point and `GraphRunner` port remain the
+  application entry path, as the Functional Design specifies.
+- [ ] MODIFY `src/fabriek/engine/graph.py`: use the run aggregate and run-model
+  mappers while preserving the LangGraph graph and the v2 SQLite checkpointer.
 - [ ] Wire the v1-state warning once per run start. It names the legacy path,
   states that it is not migrated or used, and leaves the files untouched.
-- [ ] Prove cancellation, resume, state durability, and v1-data behavior with
-  `tests/test_graph.py`, `tests/test_run_coordinator.py`, and
-  `tests/test_core_run_legacy.py`.
+- [ ] Run the full minimal pipeline segment through the real
+  `EngineComposition`, `BackendRegistry`, run aggregate, and shared stage path
+  with the host backend. This is the seam proof moved out of Step 4.
+- [ ] Prove interruption cleanup, resume, state durability, v1 isolation, and
+  v2-only history with `tests/test_graph.py`, `tests/test_run_lifecycle.py`,
+  and `tests/test_core_run_legacy.py`.
 
-### Step 7 - Shared fanout model, launcher port, and orchestrator (red then green)
+### Step 7 - Shared fanout aggregate and launcher port (red then green)
 
-- [ ] CREATE `src/fabriek/core/fanout/__init__.py`, `model.py`, `launcher.py`,
-  and `orchestrator.py`.
+- [ ] CREATE `src/fabriek/core/fanout/__init__.py`, `model.py`, and
+  `launcher.py`.
 - [ ] CREATE `tests/test_core_fanout.py`.
 - [ ] Move the existing `FanoutProgress` behavior from
   `src/fabriek/engine/fanout_progress.py` into the shared fanout model. Keep it
   thread-safe and in-memory only.
-- [ ] Implement `FanoutLauncher` and `FanoutOrchestrator`: one backend selection
-  for the whole fanout, child launch and observation, operator cancellation, and
-  final aggregation. A child failure does not cancel siblings.
+- [ ] Implement the `Fanout` aggregate and `FanoutLauncher` port: one backend
+  selection for the whole fanout, child launch and observation, existing
+  Ctrl+C/SIGINT interruption handling, and final aggregation. Do not create a
+  separate `FanoutOrchestrator` service; the existing fanout entry points drive
+  the aggregate and launcher, as the Functional Design specifies.
+- [ ] A child failure does not cancel siblings. Only process interruption aborts
+  active children.
 - [ ] MODIFY `src/fabriek/engine/fanout.py` and
-  `src/fabriek/engine/repo_fanout.py` to use the shared model/orchestrator and a
+  `src/fabriek/engine/repo_fanout.py` to use the shared aggregate and a
   `LocalFanoutLauncher` adapter. Preserve current console output and page data.
 - [ ] Extend `tests/test_fanout.py`, `tests/test_repo_fanout.py`, and
-  `tests/test_fanout_progress.py` for in-repo and cross-repo behavior.
+  `tests/test_fanout_progress.py` for in-repo and cross-repo behavior,
+  including interruption and child-failure separation.
 
 ### Step 8 - Shared view read model (red then green)
 
@@ -192,6 +221,9 @@ Unit boundaries:
 - [ ] MODIFY `src/fabriek/viz/server.py` and `src/fabriek/viz/runs_view.py` to
   consume the read model. Preserve routes, HTML, assets, and fanout page
   behavior.
+- [ ] MODIFY the history discovery path in `src/fabriek/reporting/sources.py`
+  to read only `loop-checkpoints-v2.sqlite`. V1 history remains untouched and
+  is not exposed through the v2 view.
 - [ ] Extend `tests/test_viz.py`, `tests/test_runs_layout.py`, and
   `tests/test_fanout_layout.py` to prove payload compatibility and that viz does
   not import engine or a backend.
@@ -239,8 +271,9 @@ Unit boundaries:
 - [ ] Run the Docker-marked integration suite.
 - [ ] Run the real Docker plus real LLM end-to-end test.
 - [ ] Run `tests/test_repo_ascii.py` and `python tools/check_no_em_dash.py`.
-- [ ] Verify the v1 data warning appears once, leaves files untouched, and
-  contains no content or secrets.
+- [ ] Verify the v1 data warning appears once, leaves v1 files untouched, and
+  contains no content or secrets. Verify mixed-version startup, v2 resume, and
+  v2-only history read paths.
 - [ ] Verify no new runtime dependency and no new CLI or environment selector.
 - [ ] Update this plan and `aidlc-docs/aidlc-state.md` after each step.
 
@@ -257,12 +290,10 @@ Unit boundaries:
 - `src/fabriek/core/run/legacy.py`
 - `src/fabriek/core/orchestration/__init__.py`
 - `src/fabriek/core/orchestration/step_executor.py`
-- `src/fabriek/core/orchestration/run_coordinator.py`
 - `src/fabriek/core/orchestration/ports.py`
 - `src/fabriek/core/fanout/__init__.py`
 - `src/fabriek/core/fanout/model.py`
 - `src/fabriek/core/fanout/launcher.py`
-- `src/fabriek/core/fanout/orchestrator.py`
 - `src/fabriek/core/view/__init__.py`
 - `src/fabriek/core/view/read_model.py`
 - `src/fabriek/backends/__init__.py`
@@ -277,11 +308,11 @@ Unit boundaries:
 - `tests/test_core_backend_registry.py`
 - `tests/test_core_run_model.py`
 - `tests/test_core_run_legacy.py`
+- `tests/test_run_lifecycle.py`
 - `tests/test_docker_backend_package.py`
 - `tests/test_engine_composition.py`
 - `tests/test_host_backend.py`
 - `tests/test_step_executor.py`
-- `tests/test_run_coordinator.py`
 - `tests/test_core_fanout.py`
 - `tests/test_core_view.py`
 - `tests/test_core_import_direction.py`
@@ -290,15 +321,16 @@ Unit boundaries:
 **Modify**
 
 - `src/fabriek/engine/isolation.py` (move Docker implementation and Docker-specific helpers to the backend package; retain only shared pieces required by engine call sites)
-- `src/fabriek/engine/graph.py` (RunCoordinator, run model mappers, v1 warning)
-- `src/fabriek/engine/stages.py` (StepExecutor for all step kinds)
+- `src/fabriek/engine/graph.py` (Run aggregate lifecycle, run model mappers, v2 checkpoint path, v1 warning)
+- `src/fabriek/engine/stages.py` (StepExecutor for sandbox-executed step kinds; host built-ins stay stage-layer)
 - `src/fabriek/engine/agents.py` (terminal path through StepExecutor)
-- `src/fabriek/engine/fanout.py` (shared fanout model/orchestrator)
+- `src/fabriek/engine/fanout.py` (shared fanout aggregate and launcher)
 - `src/fabriek/engine/repo_fanout.py` (LocalFanoutLauncher)
 - `src/fabriek/engine/fanout_progress.py` (move behavior into core fanout; remove duplicate store)
 - `src/fabriek/engine/cli.py` (compose through EngineComposition; no new selector)
 - `src/fabriek/viz/server.py` (ViewReadModel)
 - `src/fabriek/viz/runs_view.py` (ViewReadModel; remove duplicate projections)
+- `src/fabriek/reporting/sources.py` (read only the v2 checkpoint filename)
 - `tests/test_graph.py`
 - `tests/test_stages.py`
 - `tests/test_agents.py`
@@ -331,15 +363,25 @@ Unit boundaries:
 
 1. Async backend contract uses `asyncio.to_thread` for Docker and one
    `asyncio.run` bridge at the CLI/graph boundary.
-2. Shared core imports only the standard library and core modules. The import
-   guard is an AST-based pytest test with an explicit matrix.
+2. New shared modules under `fabriek.core` import only the standard library
+   and core modules. Existing `core.config` and `core.profiles` keep their
+   established PyYAML and Pydantic dependencies. The import guard is an
+   AST-based pytest test with an explicit matrix.
 3. The Docker adapter lives in `fabriek.backends.docker`; engine composition is
    the only place that names a concrete adapter.
 4. The test-only host backend lives under `tests/support/` and is selected
    through the real registry and factory.
-5. Existing SQLite run state and loop checkpoints remain the stored shape for
-   v2-created runs. The shared run model is an in-memory projection.
+5. V2-created runs use the existing SQLite and loop-checkpoint shape but a
+   distinct `loop-checkpoints-v2.sqlite` path. V1 `loop-checkpoints.sqlite` is
+   never opened by v2 and remains untouched. The shared run model is an
+   in-memory projection.
 6. V1 data is ignored with one warning; no migration and no automatic deletion.
+   History reads v2-created runs only.
 7. Fanout progress remains in memory and is lost on process exit.
 8. View projections return existing payloads; no route, markup, or asset change.
 9. No new runtime dependency and no public plugin API in unit 7.
+10. Host-side built-in actions remain stage-layer functions; StepExecutor covers
+    sandbox execution only.
+11. The Functional Design aggregate model wins over the Application Design
+    service names. There is no separate `RunCoordinator` or
+    `FanoutOrchestrator` service in v2.

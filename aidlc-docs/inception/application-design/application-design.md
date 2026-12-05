@@ -1,5 +1,14 @@
 # Application Design - Unit 7 Shared Core with a Local Backend Seam
 
+
+> **Functional Design refinement (2026-12-05):** `RunCoordinator` and
+> `FanoutOrchestrator` are not retained as separate v2 services. Run
+> lifecycle is realized by the `Run` aggregate plus the existing
+> `run_pipeline` entry point and `GraphRunner` port. Fanout lifecycle is
+> realized by the `Fanout` aggregate plus the `FanoutLauncher` port. The
+> names below are retained as Application Design history; Code Generation
+> follows the approved Functional Design aggregate model. Backend/session cancel operations are internal interruption cleanup, not a CLI or UI feature.
+
 **Status**: Application Design artifact, generated 2026-12-05.
 **Stage**: INCEPTION - Application Design.
 **Scope**: local refactor targeting a v2 release. No v1 compatibility
@@ -33,9 +42,9 @@ flowchart TB
     REG[BackendRegistry]
     RUN[RunModel]
     STEP[StepExecutor]
-    ORCH[RunCoordinator]
+    ORCH[Run aggregate]
     FANM[FanoutModel]
-    FAN[FanoutOrchestrator]
+    FAN[Fanout aggregate]
     VIEW[ViewReadModel]
   end
 
@@ -127,10 +136,10 @@ on none of these packages.
 | `BackendContract` | Define provider, session, capability, request, result, export, cancellation, and error values | Import Docker, Kubernetes, engine, viz, or reporting |
 | `BackendRegistry` | Register and resolve named providers, reject duplicate and unknown names | Perform discovery, read config, or select a provider itself |
 | `RunModel` | Represent immutable run and step results and map them to existing checkpoint state | Change the SQLite or checkpoint schema |
-| `RunCoordinator` | Own run lifecycle, backend session scope, cancellation, and finalization | Traverse stages, decide retries, or parse verdicts |
+| `Run` aggregate | Own run lifecycle, backend session scope, interruption cleanup, and finalization | Traverse stages, decide retries, or parse verdicts |
 | `StepExecutor` | Execute one prepared step through the active session | Route to the next step or decide retry policy |
 | `FanoutModel` | Represent fanout entries, states, progress, and final aggregation in memory | Persist fanout state or spawn processes |
-| `FanoutOrchestrator` | Select one backend for the fanout, launch through a port, observe, cancel, and assemble | Import the local process launcher |
+| `Fanout` aggregate | Select one backend for the fanout, own entries and final aggregation, and use the launcher port | Import the local process launcher |
 | `ViewReadModel` | Build existing page payloads from injected run and fanout sources | Serve HTTP, render markup, or compute metrics |
 
 ## Adapter boundary
@@ -173,16 +182,16 @@ the same factory.
 
 1. The CLI loads the pipeline and calls EngineComposition.
 2. EngineComposition builds the registry and selects Docker by name.
-3. RunCoordinator opens a run-scoped session and creates the initial shared run
+3. The `Run` aggregate opens a run-scoped session and creates the initial shared run
    snapshot.
 4. GraphRunner traverses the existing LangGraph state graph.
 5. Every stage-node kind prepares an execution request and calls StepExecutor.
 6. StepExecutor calls the active session to provision or execute one step.
 7. The stage node keeps routing, retries, verdicts, artifacts, and notes.
-8. RunCoordinator exports when required, closes the session, and returns the
+8. The `Run` aggregate exports when required, closes the session, and returns the
    final shared run snapshot.
 
-The local fanout flow uses FanoutOrchestrator with one selected backend and
+The local fanout flow uses the `Fanout` aggregate with one selected backend and
 LocalFanoutLauncher for child processes. The local view flow uses ViewReadModel
 behind the existing viz server.
 
@@ -227,14 +236,14 @@ behind the existing viz server.
 | FR-7.1 Local pure refactor only | All components; no Kubernetes/AKS code |
 | FR-7.2 V2 release and compatibility | Cli, EngineComposition, ViewReadModel; v1 compatibility not required |
 | FR-7.3 V2 data boundary | RunModel; v2 persistence choice pending Q-FD2; v1 data not required |
-| FR-7.4 Single orchestration authority | RunCoordinator |
+| FR-7.4 Single orchestration authority | Run aggregate |
 | FR-7.5 Backend execution contract | BackendContract, BackendRegistry, DockerBackendPackage, HostProcessBackend |
 | FR-7.6 Dependency direction | ComponentDependency rules, import guards, adapter package boundary |
 | FR-7.7 One step execution path | StepExecutor, StageNodes, AgentExecution |
-| FR-7.8 Shared run model without storage change | RunModel, RunCoordinator, GraphRunner |
-| FR-7.9 Shared fanout model and local launcher | FanoutModel, FanoutOrchestrator, FanoutLauncher, LocalFanoutLauncher |
+| FR-7.8 Shared run model without storage change | RunModel, Run aggregate, GraphRunner |
+| FR-7.9 Shared fanout model and local launcher | FanoutModel, Fanout aggregate, FanoutLauncher, LocalFanoutLauncher |
 | FR-7.10 Shared view model with current UI | ViewReadModel, VizServer, RunsView |
-| FR-7.11 In-memory fanout behavior preserved | FanoutModel, FanoutOrchestrator |
+| FR-7.11 In-memory fanout behavior preserved | FanoutModel, Fanout aggregate |
 | FR-7.12 Local operator and credentials | Existing config, CLI, and Docker path; no new auth or remote endpoint |
 | FR-7.13 Deferred external backend seam | BackendContract kept internal; no public plugin API in unit 7 |
 | FR-7.14 Existing safety boundaries preserved | DockerBackendPackage, existing sandbox, egress, redaction, path, and git code |
@@ -243,7 +252,7 @@ behind the existing viz server.
 | FR-7.17 Internal backend pluggability and host seam proof | BackendRegistry, EngineComposition, DockerBackendPackage, HostProcessBackend |
 | NFR-7.1 Compatibility gate | Full suite, Docker suite, real e2e |
 | NFR-7.2 State durability | RunModel mappers, GraphRunner, checkpoint projection |
-| NFR-7.3 Correctness under failure | RunCoordinator, StepExecutor, existing stage failure semantics |
+| NFR-7.3 Correctness under failure | Run aggregate, StepExecutor, existing stage failure semantics |
 | NFR-7.4 Concurrency | Existing local behavior; no new scheduler or queue |
 | NFR-7.5 Performance | Direct in-process calls; no daemon, broker, or network hop |
 | NFR-7.6 Maintainability and internal pluggability | Registry, composition, dependency matrix, duplicate and unknown-name errors |

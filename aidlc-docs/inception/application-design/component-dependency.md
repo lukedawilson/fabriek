@@ -1,5 +1,14 @@
 # Component Dependency - Unit 7 Shared Core with a Local Backend Seam
 
+
+> **Functional Design refinement (2026-12-05):** `RunCoordinator` and
+> `FanoutOrchestrator` are not retained as separate v2 services. Run
+> lifecycle is realized by the `Run` aggregate plus the existing
+> `run_pipeline` entry point and `GraphRunner` port. Fanout lifecycle is
+> realized by the `Fanout` aggregate plus the `FanoutLauncher` port. The
+> names below are retained as Application Design history; Code Generation
+> follows the approved Functional Design aggregate model. Backend/session cancel operations are internal interruption cleanup, not a CLI or UI feature.
+
 **Status**: Application Design artifact, generated 2026-12-05.
 
 ## Dependency principle
@@ -19,9 +28,9 @@ flowchart TB
     REG[BackendRegistry]
     RUN[RunModel]
     STEP[StepExecutor]
-    ORCH[RunCoordinator]
+    ORCH[Run aggregate]
     FANM[FanoutModel]
-    FAN[FanoutOrchestrator]
+    FAN[Fanout aggregate]
     VIEW[ViewReadModel]
   end
 
@@ -127,8 +136,12 @@ example, `engine.stages` must not import `fabriek.backends` even though
 
 ## Import rules
 
-1. `fabriek.core` imports only the standard library and modules inside
-   `fabriek.core`. It must not import `fabriek.engine`, `fabriek.viz`,
+1. The new shared modules under `fabriek.core.backend`, `fabriek.core.run`,
+   `fabriek.core.orchestration`, `fabriek.core.fanout`, and `fabriek.core.view`
+   import only the standard library and modules inside `fabriek.core`. Existing
+   `fabriek.core.config` and `fabriek.core.profiles` keep their established
+   PyYAML and Pydantic dependencies and are exempt from the stdlib-only rule.
+   No `fabriek.core` module may import `fabriek.engine`, `fabriek.viz`,
    `fabriek.reporting`, `fabriek.backends`, or a future external plugin.
 2. `fabriek.core` must not use a deferred import, dynamic import, or
    `importlib` lookup to reach an adapter. The import guard checks both static
