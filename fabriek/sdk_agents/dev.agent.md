@@ -104,9 +104,13 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
   entry point and would fail if the production path reverted to the old
   implementation. Unit tests of new helpers alone do not satisfy a plan
   step.
-- A seam test must go through the real engine composition and the real
-  production entry point. Constructing the new components directly in a test
-  proves that the pieces compose, not that the product uses them.
+- A seam test must go through the real production entry point and the
+  composition and registry used by that path, when the path uses them.
+  CLI-only paths such as `init`, `doctor`, and `upgrade` return before
+  registry construction, so their tests need the real entry point and the
+  collaborators they actually use, not an unused registry. Constructing the
+  new components directly in a test proves that the pieces compose, not that
+  the product uses them.
 
 ## FAKE DISCIPLINE
 
@@ -120,9 +124,11 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
 
 - A plan step is not implemented because its new module exists or its unit
   tests pass. Before the final response, prove the production path:
-  - For every new production module or abstraction, grep `src/` for a
-    non-test import or call site. If only tests or other new modules
-    reference it, it is scaffolding, not implementation.
+  - For every new production module or abstraction, trace its non-test
+    callers. A caller chain rooted at a production entry point counts, even
+    when intermediate callers are new modules. Tests, test-only helpers, and
+    modules with no chain to a production entry point do not count. If those
+    are the only callers, it is scaffolding, not implementation.
   - For every replaced path, grep for the old symbol, import, or call site.
     Remove it or make it delegate to the new path. A remaining production
     old path is a finding.

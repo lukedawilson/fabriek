@@ -36,19 +36,24 @@ repo's README, and the pipeline reference.
 
 For every plan step claimed complete:
 
-- **Production caller**: grep `src/` for a non-test import or call site of
-  every new production module or abstraction. Tests and other new modules do
-  not count. If only tests or other new modules reference it, it is
-  scaffolding, not implementation.
+- **Production caller**: trace every new production module or abstraction
+  to a non-test caller. A caller chain rooted at a production entry point
+  counts, even when intermediate callers are new modules. Tests, test-only
+  helpers, and modules with no chain to a production entry point do not
+  count. If those are the only callers, it is scaffolding, not
+  implementation.
 - **Old path removed**: grep for every replaced symbol, import, and call
   site. The old production path must be removed or explicitly delegate to
   the new path. A remaining old path is a finding.
 - **Fake fidelity**: fakes and test doubles must assert the production
   request and result types at the boundary. A fake accepting `Any` or an
   arbitrary object does not prove compatibility.
-- **Seam proof**: a seam test must go through the real engine composition and
-  registry and the real production entry point. A test that constructs the
-  new components directly proves composition, not product wiring.
+- **Seam proof**: a seam test must go through the real production entry
+  point and the composition and registry used by that path, when the path
+  uses them. CLI-only paths such as `init`, `doctor`, and `upgrade` return
+  before registry construction, so their tests need the real entry point and
+  the collaborators they use, not an unused registry. A test that constructs
+  the new components directly proves composition, not product wiring.
 - **Coverage evidence**: every plan checkbox has a coverage row with
   production file:line evidence, not only a list of new files or passing
   unit tests.
