@@ -1,6 +1,9 @@
 # Unit 7 Intent (draft) - Linux-Native Sandboxing + Egress Protection
 
-> **Status: INTENT ONLY** - split from the combined unit-6 intent by user directive 2026-10-25. No code written, no AI-DLC workflow started for this unit, no decisions committed. Revisit when unit-6 closes.
+> **Status: ARCHIVED (2026-12-05).** Superseded by
+> `aidlc-docs/unit-7-intent-shared-core-pluggable-backends.md`, which reuses the
+> unit-7 slot for the shared-core/pluggable-backend direction. This file remains
+> as history; no Linux-native work is planned.
 
 ## Raw intent (user, 2026-10-25, verbatim)
 

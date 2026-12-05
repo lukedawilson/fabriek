@@ -1,5 +1,10 @@
 # Unit-6 Functional Design - Frontend Components (central viz)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 The central viz is a control-plane service with three views. Every read is scoped
 by the viewer id header (FD-6); the existing local per-run page (viz/page.py,
 viz/runs_view.py) is the starting point for the live view. Local mode viz is

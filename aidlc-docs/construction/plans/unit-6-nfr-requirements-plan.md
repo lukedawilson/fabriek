@@ -1,5 +1,10 @@
 # Unit-6 NFR Requirements Plan
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Unit 6 adds a cloud-native control plane + Kubernetes execution provider to
 fabriek. The NFR baseline already exists at requirements level (NFR-6.1..6.7,
 approved in Requirements Analysis) and the Functional Design produced a

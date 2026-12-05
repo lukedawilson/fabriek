@@ -1,5 +1,10 @@
 # Unit-6 EXTSRF Probe Runbook
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Executes the five External Surfaces Validation probes required by NFR-6.6
 before Functional Design approval. Every probe records its evidence into the
 validated-model table in this stage's artifacts (EXTSRF-04).

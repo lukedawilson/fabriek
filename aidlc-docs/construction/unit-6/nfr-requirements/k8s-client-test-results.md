@@ -1,5 +1,10 @@
 # K8s Client Library Phase 5 Test Results (Unit 6 NFR)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Date: 2026-11-30. Cluster: fabriek-probe (AKS free tier, eastus, v1.36.5). Kubeconfig: isolated file from `az aks get-credentials --file` (exec auth via `az aks get-token`). Namespace: probe-selection. Venv: python3.15, kubernetes==36.0.3, lightkube==1.0.2 (+ lightkube-models==1.37.0.8), kr8s==0.20.15. Test per library: load kubeconfig via KUBECONFIG env, list pods, create busybox pod, watch to Running, read logs, delete pod.
 
 ## Results

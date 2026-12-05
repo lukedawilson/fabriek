@@ -1,5 +1,10 @@
 # Software Selection: Kubernetes client library for the K8sBackend (NFR-Q1)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Working document for the /software-selection workflow. Phase-gated; updated per
 phase. Held under aidlc-docs/ (AI-DLC artifact location; the command's default
 spikes/ output dir is not writable in the current planning mode, so the final

@@ -1,5 +1,10 @@
 # K8s Client Library Selection - Phase 6 Recommendation (Unit 6 NFR)
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Date: 2026-11-30. Selection run via the /software-selection workflow (gated; all phases user-approved). Working doc: k8s-client-selection.md. Test evidence: k8s-client-test-results.md.
 
 ## Recommendation

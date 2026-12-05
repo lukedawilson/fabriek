@@ -1,6 +1,11 @@
 # Unit 6 Code Generation Plan
 
-Single source of truth for Code Generation of unit 6 (cloud-native control plane). Decision recorded at stage entry: user chose "Plan only, hold code" (2026-12-01) - this document is the plan; no code is written until the user approves the plan AND separately authorizes Part 2 (generation), per the repo ASK-BEFORE-CODING default.
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
+Single source of truth for Code Generation of unit 6 (cloud-native control plane). Decision recorded at stage entry: user chose "Plan only, hold code" (2026-12-01) - this document is the plan; no code is written until the user approves the plan AND separately authorizes Part 2 (generation), per the repo ASK-BEFORE-CODING default. That hold was later released for the proof-of-concept branch; this plan records the design, not a production approval.
 
 ## Unit context
 

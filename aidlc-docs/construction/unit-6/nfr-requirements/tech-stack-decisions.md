@@ -1,5 +1,10 @@
 # Unit 6 Tech Stack Decisions
 
+> **Status: AKS PROOF OF CONCEPT - COMPLETE AND SUCCESSFUL (2026-12-05).**
+> This unit is not a production release. The implementation lives on the
+> `loop/fanout/unit-6` branch (PR #3) and will not be deployed or merged.
+> See `aidlc-docs/construction/unit-6/PROOF-OF-CONCEPT.md` for the closeout.
+
 Stage: CONSTRUCTION - NFR Requirements. Date: 2026-11-30. Sources: NFR plan answers (NFR-Q1..Q7), /software-selection workflow (all phases user-approved), existing project decisions.
 
 | ID | Decision | Choice | Rationale / note |
