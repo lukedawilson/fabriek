@@ -120,9 +120,14 @@ Unit boundaries:
 - [ ] CREATE `src/fabriek/engine/compose.py`.
 - [ ] CREATE `tests/test_docker_backend_package.py` and
   `tests/test_engine_composition.py`.
-- [ ] Move the Docker implementation and Docker-specific helpers out of
-  `src/fabriek/engine/isolation.py` into the backend package. Keep only shared
-  low-level types required by engine call sites during the slice.
+- [ ] (Re-scoped 2026-12-06, see review remediation) The engine sandbox
+  implementation stays in `src/fabriek/engine/isolation.py` for this unit. The
+  backend adapter package is the registered boundary and receives the sandbox
+  factory by injection from the composition root, so the adapter imports
+  `fabriek.core` only (adapter -> core, the direction the dependency matrix
+  requires). A physical relocation of the 1.8k-line isolation module is code
+  motion with no behavioral value and would invert the dependency direction;
+  it is out of scope for unit 7.
 - [ ] Implement `DockerBackendProvider` and `DockerBackendSession`. The session
   wraps the existing synchronous path with `asyncio.to_thread` and implements
   the async contract.
@@ -131,7 +136,10 @@ Unit boundaries:
   injection for tests. Do not add a CLI or environment selector.
 - [ ] Update direct imports in `engine/graph.py`, `engine/stages.py`,
   `engine/agents.py`, and affected tests to the new package or composition
-  module.
+  module. Done: the run entry point (`graph.py`), stage nodes, and agents all
+  route backend calls through `engine/compose.py`, the only engine module that
+  names the adapter; `graph.py` also selects the backend by name through the
+  real registry and opens one run-scoped session per run.
 
 ### Step 4 - Test-only host backend provider and session (red then green)
 
@@ -320,7 +328,7 @@ Unit boundaries:
 
 **Modify**
 
-- `src/fabriek/engine/isolation.py` (move Docker implementation and Docker-specific helpers to the backend package; retain only shared pieces required by engine call sites)
+- `src/fabriek/engine/isolation.py` (re-scoped: the sandbox implementation stays here; the backend adapter package is the registered boundary, wired through `engine/compose.py`)
 - `src/fabriek/engine/graph.py` (Run aggregate lifecycle, run model mappers, v2 checkpoint path, v1 warning)
 - `src/fabriek/engine/stages.py` (StepExecutor for sandbox-executed step kinds; host built-ins stay stage-layer)
 - `src/fabriek/engine/agents.py` (terminal path through StepExecutor)

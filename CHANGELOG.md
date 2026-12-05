@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-05
+
+### Breaking
+
+- Run state moves to `loop-checkpoints-v2.sqlite` under `state_dir`. V2 never opens the legacy `loop-checkpoints.sqlite`; v1 run history and checkpoints are ignored, not migrated, rewritten, or deleted. A single warning at run start names the legacy path, and history reads only v2-created runs.
+- The shared run, step, fanout, and view models move behind `fabriek.core` contracts. The backend boundary is an internal async contract with a run-scoped session; the container backend is the only supported production backend. There is no public plugin API, no backend CLI flag, and no environment selector in this release.
+
+### Added
+
+- A test-only host-process backend under `tests/support/` selects through the real registry and factory and runs a minimal pipeline through the shared orchestration and step executor.
+- Property-based tests cover run projection round trips, step outcome invariants, attempt identity, fanout aggregation, registry uniqueness, snapshot consistency, execution request/result facts, step-result stability, and view payload stability.
+
+### Changed
+
+- Every sandbox stage kind (command, sandbox action, and the agent terminal path) executes through the shared `StepExecutor`, and the checkpoint write/read path uses the shared run aggregate and projection mappers.
+- Fanout progress rows are stored in the shared fanout aggregate behind the existing landing-page payload, and the viz routes read history, stats, detail, and fanout data through the shared read model.
+- The v2 dependency-direction guard scans `fabriek.core` imports against an explicit matrix, statically rejects adapter imports of the engine, viz, or reporting packages, and proves at runtime that core imports no adapter package.
+
 ## [1.2.1] - 2026-12-04
 
 ### Changed

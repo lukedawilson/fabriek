@@ -1799,3 +1799,33 @@ AI response: Ported the Keep it DRY reuse-analysis stage into the core AI-DLC wo
 Context: User direction to bring the reuse-analysis stage into this repository and open a pull request.
 Status: Recorded
 ---
+## Unit-7 Code Generation Part 2 - production wiring
+
+**Timestamp**: 2026-12-05T23:00:00Z
+**Action**: Completed the approved code-generation slices in code: wired
+`StepExecutor` into command, sandbox-action, and agent terminal paths; used the
+shared run aggregate and projection mappers on the checkpoint write/read path;
+moved fanout progress storage onto the shared fanout aggregate and added the
+local launcher adapter; routed viz history/stats/detail/fanout payloads through
+the shared read model; removed the adapter-to-engine dependency by injecting
+the sandbox factory from the composition root; added a static adapter import
+guard; extended property-based tests; and wrote the unit-7 code summaries.
+Checkboxes remain uncertified; the review stage certifies coverage.
+**Status**: Recorded
+
+## Unit-7 Code Generation Part 2 - production backend wiring (attempt 3)
+
+**Timestamp**: 2026-12-05T23:55:00Z
+**Action**: Completed the production backend seam. The run entry point now
+builds the registry through `compose.build_backend_registry`, selects the
+backend by name, opens one run-scoped session per run, drives
+`prepare`/`export`/`close`, and passes the `LiveBackendSession` facade (not a
+bare sandbox) to the stage layer; `Run.attach_session` records the handle.
+Added a production-path test that selects the test host backend by name through
+the real registry and asserts one prepare, at least one execute, one export,
+and one close; added explicit brief-through-executor and
+commit-not-through-executor assertions. Documented the sync provider `open` and
+the ambiguous-verdict outcome, and re-scoped plan step 3's physical sandbox
+relocation to the injected-factory adapter boundary. Full local suite green
+(2216 passed, 38 skipped). No commit, push, deploy, or merge.
+**Status**: Recorded
