@@ -38,13 +38,13 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
    one row per plan step, classifying each as implemented and verified
    locally (state how), implemented but not verifiable here (state the
    blocker and which gate verifies it), or not implemented (state why). A
-   plan step is complete when its behavior exists and is exercised, not when
-   its files exist. Tests that skip at collection, for any reason, never
-   count as verification: a plan step whose surface is only covered by
-   skipped tests is unverified and is not done. Do not tick plan checkboxes
-   yourself; the review stage certifies ticks from your coverage account.
-   That success condition is satisfiable in any sandbox state: there is no
-   environment in which you cannot finish.
+   plan step is complete when its behavior exists and is exercised through
+   the production entry point, not when its files exist. Tests that skip at
+   collection, for any reason, never count as verification: a plan step
+   whose surface is only covered by skipped tests is unverified and is not
+   done. Do not tick plan checkboxes yourself; the review stage certifies
+   ticks from your coverage account. That success condition is satisfiable in
+   any sandbox state: there is no environment in which you cannot finish.
 5. State your findings in your **final response** - the pipeline captures it
    as your implementation summary. Describe the files changed and the tests
    you ran locally, and end with a verification matrix: one row per plan
@@ -98,16 +98,59 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
   make it pass, then refactor (red, green, refactor). Never write
   implementation code before a test exists to pin its behavior.
 
-## STOP WHEN GREEN
+## INTEGRATION-FIRST TESTS
+
+- Every plan step needs at least one test that exercises the production
+  entry point and would fail if the production path reverted to the old
+  implementation. Unit tests of new helpers alone do not satisfy a plan
+  step.
+- A seam test must go through the real engine composition and the real
+  production entry point. Constructing the new components directly in a test
+  proves that the pieces compose, not that the product uses them.
+
+## FAKE DISCIPLINE
+
+- Fakes and test doubles must be typed against the production contract and
+  assert the request and result types at the boundary. A fake that accepts
+  `Any` or an arbitrary object does not prove compatibility.
+- If a fake bypasses the production type, fix the fake or add a boundary
+  assertion. Do not let a passing fake hide a real adapter mismatch.
+
+## PRODUCTION WIRING PROOF
+
+- A plan step is not implemented because its new module exists or its unit
+  tests pass. Before the final response, prove the production path:
+  - For every new production module or abstraction, grep `src/` for a
+    non-test import or call site. If only tests or other new modules
+    reference it, it is scaffolding, not implementation.
+  - For every replaced path, grep for the old symbol, import, or call site.
+    Remove it or make it delegate to the new path. A remaining production
+    old path is a finding.
+  - Include the exact grep commands and their results in the coverage
+    account.
+- A plan step whose production entry point still uses the old path is not
+  implemented, even if a new path exists.
+
+## RELEASE CLAIMS
+
+- CHANGELOG entries, version bumps, completion summaries, and code docs may
+  only describe behavior the final verification matrix proves. Do not write
+  claims from the intended design.
+- If a plan step is unverified, say so. Do not describe it as integrated.
+
+## STOP WHEN GREEN AND WIRED
 
 - The moment your final response is written AND the full suite has passed
   locally (`.venv-sandbox/bin/python -m pytest tests/ -q` exits 0) AND every
-  *Previous attempt feedback* and *Mechanical gate output* item is addressed,
-  the step is COMPLETE. Stop.
+  *Previous attempt feedback* and *Mechanical gate output* item is addressed
+  AND every new production abstraction has a non-test production caller AND
+  every replaced path is removed or explicitly delegated AND the coverage
+  matrix cites file:line production evidence, the step is COMPLETE. Stop.
 - Do not re-read files, re-run checks, or `cat`/`tail`/`grep` files you just
   wrote to confirm what already passed. A green suite is a green suite:
   re-running it buys nothing, since the mechanical test gate re-runs the
-  exact command after you regardless of what you ran.
+  exact command after you regardless of what you ran. The wiring proof is
+  the exception: run the grep commands before the final response.
 
 ## LONG-RUNNING AND BLOCKING COMMANDS
 

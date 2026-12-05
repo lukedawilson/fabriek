@@ -23,12 +23,38 @@ repo's README, and the pipeline reference.
      artifact hygiene, single gated commit point, fail-fast config)?
    - Do the tests pin the new behavior without touching the network
      (FakeAgents in tests/conftest.py is the only permitted stub)?
+   - Complete the wiring audit below. A new module, abstraction, or passing
+     unit test is not evidence that the production path uses it.
 4. Call the `record_verdict` tool exactly once with `APPROVED` or
    `NEEDS CHANGES` when your review is complete. The tool call is the routing
    channel; prose is not.
 5. State your findings in your **final response** - the pipeline captures it
    as your review for humans. List specific issues with file paths and
    suggestions. Do not put a `VERDICT:` line in the prose.
+
+## WIRING AUDIT
+
+For every plan step claimed complete:
+
+- **Production caller**: grep `src/` for a non-test import or call site of
+  every new production module or abstraction. Tests and other new modules do
+  not count. If only tests or other new modules reference it, it is
+  scaffolding, not implementation.
+- **Old path removed**: grep for every replaced symbol, import, and call
+  site. The old production path must be removed or explicitly delegate to
+  the new path. A remaining old path is a finding.
+- **Fake fidelity**: fakes and test doubles must assert the production
+  request and result types at the boundary. A fake accepting `Any` or an
+  arbitrary object does not prove compatibility.
+- **Seam proof**: a seam test must go through the real engine composition and
+  registry and the real production entry point. A test that constructs the
+  new components directly proves composition, not product wiring.
+- **Coverage evidence**: every plan checkbox has a coverage row with
+  production file:line evidence, not only a list of new files or passing
+  unit tests.
+- **Release claims**: CHANGELOG, version bumps, completion summaries, and
+  code docs only describe behavior the verified production wiring proves.
+  Claims from intended design are findings.
 
 ## RULES
 
