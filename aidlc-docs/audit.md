@@ -1500,3 +1500,11 @@ Where is unit 12?"
 **User Input**: "Ok, make the backend internally pluggable / Record a public plugin api intent as the next follow-up unit / Amend the AKS intent so that it would be an external plugin"
 **AI Response**: Strengthened unit 7 so backend selection is a first-class internal extension point: a named registry and factory, Docker as the only supported production backend, a test-only host-process backend proving factory selection, and no orchestration edits to add another Fabriek-shipped backend. FR-7.13, FR-7.17, NFR-7.6, NFR-7.7, the key summary, and the unit-7 intent were updated. Created aidlc-docs/unit-14-intent-public-plugin-api.md for the public backend plugin API: versioned external contract, installed-package discovery, compatibility and deprecation policy, documentation and conformance, and the trust boundary for plugin code. Renamed the Kubernetes/AKS intent from unit 14 to aidlc-docs/unit-15-intent-kubernetes-aks-backend.md and amended it to ship as an external plugin distribution consuming unit 14's public contract, with no Kubernetes code in fabriek core. Updated aidlc-docs/aidlc-state.md Current Stage, Unit Order, unit-7, unit-14, unit-15, and progress. No code changed; no commit or push.
 **Context**: INCEPTION - unit 7 requirements draft; unit 14 public plugin API intent only; unit 15 Kubernetes/AKS external plugin intent only.
+
+---
+
+## Unit-7 requirements approval gate
+**Timestamp**: 2026-12-05T16:24:39Z
+**User Input**: "Commit all docs to this local branch, then continue"
+**AI Response**: Committed the seven unit-7/14/15 documentation files as `4ed7647` on local branch `docs/unit-7-14` (not pushed). Marked the unit-7 requirements complete and awaiting approval, and presented the Requirements Analysis completion gate with Request Changes, Add User Stories, and Approve & Continue. No code changed.
+**Context**: INCEPTION - unit 7 requirements complete; explicit approval required before Workflow Planning.
