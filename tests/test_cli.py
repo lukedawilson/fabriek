@@ -155,7 +155,7 @@ class TestRun:
         with pytest.raises(KeyboardInterrupt):
             main(["resume.yaml", "--plan", "plan.md", "--no-viz"])
 
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         with sqlite3.connect(db) as conn:
             (tid,) = conn.execute(
                 "SELECT DISTINCT thread_id FROM checkpoints").fetchone()

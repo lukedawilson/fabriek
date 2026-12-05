@@ -374,7 +374,7 @@ class TestCommitNode:
         repo = tmp_path / "repo"
         init_git_repo(repo)
         (repo / "feature.cs").write_text("// constructed by the pipeline")
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         db.parent.mkdir(parents=True)
         db.write_bytes(b"\x00" * 64)
         monkeypatch.chdir(repo)
@@ -387,7 +387,7 @@ class TestCommitNode:
             ["git", "ls-files"], cwd=repo, capture_output=True,
             text=True).stdout
         assert "feature.cs" in tracked
-        assert "loop-checkpoints.sqlite" not in tracked
+        assert "loop-checkpoints-v2.sqlite" not in tracked
 
     def test_git_add_failure_warns_and_skips_commit(self, tmp_path, monkeypatch,
                                                     capsys):
@@ -408,7 +408,7 @@ class TestCommitNode:
             if "add" in args:
                 return subprocess.CompletedProcess(
                     ["git", *args], 128, "",
-                    "fatal: cannot stat '.pr/loop-checkpoints.sqlite'")
+                    "fatal: cannot stat '.pr/loop-checkpoints-v2.sqlite'")
             return real_git(args, cwd=cwd)
 
         monkeypatch.setattr("fabriek.engine.actions._git", fake_git)

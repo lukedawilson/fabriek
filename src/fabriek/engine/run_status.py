@@ -28,7 +28,9 @@ import msgpack
 from fabriek import viz
 from fabriek.core.config import load_config
 
-CHECKPOINT_DB = "loop-checkpoints.sqlite"
+from fabriek.core.run import V2_CHECKPOINT_DB
+
+CHECKPOINT_DB = V2_CHECKPOINT_DB
 COMMAND_FILE = "run-status.md"
 COMMAND_RESOURCE = "run_status_command.md"
 CURRENT_FILL = "#ffd43b"
@@ -196,7 +198,7 @@ def _runs_root() -> Path:
 def collect_latest(runs_root: Path | None = None) -> RunStatus:
     """Discover the globally latest run across all state directories.
 
-    Scans ``<runs_root>/*/loop-checkpoints.sqlite`` and reports the run whose
+    Scans ``<runs_root>/*/loop-checkpoints-v2.sqlite`` and reports the run whose
     latest checkpoint has the greatest timestamp. The pipeline topology is
     unavailable without the pipeline config, so the mermaid is a linear chain
     over the recorded step verdicts plus the terminal ``success`` node.

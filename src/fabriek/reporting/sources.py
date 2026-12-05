@@ -20,7 +20,9 @@ from pathlib import Path
 
 import msgpack
 
-CHECKPOINT_DB = "loop-checkpoints.sqlite"
+from fabriek.core.run import V2_CHECKPOINT_DB
+
+CHECKPOINT_DB = V2_CHECKPOINT_DB
 PROSE_FILES = (
     "attempt-brief.md",
     "implementation-summary.md",

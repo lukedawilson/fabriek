@@ -23,6 +23,7 @@ from fabriek.core.verdict import RECORD_VERDICT_TOOL
 
 from .isolation import (SandboxError, SandboxExecutionRequest, command_argv,
                         resolve_sandbox_env)
+from .compose import execute_sandbox_request
 
 if TYPE_CHECKING:
     from openhands.sdk.agent.agent import Agent
@@ -186,7 +187,7 @@ class SandboxTerminalExecutor(ToolExecutor):
             mount_set=self._mount_set, egress_policy=self._egress_policy,
             companions=self._companions, allowlist=self._allowlist)
         try:
-            result = self._sandbox.run(request)
+            result = execute_sandbox_request(self._sandbox, request)
         except SandboxError as exc:
             # 030, D3: a sticky infra failure proves the exec path is dead, so
             # tell the SDK run loop to break this step instead of flapping to
@@ -205,7 +206,7 @@ class SandboxTerminalExecutor(ToolExecutor):
                 action.command, result.exit_code, result.wrote_workspace)
         output = result.stdout + result.stderr
         return TerminalObservation.from_text(
-            output, is_error=not result.succeeded and not result.is_timeout,
+            output, is_error=not result.succeeded() and not result.timed_out,
             command=action.command, exit_code=result.exit_code,
             timeout=result.timed_out,
             metadata=CmdOutputMetadata(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import operator
 import os
+from dataclasses import replace
 import time
 import uuid
 import webbrowser
@@ -24,6 +25,8 @@ from .agents import validate_agent_contracts
 from .companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
+from fabriek.core.backend import BackendOpenRequest, PrepareRequest
+from . import compose
 from .fanout import (
     FANOUT_AUTO_OPEN_ENV,
     FANOUT_ID_ENV,
@@ -44,7 +47,15 @@ from .stages import (Runtime, clear_attempt_artifacts,
                      make_bump_node, make_command_node, make_router,
                      success_node)
 
-CHECKPOINT_DB = "loop-checkpoints.sqlite"  # under state_dir, one DB per workspace
+from fabriek.core.run import (
+    Run,
+    RunStatus,
+    V2_CHECKPOINT_DB,
+    emit_legacy_warning,
+    loop_state_from_run_snapshot,
+)
+
+CHECKPOINT_DB = V2_CHECKPOINT_DB  # v2 runs only; legacy is never opened
 
 
 def _merge_artifacts(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
@@ -170,8 +181,40 @@ def build_graph(runtime: Runtime, checkpointer=None):
 
 
 
+
+def _terminal_run(final: dict) -> Run:
+    """Rebuild the shared Run from the final checkpoint state and record the
+    terminal outcome the graph already decided. The aggregate never chooses
+    success: it mirrors the graph's terminal result."""
+    run = Run.from_checkpoint_state(final)
+    if final.get("outcome") == "success":
+        if not run.status.terminal:
+            run.succeed()
+    elif final.get("failed"):
+        if not run.status.terminal:
+            run.fail(final.get("failed_step"), final.get("failure_class"))
+    return run
+
+
+def _graph_sandbox_factory(open_request: BackendOpenRequest) -> object:
+    """Start the engine sandbox for one run-scoped container session.
+
+    Resolves the module-level ``startup_sandbox`` at call time so the test
+    fixture that patches ``fabriek.engine.graph.startup_sandbox`` still injects
+    a fake sandbox through the real provider path.
+    """
+    cfg_path = open_request.metadata.get("pipeline_path")
+    if cfg_path is None:
+        raise ValueError("container provider requires a pipeline_path")
+    cfg = load_config(cfg_path)
+    return startup_sandbox(cfg, workspace=Path(open_request.workspace),
+                           state_dir=Path(open_request.state_dir))
+
+
 def run_pipeline(cfg_path, args, *, viz_bus=None,
-                 registry: Registry | None = None) -> tuple[bool, int]:
+                 registry: Registry | None = None,
+                 backend_name: str = "docker",
+                 backend_providers=None) -> tuple[bool, int]:
     """Load a pipeline YAML, resolve docs via the selected document loader,
     and run the graph to completion. Returns (success, attempts) - the
     public API, the consumer's `construct`/`resume_loop` equivalent.
@@ -215,6 +258,7 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     state_dir = Path(cfg.state_dir).expanduser()
     if not state_dir.is_absolute():
         state_dir = base / state_dir
+    emit_legacy_warning(state_dir)
 
     # 076: resolve companions after state_dir and before any container starts,
     # so a bad companion fails before startup_sandbox. Never at load time -
@@ -231,16 +275,27 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     # the export.
     # 042 D3: startup is close-protected - a post-create provision failure
     # must still reach close() and reap the container it created.
-    sandbox = None
+    backends = compose.build_backend_registry(
+        backend_providers,
+        container=compose.container_provider(
+            sandbox_factory=_graph_sandbox_factory))
+    provider = compose.select_backend(backends, backend_name)
+    session = provider.open(BackendOpenRequest(
+        run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
+        state_dir=str(state_dir),
+        metadata={"pipeline_path": str(cfg_path)}))
+    live = compose.LiveBackendSession(session)
     try:
-        sandbox = startup_sandbox(cfg, workspace=Path.cwd(),
-                                  state_dir=state_dir)
+        live.prepare(PrepareRequest(workspace=str(Path.cwd()),
+                                    state_dir=str(state_dir)))
         return _run_pipeline(cfg, base, registry, state_dir, max_attempts,
-                             args, viz_bus, sandbox, resolved_secrets,
+                             args, viz_bus, live, resolved_secrets,
                              tooling_paths, companions)
     finally:
-        if sandbox is not None:
-            sandbox.close()
+        try:
+            live.export()
+        finally:
+            live.close()
 
 
 def _build_profile_llms(cfg) -> dict:
@@ -283,40 +338,27 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
         # failure's last-error.md, stale artifacts) so nothing mistakes
         # them for this run's output. --resume keeps them.
         clear_attempt_artifacts(runtime, exempt_run_scoped=False)
-        initial: LoopState = {
-            "subject": subject,
-            "docs": docs,
-            "doc_sources": doc_sources,
-            "artifacts": {},
-            "attempt": 1,
-            "max_attempts": max_attempts,
-            "notes": [],
-            "failed": False,
-            "failed_step": None,
-            "resume_target": None,
-            "resume_prefix": [],
-            "outcome": None,
-            # Only a clean-at-start worktree gets an auto-commit - otherwise
-            # the commit could swallow pre-existing changes. Computed BEFORE
-            # the checkpointer creates its db under state_dir, which would
-            # itself dirty the worktree.
-            "commit_allowed": git_worktree_clean(Path.cwd()),
-            "state_dir": str(state_dir),
-            "tooling_paths": tooling_paths,
-            "step_verdicts": {},
-            "failure_class": None,
-            "mechanical_notes": [],
-            "verified_state": {},
-            "retry_target": None,
-            "thread_id": thread_id,
-            "brief_hashes": {},
-            "brief_retries": {},
-            "fanout_id": os.environ.get("FABRIEK_FANOUT_ID", ""),
-            "fanout_repo": os.environ.get("FABRIEK_FANOUT_REPO", ""),
-            "fanout_repo_id": os.environ.get("FABRIEK_FANOUT_REPO_ID", ""),
-            "fanout_branch": os.environ.get("FABRIEK_FANOUT_BRANCH", ""),
-            "fanout_slug": os.environ.get("FABRIEK_FANOUT_SLUG", ""),
+        run = Run.start(subject, cfg.name, max_attempts, run_id=thread_id)
+        run.attach_session(sandbox)
+        run.state_dir = str(state_dir)
+        run.tooling_paths = list(tooling_paths)
+        # Only a clean-at-start worktree gets an auto-commit - otherwise the
+        # commit could swallow pre-existing changes. Computed BEFORE the
+        # checkpointer creates its db under state_dir, which would itself
+        # dirty the worktree.
+        run.commit_allowed = git_worktree_clean(Path.cwd())
+        run.fanout = {
+            "id": os.environ.get("FABRIEK_FANOUT_ID", ""),
+            "repo": os.environ.get("FABRIEK_FANOUT_REPO", ""),
+            "repo_id": os.environ.get("FABRIEK_FANOUT_REPO_ID", ""),
+            "branch": os.environ.get("FABRIEK_FANOUT_BRANCH", ""),
+            "slug": os.environ.get("FABRIEK_FANOUT_SLUG", ""),
         }
+        # The shared run aggregate is the write side of the checkpoint
+        # projection; docs/doc_sources ride in the preserved extra keys.
+        initial: LoopState = loop_state_from_run_snapshot(
+            replace(run.snapshot(),
+                    extra={"docs": docs, "doc_sources": doc_sources}))
     bus = viz_bus
     with SqliteSaver.from_conn_string(db) as saver:
         if resume and saver.get_tuple(config) is None:
@@ -467,8 +509,9 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                     except Exception:
                         final = None
                 if final is not None:
-                    success = final.get("outcome") == "success"
-                    attempts = final.get("attempt", 0)
+                    terminal = _terminal_run(final)
+                    success = terminal.status is RunStatus.SUCCEEDED
+                    attempts = terminal.attempt
                 else:
                     success = False
                     attempts = 0
@@ -482,8 +525,9 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 capture.detach()
         else:
             final = graph.invoke(initial, config)
-            success = final["outcome"] == "success"
-            attempts = final["attempt"]
+            terminal = _terminal_run(final)
+            success = terminal.status is RunStatus.SUCCEEDED
+            attempts = terminal.attempt
 
     if not success and final is not None:
         if final.get("failed"):

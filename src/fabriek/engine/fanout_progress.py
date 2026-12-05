@@ -22,6 +22,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
+from fabriek.core.fanout import (
+    Fanout,
+    FanoutEntry,
+    FanoutEntryState,
+)
+
 
 PASSED = "PASSED"
 FAILED = "FAILED"
@@ -44,28 +50,35 @@ class ProgressRepo:
     path: Path | str | None = None
 
 
-@dataclass
-class _ProgressRow:
-    repo: str
-    source: str
-    branch: str = ""
-    state: str = STARTING
-    started_at: str = ""
-    finished_at: str = ""
-    live: str = ""
+_PLACEHOLDER = "(resolving)"
+_ORCHESTRATOR = "(orchestrator)"
+
+_ENTRY_STATE = {
+    STARTING: FanoutEntryState.STARTING,
+    RUNNING: FanoutEntryState.RUNNING,
+    PASSED: FanoutEntryState.PASSED,
+    FAILED: FanoutEntryState.FAILED,
+    ABORTED: FanoutEntryState.ABORTED,
+    SKIPPED: FanoutEntryState.SKIPPED,
+}
+
+_NON_PASSED = (FanoutEntryState.FAILED, FanoutEntryState.ABORTED,
+               FanoutEntryState.SKIPPED)
 
 
 class FanoutProgress:
     """Thread-safe live state behind the fanout landing page.
 
     The parent's ``_pump_repo`` threads report planned, started, and final
-    entries here; the HTTP server reads ``snapshot`` from its own thread. This
-    object owns the pending-row store and is its only writer, so a poll never
-    reads a list the pump is mutating.
+    entries here; the HTTP server reads ``snapshot`` from its own thread. The
+    shared :class:`fabriek.core.fanout.Fanout` aggregate owns the entry rows;
+    this adapter adds the display-only placeholder/orchestrator semantics and
+    the existing page shape.
     """
 
     def __init__(self, fanout_id: str,
-                 repos: Sequence[ProgressRepo]) -> None:
+                 repos: Sequence[ProgressRepo], *,
+                 aggregate: Fanout | None = None) -> None:
         self.fanout_id = fanout_id
         self.repos = list(repos)
         self._lock = threading.Lock()
@@ -77,11 +90,31 @@ class FanoutProgress:
         self._interrupted = False
         self._exit_code: int | None = None
         self._outcomes: dict[str, str] = {}
-        self._rows: dict[str, list[_ProgressRow]] = {}
+        self._aggregate = aggregate or Fanout.plan(
+            [], backend_name="container", fanout_id=fanout_id)
         for repo in self.repos:
-            self._rows[repo.name] = [
-                _ProgressRow(repo=repo.name, source="(resolving)",
-                             state=STARTING, started_at=now)]
+            if not self._entries_for(repo.name):
+                self._aggregate.entries.append(FanoutEntry(
+                    repo=repo.name, slug=_PLACEHOLDER,
+                    state=FanoutEntryState.STARTING, started_at=now))
+
+    def _entries_for(self, repo: str) -> list[FanoutEntry]:
+        return [entry for entry in self._aggregate.entries
+                if entry.repo == repo]
+
+    def _find(self, repo: str, slug: str) -> FanoutEntry | None:
+        for entry in self._aggregate.entries:
+            if entry.repo == repo and entry.slug == slug:
+                return entry
+        return None
+
+    def _replace_placeholder(self, repo: str, entry: FanoutEntry) -> bool:
+        rows = self._entries_for(repo)
+        if len(rows) == 1 and rows[0].slug == _PLACEHOLDER:
+            index = self._aggregate.entries.index(rows[0])
+            self._aggregate.entries[index] = entry
+            return True
+        return False
 
     def repo_started(self, repo: str) -> None:
         with self._lock:
@@ -89,78 +122,88 @@ class FanoutProgress:
 
     def entry_planned(self, repo: str, payload: dict[str, str]) -> None:
         with self._lock:
-            rows = self._rows.setdefault(repo, [])
-            row = _ProgressRow(
+            slug = str(payload.get("slug", ""))
+            existing = self._find(repo, slug)
+            if existing is not None:
+                if payload.get("label"):
+                    existing.label = str(payload["label"])
+                if payload.get("branch"):
+                    existing.branch = str(payload["branch"])
+                return
+            entry = FanoutEntry(
                 repo=repo,
-                source=str(payload.get("slug", "")),
+                slug=slug,
+                label=str(payload.get("label", "")),
                 branch=str(payload.get("branch", "")),
-                state=STARTING,
+                state=FanoutEntryState.STARTING,
                 started_at=_utc_now(),
             )
-            if not self._replace_placeholder(rows, row):
-                rows.append(row)
+            if not self._replace_placeholder(repo, entry):
+                self._aggregate.entries.append(entry)
 
     def entry_started(self, repo: str, payload: dict[str, str]) -> bool:
         with self._lock:
-            slug = str(payload.get("slug", ""))
-            for row in self._rows.get(repo, []):
-                if row.source == slug:
-                    row.state = RUNNING
-                    row.live = str(payload.get("viz_url", ""))
-                    if not row.started_at:
-                        row.started_at = _utc_now()
-                    return True
-            return False
+            entry = self._find(repo, str(payload.get("slug", "")))
+            if entry is None:
+                return False
+            entry.start(str(payload.get("viz_url", "")))
+            if not entry.started_at:
+                entry.started_at = _utc_now()
+            return True
 
     def entry_final(self, repo: str, payload: dict[str, str]) -> None:
         with self._lock:
-            rows = self._rows.setdefault(repo, [])
             slug = str(payload.get("slug", ""))
-            outcome = str(payload.get("outcome", "") or ABORTED)
-            for row in rows:
-                if row.source == slug:
-                    row.state = outcome
-                    row.branch = str(payload.get("branch", "")) or row.branch
-                    row.live = str(payload.get("viz_url", "")) or row.live
-                    row.finished_at = (
-                        str(payload.get("finished_at", "")) or _utc_now())
-                    if not row.started_at:
-                        row.started_at = (
-                            str(payload.get("started_at", "")) or _utc_now())
-                    return
-            row = _ProgressRow(
-                repo=repo,
-                source=slug,
-                branch=str(payload.get("branch", "")),
-                state=outcome,
-                started_at=str(payload.get("started_at", "")) or _utc_now(),
-                finished_at=(str(payload.get("finished_at", ""))
-                             or _utc_now()),
-                live=str(payload.get("viz_url", "")),
-            )
-            if not self._replace_placeholder(rows, row):
-                rows.append(row)
+            outcome = _ENTRY_STATE.get(
+                str(payload.get("outcome", "") or ABORTED),
+                FanoutEntryState.ABORTED)
+            entry = self._find(repo, slug)
+            if entry is None:
+                entry = FanoutEntry(
+                    repo=repo,
+                    slug=slug,
+                    branch=str(payload.get("branch", "")),
+                    state=outcome,
+                    started_at=str(payload.get("started_at", "")) or _utc_now(),
+                    finished_at=(str(payload.get("finished_at", ""))
+                                 or _utc_now()),
+                    viz_url=str(payload.get("viz_url", "")),
+                )
+                if not self._replace_placeholder(repo, entry):
+                    self._aggregate.entries.append(entry)
+                return
+            entry.state = outcome
+            entry.branch = str(payload.get("branch", "")) or entry.branch
+            entry.viz_url = str(payload.get("viz_url", "")) or entry.viz_url
+            entry.finished_at = (str(payload.get("finished_at", ""))
+                                 or _utc_now())
+            if not entry.started_at:
+                entry.started_at = (str(payload.get("started_at", ""))
+                                    or _utc_now())
 
     def repo_outcome(self, repo: str, outcome: str) -> None:
         with self._lock:
             if repo in self._outcomes:
                 return
             self._outcomes[repo] = outcome
-            rows = self._rows.setdefault(repo, [])
+            rows = self._entries_for(repo)
             placeholder_start = rows[0].started_at if rows else self._created_at
             now = _utc_now()
-            for row in rows:
-                if (row.source != "(resolving)"
-                        and row.state in (STARTING, RUNNING)):
-                    row.state = ABORTED
-                    if not row.finished_at:
-                        row.finished_at = now
+            for entry in rows:
+                if entry.slug != _PLACEHOLDER and entry.state.active:
+                    entry.abort("repository finished")
+                    if not entry.finished_at:
+                        entry.finished_at = now
             if outcome == "SUCCESS":
                 return
-            if not any(r.source != "(resolving)" for r in rows):
-                self._rows[repo] = [_ProgressRow(
-                    repo=repo, source="(orchestrator)", state=FAILED,
-                    started_at=placeholder_start, finished_at=now)]
+            if not any(e.slug != _PLACEHOLDER for e in rows):
+                self._aggregate.entries[:] = [
+                    entry for entry in self._aggregate.entries
+                    if entry.repo != repo]
+                self._aggregate.entries.append(FanoutEntry(
+                    repo=repo, slug=_ORCHESTRATOR,
+                    state=FanoutEntryState.FAILED,
+                    started_at=placeholder_start, finished_at=now))
 
     def finish(self, exit_code: int, interrupted: bool) -> None:
         with self._lock:
@@ -168,6 +211,7 @@ class FanoutProgress:
             self._finished_at = _utc_now()
             self._interrupted = bool(interrupted)
             self._exit_code = exit_code
+            self._aggregate.finish()
 
     def snapshot(self) -> dict[str, object]:
         with self._lock:
@@ -175,20 +219,20 @@ class FanoutProgress:
             rows_out: list[dict[str, str]] = []
             runs_count = passed = failed = 0
             for repo in self.repos:
-                for row in self._rows.get(repo.name, []):
-                    if row.source != "(resolving)":
+                for entry in self._entries_for(repo.name):
+                    if entry.slug != _PLACEHOLDER:
                         runs_count += 1
-                        if row.state == PASSED:
+                        if entry.state is FanoutEntryState.PASSED:
                             passed += 1
-                        elif row.state in (FAILED, ABORTED, SKIPPED):
+                        elif entry.state in _NON_PASSED:
                             failed += 1
                     rows_out.append({
-                        "repo": row.repo,
-                        "source": row.source,
-                        "branch": row.branch,
-                        "state": row.state.lower(),
-                        "age": _format_age(row.started_at, row.finished_at),
-                        "live": row.live,
+                        "repo": entry.repo,
+                        "source": entry.slug,
+                        "branch": entry.branch,
+                        "state": entry.state.value.lower(),
+                        "age": _format_age(entry.started_at, entry.finished_at),
+                        "live": entry.viz_url,
                     })
             start = _parse_iso(self._started_at)
             end = (_parse_iso(self._finished_at) or _parse_iso(now))
@@ -210,14 +254,6 @@ class FanoutProgress:
                 },
                 "rows": rows_out,
             }
-
-    @staticmethod
-    def _replace_placeholder(rows: list[_ProgressRow],
-                             row: _ProgressRow) -> bool:
-        if len(rows) == 1 and rows[0].source == "(resolving)":
-            rows[0] = row
-            return True
-        return False
 
 
 def new_fanout_id(now: datetime | None = None, pid: int | None = None) -> str:

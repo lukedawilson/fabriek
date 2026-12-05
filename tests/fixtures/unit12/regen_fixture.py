@@ -246,13 +246,13 @@ def sanitize_db(db_path: Path, root: str) -> None:
 
 def _copy_run(source: Path, target: Path, root: str) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    for name in ("loop-checkpoints.sqlite", "attempt-brief.md",
+    for name in ("loop-checkpoints-v2.sqlite", "attempt-brief.md",
                  "implementation-summary.md", "review-findings.md",
                  "qa-report.md", "last-error.md"):
         path = source / name
         if path.is_file():
             shutil.copy2(path, target / name)
-    sanitize_db(target / "loop-checkpoints.sqlite", root)
+    sanitize_db(target / "loop-checkpoints-v2.sqlite", root)
 
 
 def _latest_thread_range(db_path: Path) -> tuple[datetime, datetime]:
@@ -311,7 +311,7 @@ def write_audit(state: Path, db_path: Path) -> None:
 
 def _edge_db(path: Path) -> sqlite3.Connection:
     path.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path / "loop-checkpoints.sqlite"))
+    conn = sqlite3.connect(str(path / "loop-checkpoints-v2.sqlite"))
     conn.execute(
         "CREATE TABLE checkpoints (thread_id TEXT, checkpoint_ns TEXT, "
         "checkpoint_id TEXT, parent_checkpoint_id TEXT, type TEXT, "
@@ -393,7 +393,7 @@ def main() -> int:
         _copy_run(state_c, runs / "333333333333", str(work))
 
         write_audit(FIXTURE_ROOT / "state",
-                    runs / "abcdef123456" / "loop-checkpoints.sqlite")
+                    runs / "abcdef123456" / "loop-checkpoints-v2.sqlite")
         write_edge_fixtures()
     finally:
         shutil.rmtree(work, ignore_errors=True)

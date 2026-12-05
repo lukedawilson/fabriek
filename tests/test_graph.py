@@ -357,7 +357,7 @@ class TestCommandStep:
 
 class TestResume:
     def sole_thread_id(self, repo) -> str:
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         with sqlite3.connect(db) as conn:
             (tid,) = conn.execute("SELECT DISTINCT thread_id FROM checkpoints").fetchone()
         return tid
@@ -475,7 +475,7 @@ class TestVizStream:
         with pytest.raises(KeyboardInterrupt):
             run_pipeline("pipeline.yaml", args(), viz_bus=VizBus())
 
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         with sqlite3.connect(db) as conn:
             (tid,) = conn.execute(
                 "SELECT DISTINCT thread_id FROM checkpoints").fetchone()
@@ -497,7 +497,7 @@ class TestVizStream:
         with pytest.raises(KeyboardInterrupt):
             run_pipeline("pipeline.yaml", args(), viz_bus=VizBus())
 
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         with sqlite3.connect(db) as conn:
             (tid,) = conn.execute(
                 "SELECT DISTINCT thread_id FROM checkpoints").fetchone()
@@ -801,7 +801,7 @@ def _runtime(repo: Path, name: str):
 
 
 def _thread_id(repo: Path) -> str:
-    db = repo / ".pr" / "loop-checkpoints.sqlite"
+    db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
     with sqlite3.connect(db) as conn:
         (tid,) = conn.execute(
             "SELECT DISTINCT thread_id FROM checkpoints").fetchone()
@@ -853,7 +853,7 @@ class TestResumePrelude:
         tid = _thread_id(repo)
         runtime = _runtime(repo, "resume.yaml")
         with SqliteSaver.from_conn_string(
-                str(repo / ".pr" / "loop-checkpoints.sqlite")) as saver:
+                str(repo / ".pr" / "loop-checkpoints-v2.sqlite")) as saver:
             graph = build_graph(runtime, saver)
             graph.update_state(
                 {"configurable": {"thread_id": tid}},
@@ -867,7 +867,7 @@ class TestResumePrelude:
         assert fake_agents.agents_called() == ["dev"]
 
         from langgraph.checkpoint.sqlite import SqliteSaver
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         with SqliteSaver.from_conn_string(str(db)) as reader:
             values = reader.get_tuple(
                 {"configurable": {"thread_id": tid}}
@@ -909,7 +909,7 @@ class TestResumePrelude:
         tid = _thread_id(repo)
         runtime = _runtime(repo, "bump.yaml")
         with SqliteSaver.from_conn_string(
-                str(repo / ".pr" / "loop-checkpoints.sqlite")) as saver:
+                str(repo / ".pr" / "loop-checkpoints-v2.sqlite")) as saver:
             graph = build_graph(runtime, saver)
             graph.update_state(
                 {"configurable": {"thread_id": tid}},
@@ -927,7 +927,7 @@ class TestResumePrelude:
         assert harness.order[-2:] == ["deps", "test"]
 
         from langgraph.checkpoint.sqlite import SqliteSaver
-        db = repo / ".pr" / "loop-checkpoints.sqlite"
+        db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
         with SqliteSaver.from_conn_string(str(db)) as reader:
             values = reader.get_tuple(
                 {"configurable": {"thread_id": tid}}

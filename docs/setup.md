@@ -252,3 +252,23 @@ The `secrets:` contract lives in the
 6. Prefer a mechanical `command` step for secret-consuming work:
    the LLM and the secret never meet. Reserve `agent` + `secrets` for steps
    whose job genuinely requires the agent to exercise them.
+## 8. V2 data boundary and local backend
+
+Version 2 writes run state only to `loop-checkpoints-v2.sqlite` under the
+pipeline's `state_dir`, and never opens the legacy `loop-checkpoints.sqlite`.
+V1 run history and checkpoints are ignored: they are not migrated, rewritten,
+or automatically deleted. When a legacy checkpoint is present, the engine
+prints one warning at run start naming the path (never its content) and then
+continues with v2 state.
+
+To reclaim space from v1 data, delete the legacy file yourself after you no
+longer need it:
+
+```bash
+rm ~/.fabriek/runs/<pipeline-hash>/loop-checkpoints.sqlite
+```
+
+The local run backend is internal and code-selected: the container backend is
+the only supported production backend. There is no backend CLI flag, no
+environment selector, and no public plugin API in v2. A test-only host-process
+backend proves the seam; it is not selectable by users.

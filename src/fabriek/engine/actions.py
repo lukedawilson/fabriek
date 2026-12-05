@@ -167,7 +167,7 @@ def kill_listeners_on_port(port: int, match: str | None = None,
 def checkpoint_exclude_pathspec(state_dir: str | None, cwd: Path) -> str | None:
     """git pathspec excluding the live checkpoint DB from ``git add -A``.
 
-    The checkpointer keeps ``state_dir/loop-checkpoints.sqlite`` open for the
+    The checkpointer keeps ``state_dir/loop-checkpoints-v2.sqlite`` open for the
     whole run; on Windows an open SQLite file blocks other readers, so
     ``git add`` fails to hash it (CI-red gate failure). When the state dir
     sits inside the repo, exclude its sqlite files (db + wal/shm) from the

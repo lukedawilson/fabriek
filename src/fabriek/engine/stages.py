@@ -46,6 +46,7 @@ from .egress_policy import assemble_egress_policy
 from .forbidden import resolve_forbidden_rules
 from .isolation import (SandboxError, SandboxExecutionRequest, command_argv,
                         resolve_sandbox_env)
+from .compose import execute_sandbox_request, provision_sandbox
 from .llm import build_llm
 from .mounts import resolve_mount_set
 from .outputs import CapturedOutput
@@ -356,9 +357,9 @@ def _provision_step(runtime: Runtime, step: StepConfig) -> None:
     if step.kind not in ("agent", "command"):
         return
     runtime_root = runtime.sandbox_cwd or runtime.workspace
-    runtime.sandbox.provision(
-        step.setup,
-        env=resolve_sandbox_env(step.env, export_root=str(runtime_root)))
+    provision_sandbox(
+        runtime.sandbox, step.setup,
+        resolve_sandbox_env(step.env, export_root=str(runtime_root)))
 
 
 @dataclass
@@ -411,7 +412,7 @@ def _run_command(command: str, workspace: Path, timeout: float,
             timeout=timeout, pipeline=pipeline, step=step, network=network,
             mount_set=mount_set, egress_policy=egress_policy,
             companions=companions, allowlist=allowlist)
-        result = sandbox.run(request)
+        result = execute_sandbox_request(sandbox, request)
         return result.exit_code, result.stdout + result.stderr, result.timed_out
     if needs_shell(command):
         argv, shell = host_shell_execution(command)
