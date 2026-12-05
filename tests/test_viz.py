@@ -680,6 +680,37 @@ class TestVendorRoute:
         status, _body = http_get(port, "/vendor/manifest.json")
         assert status == 404
 
+    def test_long_hyphen_name_is_rejected_without_regex_backtracking(self, server):
+        _bus, _httpd, _thread, port = server
+        status, _body = http_get(port, "/vendor/" + "a" * 500 + ".js")
+        assert status == 404
+
+    def test_missing_manifest_is_404_not_500(self, server, tmp_path,
+                                             monkeypatch):
+        from fabriek.viz import server as viz_server
+
+        monkeypatch.setattr(viz_server, "_VENDOR_DIR", str(tmp_path))
+        _bus, _httpd, _thread, port = server
+        status, _body = http_get(port, "/vendor/ui-shell.min.js")
+        assert status == 404
+
+    def test_file_present_but_not_in_manifest_is_404(self, server, tmp_path,
+                                                     monkeypatch):
+        from fabriek.viz import server as viz_server
+
+        (tmp_path / "stray.js").write_text("x", encoding="ascii")
+        (tmp_path / "ui-shell.min.js").write_text("served", encoding="ascii")
+        (tmp_path / "manifest.json").write_text(
+            json.dumps({"files": {"ui-shell.min.js": {"bytes": 6}}}),
+            encoding="ascii")
+        monkeypatch.setattr(viz_server, "_VENDOR_DIR", str(tmp_path))
+        _bus, _httpd, _thread, port = server
+        status, _body = http_get(port, "/vendor/stray.js")
+        assert status == 404
+        status, body = http_get(port, "/vendor/ui-shell.min.js")
+        assert status == 200
+        assert body == "served"
+
 
 class TestServer:
     def test_index_serves_page(self, server):

@@ -16,7 +16,7 @@ from pydantic import (BaseModel, ConfigDict, Field, field_validator,
 from fabriek.core.paths import _has_wildcards, path_excluded, relative_parts
 
 TERMINALS = frozenset({"success", "failure"})
-KNOWN_SECRET_PROVIDERS = frozenset({"env", "file"})
+KNOWN_SECRET_PROVIDERS = frozenset({"env", "file", "kubernetes"})
 MOUNT_MODES = frozenset({"rw", "ro"})
 # Companion names are the stable step-reference and container path key.
 COMPANION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -25,6 +25,10 @@ COMPANION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # never mechanism - D-2).
 KNOWN_EGRESS_PRESETS = frozenset({"package-registries"})
 EGRESS_CLASSES = frozenset({"allowlist", "browser"})
+# A cluster egress profile name is an operator-published DNS label. It is
+# validated syntactically at load; a custom operator name is deliberately not
+# resolved against the local built-in presets here (084 cluster trust model).
+EGRESS_PROFILE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 # The neutral default section headings a brief step must emit (046). A
 # consumer overrides them via `brief_inputs.sections`; the coverage gate
@@ -186,11 +190,12 @@ def route_target(route: RouteTarget | None) -> str | None:
 
 class SecretSpec(BaseModel):
     """One ``secrets:`` ref - the locator only, never a value. ``from`` names
-    the provider (``env`` or ``file``); ``key`` is that provider's locator (for
-    ``env``, the host environment variable to read and the step env name to
-    inject; for ``file``, the JSON file path). ``json_key`` selects a key
-    inside the JSON file and is file-provider-only. Unknown keys fail at load
-    (extra="forbid")."""
+    the provider (``env``, ``file``, or ``kubernetes``); ``key`` is that
+    provider's locator (for ``env``, the host environment variable and the
+    step env name; for ``file``, the JSON file path; for ``kubernetes``, the
+    ``<secret-name>/<data-key>`` locator, while the ref name becomes the step
+    env name). ``json_key`` selects a key inside the JSON file and is
+    file-provider-only. Unknown keys fail at load (extra="forbid")."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -355,6 +360,29 @@ class EgressSpec(BaseModel):
     class_: str | None = Field(default=None, alias="class")
     presets: list[str] = []
     targets: list[str] = []
+    # A run-scoped cluster operator profile. Mutually exclusive with the local
+    # class/presets/targets shape; local execution resolves a built-in name.
+    profile: str | None = None
+
+    @model_validator(mode="after")
+    def _profile_exclusive(self) -> "EgressSpec":
+        has_local = bool(self.class_ is not None or self.presets
+                         or self.targets)
+        if self.profile is not None and has_local:
+            raise ValueError(
+                "egress profile is mutually exclusive with class, presets, "
+                "and targets")
+        return self
+
+    @field_validator("profile")
+    @classmethod
+    def _valid_profile(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str) or not EGRESS_PROFILE_NAME_RE.fullmatch(v):
+            raise ValueError(
+                f"egress profile must be a lowercase DNS label, got {v!r}")
+        return v
 
     @field_validator("presets", "targets", mode="before")
     @classmethod
@@ -686,8 +714,9 @@ class LlmConfig(BaseModel):
 
     model: str
     base_url: str | None = None
-    # 058 (D3): exactly one host-side key mechanism - an environment variable
-    # (the existing shape) or a file-backed secret spec.
+    # 058 (D3) / 081: a host-side key mechanism - an environment variable (the
+    # existing shape), a secret spec, or both (local env wins, cluster uses
+    # the authorized Secret).
     api_key_env: str | None = None
     api_key_secret: SecretSpec | None = None
     # 058 (D2): extra HTTP headers forwarded verbatim to the SDK LLM
@@ -700,13 +729,14 @@ class LlmConfig(BaseModel):
     reasoning_effort: ReasoningEffort | None = None
 
     @model_validator(mode="after")
-    def _exactly_one_api_key_mechanism(self) -> "LlmConfig":
-        has_env = self.api_key_env is not None
-        has_secret = self.api_key_secret is not None
-        if has_env == has_secret:
+    def _at_least_one_api_key_mechanism(self) -> "LlmConfig":
+        # 081: a dual reference lets one pipeline serve local execution (env
+        # wins) and cluster execution (the authorized Kubernetes Secret wins).
+        # At least one must be present; both is valid during that migration.
+        if self.api_key_env is None and self.api_key_secret is None:
             raise ValueError(
-                "set exactly one of 'api_key_env' or 'api_key_secret' on the "
-                "llm block (neither or both are invalid)")
+                "set at least one of 'api_key_env' or 'api_key_secret' on the "
+                "llm block")
         return self
 
 
@@ -951,13 +981,41 @@ def _custom_prompt_looks_like_path(value: str) -> bool:
     return "/" in value or "\\" in value or Path(value.rstrip(".")).suffix != ""
 
 
-def resolve_custom_prompt(value: str, pipeline_dir: Path, step_name: str) -> str:
+def _require_inside_clone(path: Path, clone_root: Path, *,
+                          label: str) -> None:
+    """Refuse a resolved path that escapes the cluster's worker clone.
+
+    A symlink retargeted after the initial read is caught by resolving the
+    final target, not the lexical path.
+    """
+    root = Path(clone_root).resolve()
+    try:
+        Path(path).resolve().relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} {path!s} escapes the cluster clone {root}") from exc
+
+
+def resolve_custom_prompt(value: str, pipeline_dir: Path, step_name: str, *,
+                          clone_root: Path | None = None) -> str:
     """Resolve a ``custom_prompt`` value (040/D2): an existing file
     (relative to the pipeline's directory, or absolute) is read as the
     prompt; any other value is literal text. A path-shaped value that names
-    no file fails loud, naming the path."""
+    no file fails loud, naming the path.
+
+    With ``clone_root`` (cluster execution) an absolute or escaping value is
+    refused before ``is_file`` or ``read_text`` runs, so no host file can
+    reach ``build_context``.
+    """
     candidate = Path(value)
+    if clone_root is not None and candidate.is_absolute():
+        raise ValueError(
+            f"step {step_name!r}: 'custom_prompt' {value!r} is absolute; "
+            "cluster runs read prompts only from the worker clone")
     path = candidate if candidate.is_absolute() else pipeline_dir / candidate
+    if clone_root is not None:
+        _require_inside_clone(path, Path(clone_root),
+                              label=f"step {step_name!r} custom_prompt")
     if path.is_file():
         return path.read_text(encoding="utf-8")
     if _custom_prompt_looks_like_path(value):
@@ -976,7 +1034,7 @@ def default_state_dir(pipeline_path: Path) -> str:
     return str(Path("~/.fabriek/runs").expanduser() / digest)
 
 
-def load_config(path: Path) -> PipelineConfig:
+def load_config(path: Path, *, clone_root: Path | None = None) -> PipelineConfig:
     path = Path(path)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -993,6 +1051,12 @@ def load_config(path: Path) -> PipelineConfig:
         )
 
         try:
+            from fabriek.core.profiles import _is_path_shaped
+
+            if clone_root is not None and _is_path_shaped(str(profile_ref)):
+                raise ProfileError(
+                    f"profile {profile_ref!r} is a filesystem path; cluster "
+                    "runs may use only a packaged profile name")
             installed = importlib.metadata.version("fabriek")
             reference = resolve_profile_ref(path.parent, str(profile_ref))
             profile = load_profile(reference, installed)
@@ -1007,5 +1071,6 @@ def load_config(path: Path) -> PipelineConfig:
     for step in cfg.steps:
         if step.custom_prompt is not None:
             step.custom_prompt = resolve_custom_prompt(
-                step.custom_prompt, pipeline_dir, step.name)
+                step.custom_prompt, pipeline_dir, step.name,
+                clone_root=clone_root)
     return cfg

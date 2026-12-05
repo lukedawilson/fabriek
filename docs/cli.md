@@ -119,6 +119,79 @@ Usage errors keep exit `2`.
   subscription (device flow); `copilot-models` lists the models the token's
   tier can use. See [LLM providers](llm-providers.md).
 
+## Cluster deployment
+
+`fabriek cluster apply` deploys the control-plane manifests to the current
+cluster: the submission API, the workers, the run-store and run-data claims,
+the visualisation server, the retention CronJob, the `fabriek-egress`
+namespace, and the generated egress proxy stack.
+
+- **`--egress-profile-file <path>`** supplies the operator-owned egress
+  profile set. The file is a list, so duplicate names fail rather than
+  silently collapse:
+
+  ```yaml
+  profiles:
+    - name: package-registries
+      targets:
+        - pypi.org:443
+        - files.pythonhosted.org:443
+  ```
+
+  Each profile is a set of `host:port` targets with explicit decimal ports.
+  Schemes, paths, userinfo, wildcards, bare hosts, IP literals, CIDRs, and
+  ports outside 1-65535 are rejected. Omitting the flag means a no-egress
+  deployment for step pods: the generated config has an empty profile set, no
+  step proxy stack is generated, and any submitted profile is rejected. The
+  trusted worker egress proxy is always generated, because cloning a submitted
+  repository and calling an LLM are required worker functions.
+- **`--allow-unpinned-engine-image`** is a kind-only exception. A real apply
+  requires a digest-pinned engine image and rejects an unpinned reference
+  unless this flag is passed.
+- **`--engine-image`, `--run-data-storage-class`, `--run-data-access-mode`,
+  and `--tenant-secret`** are unchanged: the image reference, the run-data
+  claim's storage class and access mode, and the tenant-to-Secret map (names
+  only, never values).
+
+### Apply order
+
+`apply` stages the rollout so a sandbox never runs before its dependencies:
+
+1. The `fabriek-egress` namespace, the egress config, the per-profile
+   config maps, proxy Deployments, headless Services, and proxy
+   NetworkPolicies are created or replaced.
+2. Every proxy Deployment is waited on until its updated replicas are
+   available. Because proxies are `Recreate`, that proves the new pod (a fresh
+   UID) is serving before any dependent rolls; a stuck rollout fails with its
+   own message after a bounded wait.
+3. The static sandbox default-deny manifest and the generated worker egress
+   NetworkPolicy are applied. The worker egress policy allows only DNS, the
+   discovered submission API and Kubernetes API Service IPs, and the worker
+   proxy Service.
+4. The API and worker Deployments roll only after their config and proxy
+   dependencies are ready, and their rollouts are waited on the same way.
+
+The static default-deny sorts before the workload manifests, so a normal apply
+creates the deny before any sandbox workload. `apply` is create-or-replace and
+does not prune, so removing a profile is an explicit, ordered operator action.
+
+### Operator profile lifecycle
+
+Publishing a profile is a manifest change plus `cluster apply`. Removing one:
+
+1. Freeze new submissions through API maintenance mode.
+2. Let active runs that use the profile finish, or cancel them through the
+   API.
+3. Verify no active run or pod uses the profile.
+4. Remove the profile from the operator file and apply the new config.
+5. Delete the old proxy Deployment, headless Service, config map, and proxy
+   NetworkPolicy.
+6. Verify the old stack is absent.
+
+The profile set is deployment-wide: a pipeline author who can edit a cluster
+pipeline can select any published profile, so publish only profiles
+appropriate to the workloads in that deployment.
+
 ## Cross-repo fanout
 
 `fabriek fanout <manifest>` runs independent pipelines across locally

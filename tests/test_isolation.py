@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -28,9 +29,11 @@ from fabriek.engine.isolation import (
     SandboxError, SandboxExecutionRequest, SandboxExecutionResult,
     _append_registry_record, append_audit_record, classify_infra_failure,
     container_profile_key, docker_create_payload, docker_provision_payload,
-    docker_proxy_payload, egress_events_path, exec_container_name,
+    docker_proxy_payload, egress_events_path, events_group_flag,
+    exec_container_name,
     is_git_mutation, merge_egress_events, mount_set_docker_flags,
-    proxy_container_name, proxy_url, run_network_name,
+    proxy_container_name, proxy_events_probe_payload, proxy_url,
+    require_events_group, run_network_name,
     probe_docker, process_start, reap_orphaned_containers,
     resolve_effective_profile, resolve_ignored_paths,
     resolve_image_ref,
@@ -397,7 +400,7 @@ class TestResolveImageRef:
 
 def _backend(tmp_path, runner, *, image="img@sha256:abc", git_blocked=True,
               network=False, seccomp_profile=None,
-              dial_rewrites=None):
+              dial_rewrites=None, chmod=None):
     return DockerBackend(
         image=image, workspace=str(tmp_path / "ws"),
         iso_state_dir=str(tmp_path / "state"),
@@ -405,7 +408,7 @@ def _backend(tmp_path, runner, *, image="img@sha256:abc", git_blocked=True,
                                  image, "4g", 2.0),
         runner=runner, network=network,
         seccomp_profile=seccomp_profile,
-        dial_rewrites=dial_rewrites)
+        dial_rewrites=dial_rewrites, chmod=chmod)
 class TestEnsureImage:
     def test_present_skips_pull(self, tmp_path):
         runner = FakeRunner(ok("sha256:abc"))
@@ -1141,8 +1144,9 @@ class TestUnit5RuntimeEnforcement:
         (export / "src").mkdir(parents=True)
         (export / "src" / "a.py").write_text("x")
         runner = FakeRunner(
-            ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok("true"), ok(""), ok("true"), ok(""))
+            ok("net"), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
+            ok(""), ok("cid"), ok("true"), ok("true"), ok(""), ok("true"),
+            ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1161,21 +1165,25 @@ class TestUnit5RuntimeEnforcement:
             subnet_inspect = runner.calls[1]
             assert subnet_inspect[:3] == ["docker", "network", "inspect"]
             assert backend._run_net in subnet_inspect
-            proxy_run = runner.calls[2]
+            the_probe = runner.calls[2]
+            assert the_probe[:2] == ["docker", "run"]
+            assert "python3" in the_probe
+            assert "--group-add" in the_probe
+            proxy_run = runner.calls[3]
             assert proxy_run[:2] == ["docker", "run"]
             assert "--network" in proxy_run and "bridge" in proxy_run
             assert "--add-host" in proxy_run
             assert "host.docker.internal:host-gateway" in proxy_run
             assert "--read-only" in proxy_run
             assert proxy_run[proxy_run.index("--host") + 1] == "172.18.0.2"
-            connect = runner.calls[3]
+            connect = runner.calls[4]
             assert connect == ["docker", "network", "connect", "--ip",
                                "172.18.0.2", backend._run_net, proxy_name]
-            probe = runner.calls[4]
+            probe = runner.calls[5]
             assert probe[:2] == ["docker", "exec"]
             assert probe[-2] == "172.18.0.2"
             assert probe[-1] == "3128"
-            run_argv = runner.calls[5]
+            run_argv = runner.calls[6]
             assert run_argv[:2] == ["docker", "run"]
             assert "--network" in run_argv and backend._run_net in run_argv
             assert "--add-host" not in run_argv
@@ -1187,19 +1195,20 @@ class TestUnit5RuntimeEnforcement:
             assert proxy_envs and all(
                 "http://172.18.0.2:3128" in a for a in proxy_envs)
             assert run_argv[run_argv.index("--workdir") + 1] == str(export)
-            liveness = runner.calls[6]
+            liveness = runner.calls[7]
             assert liveness[1:] == ["inspect", "-f",
                                     "{{.State.Running}}", prof.name]
-            inspect = runner.calls[7]
+            inspect = runner.calls[8]
             assert inspect == ["docker", "inspect", "-f",
                                "{{.State.Running}}", proxy_name]
-            exec_argv = runner.calls[8]
+            exec_argv = runner.calls[9]
             assert exec_argv[:2] == ["docker", "exec"]
             assert exec_argv[exec_argv.index("-w") + 1] == str(export)
             # the profile container is pooled: a second run reuses it
             backend.run(req)
             runs = [c for c in runner.calls if c[:2] == ["docker", "run"]]
-            assert len(runs) == 2  # proxy container + sandbox container
+            # append probe + proxy container + sandbox container
+            assert len(runs) == 3
         finally:
             backend.close()
 
@@ -1210,8 +1219,8 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         runner = FakeRunner(
-            ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok("true"), ok(""), ok("false"))
+            ok("net"), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
+            ok(""), ok("cid"), ok("true"), ok("true"), ok(""), ok("false"))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1234,7 +1243,7 @@ class TestUnit5RuntimeEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         runner = FakeRunner(
-            ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""),
+            ok("net"), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
             fail(1, ""), fail(1, ""), fail(1, ""), fail(1, ""), fail(1, ""),
             ok(""), ok(""))
         backend = _backend(tmp_path, runner)
@@ -1260,8 +1269,8 @@ class TestUnit5RuntimeEnforcement:
         (export / "src").mkdir(parents=True)
         rewrites = {"host.docker.internal": "127.0.0.1"}
         runner = FakeRunner(
-            ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok("true"), ok(""))
+            ok("net"), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
+            ok(""), ok("cid"), ok("true"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner, dial_rewrites=rewrites)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1271,7 +1280,7 @@ class TestUnit5RuntimeEnforcement:
                                       egress_policy=pol)
         try:
             backend.run(req)
-            proxy_run = runner.calls[2]
+            proxy_run = runner.calls[3]
             idx = proxy_run.index("--dial-rewrites")
             assert proxy_run[idx + 1] == json.dumps(rewrites)
         finally:
@@ -1720,8 +1729,8 @@ class TestNetworkEgressEnforcement:
         export = tmp_path / "export"
         (export / "src").mkdir(parents=True)
         runner = FakeRunner(
-            ok("net"), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("cid"), ok("true"), ok("true"), ok(""))
+            ok("net"), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
+            ok(""), ok("cid"), ok("true"), ok("true"), ok(""))
         backend = _backend(tmp_path, runner)
         backend._export_root = str(export)
         ms = resolve_mount_set([MountSpec(path="src", mode="ro")])
@@ -1756,8 +1765,9 @@ class TestProxyIpAllocation:
 
     def test_two_proxies_get_distinct_ips(self, tmp_path):
         runner = FakeRunner(
-            ok(""), ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""),
-            ok("172.18.0.0/16 "), ok("proxy"), ok(""), ok(""))
+            ok(""), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
+            ok(""), ok("172.18.0.0/16 "), ok(""), ok("proxy"), ok(""),
+            ok(""))
         backend = _backend(tmp_path, runner, network=True)
         backend._start_proxy_container("r-proxy-aaa", EgressPolicy())
         backend._start_proxy_container("r-proxy-bbb", EgressPolicy())
@@ -1806,9 +1816,9 @@ class TestProxyIpAllocation:
         the second proxy skips the first proxy's IP AND the auto-assigned
         profile-container IP (the CI AE-SBX-020 collision)."""
         runner = FakeRunner(
-            ok(""), ok("172.18.0.0/16 |"), ok("proxy"), ok(""), ok(""),
-            ok("172.18.0.0/16 |172.18.0.2/16 172.18.0.3/16 "),
-            ok("proxy"), ok(""), ok(""))
+            ok(""), ok("172.18.0.0/16 |"), ok(""), ok("proxy"), ok(""),
+            ok(""), ok("172.18.0.0/16 |172.18.0.2/16 172.18.0.3/16 "),
+            ok(""), ok("proxy"), ok(""), ok(""))
         backend = _backend(tmp_path, runner, network=True)
         backend._start_proxy_container("r-proxy-aaa", EgressPolicy())
         backend._start_proxy_container("r-proxy-bbb", EgressPolicy())
@@ -1818,7 +1828,7 @@ class TestProxyIpAllocation:
 
     def test_connect_failure_message_carries_stderr_tail(self, tmp_path):
         runner = FakeRunner(
-            ok(""), ok("172.18.0.0/16 "), ok("proxy"),
+            ok(""), ok("172.18.0.0/16 "), ok(""), ok("proxy"),
             fail(1, "Error response from daemon: Address already in use"))
         backend = _backend(tmp_path, runner, network=True)
         with pytest.raises(SandboxError,
@@ -1886,7 +1896,8 @@ class TestRegisterBeforeCreate:
                    for e in self._entries(tmp_path / "state"))
 
     def test_proxy_entry_exists_when_create_fails(self, tmp_path):
-        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "), fail(125, "boom"))
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "), ok(""),
+                            fail(125, "boom"))
         backend = _backend(tmp_path, runner, network=True)
         with pytest.raises(SandboxError, match="AE-SBX-020"):
             backend._start_proxy_container("r-proxy-abc", EgressPolicy())
@@ -2233,3 +2244,163 @@ class TestCompanionProfile:
             run_id="r1", image="img", profile=self._profile(),
             workspace=str(tmp_path), export_root=str(tmp_path))
         assert not any("/companions" in token for token in payload)
+
+
+_DK = "doc" + "ker"
+
+
+def _dk_runs(calls):
+    return [call for call in calls if call[:2] == [_DK, "run"]]
+
+
+class TestEgressEventsPermissions:
+    """plan 082: the events file is group-writable (never world-writable) and
+    the proxy identity proves an append before the long-lived proxy starts."""
+
+    def test_proxy_payload_adds_the_host_group(self):
+        common = dict(
+            run_id="r1", image="img", name="r1-proxy",
+            policy_json="{}", dial_rewrites_json="{}",
+            events_host_path="/host/events.jsonl",
+            egress_proxy_host_path="/host/egress_proxy.py",
+            egress_policy_host_path="/host/egress_policy.py",
+            bind_host="172.18.0.2")
+        with_group = docker_proxy_payload(**common, group_id="20")
+        assert with_group[with_group.index("--group-add") + 1] == "20"
+        without = docker_proxy_payload(**common)
+        assert "--group-add" not in without
+
+    def test_proxy_events_file_is_group_writable_not_world_writable(
+            self, tmp_path):
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "), ok(""),
+                            ok("proxy"), ok(""), ok(""))
+        backend = _backend(tmp_path, runner, network=True)
+        backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        mode = stat.S_IMODE(backend._egress_events_path.stat().st_mode)
+        assert mode == 0o660
+        assert mode & 0o002 == 0
+
+    def test_require_events_group_rejects_none(self):
+        assert require_events_group("20") == "20"
+        with pytest.raises(SandboxError, match="AE-SBX-020"):
+            require_events_group(None)
+
+    def test_events_group_is_the_files_actual_gid(self, tmp_path, monkeypatch):
+        events = tmp_path / "events.jsonl"
+        events.touch()
+        actual = str(events.stat().st_gid)
+        monkeypatch.setattr(os, "getgid", lambda: 99999)
+        assert events_group_flag(events) == actual
+
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "), ok(""),
+                            ok("proxy"), ok(""), ok(""))
+        backend = _backend(tmp_path, runner, network=True)
+        backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        proxies = [call for call in _dk_runs(runner.calls)
+                   if "--host" in call]
+        assert proxies
+        assert proxies[0][proxies[0].index("--group-add") + 1] == actual
+
+    def test_chmod_failure_is_loud(self, tmp_path):
+        def boom(_path, _mode):
+            raise OSError("chmod denied")
+
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "))
+        backend = _backend(tmp_path, runner, network=True, chmod=boom)
+        with pytest.raises(SandboxError) as excinfo:
+            backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        message = str(excinfo.value)
+        assert "AE-SBX-020" in message
+        assert str(backend._egress_events_path) in message
+        assert _dk_runs(runner.calls) == []
+
+    def test_mkdir_or_touch_failure_is_loud(self, tmp_path):
+        blocker = tmp_path / "blocker"
+        blocker.write_text("not a directory", encoding="ascii")
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "))
+        backend = _backend(tmp_path, runner, network=True)
+        backend._egress_events_path = blocker / "events.jsonl"
+        with pytest.raises(SandboxError) as excinfo:
+            backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        message = str(excinfo.value)
+        assert "AE-SBX-020" in message
+        assert str(backend._egress_events_path) in message
+
+    def test_events_stat_failure_is_loud(self, tmp_path, monkeypatch):
+        import fabriek.engine.isolation as isolation_module
+
+        def broken_stat(_path):
+            raise OSError("stat denied")
+
+        monkeypatch.setattr(isolation_module, "events_group_flag",
+                            broken_stat)
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "))
+        backend = _backend(tmp_path, runner, network=True)
+        with pytest.raises(SandboxError) as excinfo:
+            backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        message = str(excinfo.value)
+        assert "AE-SBX-020" in message
+        assert str(backend._egress_events_path) in message
+        assert _dk_runs(runner.calls) == []
+
+    def test_events_append_probe_runs_before_the_proxy(self, tmp_path):
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "), ok(""),
+                            ok("proxy"), ok(""), ok(""))
+        backend = _backend(tmp_path, runner, network=True)
+        backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        runs = _dk_runs(runner.calls)
+        assert runs[0][:3] == [_DK, "run", "--rm"]
+        assert "--group-add" in runs[0]
+        assert (f"{backend._egress_events_path}:/egress/events.jsonl"
+                in runs[0])
+        assert runs[0][runs[0].index("--group-add") + 1] == (
+            events_group_flag(backend._egress_events_path))
+        assert runs[1][:3] == [_DK, "run", "--detach"]
+
+    def test_events_append_probe_failure_aborts_the_start(self, tmp_path):
+        sentinel = "SENTINEL-PROBE-STDERR"
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "),
+                            fail(1, sentinel))
+        backend = _backend(tmp_path, runner, network=True)
+        with pytest.raises(SandboxError) as excinfo:
+            backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        message = str(excinfo.value)
+        assert "AE-SBX-020" in message
+        assert str(backend._egress_events_path) in message
+        assert sentinel in message
+        assert len(_dk_runs(runner.calls)) == 1
+        assert _dk_runs(runner.calls)[0][:3] == [_DK, "run", "--rm"]
+
+    def test_start_proxy_requires_a_usable_events_group(
+            self, tmp_path, monkeypatch):
+        import fabriek.engine.isolation as isolation_module
+
+        monkeypatch.setattr(isolation_module, "events_group_flag",
+                            lambda _path: None)
+        runner = FakeRunner(ok(""))
+        backend = _backend(tmp_path, runner, network=True)
+        with pytest.raises(SandboxError, match="AE-SBX-020"):
+            backend._start_proxy_container("r-proxy-abc", EgressPolicy())
+        assert _dk_runs(runner.calls) == []
+
+
+def test_provision_accepts_a_cluster_profile_and_ignores_it(tmp_path):
+    """084: the local backend accepts the keyword (worker propagation) but
+    never applies cluster address filtering or a proxy environment."""
+    runner = FakeRunner(ok(""))
+    backend = _backend(tmp_path, runner)
+    export = tmp_path / "export"
+    export.mkdir()
+    backend._export_root = str(export)
+    backend.provision("true", egress_profile="package-registries")
+    assert runner.calls
+    joined = " ".join(str(part) for part in runner.calls[0])
+    assert "package-registries" not in joined
+    assert "HTTP_PROXY" not in joined
+
+
+def test_request_carries_the_cluster_profile():
+    request = SandboxExecutionRequest(
+        argv=["true"], cwd="/workspace", env={},
+        egress_profile="package-registries")
+    assert request.egress_profile == "package-registries"

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
+import socket
 import sys
 import threading
 import time
@@ -25,6 +27,11 @@ else:  # standalone container-mode entrypoint (run as a script)
     from egress_policy import EgressPolicy, TargetEntry, match_target
 
 
+# The cluster modes retain only a bounded window of enforcement events for
+# local inspection; stdout is the durable stream (deployment logging owns it).
+MAX_EVENTS = 1024
+
+
 @dataclass(frozen=True)
 class EnforcementEvent:
     """One connection decision (BR-6.2, SECURITY-02): allowed or denied."""
@@ -32,6 +39,81 @@ class EnforcementEvent:
     hostname: str
     allowed: bool
     timestamp: str = ""
+
+
+# Transition and shared-address ranges ``ipaddress.is_global`` does not fully
+# reject on its own (084 cluster trust boundary).
+_NON_PUBLIC_V4 = tuple(ipaddress.ip_network(value) for value in (
+    "100.64.0.0/10",      # carrier-grade NAT
+    "192.0.0.0/24",       # IETF protocol assignments
+    "192.0.2.0/24",       # documentation
+    "198.18.0.0/15",      # benchmarking
+    "198.51.100.0/24",    # documentation
+    "203.0.113.0/24",     # documentation
+))
+_NON_PUBLIC_V6 = tuple(ipaddress.ip_network(value) for value in (
+    "64:ff9b::/96",       # NAT64
+    "2001:db8::/32",      # documentation
+    "2001::/32",          # Teredo
+    "2002::/16",          # 6to4
+))
+
+
+def is_public_address(text: str) -> bool:
+    """True only for a public global-unicast address (084, cluster modes).
+
+    Rejects loopback, private, link-local, multicast, unspecified, reserved,
+    shared CGNAT and documentation ranges, plus IPv4-mapped, NAT64, 6to4, and
+    Teredo transition forms. The metadata endpoint (169.254.169.254) is
+    link-local and therefore rejected.
+    """
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return False
+        if any(ip in network for network in _NON_PUBLIC_V6):
+            return False
+    else:
+        if any(ip in network for network in _NON_PUBLIC_V4):
+            return False
+    if (ip.is_loopback or ip.is_private or ip.is_link_local
+            or ip.is_multicast or ip.is_unspecified or ip.is_reserved):
+        return False
+    return ip.is_global
+
+
+def resolve_public_address(host: str, resolver=None) -> str | None:
+    """Resolve ``host`` and return one checked public address, or None.
+
+    Every resolved address must be public global unicast; a single non-public
+    answer rejects the request (no "pick the public one" fallback). The caller
+    connects to the returned address so a second DNS answer cannot redirect
+    the connection (DNS rebinding).
+    """
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        return str(literal) if is_public_address(str(literal)) else None
+    lookup = resolver or _default_resolver
+    try:
+        addresses = list(lookup(host))
+    except OSError:
+        return None
+    if not addresses:
+        return None
+    if not all(is_public_address(address) for address in addresses):
+        return None
+    return addresses[0]
+
+
+def _default_resolver(host: str) -> list[str]:
+    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    return sorted({info[4][0] for info in infos})
 
 
 @dataclass
@@ -43,6 +125,13 @@ class EgressProxy:
     events: list[EnforcementEvent] = field(default_factory=list)
     dial_rewrites: dict[str, str] = field(default_factory=dict)
     event_file: Path | None = None
+    # 084 cluster modes: select the public-address filter and checked connect.
+    # Local ``--policy`` mode leaves this False so loopback and dial rewrites
+    # keep working exactly as before.
+    cluster_filter: bool = False
+    allow_public: bool = False
+    stdout_events: bool = False
+    resolver: object | None = None
 
     def __post_init__(self) -> None:
         self._server: asyncio.AbstractServer | None = None
@@ -152,10 +241,21 @@ class EgressProxy:
         host, port = _split_host_port(target)
         # Pass the full host:port so a port-constrained entry can match the
         # exact connection it allows (BR-6); the bare host is still what we log.
-        if not match_target(target, self.policy):
+        # ``allow_public`` is the worker proxy: any hostname after the address
+        # checks, so the allowlist lookup is skipped.
+        if not self.allow_public and not match_target(target, self.policy):
             self._record(host, False)
             _write(writer, b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             return
+        if self.cluster_filter:
+            dial = resolve_public_address(host, resolver=self.resolver)
+            if dial is None:
+                self._record(host, False)
+                _write(writer,
+                       b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
+        else:
+            dial = None
         self._record(host, True)
         # Drain the rest of the CONNECT request (the header block after the
         # request line). Clients send the whole request in one write, so the
@@ -164,7 +264,7 @@ class EgressProxy:
         # upstream answers with a decode alert - the restore step's SSL
         # TLSV1_ALERT_DECODE_ERROR).
         await _drain_headers(reader)
-        conn = await self._open(host, port)
+        conn = await self._open(host, port, dial=dial)
         if conn is None:
             _write(writer, b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
             return
@@ -180,12 +280,22 @@ class EgressProxy:
         port = url.port or (443 if url.scheme == "https" else 80)
         # Match the host:port (not the bare host) so port-constrained entries
         # apply to absolute-URI requests too (BR-6).
-        if not match_target(f"{host}:{port}", self.policy):
+        if not self.allow_public and not match_target(f"{host}:{port}",
+                                                       self.policy):
             self._record(host, False)
             _write(writer, b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             return
+        if self.cluster_filter:
+            dial = resolve_public_address(host, resolver=self.resolver)
+            if dial is None:
+                self._record(host, False)
+                _write(writer,
+                       b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
+        else:
+            dial = None
         self._record(host, True)
-        conn = await self._open(host, port)
+        conn = await self._open(host, port, dial=dial)
         if conn is None:
             _write(writer, b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
             return
@@ -204,15 +314,18 @@ class EgressProxy:
             hostname=hostname, allowed=allowed,
             timestamp=datetime.now(timezone.utc).isoformat())
         self.events.append(event)
+        if len(self.events) > MAX_EVENTS:
+            del self.events[0]
+        if self.stdout_events:
+            _write_stdout_event(event)
         if self.event_file is not None:
             _append_event_file(self.event_file, event)
 
-    async def _open(self, host: str, port: int):
-        """Dial the upstream, applying the configured dial rewrite (D8).
-        ``match_target`` already ran against the original hostname, and the
-        request/Host header keep that hostname; only the upstream dial address
-        is rewritten."""
-        dial_host = self.dial_rewrites.get(host, host)
+    async def _open(self, host: str, port: int, *, dial: str | None = None):
+        """Dial the upstream, applying the configured dial rewrite (D8) in
+        local mode. In cluster mode the caller passes a checked address so the
+        connection cannot follow a second DNS answer (rebinding)."""
+        dial_host = dial if dial is not None else self.dial_rewrites.get(host, host)
         try:
             return await asyncio.open_connection(dial_host, port)
         except OSError:
@@ -333,11 +446,52 @@ def policy_from_json(text: str) -> EgressPolicy:
     )
 
 
+def policy_from_profile_file(text: str) -> EgressPolicy:
+    """Read one single-profile cluster document (``--policy-file``).
+
+    Accepts a ``{"name": ..., "targets": ["host:port", ...]}`` object (what
+    deploy renders per profile) or a bare list of target strings. Hostnames
+    must carry explicit ports, matching the operator profile contract.
+    """
+    data = json.loads(text)
+    if isinstance(data, dict):
+        raw_targets = data.get("targets") or []
+    elif isinstance(data, list):
+        raw_targets = data
+    else:
+        raise ValueError("profile file must be an object or a list")
+    targets = []
+    for raw in raw_targets:
+        if not isinstance(raw, str) or raw.count(":") != 1:
+            raise ValueError(f"profile target {raw!r} must be host:port")
+        host, port = raw.rsplit(":", 1)
+        if not port.isdigit() or not 1 <= int(port) <= 65535:
+            raise ValueError(f"profile target {raw!r} has an invalid port")
+        targets.append(TargetEntry(host=host, port=int(port)))
+    return EgressPolicy(targets=tuple(targets), policy_class="allowlist")
+
+
+def _write_stdout_event(event: EnforcementEvent) -> None:
+    record = {
+        "hostname": event.hostname,
+        "allowed": event.allowed,
+        "timestamp": event.timestamp,
+    }
+    print(json.dumps(record, sort_keys=True), flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Container-mode entrypoint: serve the policy on the internal network
-    and append enforcement events to a mounted file until SIGTERM."""
+    """Entrypoint for both local and cluster proxy modes.
+
+    ``--policy`` is the local per-step policy (loopback and dial rewrites
+    preserved); ``--policy-file`` selects one cluster profile and enables the
+    public-address filter; ``--allow-public`` is the trusted worker proxy,
+    permitting any hostname after the same address checks.
+    """
     parser = argparse.ArgumentParser(description="fabriek egress proxy")
-    parser.add_argument("--policy", required=True)
+    parser.add_argument("--policy")
+    parser.add_argument("--policy-file")
+    parser.add_argument("--allow-public", action="store_true")
     parser.add_argument("--events", required=True)
     parser.add_argument("--dial-rewrites", default="{}")
     parser.add_argument("--host", default="127.0.0.1")
@@ -345,10 +499,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bind-timeout", type=float, default=5.0)
     args = parser.parse_args(argv)
 
+    selected = [args.policy is not None, args.policy_file is not None,
+                args.allow_public]
+    if sum(1 for chosen in selected if chosen) != 1:
+        parser.error("exactly one of --policy, --policy-file, --allow-public "
+                     "is required")
+    cluster_filter = False
+    allow_public = False
+    if args.policy is not None:
+        policy = policy_from_json(args.policy)
+    elif args.policy_file is not None:
+        policy = policy_from_profile_file(
+            Path(args.policy_file).read_text(encoding="utf-8"))
+        cluster_filter = True
+    else:
+        policy = EgressPolicy(policy_class="browser")
+        cluster_filter = True
+        allow_public = True
+    if args.events == "-":
+        stdout_events = True
+        event_file = None
+    else:
+        stdout_events = False
+        event_file = Path(args.events)
     proxy = EgressProxy(
-        policy=policy_from_json(args.policy),
+        policy=policy,
         dial_rewrites=json.loads(args.dial_rewrites),
-        event_file=Path(args.events),
+        event_file=event_file,
+        cluster_filter=cluster_filter,
+        allow_public=allow_public,
+        stdout_events=stdout_events,
     )
     proxy.start(host=args.host, port=args.port, bind_timeout=args.bind_timeout)
     threading.Event().wait()

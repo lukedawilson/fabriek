@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fabriek-viz
+  namespace: fabriek-system
+spec:
+  replicas: 1
+  # Sessions are in-memory: Recreate avoids a surge pod with a different map.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: fabriek-viz
+  template:
+    metadata:
+      labels:
+        app: fabriek-viz
+    spec:
+      securityContext:
+        fsGroup: 1000
+      # The viz reads through the submission API and needs no Kubernetes
+      # credentials at all: the default ServiceAccount with no token mounted.
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      containers:
+        - name: viz
+          image: __ENGINE_IMAGE__
+          command: ["python", "-m", "fabriek.cluster.viz_server"]
+          ports:
+            - containerPort: 8000
+          env:
+            - name: FABRIEK_API_URL
+              value: http://fabriek-submission-api:8080
+            - name: FABRIEK_VIZ_PORT
+              value: "8000"
+            - name: FABRIEK_BIND_HOST
+              value: "0.0.0.0"
+            # Logs and audit JSONL come from the shared run-data volume,
+            # read-only.
+            - name: FABRIEK_CLUSTER_WORKSPACES
+              value: /var/lib/fabriek/cluster
+            # The viz keeps the viewer map only; system tokens never land here.
+            - name: FABRIEK_API_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-viewer-tokens
+                  key: tokens
+          volumeMounts:
+            - name: run-data
+              mountPath: /var/lib/fabriek
+              readOnly: true
+      volumes:
+        - name: run-data
+          persistentVolumeClaim:
+            claimName: fabriek-run-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fabriek-viz
+  namespace: fabriek-system
+spec:
+  type: ClusterIP
+  selector:
+    app: fabriek-viz
+  ports:
+    - port: 8000
+      targetPort: 8000

@@ -1065,6 +1065,9 @@ def _run_fanout(argv: list[str]) -> int:
     repo_root = resolve_repo_root(Path.cwd())
     if PARENT_TOKEN_ENV in os.environ:
         validate_entry_containment(entries, repo_root)
+    if getattr(args, "cluster", False):
+        return _submit_cluster(entries, pipeline=pipeline, repo_root=repo_root,
+                               args=args)
     page_active = (not args.no_viz and not args.dry_run
                    and PARENT_TOKEN_ENV not in os.environ)
     worktree_root = args.worktree_root or repo_root.parent
@@ -1111,6 +1114,79 @@ def _run_fanout(argv: list[str]) -> int:
         history[0].shutdown()
 
 
+def _submit_cluster(entries, *, pipeline: Path, repo_root: Path,
+                    args) -> int:
+    """Cluster dispatch: submit N runs, create no local worktrees (FR-6.9)."""
+    import os
+    from fabriek.cluster.submit import (build_submissions, pipeline_overrides,
+                                        repo_url_from, submit_all)
+    from fabriek.cluster.workers import ApiClient
+
+    tenant = getattr(args, "tenant", None) or os.environ.get("FABRIEK_TENANT_ID")
+    owner = getattr(args, "owner", None) or os.environ.get("FABRIEK_OWNER_ID")
+    author_name = args.git_author_name or os.environ.get(
+        "FABRIEK_GIT_AUTHOR_NAME")
+    author_email = args.git_author_email or os.environ.get(
+        "FABRIEK_GIT_AUTHOR_EMAIL")
+    git_token_ref = args.git_token_ref or os.environ.get(
+        "FABRIEK_GIT_TOKEN_REF")
+    github_token_ref = args.github_token_ref or os.environ.get(
+        "FABRIEK_GITHUB_TOKEN_REF")
+    teams_webhook_ref = args.teams_webhook_ref or os.environ.get(
+        "FABRIEK_TEAMS_WEBHOOK_REF")
+
+    def build_submissions_for_dispatch():
+        try:
+            repo_url = args.repo_url or repo_url_from(repo_root)
+            git_sha = _resolve_commit(repo_root, args.base_ref)
+            overrides = pipeline_overrides(pipeline, repo_root=repo_root,
+                                           git_sha=git_sha)
+            if getattr(args, "max_attempts", None) is not None:
+                overrides["max_attempts"] = args.max_attempts
+            return build_submissions(
+                entries, pipeline=pipeline, repo_url=repo_url,
+                git_ref=_resolve_branch(repo_root, args.base_ref),
+                git_sha=git_sha,
+                git_author_name=author_name, git_author_email=author_email,
+                tenant_id=tenant, owner_id=owner,
+                git_token_ref=git_token_ref, github_token_ref=github_token_ref,
+                teams_webhook_ref=teams_webhook_ref,
+                pipeline_overrides=overrides,
+                repo_root=repo_root)
+        except ValueError as exc:
+            raise FanoutUsageError(str(exc)) from exc
+
+    # A cluster dry run builds the exact submissions a real dispatch would and
+    # prints them; it must never POST, so the API requirements live below it.
+    if getattr(args, "dry_run", False):
+        for submission in build_submissions_for_dispatch():
+            payload = submission.payload
+            overrides = payload.get("overrides") or {}
+            print(
+                f"{submission.slug}: pipeline={pipeline} "
+                f"repo_url={payload.get('repo_url')} "
+                f"git_ref={payload.get('git_ref')} "
+                f"git_sha={overrides.get('git_sha')} "
+                f"tenant={payload.get('tenant_id')} "
+                f"owner={payload.get('owner_id')}")
+        return 0
+
+    api_url = args.api_url or os.environ.get("FABRIEK_API_URL")
+    api_token = (getattr(args, "api_token", None)
+                 or os.environ.get("FABRIEK_API_TOKEN"))
+    if not api_url:
+        raise FanoutUsageError("cluster mode requires --api-url (or "
+                               "FABRIEK_API_URL)")
+    if not api_token:
+        raise FanoutUsageError("cluster mode requires --api-token (or "
+                               "FABRIEK_API_TOKEN)")
+    submissions = build_submissions_for_dispatch()
+    runs = submit_all(ApiClient(api_url, token=api_token), submissions)
+    for submission, run in zip(submissions, runs):
+        print(f"{submission.slug}: submitted {run['run_id']}")
+    return 0
+
+
 def _fanout_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fabriek",
@@ -1143,6 +1219,36 @@ def _fanout_parser() -> argparse.ArgumentParser:
                              "port of their own")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every child run")
+    parser.add_argument("--cluster", action="store_true",
+                        help="submit one run per entry to the cluster "
+                             "submission API instead of creating worktrees")
+    parser.add_argument("--api-token", default=None,
+                        help="bearer token for submitted runs (cluster mode; "
+                             "default: FABRIEK_API_TOKEN)")
+    parser.add_argument("--api-url", default=None,
+                        help="submission API base URL (cluster mode)")
+    parser.add_argument("--repo-url", default=None,
+                        help="consumer repo URL for submitted runs (default: "
+                             "git remote.origin.url)")
+    parser.add_argument("--tenant", default=None,
+                        help="tenant id for submitted runs (cluster mode)")
+    parser.add_argument("--owner", default=None,
+                        help="owner id for submitted runs (cluster mode)")
+    parser.add_argument("--git-author-name", default=None,
+                        help="commit author name (cluster mode; default "
+                             "FABRIEK_GIT_AUTHOR_NAME)")
+    parser.add_argument("--git-author-email", default=None,
+                        help="commit author email (cluster mode; default "
+                             "FABRIEK_GIT_AUTHOR_EMAIL)")
+    parser.add_argument("--git-token-ref", default=None,
+                        help="secret ref holding the git HTTPS token "
+                             "(cluster mode)")
+    parser.add_argument("--github-token-ref", default=None,
+                        help="secret ref holding the GitHub API token "
+                             "(cluster mode)")
+    parser.add_argument("--teams-webhook-ref", default=None,
+                        help="secret ref holding the Teams webhook "
+                             "(cluster mode)")
     return parser
 
 
@@ -1193,6 +1299,24 @@ def _refuse_non_capable(registry: Registry, loader: DocumentLoader,
         raise FanoutUsageError(
             f"document loader {loader.name!r} does not support fanout "
             f"(option {found})")
+
+
+def _resolve_branch(repo_root: Path, base_ref: str) -> str:
+    """The PR base branch: ``HEAD`` resolves to the checked-out branch.
+
+    ``HEAD`` is never a valid PR base, so it is resolved at submission time;
+    a detached checkout has no branch and fails loudly rather than sending
+    ``HEAD`` to the worker.
+    """
+    if base_ref != "HEAD":
+        return base_ref
+    result = _git("rev-parse", "--abbrev-ref", "HEAD", cwd=repo_root)
+    branch = result.stdout.strip()
+    if result.returncode != 0 or not branch or branch == "HEAD":
+        raise FanoutUsageError(
+            f"cannot resolve HEAD to a branch in {repo_root}; pass --base-ref "
+            "explicitly for a detached checkout")
+    return branch
 
 
 def _resolve_commit(repo_root: Path, base_ref: str) -> str:

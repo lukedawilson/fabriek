@@ -159,6 +159,10 @@ def consumer_repo(tmp_path, monkeypatch, fake_agents, fake_sandbox):
     subprocess.run(["git", "add", "-A"], check=True)
     subprocess.run(["git", "commit", "-qm", "init"], check=True)
     monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
+    # The dogfood pipeline declares the kind kubeconfig secret; this
+    # fixture never reaches a cluster, so a sentinel satisfies the
+    # engine fail-fast check (base64 of the literal "fake").
+    monkeypatch.setenv("FABRIEK_KUBECONFIG_B64", "ZmFrZQ==")
     # Never kill a contributor's real process on that port (see module
     # docstring).
     monkeypatch.setattr("fabriek.engine.actions._listening_pids",

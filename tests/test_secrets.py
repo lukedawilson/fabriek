@@ -327,3 +327,35 @@ steps:
 """, encoding="utf-8")
         cfg = load_config(pipeline)
         assert resolve_secrets(cfg, {"K": "v"}) == {}
+
+
+class TestDualLlmCredentialRunStart:
+    """081: run-start resolution is env-first for a dual LLM credential."""
+
+    def test_dual_config_env_present_skips_the_cluster_secret(self, tmp_path):
+        data = _base()
+        data["llm"]["api_key_secret"] = {
+            "from": "kubernetes", "key": "tenant/OPENAI_API_KEY"}
+        cfg = _load(tmp_path, data)
+        # A local run resolves through the environment and never touches the
+        # cluster-only provider (which has no local implementation here).
+        assert resolve_secrets(cfg, {"K": "local-key"}) == {}
+
+    def test_dual_config_without_env_resolves_the_secret(self, tmp_path):
+        data = _base()
+        data["llm"]["api_key_secret"] = {"from": "env", "key": "LLM_SECRET"}
+        cfg = _load(tmp_path, data)
+        resolved = resolve_secrets(cfg, {"LLM_SECRET": "from-secret"})
+        assert resolved == {"llm-api-key:llm": "from-secret"}
+
+
+class TestLocalDualConfigWithoutEnvRunStart:
+    """081 QA: run-start resolution never dies on a cluster-only provider for a
+    local dual config; the env-missing failure surfaces at build_llm instead."""
+
+    def test_dual_config_env_absent_skips_an_unavailable_provider(self, tmp_path):
+        data = _base()
+        data["llm"]["api_key_secret"] = {
+            "from": "kubernetes", "key": "tenant/OPENAI_API_KEY"}
+        cfg = _load(tmp_path, data)
+        assert resolve_secrets(cfg, {}) == {}

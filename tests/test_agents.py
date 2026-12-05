@@ -184,6 +184,16 @@ class TestSandboxTerminalExecutor:
         ex(TerminalAction(command="echo hi"), None)
         assert fake_sandbox.requests[0].network is False
 
+    def test_egress_profile_reaches_request(self, fake_sandbox, tmp_path):
+        from openhands.tools.terminal import TerminalAction
+
+        from fabriek.engine.agents import SandboxTerminalExecutor
+        ex = SandboxTerminalExecutor(
+            fake_sandbox, workspace=str(tmp_path), env={},
+            egress_profile="package-registries")
+        ex(TerminalAction(command="echo hi"), None)
+        assert fake_sandbox.requests[0].egress_profile == "package-registries"
+
 
 class TestTerminalTimeoutOverride:
     def test_defaults_to_terminal_timeout(self, fake_sandbox, tmp_path):
@@ -237,3 +247,164 @@ class TestRegisterSandboxTerminal:
         tools = resolve_tool(Tool(name="terminal"), ConvState())
         assert len(tools) == 1
         assert isinstance(tools[0].executor, SandboxTerminalExecutor)
+
+
+class TestClusterAgentBoundary:
+    def test_outside_agents_dir_is_rejected(self, tmp_path, llm):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        make_agent(outside, "dev", "name: dev\ntools: [terminal]\n", "# Body")
+        clone = tmp_path / "clone"
+        clone.mkdir()
+        with pytest.raises(ValueError, match="escapes the cluster clone"):
+            load_agent(outside, "dev", llm, clone_root=clone)
+
+    def test_symlink_escape_is_rejected(self, tmp_path, llm):
+        clone = tmp_path / "clone"
+        clone.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        make_agent(outside, "dev", "name: dev\ntools: [terminal]\n", "# Body")
+        (clone / "agents").symlink_to(outside)
+        with pytest.raises(ValueError, match="escapes the cluster clone"):
+            load_agent(clone / "agents", "dev", llm, clone_root=clone)
+
+    def test_file_editor_is_rejected(self, agents_dir, tmp_path, llm):
+        make_agent(agents_dir, "dev", "name: dev\ntools: [file_editor]\n",
+                   "# Body")
+        with pytest.raises(ValueError, match="file_editor"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+
+    def test_mcp_servers_are_rejected(self, agents_dir, tmp_path, llm):
+        make_agent(agents_dir, "dev",
+                   "name: dev\ntools: [terminal]\n"
+                   "mcp_servers: {probe: {command: probe}}\n", "# Body")
+        with pytest.raises(ValueError, match="mcp_servers"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+
+    def test_skills_are_rejected(self, agents_dir, tmp_path, llm):
+        make_agent(agents_dir, "dev",
+                   "name: dev\ntools: [terminal]\nskills: [host-skill]\n",
+                   "# Body")
+        with pytest.raises(ValueError, match="skills"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+
+    def test_pinned_model_is_rejected(self, agents_dir, tmp_path, llm):
+        make_agent(agents_dir, "dev",
+                   "name: dev\nmodel: openai/other\ntools: [terminal]\n",
+                   "# Body")
+        with pytest.raises(ValueError, match="inherit"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+
+    def test_terminal_and_record_verdict_are_allowed(self, agents_dir,
+                                                     tmp_path, llm):
+        make_agent(agents_dir, "qa",
+                   "name: qa\ntools: [terminal, record_verdict]\n", "# Body")
+        agent = load_agent(agents_dir, "qa", llm, clone_root=tmp_path,
+                           required_tools=("record_verdict",))
+        assert agent is not None
+
+    def test_local_loading_ignores_the_boundary(self, tmp_path, llm):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        make_agent(outside, "dev",
+                   "name: dev\ntools: [file_editor]\n", "# Body")
+        assert load_agent(outside, "dev", llm) is not None
+
+
+class TestClusterAgentCapabilityBoundary:
+    def test_hooks_are_rejected(self, agents_dir, tmp_path, llm):
+        make_agent(agents_dir, "dev",
+                   "name: dev\ntools: [terminal]\nhooks: [pre_run]\n",
+                   "# Body")
+        with pytest.raises(ValueError, match="hooks"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+
+    def test_profile_store_dir_is_rejected(self, agents_dir, tmp_path, llm):
+        make_agent(agents_dir, "dev",
+                   "name: dev\ntools: [terminal]\n"
+                   "profile_store_dir: /home/worker/profiles\n", "# Body")
+        with pytest.raises(ValueError, match="profile_store_dir"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+
+    def test_mcp_env_expansion_never_reaches_the_sdk_loader(
+            self, agents_dir, tmp_path, llm, monkeypatch):
+        monkeypatch.setenv("FABRIEK_PROBE_SENTINEL", "must-not-expand")
+        make_agent(agents_dir, "dev",
+                   "name: dev\ntools: [terminal]\n"
+                   "mcp_servers: {probe: {command: '${FABRIEK_PROBE_SENTINEL}'}}\n",
+                   "# Body")
+        from openhands.sdk.subagent.schema import AgentDefinition
+
+        loaded: list[object] = []
+
+        def guard(cls, *args, **kwargs):
+            loaded.append(args)
+            raise AssertionError("AgentDefinition.load ran before the boundary")
+
+        monkeypatch.setattr(AgentDefinition, "load", classmethod(guard))
+        with pytest.raises(ValueError, match="mcp_servers"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+        assert loaded == []
+
+    @pytest.mark.parametrize("prefix", ["\n", "  \n", " \t\n"])
+    def test_leading_whitespace_cannot_bypass_mcp_rejection(
+            self, agents_dir, tmp_path, llm, monkeypatch, prefix):
+        monkeypatch.setenv("FABRIEK_PROBE_SENTINEL", "must-not-expand")
+        path = agents_dir / "dev.agent.md"
+        path.write_text(
+            prefix
+            + "---\nname: dev\ntools: [terminal]\n"
+            + "mcp_servers: {probe: {command: '${FABRIEK_PROBE_SENTINEL}'}}\n"
+            + "---\n# Body")
+        from openhands.sdk.subagent.schema import AgentDefinition
+
+        loaded: list[object] = []
+
+        def guard(cls, *args, **kwargs):
+            loaded.append(args)
+            raise AssertionError("AgentDefinition.load ran before the boundary")
+
+        monkeypatch.setattr(AgentDefinition, "load", classmethod(guard))
+        with pytest.raises(ValueError, match="mcp_servers"):
+            load_agent(agents_dir, "dev", llm, clone_root=tmp_path)
+        assert loaded == []
+
+    def test_cluster_conversation_disables_plugins_and_file_agents(
+            self, tmp_path, monkeypatch):
+        import fabriek.engine.stages as stages
+
+        captured: dict = {}
+
+        class FakeConversation:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+                self.discovered = False
+
+            def _register_file_based_agents(self):
+                self.discovered = True
+
+        monkeypatch.setattr(stages, "Conversation", FakeConversation)
+        conv = stages._build_conversation(
+            object(), workspace=tmp_path, max_iterations=1, callbacks=[],
+            cluster_only=True)
+        assert captured["plugins"] is None
+        conv._register_file_based_agents()
+        assert conv.discovered is False
+
+    def test_local_conversation_keeps_default_discovery(self, tmp_path,
+                                                         monkeypatch):
+        import fabriek.engine.stages as stages
+
+        class FakeConversation:
+            def __init__(self, **kwargs):
+                self.register = self._register_file_based_agents
+
+            def _register_file_based_agents(self):
+                return None
+
+        monkeypatch.setattr(stages, "Conversation", FakeConversation)
+        conv = stages._build_conversation(
+            object(), workspace=tmp_path, max_iterations=1, callbacks=[],
+            cluster_only=False)
+        assert conv.register == conv._register_file_based_agents

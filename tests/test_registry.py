@@ -271,3 +271,21 @@ class TestActionCompanions:
         reg = default_registry()
         reg.add_sandbox_action("gen", "echo hi")
         validate_action_companions("gen", "gen", ["platform"], reg)
+
+
+class TestClusterExtensionBoundary:
+    def test_rejects_an_external_module_before_import(self):
+        with pytest.raises(ValueError, match="not a packaged engine extension"):
+            load_extensions(["sample_ext:SampleExtension"], Registry(),
+                            cluster_only=True)
+
+    def test_rejects_a_filesystem_extensions_dir(self, tmp_path):
+        with pytest.raises(ValueError, match="filesystem directory"):
+            load_extensions(["sample_ext:SampleExtension"], Registry(),
+                            extensions_dir=tmp_path, cluster_only=True)
+
+    def test_accepts_the_packaged_aidlc_extension(self):
+        reg = Registry()
+        load_extensions(["fabriek.engine.extensions.aidlc:AidlcExtension"],
+                        reg, cluster_only=True)
+        assert reg.document_loaders

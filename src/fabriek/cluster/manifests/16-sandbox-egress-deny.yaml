@@ -1,0 +1,15 @@
+# Static default-deny for every sandbox pod (084). It sorts before the
+# workload manifests, so a normal apply creates the deny before any sandbox
+# workload starts. Per-run API policies are additive allowances on top.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fabriek-sandbox-default-deny
+  namespace: fabriek-sandbox
+  labels:
+    app.kubernetes.io/part-of: fabriek
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress: []

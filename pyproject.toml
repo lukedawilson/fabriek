@@ -95,6 +95,11 @@ docs = [
     "mkdocs-material~=9.6",
     "pymdown-extensions>=11.0.1,<12",
 ]
+cloud = [
+    # Kubernetes client for the cluster backend (TS-6.1). The 36.y.z line
+    # pairs with cluster k8s 1.36 and carries the AKS exec-auth fix.
+    "kubernetes==36.0.3",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -108,7 +113,8 @@ fabriek = ["py.typed"]
 # The viz page loads Carbon web-component modules from /vendor/* at runtime;
 # server.py serves them from this directory on disk (see
 # tests/test_viz_wheel_contents.py).
-"fabriek.viz" = ["vendor/*"]
+"fabriek.viz" = ["vendor/*", "assets/text-input.js", "assets/styles.css"]
+"fabriek.cluster" = ["manifests/*.yaml"]
 
 [tool.pytest.ini_options]
 # A test that spins forever fails with a traceback instead of hanging the
@@ -117,4 +123,5 @@ fabriek = ["py.typed"]
 timeout = 120
 markers = [
     "docker: real-Docker integration tests (require a running Linux daemon)",
+    "k8s: cluster-boundary tests (require FABRIEK_KUBECONFIG_B64)",
 ]

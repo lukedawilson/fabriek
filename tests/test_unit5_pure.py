@@ -201,3 +201,21 @@ class TestPlanSyncBackWholeTreeAndCache:
             ["."], cache_paths=["qa/.browsers"])
         assert plan.to_copy == ("src/a.py",)
         assert plan.to_delete == ()
+
+
+class TestLocalProfileResolution:
+    def test_builtin_profile_matches_the_preset(self):
+        from fabriek.engine.presets import expand_presets
+
+        profile = assemble_egress_policy(
+            EgressSpec(profile="package-registries"))
+        preset = assemble_egress_policy(
+            EgressSpec(presets=["package-registries"]))
+        assert profile == preset
+        assert [t.to_spec() for t in profile.targets] == list(
+            expand_presets(["package-registries"]))
+
+    def test_unknown_local_profile_fails_at_assembly(self):
+        spec = EgressSpec(profile="llm-gateway")
+        with pytest.raises(ValueError, match="unknown local egress profile"):
+            assemble_egress_policy(spec)

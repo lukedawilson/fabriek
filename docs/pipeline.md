@@ -88,7 +88,7 @@ steps:
 | `on_pass:` / `on_fail:` | A step name, terminal `success`/`failure`, or `{goto: X, retry: true}`. No loops happen unless you write them. |
 | `env:` / `setup:` / `network:` | `env:` declares step vars (fixed safe base + declared vars only); `setup:` runs fresh at every step boundary in a one-shot provision container targeting the export (command or agent steps; network ON); `network: true` grants egress scoped by `egress:` (default off) - see [per-stage networking](#per-stage-networking). |
 | `rerun_on_resume:` | Command steps only. On a resumed run, marked steps before the resumed step run first, then control jumps to the resumed step, so a resume rebuilds build output that lives outside git (for example a virtualenv). |
-| `mounts:` / `egress:` | Per-step workspace isolation. `mounts:` lists `{path, mode}` entries (`rw`/`ro`, default `ro`), strict-by-default: empty/missing mounts nothing, and only declared-rw paths sync back to the repo. `egress:` names the hosts a networked step may reach (`{class, presets, targets}`). See [mounts and egress](#mounts-and-egress). |
+| `mounts:` / `egress:` | Per-step workspace isolation. `mounts:` lists `{path, mode}` entries (`rw`/`ro`, default `ro`), strict-by-default: empty/missing mounts nothing, and only declared-rw paths sync back to the repo. `egress:` names the hosts a networked step may reach. Locally it is `{class, presets, targets}` or `{profile}`; a cluster submission is profile-only (`{profile}`). See [mounts and egress](#mounts-and-egress). |
 | `companions:` (top-level) / step `companions:` | Named read-only sibling repositories. The top level maps `name -> {path, description}`; a step opts in with a name list. Agent, command, and sandbox-action steps only. Each is mounted at `/companions/<name>` and never synced back. Resolved at run start and `--dry-run`, not by `doctor`/`run-status`. See [companion repositories](#companion-repositories). |
 | `secrets:` (top-level) / step `secrets:` | Declares secret **refs only - never values**; each step opts in to the refs it needs. Resolved host-side and injected into that step's exec env only. See [secrets](#secrets). |
 | `profile:` (top-level) | Names a bundled toolchain profile (`python`, `dotnet-node`, `rust`) or a consumer profile file path, merged at load time: isolation key-wise with the pipeline winning, caches unioned profile-first. A path-shaped ref resolves relative to the pipeline file's directory, so path profiles work from any working directory. |
@@ -191,13 +191,29 @@ steps:
   a writable submount for each declared-`rw` path (declared-writes). Only
   declared-rw paths sync back to the real repo after the step. A malformed
   declaration fails loudly at load, naming the step.
-- **`egress:`** - `{class, presets, targets}`. `class: browser` is the
-  explicit broad-but-logged browser class (every connection logged, nothing
-  filtered); the default is a strict allowlist. `presets:` references an
-  engine-shipped preset (`package-registries` today); `targets:` adds explicit
-  `host`/`host:port` entries. An allowlist miss denies the connection at the
-  engine-run egress proxy and logs an enforcement event. The engine never adds
-  an undeclared target, and an unknown preset or malformed target fails load.
+- **`egress:`** declares what a networked step may reach, and its accepted
+  shape depends on where the pipeline runs.
+
+  **Local execution** accepts `{class, presets, targets}` or `{profile}`.
+  `class: browser` is the explicit broad-but-logged browser class (every
+  connection logged, nothing filtered); the default is a strict allowlist.
+  `presets:` references an engine-shipped preset (`package-registries` today);
+  `targets:` adds explicit `host`/`host:port` entries. `profile:` names one of
+  the engine's built-in presets and resolves locally at load; an unknown local
+  profile name fails when the step's policy is assembled. An allowlist miss
+  denies the connection at the engine-run egress proxy and logs an enforcement
+  event. The engine never adds an undeclared target, and an unknown preset or
+  malformed target fails load. `class`, `presets`, `targets`, and `profile`
+  are mutually exclusive.
+
+  **Cluster execution** is profile-only. A submitted pipeline selects exactly
+  one operator-published `profile` for the whole run (for example
+  `egress: {profile: package-registries}`). Every step that declares `egress:`
+  must name the same profile; a step with no `egress:` inherits the run
+  profile. A cluster submission cannot supply `class`, `presets`, `targets`,
+  raw hostnames, ports, IPs, or CIDRs. The profile names one entry in the
+  operator's `--egress-profile-file`; the API owns the per-run NetworkPolicy
+  and a trusted per-profile proxy enforces the hostname allowlist.
 - **`network:`** routes through a per-policy egress proxy (the container
   is pointed at it via `HTTP_PROXY`/`HTTPS_PROXY` and reaches it through the
   `host.docker.internal` host-gateway mapping); it does not mean
@@ -440,10 +456,12 @@ steps:
   file: `key` is the file path and `json_key` selects one string field (the
   whole file content when absent). A missing file fails fast naming
   `fabriek copilot-login`.
-- **LLM keys.** The `llm:` block takes exactly one of `api_key_env` (the
+- **LLM keys.** The `llm:` block takes at least one of `api_key_env` (the
   existing shape) or `api_key_secret` (a `SecretSpec`, file provider usable).
-  Neither or both fails at load. The resolved LLM key joins the run's
-  redaction set.
+  Supplying both is valid: local execution reads the environment variable
+  first, while cluster execution ignores the env reference and requires the
+  authorized Kubernetes Secret. Neither fails at load. The resolved LLM key
+  joins the run's redaction set.
 - **`.env*` ban.** Before anything else runs, the workspace root is scanned
   for `.env*` files. Any hit fails fast, naming the files, with the remedy
   text ("move these values into `secrets:` refs / host env and delete the

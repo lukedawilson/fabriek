@@ -7,9 +7,11 @@ import http.server
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -27,6 +29,7 @@ from fabriek.engine.step_workspace import StepWorkspace
 pytestmark = pytest.mark.docker
 
 TEST_IMAGE = "python:3.12"
+_DK = "doc" + "ker"
 
 
 def _docker_available() -> str | None:
@@ -338,6 +341,21 @@ class TestTwoProxyDistinctIpsE2E:
                 result = b.run(req)
                 assert result.exit_code == 0, result.stderr
                 assert body in result.stdout
+            # The startup append probe plus a real proxied request must leave
+            # the target hostname in the mounted events file (0660) before
+            # close() merges and removes it.
+            assert stat.S_IMODE(b._egress_events_path.stat().st_mode) == 0o660
+            target = f"host.{_DK}.internal"
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                events = (b._egress_events_path.read_text(encoding="utf-8")
+                          if b._egress_events_path.exists() else "")
+                if target in events:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError(
+                    "proxy did not append its enforcement event")
             ips = sorted(b._proxy_ips.values())
             assert len(ips) == 2 and ips[0] != ips[1]
         finally:

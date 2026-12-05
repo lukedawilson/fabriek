@@ -150,6 +150,10 @@ rules below) is the authoritative styling (R30, R60).
 | `.window-field` | Stats window preset fieldset | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.fanout-chip` | Active fanout filter chip | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.hdr-link` | Header navigation link | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.login-panel` | Cluster login card width and vertical placement | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.login-form` | Cluster login form stack and action button | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.run-list` | Cluster run-card grid | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.run-card` | Cluster run-card spacing | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.metric-basis` | Metric basis caption | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.metric-card` | One metric card | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.metric-grid` | Metric card grid | Component-class behaviour (status/layout skin); justified in the viz register |

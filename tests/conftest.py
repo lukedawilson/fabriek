@@ -4,6 +4,7 @@ else runs real: real files, real git, real checkpoint DB."""
 
 import os
 import sys
+import uuid
 from pathlib import Path
 
 # Human-run smoke tools live under tests/smoke (namespace packages). Plain
@@ -23,6 +24,20 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 import pytest
+
+
+def k8s_test_namespace() -> tuple[str, bool]:
+    """The sandbox namespace for a k8s test and whether the test owns it.
+
+    A namespaced minted Role cannot create or delete the cluster-scoped
+    Namespace, so when ``FABRIEK_TEST_NAMESPACE`` names an operator-prepared
+    namespace the test must leave it in place (second value False).
+    """
+    prepared = os.environ.get("FABRIEK_TEST_NAMESPACE")
+    if prepared:
+        return prepared, False
+    return f"fabriek-test-{uuid.uuid4().hex[:8]}", True
+
 
 
 @pytest.fixture(autouse=True)

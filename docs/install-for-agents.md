@@ -1,9 +1,11 @@
 # Installing fabriek: LLM credentials
 
 This page is for an agent (or a human) installing or configuring fabriek.
-Follow it literally. The engine accepts exactly one credential mechanism per
+Follow it literally. The engine accepts at least one credential mechanism per
 `llm:` block and stops at run start, naming the error, when the setup is
-wrong: guessing produces a named error, not a working run.
+wrong: guessing produces a named error, not a working run. Supplying both
+`api_key_env` and `api_key_secret` is valid: local execution reads the env var
+first, cluster execution uses the Secret.
 
 ## Decide first
 
@@ -18,10 +20,10 @@ wrong: guessing produces a named error, not a working run.
 
 Fixed rules:
 
-- The `llm:` block carries exactly one of `api_key_env` or
-  `api_key_secret`. Neither, or both, is invalid config and the loader
-  rejects it ("set exactly one of 'api_key_env' or 'api_key_secret' on the
-  llm block").
+- The `llm:` block carries at least one of `api_key_env` or
+  `api_key_secret`. Neither is invalid config and the loader rejects it
+  ("set at least one of 'api_key_env' or 'api_key_secret' on the llm
+  block"). Both is valid during the local-env/cluster-Secret split.
 - `fabriek init` scaffolds the API-key shape (DeepSeek plus
   `OPENAI_API_KEY`). If the credential is a Copilot or Claude subscription,
   edit `fabriek/pipeline.yaml` to replace that shape with the matching

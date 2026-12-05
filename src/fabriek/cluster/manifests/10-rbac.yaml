@@ -1,0 +1,213 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-control-plane
+  namespace: fabriek-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-worker
+  namespace: fabriek-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-retention
+  namespace: fabriek-system
+---
+# The shared, statically provisioned sandbox namespace. Every step, transfer,
+# and provision pod runs here under the static fabriek-sandbox identity; the
+# worker never creates namespaces, ServiceAccounts, Roles, or RoleBindings.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fabriek-sandbox
+  labels:
+    app.kubernetes.io/part-of: fabriek
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fabriek-sandbox
+  namespace: fabriek-sandbox
+automountServiceAccountToken: false
+---
+# The worker's only sandbox privilege: the resource verbs the backend uses to
+# run and clean up step pods. No Secrets, Namespaces, ServiceAccounts, RBAC,
+# ConfigMaps, or Jobs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-worker
+  namespace: fabriek-sandbox
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims"]
+    verbs: ["create", "get", "list", "watch", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    # The Kubernetes exec client uses a GET upgrade request; create alone
+    # passes the pod creation path but fails at workspace export.
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-worker
+  namespace: fabriek-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-worker
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system
+---
+# Retention keeps its own narrow sandbox identity: list and delete a run's
+# labelled pods and PVCs. It never deletes a NetworkPolicy directly; the API
+# owns per-run policy deletion.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-retention
+  namespace: fabriek-sandbox
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "persistentvolumeclaims"]
+    verbs: ["get", "list", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-retention
+  namespace: fabriek-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-retention
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-retention
+    namespace: fabriek-system
+---
+# The API is the sole owner of per-run NetworkPolicies in the sandbox
+# namespace (084). Create/get/list/delete/deletecollection only: the API never
+# updates or patches a policy it did not create.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-api-egress
+  namespace: fabriek-sandbox
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create", "get", "list", "delete", "deletecollection"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-api-egress
+  namespace: fabriek-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-api-egress
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-control-plane
+    namespace: fabriek-system
+---
+# The submission API patches the worker Deployment replica count on
+# pending-run depth (infra ID-7). Deployments and their scale subresource only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-api-autoscale
+  namespace: fabriek-system
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-api-autoscale
+  namespace: fabriek-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-api-autoscale
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-control-plane
+    namespace: fabriek-system
+---
+# A worker holding a run lease marks its own pod with a high deletion cost so a
+# depth-driven scale-down does not delete the pod mid-step. Advisory only:
+# lease fencing and re-adoption remain the correctness backstop.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-worker-pod-cost
+  namespace: fabriek-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-worker-pod-cost
+  namespace: fabriek-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-worker-pod-cost
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system
+---
+# Non-sensitive tenant -> Secret name map. `cluster apply` substitutes the
+# canonical JSON; the map contains names only, never secret data.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fabriek-tenant-map
+  namespace: fabriek-system
+data:
+  map: "__TENANT_MAP_JSON__"
+---
+# Read access to only the explicitly mapped tenant Secrets. `cluster apply`
+# fills resourceNames with the mapped Secret union; with no mappings the role
+# carries no rules at all.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fabriek-tenant-secrets
+  namespace: fabriek-system
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fabriek-tenant-secrets
+  namespace: fabriek-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fabriek-tenant-secrets
+subjects:
+  - kind: ServiceAccount
+    name: fabriek-worker
+    namespace: fabriek-system

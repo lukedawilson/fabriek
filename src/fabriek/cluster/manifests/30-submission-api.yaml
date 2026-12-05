@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fabriek-submission-api
+  namespace: fabriek-system
+spec:
+  # SQLite has a single writer: overlapping pods during a rollout would
+  # corrupt the run store, so the API is Recreate (a short zero-pod window).
+  strategy:
+    type: Recreate
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fabriek-submission-api
+  template:
+    metadata:
+      labels:
+        app: fabriek-submission-api
+      annotations:
+        # Rolls the API when the tenant map changes so a startup parse never
+        # leaves a stale map in use.
+        fabriek.io/tenant-map-hash: "__TENANT_MAP_HASH__"
+        fabriek.io/egress-profile-set-hash: "__EGRESS_PROFILE_SET_HASH__"
+    spec:
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: fabriek-control-plane
+      containers:
+        - name: api
+          image: __ENGINE_IMAGE__
+          command: ["python", "-m", "fabriek.cluster.api"]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: FABRIEK_RUN_STORE
+              value: /var/lib/fabriek/runs.sqlite
+            - name: FABRIEK_API_PORT
+              value: "8080"
+            - name: FABRIEK_BIND_HOST
+              value: "0.0.0.0"
+            # The API patches this Deployment's replicas on pending depth.
+            - name: FABRIEK_WORKER_DEPLOYMENT
+              value: fabriek-workers
+            - name: FABRIEK_WORKER_NAMESPACE
+              value: fabriek-system
+            # Viewer and system token maps; the API merges them at startup and
+            # fails fast when either secret is absent (plan 074).
+            - name: FABRIEK_API_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-viewer-tokens
+                  key: tokens
+            - name: FABRIEK_SYSTEM_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-system-tokens
+                  key: tokens
+            # The non-sensitive tenant -> Secret map (names only).
+            - name: FABRIEK_TENANT_MAP
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-tenant-map
+                  key: map
+            # Operator egress profile allowlist (names only) and the namespace
+            # proxy pods live in. The API validates a submission against it.
+            - name: FABRIEK_EGRESS_PROFILES
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: profiles
+            - name: FABRIEK_EGRESS_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: namespace
+            - name: FABRIEK_EGRESS_PROFILE_HASH
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: hash
+            # Cutover-only freeze: rejects new POST /runs but keeps serving
+            # claims, state, heartbeats, cancels, and reads.
+            - name: FABRIEK_MAINTENANCE_MODE
+              value: "false"
+          volumeMounts:
+            # The run store is the API's single-writer RWO claim and is
+            # mounted nowhere else.
+            - name: run-store
+              mountPath: /var/lib/fabriek
+      volumes:
+        - name: run-store
+          persistentVolumeClaim:
+            claimName: fabriek-run-store
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fabriek-submission-api
+  namespace: fabriek-system
+spec:
+  type: ClusterIP
+  selector:
+    app: fabriek-submission-api
+  ports:
+    - port: 8080
+      targetPort: 8080

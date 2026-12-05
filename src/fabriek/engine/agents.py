@@ -7,7 +7,7 @@ terminal action to a `Sandbox.run`, and `register_sandbox_terminal` re-registers
 the `terminal` tool name per run (KD-4 / §6)."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from openhands.sdk import LLM
 from openhands.sdk.tool import (Action, Observation, ToolAnnotations,
@@ -47,7 +47,112 @@ def check_required_tools(tools: list[str], required: tuple[str, ...],
             f"{missing}; add them to its frontmatter 'tools:' allowlist")
 
 
-def validate_agent_contracts(cfg, agents_dir: Path | str) -> None:
+CLUSTER_AGENT_TOOLS = frozenset({"terminal", RECORD_VERDICT_TOOL})
+
+
+def _require_in_clone(path: Path, clone_root: Path, *, label: str) -> None:
+    try:
+        Path(path).resolve().relative_to(Path(clone_root).resolve())
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} {path!s} escapes the cluster clone {clone_root}") from exc
+
+
+_RAW_CLUSTER_FORBIDDEN = ("mcp_servers", "skills", "hooks",
+                           "profile_store_dir")
+
+
+def _raw_cluster_frontmatter(path: Path) -> dict[str, Any]:
+    """Parse the YAML frontmatter without the SDK's env expansion.
+
+    ``AgentDefinition.load`` expands ``$VAR``/``${VAR}`` from ``os.environ``;
+    cluster loading must reject those capabilities before that expansion runs,
+    so it reads the raw block first.
+    """
+    import yaml
+
+    text = Path(path).read_text(encoding="utf-8")
+    # The SDK's frontmatter parser accepts leading whitespace before the
+    # opening fence, so the raw pre-check must normalise it the same way.
+    # Otherwise a prefixed file skips this boundary and reaches the SDK's
+    # environ expansion.
+    text = text.lstrip()
+    if not text.startswith("---"):
+        return {}
+    end = text.find("\n---", 3)
+    if end == -1:
+        return {}
+    try:
+        data = yaml.safe_load(text[3:end])
+    except yaml.YAMLError as exc:
+        raise ValueError(
+            f"agent file {path} has unparseable frontmatter: {exc}") from exc
+    return data if isinstance(data, dict) else {}
+
+
+def reject_cluster_capabilities_before_load(path: Path, *,
+                                            agent_name: str) -> None:
+    """The cluster capability boundary, applied before the SDK expands env."""
+    frontmatter = _raw_cluster_frontmatter(path)
+    for key in _RAW_CLUSTER_FORBIDDEN:
+        if frontmatter.get(key):
+            raise ValueError(
+                f"agent {agent_name!r} declares {key}; cluster agents may not "
+                "read worker environment, host files, or external tools")
+    model = frontmatter.get("model")
+    if model not in (None, "", "inherit"):
+        raise ValueError(
+            f"agent {agent_name!r} pins model {model!r}; cluster agents "
+            "inherit the run's authorized model")
+    tools = frontmatter.get("tools") or []
+    unknown = [tool for tool in tools if tool not in CLUSTER_AGENT_TOOLS]
+    if unknown:
+        raise ValueError(
+            f"agent {agent_name!r} grants tools {unknown}; cluster agents "
+            "may use only 'terminal' and 'record_verdict' (file_editor can "
+            "escape its workspace)")
+
+
+def validate_cluster_agent_definition(agent_def, *, agent_name: str) -> None:
+    """Reject agent capabilities that read worker state or host files.
+
+    A cluster agent definition is a capability boundary: the pinned SDK
+    expands ``mcp_servers`` ``$VAR``/``${VAR}`` from ``os.environ``, and the
+    ``file_editor`` executor views and creates files outside its workspace
+    root. Only the sandboxed terminal and the record-verdict tool remain.
+    """
+    if getattr(agent_def, "mcp_servers", None):
+        raise ValueError(
+            f"agent {agent_name!r} declares mcp_servers; cluster agents may "
+            "not read the worker environment or reach external tools")
+    if getattr(agent_def, "skills", None):
+        raise ValueError(
+            f"agent {agent_name!r} declares skills; cluster agents may not "
+            "load host skill files")
+    if getattr(agent_def, "hooks", None):
+        raise ValueError(
+            f"agent {agent_name!r} declares hooks; cluster agents may not "
+            "run host hook code")
+    if getattr(agent_def, "profile_store_dir", None):
+        raise ValueError(
+            f"agent {agent_name!r} declares profile_store_dir; cluster "
+            "agents may not read a host profile store")
+    model = getattr(agent_def, "model", "inherit")
+    if model not in (None, "", "inherit"):
+        raise ValueError(
+            f"agent {agent_name!r} pins model {model!r}; cluster agents "
+            "inherit the run's authorized model")
+    unknown = [tool for tool in (agent_def.tools or [])
+               if tool not in CLUSTER_AGENT_TOOLS]
+    if unknown:
+        raise ValueError(
+            f"agent {agent_name!r} grants tools {unknown}; cluster agents "
+            "may use only 'terminal' and 'record_verdict' (file_editor can "
+            "escape its workspace)")
+
+
+def validate_agent_contracts(cfg, agents_dir: Path | str, *,
+                             clone_root: Path | None = None) -> None:
     """Load-time contract check (unit-11, B-2): a step configured with
     ``verdicts:`` requires ``record_verdict`` in its agent's tool allowlist.
 
@@ -60,15 +165,25 @@ def validate_agent_contracts(cfg, agents_dir: Path | str) -> None:
         if step.agent is None or step.verdicts is None:
             continue
         path = Path(agents_dir) / f"{step.agent}.agent.md"
+        if clone_root is not None:
+            _require_in_clone(path, Path(clone_root),
+                              label=f"agent {step.agent!r}")
         if not path.is_file():
             continue
+        if clone_root is not None:
+            reject_cluster_capabilities_before_load(
+                path, agent_name=step.agent)
         agent_def = AgentDefinition.load(path)
+        if clone_root is not None:
+            validate_cluster_agent_definition(agent_def,
+                                              agent_name=step.agent)
         check_required_tools(agent_def.tools, (RECORD_VERDICT_TOOL,),
                              agent_name=step.agent)
 
 
 def load_agent(agents_dir: Path | str, name: str, llm: LLM,
-               required_tools: tuple[str, ...] = ()) -> "Agent":
+               required_tools: tuple[str, ...] = (), *,
+               clone_root: Path | None = None) -> "Agent":
     """Load `<agents_dir>/<name>.agent.md` and build the Agent via the SDK
     factory (frontmatter tool names resolved against the registry, unknown →
     ValueError; the markdown body is delivered as the system prompt suffix).
@@ -89,10 +204,16 @@ def load_agent(agents_dir: Path | str, name: str, llm: LLM,
     from openhands.sdk.subagent.schema import AgentDefinition
 
     path = Path(agents_dir) / f"{name}.agent.md"
+    if clone_root is not None:
+        _require_in_clone(path, Path(clone_root), label=f"agent {name!r}")
     if not path.is_file():
         raise FileNotFoundError(f"Agent file not found: {path}")
 
+    if clone_root is not None:
+        reject_cluster_capabilities_before_load(path, agent_name=name)
     agent_def = AgentDefinition.load(path)
+    if clone_root is not None:
+        validate_cluster_agent_definition(agent_def, agent_name=name)
 
     stem = path.name.removesuffix(".agent.md")
     if agent_def.name != stem:
@@ -132,7 +253,7 @@ class SandboxTerminalExecutor(ToolExecutor):
                  env: dict[str, str] | None = None,
                  pipeline: str | None = None, step: str | None = None,
                  network: bool = False, mount_set=None, egress_policy=None,
-                 companions=None,
+                 companions=None, egress_profile: str | None = None,
                  terminal_timeout: float | None = None,
                  on_terminal_result=None,
                  forbidden_commands: tuple[ForbiddenRule, ...] | None = None,
@@ -146,6 +267,7 @@ class SandboxTerminalExecutor(ToolExecutor):
         self._mount_set = mount_set
         self._egress_policy = egress_policy
         self._companions = companions
+        self._egress_profile = egress_profile
         self._terminal_timeout = terminal_timeout
         self._on_terminal_result = on_terminal_result
         self._forbidden_commands = forbidden_commands
@@ -184,7 +306,8 @@ class SandboxTerminalExecutor(ToolExecutor):
             env=self._env, timeout=timeout,
             pipeline=self._pipeline, step=self._step, network=self._network,
             mount_set=self._mount_set, egress_policy=self._egress_policy,
-            companions=self._companions, allowlist=self._allowlist)
+            companions=self._companions, allowlist=self._allowlist,
+            egress_profile=self._egress_profile)
         try:
             result = self._sandbox.run(request)
         except SandboxError as exc:
@@ -221,7 +344,7 @@ def register_sandbox_terminal(sandbox: "Sandbox", *, env: dict[str, str | None] 
                               step: str | None = None,
                               network: bool = False,
                               mount_set=None, egress_policy=None,
-                              companions=None,
+                              companions=None, egress_profile: str | None = None,
                               terminal_timeout: float | None = None,
                               on_terminal_result=None,
                               secrets: dict[str, str] | None = None,
@@ -244,7 +367,7 @@ def register_sandbox_terminal(sandbox: "Sandbox", *, env: dict[str, str | None] 
                 sandbox, workspace=workspace, env=resolved_env,
                 pipeline=pipeline, step=step, network=network,
                 mount_set=mount_set, egress_policy=egress_policy,
-                companions=companions,
+                companions=companions, egress_profile=egress_profile,
                 terminal_timeout=terminal_timeout,
                 on_terminal_result=on_terminal_result,
                 forbidden_commands=forbidden_commands,

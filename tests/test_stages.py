@@ -901,7 +901,7 @@ class TestProvisionStep:
     def test_provisions_setup_before_first_turn(self):
         calls = []
         sandbox = SimpleNamespace(
-            provision=lambda cmd, env=None: calls.append((cmd, env)))
+            provision=lambda cmd, **kwargs: calls.append((cmd, kwargs.get("env"))))
         _provision_step(
             SimpleNamespace(sandbox=sandbox, sandbox_cwd=None, workspace="/w"),
             self._step("agent", "make warm", {"K": "v"}))
@@ -912,7 +912,7 @@ class TestProvisionStep:
     def test_noop_without_setup(self):
         calls = []
         sandbox = SimpleNamespace(
-            provision=lambda cmd, env=None: calls.append((cmd, env)))
+            provision=lambda cmd, **kwargs: calls.append((cmd, kwargs.get("env"))))
         _provision_step(
             SimpleNamespace(sandbox=sandbox, sandbox_cwd=None, workspace="/w"),
             self._step("agent", None))
@@ -921,7 +921,7 @@ class TestProvisionStep:
     def test_noop_for_brief_and_action(self):
         calls = []
         sandbox = SimpleNamespace(
-            provision=lambda cmd, env=None: calls.append((cmd, env)))
+            provision=lambda cmd, **kwargs: calls.append((cmd, kwargs.get("env"))))
         for kind in ("brief", "action"):
             _provision_step(
                 SimpleNamespace(sandbox=sandbox, sandbox_cwd=None,
@@ -930,7 +930,7 @@ class TestProvisionStep:
         assert calls == []
 
     def test_failure_propagates(self):
-        def boom(cmd, env=None):
+        def boom(cmd, **kwargs):
             raise SandboxError("AE-SBX-009: setup failed")
 
         with pytest.raises(SandboxError, match="AE-SBX-009"):
@@ -961,7 +961,8 @@ class TestProvisionNodeIntegration:
                                                        monkeypatch):
         calls = []
         monkeypatch.setattr(fake_sandbox, "provision",
-                            lambda cmd, env=None: calls.append((cmd, env)))
+                            lambda cmd, **kwargs: calls.append(
+                                (cmd, kwargs.get("env"))))
         rt, step = self._rt_with_setup(runtime, "command")
         node = make_command_node(rt, step)
         node(make_state())
@@ -970,7 +971,7 @@ class TestProvisionNodeIntegration:
 
     def test_command_node_setup_failure_halts(self, runtime, fake_sandbox,
                                               monkeypatch):
-        def boom(cmd, env=None):
+        def boom(cmd, **kwargs):
             raise SandboxError("AE-SBX-009: setup failed")
         monkeypatch.setattr(fake_sandbox, "provision", boom)
         rt, step = self._rt_with_setup(runtime, "command")
@@ -979,7 +980,7 @@ class TestProvisionNodeIntegration:
 
     def test_agent_node_setup_failure_halts(self, runtime, fake_sandbox,
                                             monkeypatch):
-        def boom(cmd, env=None):
+        def boom(cmd, **kwargs):
             raise SandboxError("AE-SBX-009: setup failed")
         monkeypatch.setattr(fake_sandbox, "provision", boom)
         rt, step = self._rt_with_setup(runtime, "agent")

@@ -142,9 +142,11 @@ unit-6-requirement-verification-questions.md.
   sync-back the only writer, so conflicts are structurally impossible); the pipx CLI
   stays additive: new cluster subcommands and options only, nothing repurposed, and
   every supported existing invocation keeps working (Q6 answer A).
-- **NFR-6.2 First-slice auth**: cluster-network isolation only; the viewer-identity seam
-  is implemented from day one but no auth provider is enforced yet; auth provider
-  selection stays deferred to FD (Q4 answer A).
+- **NFR-6.2 Cluster API auth**: every cluster API and viz route requires a bearer
+  token except `/health`; the token derives the tenant, owner, role (viewer, worker,
+  retention), and scope, and request bodies or headers cannot override it. The
+  control plane is additionally isolated by a default-deny ingress NetworkPolicy in
+  `fabriek-system`, with `kubectl port-forward` as the operator path.
 - **NFR-6.3 Concurrency**: no quantified ceiling (Q2 answer D); correctness first,
   elasticity deferred. The worker HPA exists but no scale target is promised.
 - **NFR-6.4 Worker failure**: re-adopt and resume (Q3 answer A); if a worker pod dies

@@ -244,7 +244,8 @@ def default_registry() -> Registry:
 
 def load_extensions(refs: list[str], registry: Registry, *,
                     extensions_dir: str | Path | None = None,
-                    workspace: str | Path | None = None) -> None:
+                    workspace: str | Path | None = None,
+                    cluster_only: bool = False) -> None:
     """Import, instantiate, and register each `module:Class` ref. Any failure
     is a loud error naming the ref.
 
@@ -261,11 +262,20 @@ def load_extensions(refs: list[str], registry: Registry, *,
             sys.path.insert(0, ext_path)
             added_path = ext_path
     try:
+        if cluster_only and extensions_dir is not None:
+            raise ValueError(
+                "cluster execution does not load extensions from a filesystem "
+                "directory; host code is not importable")
         for ref in refs:
             module_name, sep, class_name = ref.partition(":")
             if not sep or not module_name or not class_name:
                 raise ValueError(
                     f"Invalid extension ref {ref!r} - expected 'module:Class'")
+            if cluster_only and not module_name.startswith(
+                    "fabriek.engine.extensions."):
+                raise ValueError(
+                    f"extension {ref!r} is not a packaged engine extension; "
+                    "cluster execution refuses to import host code")
             # 020: refuse a workspace-resident module BEFORE importing it -
             # import is execution, so the location check must run first.
             # Engine-bundled modules are trusted built-ins (guarded by

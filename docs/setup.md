@@ -190,7 +190,7 @@ Every fail-fast error points here (`AE-SBX-<NNN>`):
 | AE-SBX-012 | daemon lost mid-run | restart the engine; cleanup is best-effort |
 | AE-SBX-013 | networked container create/route failure | inspect the docker error; a step declared `network: true` but no bridge container started (see [per-stage networking](pipeline.md#per-stage-networking)) |
 | AE-SBX-019 | sandbox infrastructure failure (daemon-side) | check the named container with `docker inspect <container>`, plus `docker info` and `docker system df`; restart the engine if the daemon reports I/O errors |
-| AE-SBX-020 | egress proxy start/attach failed | inspect the daemon stderr tail in the message (it names the real cause, e.g. "Address already in use") |
+| AE-SBX-020 | egress events file preparation or append-probe failure, a missing usable events-file group, or a transient proxy start/attach failure | The events failures happen before the long-lived proxy starts, so the proxy did not start and the command did not run: a missing events-file group (native Windows, where no host group id exists) or a preparation/append-probe failure (mkdir, touch, chmod, stat, or the proxy identity's append) is a permanent configuration failure. Do not retry; fix the file, directory, or group permissions named in the message (use WSL2 for the missing-group cause). For a transient proxy start/attach failure only, inspect the daemon stderr tail in the message (it names the real cause, e.g. "Address already in use") and retry once |
 
 The audit trail of every sandboxed execution is at
 `~/.fabriek/state/sandbox-audit.jsonl` (rotates at 5 MB); run state

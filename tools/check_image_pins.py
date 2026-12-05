@@ -72,8 +72,15 @@ def resolve(ref: str) -> tuple[bool, str]:
         "https://ghcr.io/token"
         f"?scope=repository:{repo}:pull&service=ghcr.io"
     )
-    with urllib.request.urlopen(token_url, timeout=30) as resp:
-        token = json.load(resp)["token"]
+    try:
+        with urllib.request.urlopen(token_url, timeout=30) as resp:
+            token = json.load(resp)["token"]
+    except urllib.error.HTTPError as exc:
+        # A missing package answers 401/403/404 on the token endpoint: that
+        # is a dead pin, not an infrastructure crash.
+        if exc.code in {401, 403, 404}:
+            return False, ""
+        raise
     manifest_url = f"https://ghcr.io/v2/{repo}/manifests/{ref.split('@')[1]}"
     request = urllib.request.Request(
         manifest_url,
@@ -86,7 +93,7 @@ def resolve(ref: str) -> tuple[bool, str]:
         with urllib.request.urlopen(request, timeout=30) as resp:
             return True, resp.headers.get("Content-Type", "")
     except urllib.error.HTTPError as exc:
-        if exc.code in {401, 404}:
+        if exc.code in {401, 403, 404}:
             return False, ""
         raise
 

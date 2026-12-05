@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fabriek-workers
+  namespace: fabriek-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fabriek-worker
+  template:
+    metadata:
+      labels:
+        app: fabriek-worker
+        app.kubernetes.io/name: fabriek-workers
+      annotations:
+        fabriek.io/tenant-map-hash: "__TENANT_MAP_HASH__"
+        fabriek.io/egress-profile-set-hash: "__EGRESS_PROFILE_SET_HASH__"
+    spec:
+      securityContext:
+        fsGroup: 1000
+      # The worker runs step pods in the shared fabriek-sandbox namespace, so
+      # it carries a namespaced Role there and a resourceNames-limited Secret
+      # Role in fabriek-system. It never creates namespaces or RBAC.
+      serviceAccountName: fabriek-worker
+      containers:
+        - name: worker
+          image: __ENGINE_IMAGE__
+          command: ["python", "-m", "fabriek.cluster.workers"]
+          env:
+            - name: FABRIEK_API_URL
+              value: http://fabriek-submission-api:8080
+            - name: FABRIEK_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # The namespace of this worker's own pod, so it can annotate
+            # itself with a pod-deletion-cost while it holds a run lease.
+            - name: FABRIEK_POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # Per-run clone/workspace/audit/log every pod can read lives on the
+            # shared run-data volume, so the viz and retention see the same files.
+            - name: FABRIEK_CLUSTER_WORKSPACES
+              value: /var/lib/fabriek/cluster
+            - name: FABRIEK_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: fabriek-worker-token
+                  key: token
+            # The non-sensitive tenant -> Secret map (names only).
+            - name: FABRIEK_TENANT_MAP
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-tenant-map
+                  key: map
+            - name: FABRIEK_EGRESS_PROFILES
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: profiles
+            - name: FABRIEK_EGRESS_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: namespace
+            - name: FABRIEK_EGRESS_PROFILE_HASH
+              valueFrom:
+                configMapKeyRef:
+                  name: fabriek-egress-config
+                  key: hash
+            # Every worker HTTP client (git, LLM, notifications) reaches the
+            # public internet only through the trusted worker egress proxy.
+            # The egress NetworkPolicy is the fail-closed backstop.
+            - name: HTTP_PROXY
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: HTTPS_PROXY
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: http_proxy
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: https_proxy
+              value: http://fabriek-worker-egress.fabriek-egress.svc:3128
+            - name: NO_PROXY
+              value: "127.0.0.1,localhost,fabriek-submission-api,fabriek-submission-api.fabriek-system.svc,kubernetes.default.svc__EGRESS_NO_PROXY_IPS__"
+            - name: no_proxy
+              value: "127.0.0.1,localhost,fabriek-submission-api,fabriek-submission-api.fabriek-system.svc,kubernetes.default.svc__EGRESS_NO_PROXY_IPS__"
+          volumeMounts:
+            - name: run-data
+              mountPath: /var/lib/fabriek
+      volumes:
+        - name: run-data
+          persistentVolumeClaim:
+            claimName: fabriek-run-data

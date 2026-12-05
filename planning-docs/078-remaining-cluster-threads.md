@@ -1,5 +1,7 @@
 # Remaining cluster threads - hardening follow-up - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Close the fourteen Copilot review threads on PR #3 that no landed plan
 covers, applying the parts of the unconstructed plan 076 that are still needed
 (engine image hygiene, path containment, reporting window, lease display,

@@ -36,7 +36,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Protocol
+from typing import Callable, Protocol
 
 from fabriek.core.config import IsolationConfig, PipelineConfig
 from . import egress_policy as egress_policy_module
@@ -126,6 +126,10 @@ class SandboxExecutionRequest:
     # None keeps the legacy two-container model (workspace mount, no proxy).
     mount_set: MountSet | None = None
     egress_policy: EgressPolicy | None = None
+    # 084: the run-scoped cluster operator profile. The local backend ignores
+    # it (no proxy deployment locally); the K8s backend labels the pod and
+    # writes the proxy environment. None keeps local behaviour unchanged.
+    egress_profile: str | None = None
     # 076: resolved read-only sibling mounts; never part of the export or
     # sync-back.
     companions: CompanionSet = field(default_factory=CompanionSet)
@@ -500,6 +504,27 @@ def translate_mount_path(path: str) -> str:
     return str(p)
 
 
+def events_group_flag(path: Path) -> str | None:
+    """The events file's actual group id, or None when the host has no groups.
+
+    ``os.stat(path).st_gid`` is the only group value that authorizes an append
+    to this specific bind-mounted file; it is never derived from the process
+    gid. Native Windows (no ``os.getgid``) has no usable group and returns
+    None so the caller fails fast.
+    """
+    if not hasattr(os, "getgid"):
+        return None
+    return str(os.stat(path).st_gid)
+
+
+def require_events_group(value: str | None) -> str:
+    if value is None:
+        raise SandboxError(
+            "AE-SBX-020: egress proxy requires a usable events file group; "
+            "use WSL2")
+    return value
+
+
 def host_user_flag() -> str | None:
     """The ``docker --user`` value binding the sandbox to the host user.
 
@@ -608,7 +633,8 @@ def docker_proxy_payload(*, run_id: str, image: str, name: str,
                          egress_policy_host_path: str,
                          bind_host: str,
                          port: int = EGRESS_PROXY_PORT,
-                         host_network: str = HOST_ACCESS_NETWORK) -> list[str]:
+                         host_network: str = HOST_ACCESS_NETWORK,
+                         group_id: str | None = None) -> list[str]:
     """Exact argv for the containerized egress proxy (038 D2/D5, 039 D1/D4).
 
     Created on the host-access network with a host-gateway mapping (D8), then
@@ -627,6 +653,12 @@ def docker_proxy_payload(*, run_id: str, image: str, name: str,
         "--read-only",
         "--cap-drop", "ALL",
         "--user", PROXY_USER,
+    ]
+    if group_id is not None:
+        # The events file's own group authorizes the proxy's append to the
+        # bind-mounted file (0660, never world-writable).
+        payload.extend(["--group-add", group_id])
+    payload += [
         "--memory", PROXY_MEMORY, "--cpus", str(PROXY_CPUS),
         "-v", f"{egress_proxy_host_path}:/egress/egress_proxy.py:ro",
         "-v", f"{egress_policy_host_path}:/egress/egress_policy.py:ro",
@@ -642,6 +674,29 @@ def docker_proxy_payload(*, run_id: str, image: str, name: str,
         "--port", str(port),
     ]
     return payload
+
+
+def proxy_events_probe_payload(*, image: str, events_host_path: str,
+                               group_id: str) -> list[str]:
+    """One-shot argv proving the proxy identity can append to the events file.
+
+    A bind-mount group mismatch is only observable from inside the container,
+    so this runs before the long-lived proxy and aborts the start on failure.
+    """
+    script = (
+        "import os\n"
+        "fd = os.open('/egress/events.jsonl', os.O_WRONLY | os.O_APPEND)\n"
+        "os.write(fd, b'')\n"
+        "os.fsync(fd)\n"
+        "os.close(fd)\n"
+    )
+    return [
+        "docker", "run", "--rm", "--network", "none", "--read-only",
+        "--cap-drop", "ALL", "--user", PROXY_USER,
+        "--group-add", group_id,
+        "-v", f"{events_host_path}:/egress/events.jsonl",
+        image, "python3", "-c", script,
+    ]
 
 
 def docker_provision_payload(*, run_id: str, image: str, export_root: str,
@@ -743,10 +798,29 @@ class Sandbox(ABC):
     def close(self) -> None: ...
 
     def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
+                  env: dict[str, str] | None = None,
+                  egress_profile: str | None = None) -> None:
         """Run a setup hook at the step boundary (052). The default is a no-op
         so fakes and legacy backends without setup stay compatible."""
         return None
+
+    def run_step(self,
+                 request: SandboxExecutionRequest) -> SandboxExecutionResult:
+        """Execute one engine step inside the boundary. The local backend
+        runs a step as one exec, so the default delegates to ``run``; the
+        cluster backend overrides it to create a step pod."""
+        return self.run(request)
+
+    def stream_logs(self, step_name: str) -> Iterable[str]:
+        """Stream one step's log lines. The local backend has no per-step log
+        stream, so the default yields nothing; the cluster backend streams
+        the step pod's logs."""
+        return ()
+
+    def destroy(self) -> None:
+        """Release the run's sandbox resources. Idempotent alias for
+        ``close`` so both the local and cluster lifecycles read the same."""
+        self.close()
 
     @property
     def infra_error(self) -> SandboxError | None:
@@ -781,6 +855,7 @@ class DockerBackend(Sandbox):
 
     def __init__(self, *, image: str, workspace: str, iso_state_dir: str,
                  profile: EffectiveProfile, runner: CommandRunner | None = None,
+                 chmod: "Callable[[str | Path, int], None] | None" = None,
                  network: bool = False,
                  seccomp_profile: str | None = None,
                  export_root: str | None = None,
@@ -793,6 +868,7 @@ class DockerBackend(Sandbox):
         self._iso_state_dir = Path(iso_state_dir)  # host-only (audit)
         self._profile = profile
         self._runner = runner or _default_runner
+        self._chmod = chmod or os.chmod
         self._run_id = uuid.uuid4().hex
         self._container = exec_container_name(self._run_id, network=False)
         self._network_container = exec_container_name(self._run_id, network=True)
@@ -978,7 +1054,8 @@ class DockerBackend(Sandbox):
         self._started = True
 
     def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
+                  env: dict[str, str] | None = None,
+                  egress_profile: str | None = None) -> None:
         """Run one ``setup:`` hook in the one-shot provision container (052),
         targeting the export root. Fresh every time - no stamping, no probes.
         Nonzero exit -> AE-SBX-009 (loud halt)."""
@@ -1158,23 +1235,39 @@ class DockerBackend(Sandbox):
         inside the container before the first sandbox exec (D2)."""
         self._ensure_run_network()
         events_host = self._egress_events_path
-        events_host.parent.mkdir(parents=True, exist_ok=True)
-        events_host.touch(exist_ok=True)
         try:
-            os.chmod(events_host, 0o666)
-        except OSError:
-            pass
+            events_host.parent.mkdir(parents=True, exist_ok=True)
+            events_host.touch(exist_ok=True)
+            self._chmod(events_host, 0o660)
+            group_id = require_events_group(events_group_flag(events_host))
+        except OSError as exc:
+            raise SandboxError(
+                f"AE-SBX-020: cannot prepare egress events file "
+                f"{events_host}: {exc}") from exc
         policy_json = egress_proxy_module.policy_to_json(policy)
         dial_rewrites = dict(dial_rewrites or {})
         dial_rewrites_json = json.dumps(dial_rewrites, sort_keys=True)
         bind_host = self._proxy_internal_ip(name)
+        # Prove the proxy identity can append to the mounted file before the
+        # long-lived proxy starts; a mount group mismatch must fail here.
+        probe = proxy_events_probe_payload(
+            image=self._image, events_host_path=str(events_host),
+            group_id=group_id)
+        probe_result = self._runner.run(probe, timeout=60)
+        if probe_result.exit_code != 0:
+            detail = (probe_result.stderr.strip()
+                      or probe_result.stdout.strip())
+            raise SandboxError(
+                f"AE-SBX-020: egress events append probe failed for "
+                f"{events_host}: {detail}")
         payload = docker_proxy_payload(
             run_id=self._run_id, image=self._image, name=name,
             policy_json=policy_json, dial_rewrites_json=dial_rewrites_json,
             events_host_path=str(events_host),
             egress_proxy_host_path=str(Path(egress_proxy_module.__file__)),
             egress_policy_host_path=str(Path(egress_policy_module.__file__)),
-            bind_host=bind_host, port=EGRESS_PROXY_PORT)
+            bind_host=bind_host, port=EGRESS_PROXY_PORT,
+            group_id=group_id)
         self._register_container(name)
         res = self._runner.run(payload, timeout=60)
         if res.exit_code != 0:

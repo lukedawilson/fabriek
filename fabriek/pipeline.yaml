@@ -18,6 +18,9 @@ llm:
   model: openai/deepseek-flash
   base_url: https://api.deepseek.com
   api_key_env: OPENAI_API_KEY
+  # Cluster execution ignores the env half and resolves this authorized
+  # Secret through the run tenant's operator mapping.
+  api_key_secret: {from: kubernetes, key: tenant/OPENAI_API_KEY}
   # timeout omitted → opinionated no-timeout default
 
 # 054: named LLM profiles. A step names a profile with `llm: <name>` to move
@@ -36,6 +39,7 @@ llms:
     model: openai/deepseek-flash
     base_url: https://api.deepseek.com
     api_key_env: OPENAI_API_KEY
+    api_key_secret: {from: kubernetes, key: tenant/OPENAI_API_KEY}
     reasoning_effort: medium
 
 max_attempts: 10                     # CLI --max-attempts overrides
@@ -80,12 +84,12 @@ steps:
     on_pass: deps
 
   - name: deps
-    command: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"
+    command: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev,cloud]"
     timeout: 600
     rerun_on_resume: true            # a resume rebuilds the gitignored venv before re-entering
     mounts: [{ path: ".", mode: rw }]   # .venv-sandbox is a gitignored dir in the export
     network: true                    # one-time bootstrap fetch: PyPI
-    egress: { presets: [package-registries] }
+    egress: { profile: package-registries }
     # No on_fail: a committed manifest that cannot install is an operator
     # problem, so a failure here halts the run loudly.
     on_pass: dev
@@ -131,11 +135,11 @@ steps:
     # bundles a stale wheel, and pip is not a pyproject pin dev can bump, so
     # the audit would otherwise deadlock on pip's own CVEs. Cheap no-op once
     # current; keeps the audit scoped to project pins only.
-    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev]" && .venv-sandbox/bin/python -m pip_audit --skip-editable
+    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev,cloud]" && .venv-sandbox/bin/python -m pip_audit --skip-editable
     timeout: 600
     network: true
     mounts: [{path: ".", mode: rw}]
-    egress: { presets: [package-registries] }   # BR-9: one preset, all toolchains
+    egress: { profile: package-registries }   # BR-9: one operator profile, all toolchains
     on_pass: test
     on_fail: { goto: dev, retry: true }
 

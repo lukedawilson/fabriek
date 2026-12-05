@@ -1,0 +1,22 @@
+# Control-plane image: an installable fabriek, unlike the sandbox dev images
+# (which intentionally ship no fabriek install - they are the boundary the
+# engine drives, not the engine). Build it locally or in CI; the deploy
+# step injects the reference with --engine-image (no publication needed).
+#
+# The base is pinned by multi-arch index digest: a floating tag would let the
+# supply chain drift between builds. The image runs as uid/gid 1000 (never
+# root); the control-plane manifests set fsGroup 1000 so the same uid can
+# write the run-store and run-data volumes.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN groupadd --gid 1000 fabriek \
+    && useradd --uid 1000 --gid 1000 --create-home \
+       --home-dir /home/fabriek --shell /usr/sbin/nologin fabriek
+COPY . /src
+# [cloud] installs the Kubernetes client the workers need (TS-6.7).
+RUN pip install --no-cache-dir "/src[cloud]"
+WORKDIR /workspace
+RUN chown -R 1000:1000 /src /workspace
+ENV HOME=/home/fabriek
+USER 1000
