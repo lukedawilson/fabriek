@@ -458,6 +458,7 @@ def docker_proxy_payload(*, run_id: str, image: str, name: str,
                          egress_proxy_host_path: str,
                          egress_policy_host_path: str,
                          bind_host: str,
+                         user: str = PROXY_USER,
                          port: int = EGRESS_PROXY_PORT,
                          host_network: str = HOST_ACCESS_NETWORK) -> list[str]:
     """Exact argv for the containerized egress proxy (038 D2/D5, 039 D1/D4).
@@ -477,7 +478,7 @@ def docker_proxy_payload(*, run_id: str, image: str, name: str,
         "--add-host", "host.docker.internal:host-gateway",
         "--read-only",
         "--cap-drop", "ALL",
-        "--user", PROXY_USER,
+        "--user", user,
         "--memory", PROXY_MEMORY, "--cpus", str(PROXY_CPUS),
         "-v", f"{egress_proxy_host_path}:/egress/egress_proxy.py:ro",
         "-v", f"{egress_policy_host_path}:/egress/egress_policy.py:ro",
@@ -982,9 +983,11 @@ class DockerBackend(Sandbox):
         events_host.parent.mkdir(parents=True, exist_ok=True)
         events_host.touch(exist_ok=True)
         try:
-            os.chmod(events_host, 0o666)
-        except OSError:
-            pass
+            os.chmod(events_host, 0o600)
+        except OSError as exc:
+            raise SandboxError(
+                f"AE-SBX-020: cannot prepare egress events file "
+                f"{events_host}: {exc}") from exc
         policy_json = egress_proxy_module.policy_to_json(policy)
         dial_rewrites = dict(dial_rewrites or {})
         dial_rewrites_json = json.dumps(dial_rewrites, sort_keys=True)
@@ -995,7 +998,9 @@ class DockerBackend(Sandbox):
             events_host_path=str(events_host),
             egress_proxy_host_path=str(Path(egress_proxy_module.__file__)),
             egress_policy_host_path=str(Path(egress_policy_module.__file__)),
-            bind_host=bind_host, port=EGRESS_PROXY_PORT)
+            bind_host=bind_host,
+            user=f"{os.getuid()}:{os.getgid()}",
+            port=EGRESS_PROXY_PORT)
         self._register_container(name)
         res = self._runner.run(payload, timeout=60)
         if res.exit_code != 0:

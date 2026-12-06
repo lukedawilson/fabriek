@@ -755,7 +755,6 @@ class TestStartupSandbox:
         assert runner.calls == []
 
     def test_sequence_no_provision_at_startup(self, tmp_path, monkeypatch):
-        from fabriek.engine import isolation
         from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
@@ -1715,6 +1714,16 @@ class TestNetworkEgressEnforcement:
         assert payload[payload.index("--dial-rewrites") + 1] == json.dumps(rewrites)
         assert payload[payload.index("--bind-timeout") + 1] == str(PROXY_BIND_TIMEOUT)
         assert "--port" in payload and "3128" in payload
+
+    def test_proxy_events_file_is_owner_only_and_proxy_runs_as_owner(self, tmp_path):
+        runner = FakeRunner(ok(""), ok("172.18.0.0/16 "), ok("proxy"), ok(""))
+        backend = _backend(tmp_path, runner, network=True)
+        backend._start_proxy_container("r-proxy-sec", EgressPolicy())
+        mode = backend._egress_events_path.stat().st_mode & 0o777
+        assert mode == 0o600
+        payload = next(c for c in runner.calls
+                       if c[:2] == ["docker", "run"] and "--name" in c)
+        assert payload[payload.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
 
     def test_close_removes_network_and_proxy_and_merges_events(self, tmp_path):
         export = tmp_path / "export"

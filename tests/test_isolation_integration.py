@@ -340,6 +340,8 @@ class TestTwoProxyDistinctIpsE2E:
                 assert body in result.stdout
             ips = sorted(b._proxy_ips.values())
             assert len(ips) == 2 and ips[0] != ips[1]
+            events = b._egress_events_path.read_text()
+            assert "host.docker.internal" in events
         finally:
             b.close()
             server_a.shutdown()
