@@ -19,9 +19,10 @@ from openhands.sdk.event.llm_convertible.action import ActionEvent
 from openhands.sdk.llm.message import MessageToolCall, TextContent
 from openhands.sdk.tool.builtins.finish import FinishAction
 
+from fabriek.core.run import Run
 from fabriek.core.config import PipelineConfig
-from fabriek.engine.companions import Companion, CompanionSet
-from fabriek.engine.isolation import SandboxError
+from fabriek.core.execution.companions import Companion, CompanionSet
+from fabriek.backends.docker.backend import SandboxError
 from fabriek.engine.registry import Registry, default_registry
 from fabriek.engine.stages import (
     ARTIFACT_CONTEXT_CAP, Runtime, _provision_step, _run_command, build_context,
@@ -57,7 +58,9 @@ def runtime(tmp_path, fake_sandbox):
     return Runtime(cfg=make_cfg(STEPS), registry=default_registry(),
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=state_dir,
-                   workspace=tmp_path, sandbox=fake_sandbox)
+                   workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3,
+                                 run_id="r1"))
 
 
 def make_state(**over):
@@ -67,6 +70,11 @@ def make_state(**over):
              "step_verdicts": {}, "retry_target": None, "thread_id": "t1"}
     state.update(over)
     return state
+
+
+def _stage_view(update):
+    """Compare the stage update without the live attempt record."""
+    return {k: v for k, v in update.items() if k != "step_attempts"}
 
 
 class TestBuildContext:
@@ -180,7 +188,7 @@ class TestMissingDependencyFailFast:
             "Built most of it.\n\n## Missing dependencies\n\n"
             "requests==2.32.0\n")])
         update = make_agent_node(rt, rt.cfg.steps[0])(make_state())
-        assert update == {"failed": True, "failed_step": "dev"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "dev"}
         err = (rt.state_dir / "last-error.md").read_text()
         assert "Extend `uv.lock`" in err
         assert "requests==2.32.0" in err
@@ -305,7 +313,7 @@ class TestAgentNode:
     def test_agent_failure_sets_failed(self, runtime, fake_agents):
         fake_agents.set("check", [("raise",)])
         update = make_agent_node(runtime, runtime.cfg.steps[1])(make_state())
-        assert update == {"failed": True, "failed_step": "check"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "check"}
 
     def test_plain_agent_step_runs_and_continues(self, runtime, fake_agents):
         fake_agents.set("dev", [("write", "implementation-summary.md", "did the work")])
@@ -433,9 +441,10 @@ class TestCommandNode:
         pipes open and the follow-up communicate() blocks out the full sleep
         (CI-red 9.5s). kill_process_tree is unit-pinned in
         tests/test_proc.py::TestKillProcessTree."""
-        code, out, timed_out = _run_command(
+        _execution = _run_command(
             f'"{sys.executable}" -c "import time; time.sleep(30)"',
             tmp_path, 0.2)
+        code, timed_out = _execution.exit_code, _execution.timed_out
         assert timed_out is True and code is None
 
     def test_workspace_is_cwd(self, runtime, capsys):
@@ -454,7 +463,7 @@ class TestCommandNode:
             raise RuntimeError("boom")
 
         monkeypatch.setattr("fabriek.engine.stages._run_command", boom)
-        assert node(make_state()) == {"failed": True, "failed_step": "test"}
+        assert _stage_view(node(make_state())) == {"failed": True, "failed_step": "test"}
 
     def test_command_step_passes_resolved_mount_and_egress(self, runtime):
         """unit-5: the command node resolves the step's mounts + egress into a
@@ -509,22 +518,28 @@ class TestRunCommandHybrid:
     → shlex-split argv (shell=False); metacharacters → shell=True (BR-4)."""
 
     def test_simple_command_runs_argv_style(self, runtime):
-        exit_code, output, timed_out = _run_command(
+        _execution = _run_command(
             "printf '%s' 'hello world'", runtime.workspace, 10)
+        exit_code, output, timed_out = (
+            _execution.exit_code, _execution.output, _execution.timed_out)
         assert exit_code == 0 and not timed_out
         assert output == "hello world"
 
     def test_shell_metachar_command_runs_via_shell(self, runtime):
-        exit_code, output, timed_out = _run_command(
+        _execution = _run_command(
             "printf '%s\n' 'A B' | tr a-z A-Z", runtime.workspace, 10)
+        exit_code, output, timed_out = (
+            _execution.exit_code, _execution.output, _execution.timed_out)
         assert exit_code == 0 and not timed_out
         assert "A B" in output
 
     def test_shell_variable_expansion(self, runtime):
-        exit_code, output, timed_out = _run_command(
+        _execution = _run_command(
             "printf '%s' $STAGE_TEST_MARKER", runtime.workspace, 10,
             env={"PATH": os.environ.get("PATH", ""),
                  "STAGE_TEST_MARKER": "expanded"})
+        exit_code, output, timed_out = (
+            _execution.exit_code, _execution.output, _execution.timed_out)
         assert exit_code == 0 and not timed_out
         assert output == "expanded"
 
@@ -666,7 +681,7 @@ class TestBumpNode:
         state = make_state(attempt=1, notes=["N1"], artifacts={"dev": "D1"},
                            step_verdicts={"check": "fail"})
         update = make_bump_node(runtime)(state)
-        assert update == {"attempt": 2, "step_verdicts": {}, "failed": False,
+        assert _stage_view(update) == {"attempt": 2, "step_verdicts": {}, "failed": False,
                           "failure_class": None}
         assert "context" not in update  # message is rebuilt per run (027)
         for stale in ("ci-fix.md", "implementation-summary.md", "last-error.md"):
@@ -710,7 +725,7 @@ class TestSandboxActionNode:
     def test_missing_param_fails_loud_not_silent(self, runtime, fake_sandbox):
         rt, cfg = self._rt(runtime, "echo {missing}")
         update = make_action_node(rt, cfg.steps[0])(make_state())
-        assert update == {"failed": True, "failed_step": "consumer"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "consumer"}
         assert fake_sandbox.requests == []
 
     def test_requires_a_sandbox(self, runtime):
@@ -827,7 +842,7 @@ class TestSandboxedCommandNode:
     def test_routes_through_sandbox(self, runtime, fake_sandbox):
         node = self._node(runtime, "echo routed")
         update = node(make_state())
-        assert update == {"step_verdicts": {"test": "pass"}, "failed": False,
+        assert _stage_view(update) == {"step_verdicts": {"test": "pass"}, "failed": False,
                           "verified_state": {"test": "attempt 1: exit 0"}}
         assert fake_sandbox.requests
         assert fake_sandbox.requests[0].argv == ["echo", "routed"]
@@ -861,7 +876,7 @@ class TestSandboxedCommandNode:
         node = make_command_node(rt, cfg.steps[1])
         update = node(make_state())
         # blocked is blocked - a hard failure, never a retry cycle
-        assert update == {"failed": True, "failed_step": "test"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "test"}
         assert "notes" not in update
 
     def test_sandbox_infra_raise_fails_without_retry(self, runtime, fake_sandbox):
@@ -877,7 +892,7 @@ class TestSandboxedCommandNode:
         rt = dataclasses.replace(runtime, cfg=cfg)
         node = make_command_node(rt, cfg.steps[1])
         update = node(make_state())
-        assert update == {"failed": True, "failed_step": "test"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "test"}
         assert "notes" not in update
 
     def test_commit_action_never_routed(self, runtime, fake_sandbox):
@@ -975,7 +990,7 @@ class TestProvisionNodeIntegration:
         monkeypatch.setattr(fake_sandbox, "provision", boom)
         rt, step = self._rt_with_setup(runtime, "command")
         update = make_command_node(rt, step)(make_state())
-        assert update == {"failed": True, "failed_step": "dev"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "dev"}
 
     def test_agent_node_setup_failure_halts(self, runtime, fake_sandbox,
                                             monkeypatch):
@@ -984,7 +999,7 @@ class TestProvisionNodeIntegration:
         monkeypatch.setattr(fake_sandbox, "provision", boom)
         rt, step = self._rt_with_setup(runtime, "agent")
         update = make_agent_node(rt, step)(make_state())
-        assert update == {"failed": True, "failed_step": "dev"}
+        assert _stage_view(update) == {"failed": True, "failed_step": "dev"}
 
 
 class TestRunAgentProfileSelection:
@@ -1083,7 +1098,9 @@ def make_companion_runtime(tmp_path, fake_sandbox, steps, **over):
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=tmp_path / ".pr",
                    workspace=tmp_path, sandbox=fake_sandbox,
-                   companions=_companion_set())
+                   companions=_companion_set(),
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3,
+                                 run_id="r1"))
 
 
 class TestCompanionThreading:
@@ -1109,7 +1126,9 @@ class TestCompanionThreading:
             llm=LLM(model="openai/test-model", api_key="sk-test"),
             agents_dir=tmp_path / "agents", state_dir=tmp_path / ".pr",
             workspace=tmp_path, sandbox=fake_sandbox,
-            companions=_companion_set())
+            companions=_companion_set(),
+            run=Run.start("plan plan.md", "pipeline.yaml", 3,
+                          run_id="r1"))
         make_action_node(runtime, runtime.cfg.steps[0])(make_state())
         request = fake_sandbox.requests[-1]
         assert [c.name for c in request.companions.companions] == ["platform"]

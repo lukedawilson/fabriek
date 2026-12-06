@@ -23,7 +23,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .proc import child_env
+from fabriek.core.execution.proc import child_env
 
 if TYPE_CHECKING:
     from fabriek.core.config import PipelineConfig

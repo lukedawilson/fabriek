@@ -346,3 +346,34 @@ def detail_payload(run_id: str,
         "artifacts": artifact_facts(data.prose),
         "notice": data.notice,
     }
+
+
+def build_view_model(*, runs_root: str | None = None,
+                     audit_dir: str | None = None,
+                     fanout=None):
+    """Build the shared read model over the reporting history sources.
+
+    The routes stay in ``server.py``; this factory only wires the existing
+    payload builders as injected sources, so the read model returns exactly
+    the payload shapes the pages already consume.
+    """
+    from fabriek.core.view import ViewReadModel
+
+    def _history(filters):
+        return list_payload(
+            filters.get("since"), filters.get("until"),
+            filters.get("statuses"), runs_root=runs_root,
+            audit_dir=audit_dir, repos=filters.get("repos"),
+            fanout=filters.get("fanout"), q=filters.get("q"))
+
+    def _stats(filters):
+        return stats_payload(
+            filters.get("since"), filters.get("until"), runs_root=runs_root,
+            audit_dir=audit_dir, repos=filters.get("repos"),
+            fanout=filters.get("fanout"), q=filters.get("q"))
+
+    def _detail(run_id):
+        return detail_payload(run_id, runs_root=runs_root, audit_dir=audit_dir)
+
+    return ViewReadModel(history_source=_history, stats_source=_stats,
+                         run_detail_source=_detail, fanout_source=fanout)

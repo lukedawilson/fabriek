@@ -22,6 +22,7 @@ from openhands.sdk.tool import list_registered_tools
 from openhands.sdk.tool.builtins.finish import FinishAction
 
 from fabriek.core.config import PipelineConfig
+from fabriek.core.run import Run
 from fabriek.core.failure import FailureClass
 from fabriek.core.verdict import RECORD_VERDICT_TOOL, Verdict
 from fabriek.engine.agents import (RecordVerdictAction,
@@ -73,7 +74,8 @@ def runtime(tmp_path, fake_sandbox):
     return Runtime(cfg=cfg, registry=default_registry(),
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=state_dir,
-                   workspace=tmp_path, sandbox=fake_sandbox)
+                   workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3, run_id="r1"))
 
 
 def _narration(text: str) -> MessageEvent:

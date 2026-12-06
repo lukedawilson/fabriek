@@ -711,6 +711,30 @@ class TestFanoutProgressRows:
         assert rows[0]["state"] == "skipped"
         assert rows[0]["live"] == "http://x"
 
+    def test_repo_outcome_updates_the_shared_aggregate(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        progress.entry_final("api", {
+            "slug": "a", "outcome": PASSED, "branch": "b",
+            "started_at": "", "finished_at": ""})
+        progress.repo_outcome("api", "SUCCESS")
+        progress.finish(0, False)
+        snapshot = progress._aggregate.snapshot()
+        assert snapshot.outcome.value == "SUCCEEDED"
+        assert snapshot.exit_code == 0
+
+    def test_interrupted_finish_cancels_the_shared_aggregate(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        progress.repo_outcome("api", "SUCCESS")
+        progress.finish(1, True)
+        snapshot = progress._aggregate.snapshot()
+        assert snapshot.state.value == "CANCELLED"
+        assert snapshot.outcome.value == "CANCELLED"
+        assert snapshot.exit_code == 1
+
     def test_finish_sets_terminal_state_and_elapsed(self):
         progress = _progress("api")
         progress.finish(1, True)
@@ -1227,6 +1251,27 @@ def test_terminate_uses_default_grace():
 
 def test_terminate_accepts_parent_grace():
     repo_fanout._terminate([], grace=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
+
+
+def test_local_launcher_cancel_terminates_running_children():
+    launcher = repo_fanout.LocalFanoutLauncher()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True)
+    launcher.procs.append(proc)
+    try:
+        launcher.cancel("shutdown")
+        assert proc.poll() is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_local_launcher_exposes_only_the_started_run_lifecycle():
+    launcher = repo_fanout.LocalFanoutLauncher()
+    assert not hasattr(launcher, "launch")
+    assert not hasattr(launcher, "observe")
 
 
 def test_sigterm_handler_uses_parent_grace(monkeypatch):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import operator
 import os
+from dataclasses import replace
 import time
 import uuid
 import webbrowser
@@ -21,9 +22,11 @@ from langgraph.graph import END, START, StateGraph
 from fabriek import viz
 from .actions import git_worktree_clean, kill_listeners_on_port
 from .agents import validate_agent_contracts
-from .companions import CompanionSet, resolve_companions
+from fabriek.core.execution.companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
+from fabriek.core.backend import BackendOpenRequest, PrepareRequest
+from . import compose
 from .fanout import (
     FANOUT_AUTO_OPEN_ENV,
     FANOUT_ID_ENV,
@@ -31,7 +34,7 @@ from .fanout import (
 )
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
-from .isolation import isolation_state_dir, startup_sandbox
+from fabriek.core.execution.boundary import isolation_state_dir
 from .llm import build_llm
 from .loaders import resolve_docs
 from .provider_wire import provider_name
@@ -44,7 +47,15 @@ from .stages import (Runtime, clear_attempt_artifacts,
                      make_bump_node, make_command_node, make_router,
                      success_node)
 
-CHECKPOINT_DB = "loop-checkpoints.sqlite"  # under state_dir, one DB per workspace
+from fabriek.core.run import (
+    Run,
+    RunStatus,
+    V2_CHECKPOINT_DB,
+    emit_legacy_warning,
+    loop_state_from_run_snapshot,
+)
+
+CHECKPOINT_DB = V2_CHECKPOINT_DB  # v2 runs only; legacy is never opened
 
 
 def _merge_artifacts(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
@@ -57,6 +68,17 @@ def _merge_artifacts(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
 def _merge_counts(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
     """Accumulate the per-step brief coverage retry counts (041)."""
     return {**a, **b}
+
+
+def _append_attempts(a: list[dict], b: list[dict]) -> list[dict]:
+    """Append step-attempt records; a duplicate invocation is loud."""
+    seen = {(r.get("step_name"), r.get("invocation_no")) for r in a}
+    for record in b:
+        key = (record.get("step_name"), record.get("invocation_no"))
+        if key in seen:
+            raise ValueError(f"duplicate step attempt {key!r}")
+        seen.add(key)
+    return [*a, *b]
 
 
 def _rerun_prefix(cfg, target: str | None) -> list[str]:
@@ -75,6 +97,9 @@ class LoopState(TypedDict):
     (append reducer), `artifacts` accumulates across stages (merge reducer);
     every other key is last-write-wins."""
     subject: str
+    pipeline: NotRequired[str]
+    started_at: NotRequired[str]
+    finished_at: NotRequired[str]
     docs: dict[str, str]
     doc_sources: dict[str, str]        # doc key -> source path (033 regeneration gate)
     artifacts: Annotated[dict[str, str], _merge_artifacts]  # step name -> artifact text
@@ -89,6 +114,7 @@ class LoopState(TypedDict):
     commit_allowed: bool               # worktree was clean at run start
     state_dir: str                     # resolved pipeline state dir (for the commit action)
     tooling_paths: list[str]          # workspace-relative paths the commit never sweeps
+    step_attempts: Annotated[list[dict], _append_attempts]  # live attempt records
     step_verdicts: dict[str, str | None]  # per-step pass/fail/None(unclear)
     failure_class: str | None          # structural failure class (unit-11)
     mechanical_notes: Annotated[list[str], operator.add]  # command/action output
@@ -170,8 +196,60 @@ def build_graph(runtime: Runtime, checkpointer=None):
 
 
 
+
+def _record_interruption(graph, config, runtime: Runtime, sandbox) -> None:
+    """Mark the live run cancelled and persist only attempts the checkpoint
+    does not already carry. Close still reaps resources in run_pipeline."""
+    run = runtime.run
+    if run is not None:
+        run.cancel("interrupted")
+    cancel = getattr(sandbox, "cancel", None)
+    if cancel is not None:
+        try:
+            cancel("interrupted")
+        except Exception as exc:  # cancellation is best effort
+            print(f"[backend] cancel failed: {exc!r}", flush=True)
+    if graph is None:
+        return
+    try:
+        values = graph.get_state(config).values
+    except Exception:
+        values = {}
+    existing = {(r.get("step_name"), r.get("invocation_no"))
+                for r in (values.get("step_attempts") or ())
+                if isinstance(r, dict)}
+    absent = []
+    if run is not None:
+        for attempt in run.step_attempts:
+            record = attempt.to_record().to_dict()
+            key = (record["step_name"], record["invocation_no"])
+            if key not in existing:
+                absent.append(record)
+    delta = {"outcome": "CANCELLED", "failed": False}
+    if absent:
+        delta["step_attempts"] = absent
+    graph.update_state(config, delta)
+
+
+def _terminal_run(final: dict, live: Run | None = None) -> Run:
+    """Rebuild the shared Run from the final checkpoint state and record the
+    terminal outcome the graph already decided. The aggregate never chooses
+    success: it mirrors the graph's terminal result."""
+    run = Run.hydrate_from_state(final, live=live)
+    if final.get("outcome") == "success":
+        if not run.status.terminal:
+            run.succeed()
+    elif final.get("failed"):
+        if not run.status.terminal:
+            run.fail(final.get("failed_step"), final.get("failure_class"))
+    return run
+
+
+
 def run_pipeline(cfg_path, args, *, viz_bus=None,
-                 registry: Registry | None = None) -> tuple[bool, int]:
+                 registry: Registry | None = None,
+                 backend_name: str = "docker",
+                 backend_providers=None) -> tuple[bool, int]:
     """Load a pipeline YAML, resolve docs via the selected document loader,
     and run the graph to completion. Returns (success, attempts) - the
     public API, the consumer's `construct`/`resume_loop` equivalent.
@@ -215,9 +293,10 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     state_dir = Path(cfg.state_dir).expanduser()
     if not state_dir.is_absolute():
         state_dir = base / state_dir
+    emit_legacy_warning(state_dir)
 
     # 076: resolve companions after state_dir and before any container starts,
-    # so a bad companion fails before startup_sandbox. Never at load time -
+    # so a bad companion fails before the container backend starts. Never at load time -
     # run-status and doctor must keep working without a checkout.
     companions = resolve_companions(
         cfg, base, workspace=Path.cwd(),
@@ -231,16 +310,27 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     # the export.
     # 042 D3: startup is close-protected - a post-create provision failure
     # must still reach close() and reap the container it created.
-    sandbox = None
+    backends = compose.build_backend_registry(backend_providers)
+    provider = compose.select_backend(backends, backend_name)
+    session = provider.open(BackendOpenRequest(
+        run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
+        state_dir=str(state_dir),
+        metadata={"pipeline_path": str(cfg_path)}))
+    live = compose.LiveBackendSession(session)
     try:
-        sandbox = startup_sandbox(cfg, workspace=Path.cwd(),
-                                  state_dir=state_dir)
+        live.prepare(PrepareRequest(workspace=str(Path.cwd()),
+                                    state_dir=str(state_dir)))
         return _run_pipeline(cfg, base, registry, state_dir, max_attempts,
-                             args, viz_bus, sandbox, resolved_secrets,
+                             args, viz_bus, live, resolved_secrets,
                              tooling_paths, companions)
     finally:
-        if sandbox is not None:
-            sandbox.close()
+        try:
+            report = live.export()
+            if report is not None:
+                print(f"[backend] export: exported={report.exported} "
+                      f"{report.detail}", flush=True)
+        finally:
+            live.close()
 
 
 def _build_profile_llms(cfg) -> dict:
@@ -283,40 +373,28 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
         # failure's last-error.md, stale artifacts) so nothing mistakes
         # them for this run's output. --resume keeps them.
         clear_attempt_artifacts(runtime, exempt_run_scoped=False)
-        initial: LoopState = {
-            "subject": subject,
-            "docs": docs,
-            "doc_sources": doc_sources,
-            "artifacts": {},
-            "attempt": 1,
-            "max_attempts": max_attempts,
-            "notes": [],
-            "failed": False,
-            "failed_step": None,
-            "resume_target": None,
-            "resume_prefix": [],
-            "outcome": None,
-            # Only a clean-at-start worktree gets an auto-commit - otherwise
-            # the commit could swallow pre-existing changes. Computed BEFORE
-            # the checkpointer creates its db under state_dir, which would
-            # itself dirty the worktree.
-            "commit_allowed": git_worktree_clean(Path.cwd()),
-            "state_dir": str(state_dir),
-            "tooling_paths": tooling_paths,
-            "step_verdicts": {},
-            "failure_class": None,
-            "mechanical_notes": [],
-            "verified_state": {},
-            "retry_target": None,
-            "thread_id": thread_id,
-            "brief_hashes": {},
-            "brief_retries": {},
-            "fanout_id": os.environ.get("FABRIEK_FANOUT_ID", ""),
-            "fanout_repo": os.environ.get("FABRIEK_FANOUT_REPO", ""),
-            "fanout_repo_id": os.environ.get("FABRIEK_FANOUT_REPO_ID", ""),
-            "fanout_branch": os.environ.get("FABRIEK_FANOUT_BRANCH", ""),
-            "fanout_slug": os.environ.get("FABRIEK_FANOUT_SLUG", ""),
+        run = Run.start(subject, cfg.name, max_attempts, run_id=thread_id)
+        run.attach_session(sandbox)
+        runtime.run = run
+        run.state_dir = str(state_dir)
+        run.tooling_paths = list(tooling_paths)
+        # Only a clean-at-start worktree gets an auto-commit - otherwise the
+        # commit could swallow pre-existing changes. Computed BEFORE the
+        # checkpointer creates its db under state_dir, which would itself
+        # dirty the worktree.
+        run.commit_allowed = git_worktree_clean(Path.cwd())
+        run.fanout = {
+            "id": os.environ.get("FABRIEK_FANOUT_ID", ""),
+            "repo": os.environ.get("FABRIEK_FANOUT_REPO", ""),
+            "repo_id": os.environ.get("FABRIEK_FANOUT_REPO_ID", ""),
+            "branch": os.environ.get("FABRIEK_FANOUT_BRANCH", ""),
+            "slug": os.environ.get("FABRIEK_FANOUT_SLUG", ""),
         }
+        # The shared run aggregate is the write side of the checkpoint
+        # projection; docs/doc_sources ride in the preserved extra keys.
+        initial: LoopState = loop_state_from_run_snapshot(
+            replace(run.snapshot(),
+                    extra={"docs": docs, "doc_sources": doc_sources}))
     bus = viz_bus
     with SqliteSaver.from_conn_string(db) as saver:
         if resume and saver.get_tuple(config) is None:
@@ -324,6 +402,13 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 f"No checkpoint found for thread {thread_id!r} in {db} - "
                 f"nothing to resume.")
         graph = build_graph(runtime, saver)
+
+        if resume:
+            checkpoint_state = graph.get_state(config).values
+            run = Run.hydrate_from_state(checkpoint_state)
+            run.status = RunStatus.RUNNING
+            run.attach_session(sandbox)
+            runtime.run = run
 
         if resume and getattr(args, "max_attempts", None):
             # A resumed run takes its state from the checkpoint, so the CLI
@@ -423,67 +508,76 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                     or os.environ.get(FANOUT_AUTO_OPEN_ENV) == "1"):
                 webbrowser.open(url)
 
-        if bus is not None:
-            start_state = (initial if initial is not None and not resume
-                           else graph.get_state(config).values)
-            run_start = time.monotonic()
-            bus.publish({
-                "type": "run_started",
-                "subject": start_state["subject"],
-                "max_attempts": start_state["max_attempts"],
-                "thread_id": thread_id,
-                "attempt": start_state["attempt"],
-                "started_at": time.time(),
-            })
-            watch = viz.NodeWatch()
-            capture = viz.ConsoleCapture(bus, watch)
-            capture.attach()
-            heartbeat = viz.HeartbeatThread(watch, bus)
-            heartbeat.start()
-            final = None
-            step_starts: dict[str, float] = {}
-            try:
-                for part in graph.stream(initial, config,
-                                         stream_mode=["tasks", "updates"],
-                                         version="v2"):
-                    for event in viz.translate(part):
-                        if event["type"] == "node_started":
-                            watch.start(event["node"])
-                            step_starts[event["node"]] = time.monotonic()
-                        elif event["type"] == "node_finished":
-                            watch.finish(event["node"])
-                            if event["node"] in step_starts:
-                                event["elapsed_seconds"] = max(
-                                    0, int(round(time.monotonic()
-                                                - step_starts[event["node"]])))
-                        bus.publish(event)
-                final = graph.get_state(config).values
-            finally:
-                heartbeat.stop()
-                heartbeat.join()
-                if final is None:
-                    try:
-                        final = graph.get_state(config).values
-                    except Exception:
-                        final = None
-                if final is not None:
-                    success = final.get("outcome") == "success"
-                    attempts = final.get("attempt", 0)
-                else:
-                    success = False
-                    attempts = 0
+        try:
+            if bus is not None:
+                start_state = (initial if initial is not None and not resume
+                               else graph.get_state(config).values)
+                run_start = time.monotonic()
                 bus.publish({
-                    "type": "run_finished",
-                    "success": success,
-                    "attempts": attempts,
-                    "elapsed_seconds": max(
-                        0, int(round(time.monotonic() - run_start))),
+                    "type": "run_started",
+                    "subject": start_state["subject"],
+                    "max_attempts": start_state["max_attempts"],
+                    "thread_id": thread_id,
+                    "attempt": start_state["attempt"],
+                    "started_at": time.time(),
                 })
-                capture.detach()
-        else:
-            final = graph.invoke(initial, config)
-            success = final["outcome"] == "success"
-            attempts = final["attempt"]
+                watch = viz.NodeWatch()
+                capture = viz.ConsoleCapture(bus, watch)
+                capture.attach()
+                heartbeat = viz.HeartbeatThread(watch, bus)
+                heartbeat.start()
+                final = None
+                step_starts: dict[str, float] = {}
+                try:
+                    for part in graph.stream(initial, config,
+                                             stream_mode=["tasks", "updates"],
+                                             version="v2"):
+                        for event in viz.translate(part):
+                            if event["type"] == "node_started":
+                                watch.start(event["node"])
+                                step_starts[event["node"]] = time.monotonic()
+                            elif event["type"] == "node_finished":
+                                watch.finish(event["node"])
+                                if event["node"] in step_starts:
+                                    event["elapsed_seconds"] = max(
+                                        0, int(round(
+                                            time.monotonic()
+                                            - step_starts[event["node"]])))
+                            bus.publish(event)
+                    final = graph.get_state(config).values
+                finally:
+                    heartbeat.stop()
+                    heartbeat.join()
+                    if final is None:
+                        try:
+                            final = graph.get_state(config).values
+                        except Exception:
+                            final = None
+                    if final is not None:
+                        terminal = _terminal_run(final, runtime.run)
+                        success = terminal.status is RunStatus.SUCCEEDED
+                        attempts = terminal.attempt
+                    else:
+                        success = False
+                        attempts = 0
+                    bus.publish({
+                        "type": "run_finished",
+                        "success": success,
+                        "attempts": attempts,
+                        "elapsed_seconds": max(
+                            0, int(round(time.monotonic() - run_start))),
+                    })
+                    capture.detach()
+            else:
+                final = graph.invoke(initial, config)
+                terminal = _terminal_run(final, runtime.run)
+                success = terminal.status is RunStatus.SUCCEEDED
+                attempts = terminal.attempt
+        except (KeyboardInterrupt, SystemExit) as exc:
+            if isinstance(exc, SystemExit) and exc.code not in (143, None):
+                raise
+            _record_interruption(graph, config, runtime, sandbox)
+            raise
 
     if not success and final is not None:
         if final.get("failed"):

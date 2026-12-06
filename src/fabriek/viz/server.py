@@ -434,6 +434,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_fanout = fanout
         viz_fanout_url = fanout_url
         viz_fanout_id = fanout_id
+        viz_view = runs_view.build_view_model(
+            runs_root=runs_root, audit_dir=audit_dir, fanout=fanout)
 
         def log_message(self, *_args) -> None:  # keep test output quiet
             pass
@@ -520,7 +522,11 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             if normalized == base:
                 self._send(200, "text/html; charset=utf-8", FANOUT_PAGE)
             elif normalized == base + "/data":
-                self._json(200, self.viz_fanout.snapshot())
+                payload = self.viz_view.fanout_data()
+                if payload is None:
+                    self.send_error(404)
+                else:
+                    self._json(200, payload)
             else:
                 self.send_error(404)
 
@@ -572,29 +578,25 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             if error is not None:
                 self._json(400, {"error": error})
                 return
-            self._json(200, runs_view.list_payload(
-                filters["since"], filters["until"], filters["statuses"],
-                runs_root=self.viz_runs_root,
-                audit_dir=self.viz_audit_dir,
-                repos=filters["repos"], fanout=filters["fanout"],
-                q=filters["q"]))
+            payload = self.viz_view.history_data(filters)
+            if payload is None:
+                self.send_error(404)
+                return
+            self._json(200, payload)
 
         def _stats_data(self) -> None:
             filters, error = self._query_filters()
             if error is not None:
                 self._json(400, {"error": error})
                 return
-            self._json(200, runs_view.stats_payload(
-                filters["since"], filters["until"],
-                runs_root=self.viz_runs_root,
-                audit_dir=self.viz_audit_dir,
-                repos=filters["repos"], fanout=filters["fanout"],
-                q=filters["q"]))
+            payload = self.viz_view.stats_data(filters)
+            if payload is None:
+                self.send_error(404)
+                return
+            self._json(200, payload)
 
         def _runs_detail(self, run_id: str) -> None:
-            payload = runs_view.detail_payload(
-                run_id, runs_root=self.viz_runs_root,
-                audit_dir=self.viz_audit_dir)
+            payload = self.viz_view.run_detail(run_id)
             if payload is None:
                 self._json(404, {"error": f"unknown run: {run_id}"})
                 return

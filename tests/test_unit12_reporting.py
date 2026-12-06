@@ -57,7 +57,7 @@ def test_fixture_is_a_real_engine_dump():
     assert "sanitized" in provenance
     assert (FIXTURES / "regen_fixture.py").is_file()
     for name in ALL_RUN_IDS:
-        assert (FIXTURE_RUNS / name / "loop-checkpoints.sqlite").is_file()
+        assert (FIXTURE_RUNS / name / "loop-checkpoints-v2.sqlite").is_file()
 
 
 # --- discovery / reading -------------------------------------------------
@@ -80,8 +80,8 @@ def test_read_dir_is_read_only_and_never_needs_wal():
     data = read_dir(run_dir)
     after = sorted(path.name for path in run_dir.iterdir())
     assert before == after
-    assert not (run_dir / "loop-checkpoints.sqlite-wal").exists()
-    assert not (run_dir / "loop-checkpoints.sqlite-shm").exists()
+    assert not (run_dir / "loop-checkpoints-v2.sqlite-wal").exists()
+    assert not (run_dir / "loop-checkpoints-v2.sqlite-shm").exists()
     assert len(data.threads) == 2
 
 
@@ -498,7 +498,7 @@ from fabriek.viz.runs_view import detail_payload, list_payload
 def _create_wal_run(root: Path):
     run_dir = root / "walrun"
     run_dir.mkdir(parents=True)
-    db = run_dir / "loop-checkpoints.sqlite"
+    db = run_dir / "loop-checkpoints-v2.sqlite"
     writer = sqlite3.connect(str(db))
     writer.execute("PRAGMA journal_mode=WAL")
     writer.execute(
@@ -535,12 +535,12 @@ def _create_wal_run(root: Path):
 
 
 def _copy_fixture_db(tmp_path: Path) -> Path:
-    source = FIXTURE_RUNS / "111111111111" / "loop-checkpoints.sqlite"
+    source = FIXTURE_RUNS / "111111111111" / "loop-checkpoints-v2.sqlite"
     run_dir = tmp_path / "copied"
     run_dir.mkdir()
-    shutil.copy2(source, run_dir / "loop-checkpoints.sqlite")
+    shutil.copy2(source, run_dir / "loop-checkpoints-v2.sqlite")
     for sidecar in ("-wal", "-shm"):
-        candidate = run_dir / ("loop-checkpoints.sqlite" + sidecar)
+        candidate = run_dir / ("loop-checkpoints-v2.sqlite" + sidecar)
         if candidate.exists():
             candidate.unlink()
     return run_dir
@@ -601,5 +601,5 @@ def test_read_dir_offline_uses_immutable_and_creates_no_sidecars(tmp_path):
     run_dir = _copy_fixture_db(tmp_path)
     data = read_dir(run_dir, live=False)
     assert data.threads
-    assert not (run_dir / "loop-checkpoints.sqlite-wal").exists()
-    assert not (run_dir / "loop-checkpoints.sqlite-shm").exists()
+    assert not (run_dir / "loop-checkpoints-v2.sqlite-wal").exists()
+    assert not (run_dir / "loop-checkpoints-v2.sqlite-shm").exists()

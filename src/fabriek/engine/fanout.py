@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from .companions import CompanionError, resolve_companions
+from fabriek.core.execution.companions import CompanionError, resolve_companions
 from .fanout_progress import (
     ABORTED,
     FAILED,
@@ -996,7 +996,7 @@ def _print_companion_preflight(cfg, pipeline: Path, workspace: Path) -> None:
     same companion path errors as a run instead of only rendering the
     worktree plan.
     """
-    from .isolation import isolation_state_dir
+    from fabriek.core.execution.boundary import isolation_state_dir
 
     base = pipeline.resolve().parent
     run_state_dir = Path(cfg.state_dir).expanduser()
@@ -1088,9 +1088,18 @@ def _run_fanout(argv: list[str]) -> int:
         start_fanout_browser,
         start_history,
     )
+    from fabriek.core.fanout import Fanout, FanoutEntry
     fanout_id = new_fanout_id()
+    # One aggregate owns the fanout's entries after `plan` selects the single
+    # backend; the progress store is its writer and page projection.
+    aggregate = Fanout.plan(
+        [FanoutEntry(repo=repo_root.name, slug=item.entry.slug,
+                     label=item.entry.label, branch=item.branch)
+         for item in plan.entries],
+        backend_name="container", fanout_id=fanout_id)
     progress = FanoutProgress(
-        fanout_id, [ProgressRepo(repo_root.name, repo_root)])
+        fanout_id, [ProgressRepo(repo_root.name, repo_root)],
+        aggregate=aggregate)
     parent_port = args.viz_port if args.viz_port is not None else 8321
     history = start_history(parent_port, fanout=progress)
     try:

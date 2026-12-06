@@ -276,3 +276,21 @@ flowchart LR
 | Q-FD4 | Step attempts own outcomes and backend results; stage nodes and graph decide routing, retries, and verdicts |
 | Q-FD5 | One fanout aggregate; one backend per fanout; child failure does not cancel siblings; progress is in memory only |
 | Q-FD6 | Single local operator; engine owns orchestration; backend executes prepared work only |
+
+## Remediation amendment 2026-12-06 (plan 086)
+
+- **Checkpoint `step_attempts` mapping**: `Run.to_checkpoint_state()` writes
+  `step_attempts` as the serialized attempt list. `Run.from_checkpoint_state()`
+  reads `step_attempts` first and falls back to the completed `step_results`
+  tuple for a pre-remediation v2 checkpoint. The terminal Run hydrates from the
+  final `LoopState` and overlays the live attempt list, so verdicts, artifacts,
+  notes, verified state, brief hashes, and the retry target are never lost.
+- **Cancellation**: `KeyboardInterrupt` and the CLI SIGTERM path
+  (`SystemExit(143)`) cancel the live `Run` and backend session, write only
+  attempts absent from the checkpoint (the append reducer rejects duplicates),
+  and still export and close in `finally`. Close remains the
+  resource-reaping guarantee; cancellation is best effort.
+- **Composition**: `_run_pipeline` creates one fresh `Run` or resumes one, and
+  attaches it to the runtime before the graph executes. `Docker` is a peer
+  backend constructed directly by its provider; no engine sandbox factory or
+  payload adapter is injected.

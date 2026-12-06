@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fabriek"
-version = "1.2.1"
+version = "2.0.0"
 description = "The code factory: gated, sandboxed, resumable agent loops over your codebase."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -103,7 +103,7 @@ where = ["src"]
 fabriek = ["py.typed"]
 "fabriek.core.profiles" = ["data/*.yaml"]
 "fabriek.engine" = ["*.md"]
-"fabriek.engine.seccomp" = ["*.json"]
+"fabriek.core.execution.seccomp" = ["*.json"]
 "fabriek.engine.onboarding" = ["recipes/*.yaml", "templates/*"]
 # The viz page loads Carbon web-component modules from /vendor/* at runtime;
 # server.py serves them from this directory on disk (see

@@ -20,9 +20,10 @@ from .claude_auth import ClaudeAuthError
 from .claude_auth import login as claude_login
 from .copilot_auth import (TOKEN_PATH, CopilotAuthError, list_copilot_models,
                            login, read_token)
-from .containers import containers_report
+from fabriek.backends.docker.containers import containers_report
 from .fanout import OUTCOME_PREFIX, PARENT_TOKEN_ENV, TOKEN_ENV
-from .isolation import isolation_state_dir, reap_orphaned_containers
+from fabriek.backends.docker.backend import reap_orphaned_containers
+from fabriek.core.execution.boundary import isolation_state_dir
 from .cli_errors import report_error
 from .loaders import mark_plan_completed
 from .registry import Registry, default_registry, load_extensions

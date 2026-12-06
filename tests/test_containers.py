@@ -11,8 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fabriek.engine.containers import containers_report
-from fabriek.engine.isolation import (CONTAINER_REGISTRY, CmdResult,
+from fabriek.backends.docker.containers import containers_report
+from fabriek.backends.docker.backend import (CONTAINER_REGISTRY, CmdResult,
                                                process_start)
 
 

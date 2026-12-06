@@ -25,7 +25,7 @@ BUNDLED_PROFILES = {
 
 def _profile_path(filename: str) -> str:
     """Host filesystem path to a packaged seccomp profile JSON."""
-    traversable = files("fabriek.engine.seccomp").joinpath(filename)
+    traversable = files("fabriek.core.execution.seccomp").joinpath(filename)
     with as_file(traversable) as path:
         return str(path)
 

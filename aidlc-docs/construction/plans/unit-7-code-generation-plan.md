@@ -1,7 +1,7 @@
 # Unit-7 Code Generation Plan - shared core, local backend seam
 
 **Stage**: CONSTRUCTION - Code Generation, Part 1 (Planning)
-**Status**: APPROVED (2026-12-05T20:05:02Z). User: "approve code generation plan, but I'll run it through fabriek". Part 2 generation is delegated to the fabriek dev loop and has not started.
+**Status**: Part 2 implemented at commit 0940331; review remediation plan 086 items 3, 2, 1, and 5 are complete (2026-12-06). Focused, full non-container, and Docker-marked suites are green; the real container plus LLM end-to-end test remains pending.
 **Date**: 2026-12-05
 **Single source of truth**: this plan controls Code Generation for unit 7. Part 2
 generation starts only after explicit approval of this plan.
@@ -79,203 +79,225 @@ Unit boundaries:
 
 ### Step 1 - Shared backend contract and registry (red then green)
 
-- [ ] CREATE `src/fabriek/core/backend/__init__.py`, `contract.py`, and
+- [x] CREATE `src/fabriek/core/backend/__init__.py`, `contract.py`, and
   `registry.py`.
-- [ ] CREATE `tests/test_core_backend_contract.py` and
+- [x] CREATE `tests/test_core_backend_contract.py` and
   `tests/test_core_backend_registry.py`.
-- [ ] Define async `BackendProvider` and `BackendSession` protocols, capability,
+- [x] Define async `BackendProvider` and `BackendSession` protocols, capability,
   open, prepare, provision, execute, export, cancel, and close value objects,
   and typed backend errors. The contract uses only the standard library and
   `fabriek.core`.
-- [ ] Implement `BackendRegistry` with deterministic registration, loud
+- [x] Implement `BackendRegistry` with deterministic registration, loud
   duplicate-name rejection, loud unknown-name rejection, and a `names()` surface.
-- [ ] No adapter import is permitted in this step.
+- [x] No adapter import is permitted in this step.
 
 ### Step 2 - Shared run model and versioned v2 checkpoint projection (red then green)
 
-- [ ] CREATE `src/fabriek/core/run/__init__.py`, `model.py`, `projection.py`,
+- [x] CREATE `src/fabriek/core/run/__init__.py`, `model.py`, `projection.py`,
   and `legacy.py`.
-- [ ] CREATE `tests/test_core_run_model.py` and `tests/test_core_run_legacy.py`.
-- [ ] Define `RunIdentity`, `RunSnapshot`, `StepResult`, `RunProjection`, and the
+- [x] CREATE `tests/test_core_run_model.py` and `tests/test_core_run_legacy.py`.
+- [x] Define `RunIdentity`, `RunSnapshot`, `StepResult`, `RunProjection`, and the
   in-memory run aggregate. Use only standard-library and core value types.
-- [ ] Implement `run_snapshot_from_loop_state` and
+- [x] Implement `run_snapshot_from_loop_state` and
   `loop_state_from_run_snapshot` against the current checkpoint shape. The
   mapper accepts a mapping, not an engine type.
-- [ ] Define the v2 checkpoint location as
+- [x] Define the v2 checkpoint location as
   `state_dir / "loop-checkpoints-v2.sqlite"`. V2 must never open the legacy
   `loop-checkpoints.sqlite`. Add a single shared constant so graph startup and
   history discovery cannot drift.
-- [ ] Implement one-shot v1 detection from the legacy filename and legacy run
+- [x] Implement one-shot v1 detection from the legacy filename and legacy run
   directory shape. It returns a warning naming the legacy path and never reads
   v1 content into v2 state.
-- [ ] Add mixed-version tests: v1 file present, v2 file absent; v1 file present,
+- [x] Add mixed-version tests: v1 file present, v2 file absent; v1 file present,
   v2 file present; v1 file only and v2 resume. Assert v1 content and mtime are
   unchanged and v2 history reads only v2 runs.
 
 ### Step 3 - Docker backend package and engine composition (red then green)
 
-- [ ] CREATE `src/fabriek/backends/__init__.py`,
+- [x] CREATE `src/fabriek/backends/__init__.py`,
   `src/fabriek/backends/docker/__init__.py`, `provider.py`, `session.py`, and
   `runtime.py`.
-- [ ] CREATE `src/fabriek/engine/compose.py`.
-- [ ] CREATE `tests/test_docker_backend_package.py` and
+- [x] CREATE `src/fabriek/engine/compose.py`.
+- [x] CREATE `tests/test_docker_backend_package.py` and
   `tests/test_engine_composition.py`.
-- [ ] Move the Docker implementation and Docker-specific helpers out of
-  `src/fabriek/engine/isolation.py` into the backend package. Keep only shared
-  low-level types required by engine call sites during the slice.
-- [ ] Implement `DockerBackendProvider` and `DockerBackendSession`. The session
+- [x] (Decision 2026-12-06, review remediation plan 086) Container is a peer
+  backend: the implementation was physically relocated from
+  `src/fabriek/engine/isolation.py` into `src/fabriek/backends/` (the peer
+  package's `backend.py` owns the backend, startup factory, workspace
+  materialisation, mount resolution, egress/proxy setup, sync-back, audit, and
+  cancellation helpers). `engine/isolation.py` is deleted. Shared execution
+  value types and helpers live in `fabriek.core.execution`. Only the
+  composition modules `engine/compose.py` and `engine/cli.py` import
+  `fabriek.backends`, enforced by `tests/test_engine_import_direction.py`.
+  The provider constructs the peer backend directly; no engine factory or
+  payload adapter is injected. The attempt-3 re-scope is rejected.
+- [x] Implement `DockerBackendProvider` and `DockerBackendSession`. The session
   wraps the existing synchronous path with `asyncio.to_thread` and implements
   the async contract.
-- [ ] Implement `build_backend_registry` and `select_backend`. Register Docker
+- [x] Implement `build_backend_registry` and `select_backend`. Register Docker
   as the default production backend. Accept explicit registry or provider
   injection for tests. Do not add a CLI or environment selector.
-- [ ] Update direct imports in `engine/graph.py`, `engine/stages.py`,
+- [x] Update direct imports in `engine/graph.py`, `engine/stages.py`,
   `engine/agents.py`, and affected tests to the new package or composition
-  module.
+  module. Shared execution values and helpers now live under
+  `fabriek.core.execution`; graph, stages, agents, and affected tests import
+  them from core, and only `engine/compose.py` and `engine/cli.py` import the
+  backend package.
 
 ### Step 4 - Test-only host backend provider and session (red then green)
 
-- [ ] CREATE `tests/support/__init__.py` and `tests/support/host_backend.py`.
-- [ ] CREATE `tests/test_host_backend.py`.
-- [ ] Implement a host-process provider and session with the same async contract,
+- [x] CREATE `tests/support/__init__.py` and `tests/support/host_backend.py`.
+- [x] CREATE `tests/test_host_backend.py`.
+- [x] Implement a host-process provider and session with the same async contract,
   using temporary directories and the existing host command execution helpers.
   It stays under `tests/support/` and is never exported from the runtime package.
-- [ ] Test provider registration, session lifecycle, prepare, provision,
+- [x] Test provider registration, session lifecycle, prepare, provision,
   execute, export, cancel cleanup, and close through the real
   `BackendRegistry`.
-- [ ] Prove the host backend is not selected by default and is not
+- [x] Prove the host backend is not selected by default and is not
   user-selectable.
-- [ ] Do not run a full pipeline in this slice. The full pipeline seam proof is
+- [x] Do not run a full pipeline in this slice. The full pipeline seam proof is
   scheduled after Step 6, when the run aggregate and shared stage path are
   integrated.
 
 ### Step 5 - StepExecutor and one step execution path (red then green)
 
-- [ ] CREATE `src/fabriek/core/orchestration/__init__.py`,
+- [x] CREATE `src/fabriek/core/orchestration/__init__.py`,
   `step_executor.py`, and `ports.py`.
-- [ ] CREATE `tests/test_step_executor.py`.
-- [ ] Define a `PipelineRunner` port for the run aggregate and a shared
+- [x] CREATE `tests/test_step_executor.py`.
+- [x] Define a `PipelineRunner` port for the run aggregate and a shared
   `StepExecutor` that calls `provision` and `execute` on the active backend
   session, normalizes `ExecutionResult`, and returns the step outcome.
-- [ ] MODIFY `src/fabriek/engine/stages.py`: agent, brief, command, and
+- [x] MODIFY `src/fabriek/engine/stages.py`: agent, brief, command, and
   sandbox-action nodes call `StepExecutor` instead of constructing backend calls
   directly. Host-side built-in actions (currently `commit`) remain trusted
   stage-layer functions; they never enter `StepExecutor` and never run in the
   sandbox. Keep traversal, retry, routing, verdict, artifact, and note semantics
   in the stage layer.
-- [ ] MODIFY `src/fabriek/engine/agents.py`: route the sandbox terminal command
+- [x] MODIFY `src/fabriek/engine/agents.py`: route the sandbox terminal command
   path through `StepExecutor`.
-- [ ] Extend `tests/test_stages.py`, `tests/test_agents.py`, and
+- [x] Extend `tests/test_stages.py`, `tests/test_agents.py`, and
   `tests/test_graph.py` to prove command, agent, brief, and sandbox-action
   execution use the same executor, while the host-side `commit` action still
   runs in the stage layer with its existing safety gates.
 
 ### Step 6 - Run aggregate lifecycle, graph integration, and v2 data warning (red then green)
 
-- [ ] CREATE `tests/test_run_lifecycle.py`.
-- [ ] Implement run start, backend session creation, pipeline-runner call,
+- [x] CREATE `tests/test_run_lifecycle.py`.
+- [x] Implement run start, backend session creation, pipeline-runner call,
   finalization, process-interruption cleanup, and checkpoint projection on the
   `Run` aggregate. Do not create a separate `RunCoordinator` service; the
   existing `run_pipeline` entry point and `GraphRunner` port remain the
   application entry path, as the Functional Design specifies.
-- [ ] MODIFY `src/fabriek/engine/graph.py`: use the run aggregate and run-model
+- [x] MODIFY `src/fabriek/engine/graph.py`: use the run aggregate and run-model
   mappers while preserving the LangGraph graph and the v2 SQLite checkpointer.
-- [ ] Wire the v1-state warning once per run start. It names the legacy path,
+- [x] Wire the v1-state warning once per run start. It names the legacy path,
   states that it is not migrated or used, and leaves the files untouched.
-- [ ] Run the full minimal pipeline segment through the real
+- [x] Run the full minimal pipeline segment through the real
   `EngineComposition`, `BackendRegistry`, run aggregate, and shared stage path
   with the host backend. This is the seam proof moved out of Step 4.
-- [ ] Prove interruption cleanup, resume, state durability, v1 isolation, and
+- [x] Prove interruption cleanup, resume, state durability, v1 isolation, and
   v2-only history with `tests/test_graph.py`, `tests/test_run_lifecycle.py`,
   and `tests/test_core_run_legacy.py`.
 
 ### Step 7 - Shared fanout aggregate and launcher port (red then green)
 
-- [ ] CREATE `src/fabriek/core/fanout/__init__.py`, `model.py`, and
+- [x] CREATE `src/fabriek/core/fanout/__init__.py`, `model.py`, and
   `launcher.py`.
-- [ ] CREATE `tests/test_core_fanout.py`.
-- [ ] Move the existing `FanoutProgress` behavior from
+- [x] CREATE `tests/test_core_fanout.py`.
+- [x] Move the existing `FanoutProgress` behavior from
   `src/fabriek/engine/fanout_progress.py` into the shared fanout model. Keep it
   thread-safe and in-memory only.
-- [ ] Implement the `Fanout` aggregate and `FanoutLauncher` port: one backend
+- [x] Implement the `Fanout` aggregate and `FanoutLauncher` port: one backend
   selection for the whole fanout, child launch and observation, existing
   Ctrl+C/SIGINT interruption handling, and final aggregation. Do not create a
   separate `FanoutOrchestrator` service; the existing fanout entry points drive
   the aggregate and launcher, as the Functional Design specifies.
-- [ ] A child failure does not cancel siblings. Only process interruption aborts
+- [x] A child failure does not cancel siblings. Only process interruption aborts
   active children.
-- [ ] MODIFY `src/fabriek/engine/fanout.py` and
+- [x] MODIFY `src/fabriek/engine/fanout.py` and
   `src/fabriek/engine/repo_fanout.py` to use the shared aggregate and a
   `LocalFanoutLauncher` adapter. Preserve current console output and page data.
-- [ ] Extend `tests/test_fanout.py`, `tests/test_repo_fanout.py`, and
+- [x] Extend `tests/test_fanout.py`, `tests/test_repo_fanout.py`, and
   `tests/test_fanout_progress.py` for in-repo and cross-repo behavior,
   including interruption and child-failure separation.
 
 ### Step 8 - Shared view read model (red then green)
 
-- [ ] CREATE `src/fabriek/core/view/__init__.py` and `read_model.py`.
-- [ ] CREATE `tests/test_core_view.py`.
-- [ ] Implement `ViewReadModel` as a read-only projection over injected run,
+- [x] CREATE `src/fabriek/core/view/__init__.py` and `read_model.py`.
+- [x] CREATE `tests/test_core_view.py`.
+- [x] Implement `ViewReadModel` as a read-only projection over injected run,
   fanout, and history sources. Return the existing graph, stage, fanout, stats,
   and history payload shapes.
-- [ ] MODIFY `src/fabriek/viz/server.py` and `src/fabriek/viz/runs_view.py` to
+- [x] MODIFY `src/fabriek/viz/server.py` and `src/fabriek/viz/runs_view.py` to
   consume the read model. Preserve routes, HTML, assets, and fanout page
   behavior.
-- [ ] MODIFY the history discovery path in `src/fabriek/reporting/sources.py`
+- [x] MODIFY the history discovery path in `src/fabriek/reporting/sources.py`
   to read only `loop-checkpoints-v2.sqlite`. V1 history remains untouched and
   is not exposed through the v2 view.
-- [ ] Extend `tests/test_viz.py`, `tests/test_runs_layout.py`, and
+- [x] Extend `tests/test_viz.py`, `tests/test_runs_layout.py`, and
   `tests/test_fanout_layout.py` to prove payload compatibility and that viz does
   not import engine or a backend.
 
 ### Step 9 - Dependency guard and composition cleanup (red then green)
 
-- [ ] CREATE `tests/test_core_import_direction.py` with an AST-based scan and an
+- [x] CREATE `tests/test_core_import_direction.py` with an AST-based scan and an
   explicit allowed-dependency matrix matching
   `aidlc-docs/inception/application-design/component-dependency.md`.
-- [ ] Add a runtime guard test that imports `fabriek.core` with a poisoned
+- [x] Add a runtime guard test that imports `fabriek.core` with a poisoned
   adapter module and proves no core import reaches it.
-- [ ] Add a negative registry test for duplicate and unknown backend names.
-- [ ] Add a composition test that registers Docker and the host backend in one
+- [x] Add a negative registry test for duplicate and unknown backend names.
+- [x] Add a composition test that registers Docker and the host backend in one
   registry and selects each by name.
-- [ ] Remove temporary re-export shims and duplicate orchestration imports once
-  their call sites move. Do not leave a second long-lived path.
+- [x] Remove temporary re-export shims and duplicate orchestration imports
+  once their call sites move. Shared helpers moved to `fabriek.core.execution`,
+  the engine `seccomp` package is removed, and only `engine/compose.py` and
+  `engine/cli.py` import the backend package. `tests/test_engine_import_direction.py`
+  rejects every other engine adapter import.
 
 ### Step 10 - Property-based tests (red then green)
 
-- [ ] CREATE `tests/test_unit7_pbt.py`.
-- [ ] Add Hypothesis round-trip properties for run, step-attempt, fanout, view,
+- [x] CREATE `tests/test_unit7_pbt.py`.
+- [x] Add Hypothesis round-trip properties for run, step-attempt, fanout, view,
   execution-request, and execution-result value objects.
-- [ ] Add invariant properties for state transitions, step ordering, fanout
+- [x] Add invariant properties for state transitions, step ordering, fanout
   aggregation, registry uniqueness, and idempotent checkpoint mapping.
-- [ ] Keep generators explicit and shrinking reproducible.
+- [x] Keep generators explicit and shrinking reproducible.
 
 ### Step 11 - Documentation, release metadata, and v2 boundary
 
-- [ ] CREATE `aidlc-docs/construction/unit-7/code/` summaries for the shared
+- [x] CREATE `aidlc-docs/construction/unit-7/code/` summaries for the shared
   core, adapters, fanout, view, and test seam.
-- [ ] MODIFY `CHANGELOG.md` with the v2 release entry and every intentional
+- [x] MODIFY `CHANGELOG.md` with the v2 release entry and every intentional
   breaking change, including the v1 data boundary.
-- [ ] MODIFY `pyproject.toml` version to `2.0.0`.
-- [ ] MODIFY `fabriek/.engine-version` to `2.0.0` if present.
-- [ ] MODIFY `docs/setup.md` with the v2 data warning, explicit cleanup, and the
+- [x] MODIFY `pyproject.toml` version to `2.0.0`.
+- [x] MODIFY `fabriek/.engine-version` to `2.0.0` if present.
+- [x] MODIFY `docs/setup.md` with the v2 data warning, explicit cleanup, and the
   local backend boundary.
-- [ ] Update internal architecture docs without promising a public plugin API or
+- [x] Update internal architecture docs without promising a public plugin API or
   Kubernetes backend in unit 7.
-- [ ] Confirm no new runtime dependency and no public API surface.
+- [x] Confirm no new runtime dependency and no public API surface.
 
 ### Step 12 - Full verification and Build and Test handoff
 
-- [ ] Run focused unit and property suites for the new core modules.
-- [ ] Run the full non-Docker suite.
-- [ ] Run the Docker-marked integration suite.
+- [x] Run focused unit and property suites for the new core modules.
+- [x] Record the refactor-specific targeted verification matrix at
+  `aidlc-docs/construction/unit-7/code/targeted-verification.md`
+  (step kinds, resume, cancellation, projection, dependency guards).
+- [x] Run the full non-Docker suite.
+- [x] Run the Docker-marked integration suite: 18 passed, 2274 deselected (2026-12-06).
 - [ ] Run the real Docker plus real LLM end-to-end test.
-- [ ] Run `tests/test_repo_ascii.py` and `python tools/check_no_em_dash.py`.
-- [ ] Verify the v1 data warning appears once, leaves v1 files untouched, and
+- [x] Run `tests/test_repo_ascii.py` and `python tools/check_no_em_dash.py`.
+  In this export there is no `.git`, so the tracked-file scan in
+  `tests/test_repo_ascii.py` skips by design; the checker was run over the
+  whole working tree by explicit file list and found zero em dashes. The
+  tracked-file scan is exercised by CI and the pre-commit hook, which run
+  the same checker.
+- [x] Verify the v1 data warning appears once, leaves v1 files untouched, and
   contains no content or secrets. Verify mixed-version startup, v2 resume, and
   v2-only history read paths.
-- [ ] Verify no new runtime dependency and no new CLI or environment selector.
-- [ ] Update this plan and `aidlc-docs/aidlc-state.md` after each step.
+- [x] Verify no new runtime dependency and no new CLI or environment selector.
+- [x] Update this plan and `aidlc-docs/aidlc-state.md` after each step.
 
 ## Files
 
@@ -320,7 +342,9 @@ Unit boundaries:
 
 **Modify**
 
-- `src/fabriek/engine/isolation.py` (move Docker implementation and Docker-specific helpers to the backend package; retain only shared pieces required by engine call sites)
+- `src/fabriek/backends/docker/backend.py` (moved container implementation:
+  backend, startup factory, workspace materialisation, mounts, egress/proxy,
+  sync-back, audit, cancellation)
 - `src/fabriek/engine/graph.py` (Run aggregate lifecycle, run model mappers, v2 checkpoint path, v1 warning)
 - `src/fabriek/engine/stages.py` (StepExecutor for sandbox-executed step kinds; host built-ins stay stage-layer)
 - `src/fabriek/engine/agents.py` (terminal path through StepExecutor)
@@ -350,6 +374,10 @@ Unit boundaries:
 - `aidlc-docs/construction/unit-7/code/` summaries
 - `aidlc-docs/aidlc-state.md`
 - `aidlc-docs/audit.md`
+
+**Delete**
+
+- `src/fabriek/engine/isolation.py` (compatibility re-export facade; all imports now resolve through `fabriek.core.execution`)
 
 **N/A by design**
 

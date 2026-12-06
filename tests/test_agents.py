@@ -85,7 +85,7 @@ class TestLoadBriefAgent:
         assert [t.name for t in agent.tools] == ["terminal"]
 
 
-from fabriek.engine.isolation import SandboxError
+from fabriek.backends.docker.backend import SandboxError
 
 
 class TestSandboxTerminalExecutor:

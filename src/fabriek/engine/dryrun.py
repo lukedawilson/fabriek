@@ -15,10 +15,10 @@ from pathlib import Path
 from fabriek.core.config import PipelineConfig, StepConfig, load_config
 from fabriek.core.verdict import RECORD_VERDICT_TOOL
 from .agents import check_required_tools
-from .companions import CompanionSet, resolve_companions
+from fabriek.core.execution.companions import CompanionSet, resolve_companions
 from .hostboundary import check_orchestrator_install, check_tooling_integrity
 from .loaders import resolve_docs
-from .isolation import (isolation_state_dir, resolve_effective_profile,
+from fabriek.core.execution.boundary import (isolation_state_dir, resolve_effective_profile,
                         resolve_image_ref, resolved_seccomp_profile)
 from .stages import validate_brief_inputs
 from .registry import (Registry, default_registry, load_extensions,

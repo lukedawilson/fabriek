@@ -3,7 +3,7 @@
 ## Project Information
 - **Project Type**: Brownfield
 - **Start Date**: 2026-10-17T10:58:41Z
-- **Current Stage**: CONSTRUCTION - unit 7 Code Generation Part 1 approved (2026-12-05T20:05:02Z); Part 2 delegated to the fabriek dev loop and not started. NFR Requirements approved 2026-12-05T20:03:40Z. Functional Design approved 2026-12-05T19:27:25Z. Application Design approved 2026-12-05T18:49:06Z; Domain Exposition complete; domain, business-rule, business-logic, and frontend-component artifacts generated. Requirements and the execution plan are approved. Unit 14 public backend plugin API intent and unit 15 Kubernetes/AKS external plugin intent are drafted. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch `loop/fanout/unit-6`, PR #3, not deployed or merged). No code generation has started for unit 7, unit 14, or unit 15.
+- **Current Stage**: CONSTRUCTION - unit 7 Code Generation Part 2 implemented at 0940331; review remediation plan 086 items 3, 2, 1, and 5 complete and verified; local and Docker suites green; real Docker plus LLM e2e pending. NFR Requirements approved 2026-12-05T20:03:40Z; Functional Design approved 2026-12-05T19:27:25Z; Application Design approved 2026-12-05T18:49:06Z; requirements and execution plan approved. Unit 6 is COMPLETE AND SUCCESSFUL as an AKS proof of concept (2026-12-05; branch loop/fanout/unit-6, PR #3, not deployed or merged). Unit 14 public backend plugin API and unit 15 Kubernetes/AKS external plugin remain intent only.
 
 ## Workspace State
 - **Existing Code**: Yes
@@ -47,7 +47,7 @@
 - [x] NFR Requirements - approved 2026-12-05T20:03:40Z (plan at `aidlc-docs/construction/plans/unit-7-nfr-requirements-plan.md`; `nfr-requirements.md` and `tech-stack-decisions.md` generated)
 - [ ] Units Generation - SKIP (unit 7 is already one defined unit of work; implementation slices belong in the code-generation plan)
 - [x] Code Generation - PART 1 APPROVED 2026-12-05T20:05:02Z (plan at `aidlc-docs/construction/plans/unit-7-code-generation-plan.md`)
-- [ ] Code Generation - PART 2 generation via the fabriek dev loop (not started; planning agent will not implement inline)
+- [x] Code Generation - PART 2 implemented at 0940331 (2026-12-06); review remediation plan 086 items 3, 2, 1, and 5 complete; local and Docker suites green; the real Docker plus LLM end-to-end test remains pending.
 
 ---
 
@@ -164,7 +164,7 @@ Withdrawn by user directive 2026-10-22 ("Let's rip it out and mark unit 4 as won
 - Workflow Planning: `aidlc-docs/inception/plans/execution-plan.md` (approved 2026-12-05T16:44:06Z).
 - Application Design: approved 2026-12-05T18:49:06Z. Plan and recorded answers at `aidlc-docs/inception/plans/application-design-plan.md`. Artifacts under `aidlc-docs/inception/application-design/`: `components.md`, `component-methods.md`, `services.md`, `component-dependency.md`, `application-design.md`. Prior unit-1-3 artifacts archived under `aidlc-docs/inception/application-design/archive/unit-1-3/`.
 - Supersedes the earlier unit-7 Linux-native intent, which is archived at `aidlc-docs/unit-7-intent-linux-native-sandboxing.md`.
-- Functional Design: approved 2026-12-05T19:27:25Z. Plan at `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`; Q-FD1 through Q-FD6 answered; artifacts at `aidlc-docs/construction/unit-7/functional-design/`. No code has been generated.
+- Functional Design: approved 2026-12-05T19:27:25Z. Plan at `aidlc-docs/construction/plans/unit-7-functional-design-plan.md`; Q-FD1 through Q-FD6 answered; artifacts at `aidlc-docs/construction/unit-7/functional-design/`. Part 2 code is committed at 0940331; review remediation plan 086 is in progress.
 
 ### unit-14 (public backend plugin API) - INTENT (2026-12-05)
 

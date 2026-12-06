@@ -36,23 +36,26 @@ from .agents import (BRIEF_AGENT_NAME, load_agent, load_brief_agent,
                       register_sandbox_terminal)
 from .brief_coverage import extract_anchors, missing_anchors
 from .brief_prompt import BRIEF_PROMPT_VERSION
-from .companions import CompanionSet, companion_prompt_section
+from fabriek.core.execution.companions import CompanionSet, companion_prompt_section
 from .completion import classify_completion, completion_evidence
 from fabriek.core.config import TERMINALS, PipelineConfig, Route, StepConfig, route_target
 from fabriek.core.failure import FailureClass
 from fabriek.core.paths import _has_wildcards
+from fabriek.core.orchestration import outcome_from_update
+from fabriek.core.run import Run, StepOutcome
 from .deps import extension_message, parse_missing_dependencies, policy_injection
-from .egress_policy import assemble_egress_policy
+from fabriek.core.execution.egress_policy import assemble_egress_policy
 from .forbidden import resolve_forbidden_rules
-from .isolation import (SandboxError, SandboxExecutionRequest, command_argv,
+from fabriek.core.execution.boundary import (SandboxError, SandboxExecutionRequest, command_argv,
                         resolve_sandbox_env)
+from .compose import execute_sandbox_request, provision_sandbox
 from .llm import build_llm
-from .mounts import resolve_mount_set
+from fabriek.core.execution.mounts import resolve_mount_set
 from .outputs import CapturedOutput
 from .secrets import redact_values, step_secret_env
 from fabriek.core.verdict import (RECORD_VERDICT_TOOL, Verdict,
                                            VerdictChannelError)
-from .proc import (child_env, host_shell_execution, kill_process_tree,
+from fabriek.core.execution.proc import (child_env, host_shell_execution, kill_process_tree,
                    needs_shell, split_command)
 from .registry import Registry
 from .visualizer import NoRuleVisualizer
@@ -60,7 +63,7 @@ from .visualizer import NoRuleVisualizer
 if TYPE_CHECKING:
     from openhands.sdk import LLM
 
-    from .isolation import Sandbox
+    from fabriek.core.execution.boundary import Sandbox
 
 DEFAULT_MAX_ITERATIONS = 500
 DEFAULT_COMMAND_TIMEOUT = 600.0  # seconds - a pytest-class suite budget
@@ -139,6 +142,10 @@ class Runtime:
     # 076: the run's resolved read-only sibling checkouts; steps opt in by
     # name via `StepConfig.companions`.
     companions: CompanionSet = field(default_factory=CompanionSet)
+    # unit-7: the one live run aggregate owned by _run_pipeline. Stage nodes
+    # record their attempts here at the same boundary as backend execution.
+    run: Run | None = None
+    _attempt_backend_result: object | None = field(default=None, repr=False)
 
     def run_agent(self, agent_name: str, message: str,
                   max_iterations: int = DEFAULT_MAX_ITERATIONS,
@@ -356,9 +363,9 @@ def _provision_step(runtime: Runtime, step: StepConfig) -> None:
     if step.kind not in ("agent", "command"):
         return
     runtime_root = runtime.sandbox_cwd or runtime.workspace
-    runtime.sandbox.provision(
-        step.setup,
-        env=resolve_sandbox_env(step.env, export_root=str(runtime_root)))
+    provision_sandbox(
+        runtime.sandbox, step.setup,
+        resolve_sandbox_env(step.env, export_root=str(runtime_root)))
 
 
 @dataclass
@@ -382,6 +389,53 @@ class AgentResult:
     verdict_error: VerdictChannelError | None = None
 
 
+@dataclass
+class CommandExecution:
+    """One command/action execution: output plus the single backend result."""
+
+    exit_code: int | None
+    output: str
+    timed_out: bool
+    backend_result: object | None = None
+
+
+def _recorded_node(runtime: Runtime, step: StepConfig, node):
+    """Wrap one stage node so every return and failure path records exactly
+    one attempt on the live run aggregate."""
+    def wrapped(state: dict) -> dict:
+        run = getattr(runtime, "run", None)
+        attempt = None
+        if run is not None:
+            is_replay = step.name in (state.get("resume_prefix") or [])
+            attempt = run.begin_step(step.name, is_replay=is_replay)
+        runtime._attempt_backend_result = None
+        try:
+            update = node(state) or {}
+        except BaseException as exc:
+            if attempt is not None:
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    attempt.cancel(str(exc) or "interrupted")
+                else:
+                    attempt.complete(
+                        runtime._attempt_backend_result, StepOutcome.FAILED,
+                        failure_class=type(exc).__name__)
+                run.record_step_result(attempt)
+            raise
+        if attempt is not None:
+            outcome, failure_class, artifact = outcome_from_update(
+                step.name, update)
+            attempt.complete(
+                runtime._attempt_backend_result, outcome,
+                failure_class=failure_class,
+                verified_facts=update.get("verified_state") or {},
+                artifact=artifact)
+            run.record_step_result(attempt)
+            update = {**update,
+                      "step_attempts": [attempt.to_record().to_dict()]}
+        return update
+    return wrapped
+
+
 def _run_command(command: str, workspace: Path, timeout: float,
                  env: dict[str, str] | None = None,
                  sandbox: Sandbox | None = None,
@@ -392,7 +446,7 @@ def _run_command(command: str, workspace: Path, timeout: float,
                  egress_policy=None,
                  companions=None,
                  cwd: Path | None = None,
-                 allowlist: tuple[str, ...] | None = None) -> tuple[int | None, str, bool]:
+                 allowlist: tuple[str, ...] | None = None) -> CommandExecution:
     """Run a command step in the workspace, capturing combined stdout/stderr.
 
     With a ``Sandbox`` the command routes through the isolation boundary: git
@@ -402,8 +456,8 @@ def _run_command(command: str, workspace: Path, timeout: float,
     metacharacters → argv-style (``shell=False``); metacharacters →
     ``shell=True``; both under the scrubbed ``child_env`` (BR-4).
 
-    Returns ``(exit_code, output, timed_out)``. ``exit_code`` is None when the
-    command exceeded ``timeout`` (SIGKILLed host-side, or the container's
+    Returns a ``CommandExecution``. ``exit_code`` is None when the command
+    exceeded ``timeout`` (SIGKILLed host-side, or the container's
     ``timeout(1)`` exit 124)."""
     if sandbox is not None:
         request = SandboxExecutionRequest(
@@ -411,8 +465,12 @@ def _run_command(command: str, workspace: Path, timeout: float,
             timeout=timeout, pipeline=pipeline, step=step, network=network,
             mount_set=mount_set, egress_policy=egress_policy,
             companions=companions, allowlist=allowlist)
-        result = sandbox.run(request)
-        return result.exit_code, result.stdout + result.stderr, result.timed_out
+        result = execute_sandbox_request(sandbox, request)
+        return CommandExecution(
+            exit_code=result.exit_code,
+            output=result.stdout + result.stderr,
+            timed_out=result.timed_out,
+            backend_result=result)
     if needs_shell(command):
         argv, shell = host_shell_execution(command)
     else:
@@ -423,11 +481,22 @@ def _run_command(command: str, workspace: Path, timeout: float,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         out, _ = proc.communicate(timeout=timeout)
-        return proc.returncode, out.decode("utf-8", "replace"), False
+        text = out.decode("utf-8", "replace")
+        from fabriek.core.backend import BackendResult
+        return CommandExecution(
+            exit_code=proc.returncode, output=text, timed_out=False,
+            backend_result=BackendResult(
+                exit_code=proc.returncode, stdout=text, backend_name="host"))
     except subprocess.TimeoutExpired:
         kill_process_tree(proc)
         out, _ = proc.communicate()
-        return None, out.decode("utf-8", "replace"), True
+        text = out.decode("utf-8", "replace")
+        from fabriek.core.backend import BackendResult
+        return CommandExecution(
+            exit_code=None, output=text, timed_out=True,
+            backend_result=BackendResult(
+                exit_code=None, stdout=text, timed_out=True,
+                backend_name="host"))
 
 
 def _artifact_file(runtime: Runtime, step_name: str) -> str | None:
@@ -924,7 +993,7 @@ def make_agent_node(runtime: Runtime, step: StepConfig):
             f"step {step.name!r}: structured verdict channel produced no "
             "verdict and no error")
 
-    return node
+    return _recorded_node(runtime, step, node)
 
 
 def _warn_vendored_brief(runtime: Runtime, step: StepConfig) -> None:
@@ -1057,7 +1126,7 @@ def make_brief_node(runtime: Runtime, step: StepConfig):
             update["brief_retries"] = {step.name: 0}
         return update
 
-    return node
+    return _recorded_node(runtime, step, node)
 
 
 def _exit_fact(attempt: int, exit_code: int | None, timed_out: bool) -> str:
@@ -1093,12 +1162,15 @@ def make_command_node(runtime: Runtime, step: StepConfig):
         print(f"[{subject}] Running command `{step.command}`...", flush=True)
         try:
             _provision_step(runtime, step)
-            exit_code, output, timed_out = _run_command(
+            execution = _run_command(
                 step.command, runtime.workspace, timeout, env,
                 sandbox=sandbox, pipeline=runtime.cfg.name, step=step.name,
                 network=step.network, mount_set=mount_set,
                 egress_policy=egress_policy, companions=companions,
                 cwd=cwd, allowlist=allowlist)
+            runtime._attempt_backend_result = execution.backend_result
+            exit_code, output, timed_out = (
+                execution.exit_code, execution.output, execution.timed_out)
         except SandboxError:
             err = redact_values(traceback.format_exc(),
                                 runtime.secrets.values())[-4000:]
@@ -1135,7 +1207,7 @@ def make_command_node(runtime: Runtime, step: StepConfig):
             update["retry_target"] = step.on_fail.goto
         return update
 
-    return node
+    return _recorded_node(runtime, step, node)
 
 
 def _render_action_script(script: str, params: dict, subject: str) -> str:
@@ -1167,7 +1239,7 @@ def make_action_node(runtime: Runtime, step: StepConfig):
                       file=sys.stderr, flush=True)
                 return {"failed": True, "failed_step": step.name}
 
-        return node
+        return _recorded_node(runtime, step, node)
 
     script = runtime.registry.sandbox_actions[step.action]
     if runtime.sandbox is None:
@@ -1193,11 +1265,14 @@ def make_action_node(runtime: Runtime, step: StepConfig):
             return {"failed": True, "failed_step": step.name}
         print(f"[{subject}] Running action `{step.action}`...", flush=True)
         try:
-            exit_code, output, timed_out = _run_command(
+            execution = _run_command(
                 command, runtime.workspace, timeout, env, sandbox=runtime.sandbox,
                 pipeline=runtime.cfg.name, step=step.name, network=step.network,
                 mount_set=mount_set, egress_policy=egress_policy,
                 companions=companions, cwd=cwd, allowlist=allowlist)
+            runtime._attempt_backend_result = execution.backend_result
+            exit_code, output, timed_out = (
+                execution.exit_code, execution.output, execution.timed_out)
         except SandboxError:
             err = redact_values(traceback.format_exc(),
                                 runtime.secrets.values())[-4000:]
@@ -1234,7 +1309,7 @@ def make_action_node(runtime: Runtime, step: StepConfig):
             update["retry_target"] = step.on_fail.goto
         return update
 
-    return node
+    return _recorded_node(runtime, step, node)
 
 
 def make_router(runtime: Runtime, step: StepConfig):
@@ -1316,6 +1391,8 @@ def make_bump_node(runtime: Runtime):
 
     def node(state: dict) -> dict:
         clear_attempt_artifacts(runtime)
+        if runtime.run is not None:
+            runtime.run.attempt = state["attempt"] + 1
         update = {"attempt": state["attempt"] + 1,
                   "step_verdicts": {},
                   "failure_class": None,

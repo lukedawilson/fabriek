@@ -6,6 +6,7 @@ import pytest
 from openhands.sdk import LLM
 
 from fabriek.core.config import PipelineConfig
+from fabriek.core.run import Run
 from fabriek.engine.agents import BRIEF_AGENT_NAME
 from fabriek.engine.brief_coverage import (
     extract_anchors,
@@ -85,7 +86,8 @@ def runtime(tmp_path, fake_sandbox):
     return Runtime(cfg=_make_cfg(steps), registry=default_registry(),
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=state_dir,
-                   workspace=tmp_path, sandbox=fake_sandbox)
+                   workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3, run_id="r1"))
 
 
 class TestExtractAnchors:
@@ -291,6 +293,6 @@ class TestBriefNodeCoverage:
                                 runtime, runtime.cfg.steps[0],
                                 _make_state()["docs"])})
         update = node(state)
-        assert update == {"step_verdicts": {"brief": "pass"}, "failed": False,
+        assert {k: v for k, v in update.items() if k != "step_attempts"} == {"step_verdicts": {"brief": "pass"}, "failed": False,
                           "verified_state": {"brief": "attempt 1: coverage passed (4 sections)"}}
         assert fake_agents.agents_called() == []

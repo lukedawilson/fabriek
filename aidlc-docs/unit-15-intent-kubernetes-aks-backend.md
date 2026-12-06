@@ -91,6 +91,168 @@ Kubernetes implementation. Its product fork is what this unit must not repeat:
 - The cluster package bundles API, run store, workers, git, deployment, and viz,
   so it would move a whole control plane if treated as a backend package.
 
+## Reference diagrams
+
+### Actual unit-7 implementation
+
+This is the local implementation at unit-7 commit `71b490a`. Docker is a peer
+adapter with its own provider/session package and a lower-level container
+sandbox layer. The host backend is a test-only adapter that implements the same
+core contract directly. Only the composition module and CLI wiring import a
+backend package.
+
+```mermaid
+flowchart TB
+  subgraph Interface["Interface layer"]
+    CLI["fabriek.engine.cli<br/>CLI and run-status entry"]
+    VIZ["fabriek.viz.server<br/>live graph, history, fanout pages"]
+  end
+
+  subgraph Application["Application and orchestration layer"]
+    GRAPH["fabriek.engine.graph<br/>LangGraph traversal, retries, resume"]
+    STAGES["fabriek.engine.stages<br/>agent, brief, command, action nodes"]
+    COMPOSE["fabriek.engine.compose<br/>backend registry and live session"]
+    FPROG["fabriek.engine.fanout_progress<br/>local fanout progress"]
+    REPO["fabriek.engine.repo_fanout<br/>local parent and child launcher"]
+  end
+
+  subgraph Shared["Shared core layer"]
+    EXEC["fabriek.core.execution<br/>Sandbox boundary, request and result, mounts, egress"]
+    BK["fabriek.core.backend<br/>BackendProvider, BackendSession, registry"]
+    RUN["fabriek.core.run<br/>Run, StepAttempt, snapshot, v2 projection"]
+    ORCH["fabriek.core.orchestration<br/>StepExecutor"]
+    FANC["fabriek.core.fanout<br/>Fanout aggregate and progress"]
+    VIEW["fabriek.core.view<br/>ViewReadModel"]
+  end
+
+  subgraph Adapters["Backend adapters"]
+    DOCKER["fabriek.backends.docker<br/>DockerBackendProvider and DockerBackendSession"]
+    DSANDBOX["DockerBackend sandbox<br/>core Sandbox.run API"]
+    HOST["tests.support.host_backend<br/>host-process test adapter"]
+  end
+
+  subgraph TestSeam["Test seam"]
+    TESTS["tests"]
+  end
+
+  subgraph Infra["Infrastructure"]
+    DENG["Docker Engine"]
+    SQL["SQLite v2 checkpoints"]
+    FS["host filesystem and worktrees"]
+    HOSTENV["host processes and temp dirs"]
+    LLM["LLM and external APIs"]
+  end
+
+  CLI --> GRAPH
+  CLI --> COMPOSE
+  VIZ --> VIEW
+
+  GRAPH --> RUN
+  GRAPH --> ORCH
+  GRAPH --> COMPOSE
+  STAGES --> EXEC
+  STAGES --> ORCH
+  STAGES --> COMPOSE
+
+  COMPOSE --> BK
+  COMPOSE --> ORCH
+  COMPOSE --> DOCKER
+
+  FPROG --> FANC
+  FPROG --> COMPOSE
+  REPO --> FPROG
+
+  DOCKER -. implements .-> BK
+  DOCKER --> DSANDBOX
+  DOCKER --> EXEC
+
+  HOST -. implements .-> BK
+  HOST --> HOSTENV
+  TESTS --> COMPOSE
+  TESTS --> HOST
+
+  ORCH --> BK
+  RUN --> SQL
+  VIEW --> RUN
+  VIEW --> FANC
+
+  DSANDBOX --> DENG
+  DSANDBOX --> FS
+  STAGES --> LLM
+```
+
+### Future Kubernetes/AKS plugin fit
+
+The Kubernetes adapter uses the same provider/session boundary as Docker and
+the host test backend. It registers as `kubernetes` through the unit-14 public
+discovery path. Topology B runs the shared graph locally and submits ephemeral
+AKS jobs. Topology A moves the same orchestration into the cluster without
+changing this contract.
+
+```mermaid
+flowchart TB
+  subgraph Core["Shared core"]
+    REG["BackendRegistry<br/>internal registry"]
+    BK["BackendProvider and BackendSession<br/>core contract"]
+    ORCH["Run lifecycle and StepExecutor"]
+    RUN["Run and checkpoint projection"]
+    FAN["Fanout aggregate"]
+    VIEW["ViewReadModel"]
+  end
+
+  subgraph Composition["Local composition"]
+    GRAPH["fabriek.engine.graph<br/>shared traversal"]
+    COMPOSE["fabriek.engine.compose<br/>selects a registered backend"]
+  end
+
+  subgraph Current["Current adapters"]
+    DOCKER["fabriek.backends.docker<br/>provider and session"]
+    HOST["tests.support.host_backend<br/>explicit test provider"]
+  end
+
+  subgraph Public["Unit 14 public plugin API"]
+    ENTRY["entry-point discovery<br/>installed distributions only"]
+    K8SP["KubernetesBackendProvider<br/>external package"]
+    K8SS["KubernetesBackendSession<br/>external package"]
+  end
+
+  subgraph Infra["Infrastructure"]
+    DENG["Docker Engine"]
+    KAPI["Kubernetes API server"]
+    AKS["AKS cluster"]
+    STORE["PVC or object storage"]
+    HOSTENV["host processes and temp dirs"]
+    SQL["SQLite v2 checkpoints"]
+  end
+
+  GRAPH --> COMPOSE
+  GRAPH --> ORCH
+  GRAPH --> RUN
+  COMPOSE --> REG
+  COMPOSE --> ORCH
+
+  REG --> DOCKER
+  REG -. explicit test registration .-> HOST
+  REG -. unit 14 discovery .-> ENTRY
+  ENTRY --> K8SP
+  K8SP --> K8SS
+
+  DOCKER -. implements .-> BK
+  HOST -. implements .-> BK
+  K8SS -. implements .-> BK
+  ORCH --> BK
+
+  RUN --> SQL
+  VIEW --> RUN
+  VIEW --> FAN
+
+  DOCKER --> DENG
+  HOST --> HOSTENV
+  K8SS --> KAPI
+  KAPI --> AKS
+  K8SS --> STORE
+```
+
 ## Architecture direction
 
 ### 1. Consume the public plugin contract and shared seams
@@ -337,6 +499,6 @@ control plane and require rework.
   `aidlc-docs/unit-14-intent-public-plugin-api.md`.
 - `src/fabriek/cluster/workers.py`, `cluster/step_runner.py`,
   `cluster/k8s_backend.py`, `cluster/api.py`, `cluster/run_store.py`.
-- `src/fabriek/engine/isolation.py`, `engine/graph.py`, `engine/stages.py`,
+- `src/fabriek/core/execution/`, `engine/graph.py`, `engine/stages.py`,
   `engine/fanout.py`, `engine/repo_fanout.py`.
 - `qa_cloud_e2e.py` and `qa-e2e.sh` as the current cloud and local test shapes.

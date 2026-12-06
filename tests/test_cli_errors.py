@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from fabriek.core.config import PipelineConfig
+from fabriek.core.backend import BackendError
 from fabriek.engine.cli_errors import (
     TRACEBACK_ENV,
     TRACEBACK_HINT,
@@ -17,9 +18,9 @@ from fabriek.engine.cli_errors import (
     report_error,
     traceback_requested,
 )
-from fabriek.engine.companions import CompanionError
+from fabriek.core.execution.companions import CompanionError
 from fabriek.engine.hostboundary import HostBoundaryError
-from fabriek.engine.isolation import SandboxError
+from fabriek.backends.docker.backend import SandboxError
 from fabriek.engine.secrets import SecretResolutionError
 
 
@@ -100,12 +101,21 @@ def test_directory_error_says_not_a_file():
     SecretResolutionError("TEST_KEY environment variable is required"),
     SandboxError("sandbox could not start"),
     CompanionError("companion path is not a directory"),
+    BackendError("container runtime unavailable"),
 ])
 def test_known_typed_errors_keep_their_message(exc):
     rendered = render_known_error(exc)
     assert rendered is not None
     assert str(exc) in rendered.message
     assert rendered.hint is False
+
+
+def test_backend_error_is_not_reported_as_an_internal_error():
+    exc = BackendError("prepare failed: export was not materialised")
+    assert render_known_error(exc) == RenderedError(
+        "prepare failed: export was not materialised", hint=False)
+    assert render_error(exc) == RenderedError(
+        "prepare failed: export was not materialised", hint=False)
 
 
 def test_plain_value_error_has_no_hint():

@@ -442,3 +442,27 @@ No unresolved Domain Standards findings.
 
 NFR coverage: NFR-7.1 to NFR-7.13 are carried by the rules in
 `business-rules.md` and the properties in `business-logic-model.md`.
+
+## Remediation amendment 2026-12-06 (plan 086)
+
+- **Persisted attempt list**: `LoopState.step_attempts` is the checkpoint carrier
+  for every attempt record. It maps to `RunSnapshot.step_attempts`
+  (`StepAttemptRecord`), which holds complete and explicitly written incomplete
+  records. `RunSnapshot.step_results` remains the view-facing tuple of completed
+  results only. This is a list in the existing `LoopState` mapping, not a new
+  table.
+- **Attempt identity**: `StepAttempt.attempt_no` is per step; `invocation_no`
+  is global across the run; `is_replay` is true only for a step executed from
+  the explicit `resume_prefix` replay prelude. An in-place pending-node
+  continuation is a continuation and records `is_replay=False`.
+- **Step result facts**: `StepResult` carries `invocation_no`, `is_replay`,
+  `duration_seconds`, and `wrote_workspace` in addition to the outcome and
+  execution facts, so a restored `BackendResult` is complete. Raw stdout and
+  stderr are not persisted in the run model; they remain in logs and notes.
+- **Outcome-only attempts**: agent and brief attempts complete with a verdict,
+  failure class, and outcome only. They do not invent one `BackendResult` and
+  do not claim per-command execution facts for multiple terminal commands.
+  Command and sandbox-action attempts carry their single `BackendResult`.
+- **Docker peer backend**: the backend implementation lives in
+  `fabriek.backends.Docker`, not `fabriek.engine`; the engine `Sandbox`
+  boundary and shared execution value types remain the stage-facing surface.

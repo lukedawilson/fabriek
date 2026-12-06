@@ -30,7 +30,7 @@ from typing import TextIO
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from .companions import CompanionError, expand_env
+from fabriek.core.execution.companions import CompanionError, expand_env
 from .fanout import (
     ABORTED,
     ENTRY_PREFIX,
@@ -61,6 +61,10 @@ from .fanout_progress import (
     open_fanout_page,
     start_fanout_browser,
     start_history,
+)
+from fabriek.core.fanout import (
+    Fanout,
+    FanoutEntry,
 )
 
 SIGTERM_GRACE_SECONDS = 10.0
@@ -408,6 +412,31 @@ def _terminate(procs: list[subprocess.Popen], *,
                 pass
 
 
+class LocalFanoutLauncher:
+    """The local parent/child process farm for one cross-repo fanout.
+
+    ``run`` starts every repo child and returns the flat rows; ``cancel``
+    stops any child still owed a shutdown. The shared ``Fanout`` aggregate
+    records entry state and the final outcome; this class decides neither.
+    """
+
+    def __init__(self) -> None:
+        self.procs: list[subprocess.Popen] = []
+
+    def run(self, repos, *, base_ref: str, worktree_root: Path | None,
+            shared_flags: tuple[str, ...], fanout_id: str, progress=None,
+            landing_url: str | None = None, auto_open: bool = False):
+        rows, exit_code, children, interrupted = execute_repos(
+            repos, base_ref=base_ref, worktree_root=worktree_root,
+            shared_flags=shared_flags, fanout_id=fanout_id,
+            progress=progress, landing_url=landing_url, auto_open=auto_open)
+        self.procs.extend(children)
+        return rows, exit_code, interrupted
+
+    def cancel(self, reason: str) -> None:
+        _terminate(self.procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
+
+
 def _make_sigterm_handler(procs: list[subprocess.Popen], *,
                           grace: float = SIGTERM_GRACE_SECONDS):
     """Terminate and reap every repo child, then exit like a SIGTERM."""
@@ -701,9 +730,12 @@ def _run_repo_fanout(argv: list[str]) -> int:
 
     auto_open = _manifest_entry_count(repos) == 1
     fanout_id = new_fanout_id()
+    aggregate = Fanout.plan([], backend_name="container", fanout_id=fanout_id)
     progress = FanoutProgress(
-        fanout_id, [ProgressRepo(repo.name, repo.path) for repo in repos])
-    procs: list[subprocess.Popen] = []
+        fanout_id, [ProgressRepo(repo.name, repo.path) for repo in repos],
+        aggregate=aggregate)
+    launcher = LocalFanoutLauncher()
+    procs: list[subprocess.Popen] = launcher.procs
     history = None
     fanout_url = None
     previous = signal.signal(
@@ -720,12 +752,11 @@ def _run_repo_fanout(argv: list[str]) -> int:
             if not auto_open:
                 _start_fanout_browser(fanout_url)
 
-        runs, exit_code, children, interrupted = execute_repos(
+        runs, exit_code, interrupted = launcher.run(
             repos, base_ref=args.base_ref, worktree_root=worktree_root,
             shared_flags=shared, fanout_id=fanout_id, progress=progress,
             landing_url=fanout_url, auto_open=auto_open)
         progress.finish(exit_code, interrupted)
-        procs.extend(children)
         rows = flat_rows(runs)
         print(flush=True)
         print(render_table(rows), end="", flush=True)
@@ -739,7 +770,7 @@ def _run_repo_fanout(argv: list[str]) -> int:
                 pass
         return exit_code
     finally:
-        _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
+        launcher.cancel("shutdown")
         if history is not None:
             history[0].shutdown()
         signal.signal(signal.SIGTERM, previous)

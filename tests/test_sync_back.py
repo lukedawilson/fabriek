@@ -6,9 +6,9 @@ import hashlib
 import inspect
 import os
 
-import fabriek.engine.sync_back as sb
+import fabriek.backends.docker.sync_back as sb
 
-from fabriek.engine.sync_back import sync_back
+from fabriek.backends.docker.sync_back import sync_back
 
 
 def _digest(p):

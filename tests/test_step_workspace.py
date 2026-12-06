@@ -4,7 +4,7 @@
 import os
 import subprocess
 
-from fabriek.engine.step_workspace import StepWorkspace
+from fabriek.backends.docker.step_workspace import StepWorkspace
 
 
 def _repo(tmp_path):

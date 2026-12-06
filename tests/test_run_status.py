@@ -77,7 +77,7 @@ def _write_db(state_dir: Path, checkpoints: list[tuple[str, str, dict]],
               writes: list[tuple[str, str, str]] | None = None) -> Path:
     """A checkpoint DB with the columns ``collect`` reads (the real schema is a
     superset; these queries are column-name based)."""
-    db_path = state_dir / "loop-checkpoints.sqlite"
+    db_path = state_dir / "loop-checkpoints-v2.sqlite"
     db_path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(db_path))
     db.execute("CREATE TABLE checkpoints "

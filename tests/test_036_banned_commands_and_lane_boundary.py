@@ -17,7 +17,7 @@ from fabriek.core.paths import path_allowed
 from fabriek.engine.allowlist import load_engine_allowlist
 from fabriek.engine.forbidden import (match_forbidden_command,
                                                 resolve_forbidden_rules)
-from fabriek.engine.sync_back import sync_back
+from fabriek.backends.docker.sync_back import sync_back
 
 
 def _workspace(tmp_path: Path) -> Path:
