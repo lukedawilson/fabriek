@@ -57,7 +57,6 @@ The public module exports:
 - `PluginConfig` immutable string-keyed mapping.
 - `ExecutionRequest`, `BackendResult`, `BackendCapabilities`, `LogEvent`,
   `ExportReport` and the public error taxonomy.
-- `run_conformance(provider)` entry point from Step 7.
 
 Public values are frozen dataclasses or protocols. No plugin subclasses a
 Fabriek base class. The module is self-contained and imports only the standard
@@ -171,7 +170,7 @@ real execution, log events, cancellation, missing workspace and conformance.
 
 ## Step 7. Conformance seam
 
-Create `src/fabriek/plugin/conformance.py` with `run_conformance(provider)`.
+Create `src/fabriek/plugin/conformance.py` with `run_conformance(provider)`, and export it from `src/fabriek/plugin/__init__.py` so `fabriek.plugin.run_conformance` is public.
 It exercises registration, version compatibility, capabilities, prepare,
 provision, execute with a deterministic short command, log stream, export,
 cancel, close and a missing-credential failure where applicable.
@@ -287,8 +286,6 @@ successful run.
 - `src/fabriek/engine/stages.py`
 - `src/fabriek/backends/docker/provider.py`
 - `src/fabriek/backends/docker/session.py`
-- `src/fabriek/engine/plugins.py` only if the existing plugin loader lives
-  there; otherwise the loader remains in `engine/registry.py`
 - `pyproject.toml` only for package data or entry metadata, never for a new
   runtime dependency
 - `mkdocs.yml`
@@ -344,4 +341,4 @@ Do not claim the public API is usable until the clean-venv wheel test passes.
 - **Plan status**: APPROVED FOR PLANNING
 - **Approval options**: Request Changes / Authorize Code Generation
 - **Code written**: none; implementation not started
-- **Commit**: docs-only commit pending; no push; no merge
+- **Commit**: docs committed on `docs/backend-plugin-api-plan`; implementation not started; no merge
