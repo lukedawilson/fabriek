@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0a1] - 2026-12-06
+
+### Breaking
+
+- Run state moves to `loop-checkpoints-v2.sqlite` under `state_dir`. V2 never opens the legacy `loop-checkpoints.sqlite`; v1 run history and checkpoints are ignored, not migrated, rewritten, or deleted. A single warning at run start names the legacy path, and history reads only v2-created runs.
+
+### Fixed
+
+- Ctrl+C and the fanout SIGTERM path now cancel the live run and backend session, and still export and close the workspace.
+- Docker export reports `exported=True` only when an execution wrote a declared read-write path.
+
 ## [1.2.1] - 2026-12-04
 
 ### Changed
