@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Mapping
@@ -78,6 +79,10 @@ AUDIT_MAX_BYTES = 5 * 1024 * 1024
 # Provision is a trusted install/build - give it a generous hard bound so a
 # hung `setup:` hook can never wedge startup (BR-8 fail fast, not a hang).
 PROVISION_TIMEOUT_SECONDS = 3600
+# A tracked provision container is stopped until its worker clears the active
+# flag. The wait is bounded so an unresponsive daemon cannot wedge shutdown.
+PROVISION_STOP_GRACE_SECONDS = 30.0
+PROVISION_STOP_POLL_SECONDS = 0.05
 
 # 030 infra-failure classifier + orphan-container reaper (D1/D4).
 _EIO_PATTERN = re.compile(r"input/output error|I/O error", re.IGNORECASE)
@@ -372,6 +377,12 @@ def exec_container_name(run_id: str, network: bool = False) -> str:
     return f"{run_id}-exec-net" if network else f"{run_id}-exec"
 
 
+def provision_container_name(run_id: str) -> str:
+    """The one-shot ``setup:`` container name for one run (052). Deterministic
+    so cancellation can stop it without waiting for the worker to return."""
+    return f"{run_id}-provision"
+
+
 def docker_create_payload(*, run_id: str, image: str, profile: EffectiveProfile,
                           workspace: str, network: bool = False,
                           network_name: str | None = None,
@@ -507,7 +518,7 @@ def docker_provision_payload(*, run_id: str, image: str, export_root: str,
     the declaring step's env block is injected so cache/registry env vars
     resolve during setup; --user host uid:gid (AE-SBX-009) with HOME=/tmp."""
     payload = [
-        "docker", "run", "--rm", "--name", f"{run_id}-provision",
+        "docker", "run", "--rm", "--name", provision_container_name(run_id),
         "--network", "bridge", "--cap-drop", "ALL",
         "--memory", DEFAULT_PROVISION_MEMORY, "--cpus", str(DEFAULT_PROVISION_CPUS),
     ]
@@ -651,6 +662,14 @@ class DockerBackend(Sandbox):
         # 030: the first classified infra failure, sticky for the rest of the
         # run (D1/D2). None until the exec path proves itself broken.
         self._infra_error: SandboxError | None = None
+        # PR 20 review: a stop (cancel/close) that arrives while an execution
+        # or provision is in flight. Set before any container is stopped, so
+        # an interrupted execution never syncs partial export changes and a
+        # provision worker sees its container die.
+        self._stop = threading.Event()
+        self._provision_lock = threading.Lock()
+        self._provision_active = False
+        self._provision_container = provision_container_name(self._run_id)
 
     @property
     def export_root(self) -> str | None:
@@ -803,7 +822,11 @@ class DockerBackend(Sandbox):
                   env: dict[str, str] | None = None) -> None:
         """Run one ``setup:`` hook in the one-shot provision container (052),
         targeting the export root. Fresh every time - no stamping, no probes.
-        Nonzero exit -> AE-SBX-009 (loud halt)."""
+        Nonzero exit -> AE-SBX-009 (loud halt).
+
+        The container is tracked for the whole ``docker run`` so cancel/close
+        can stop it while the worker is blocked; a stop requested first means
+        the hook never starts."""
         if self._export_root is None:
             raise SandboxError(
                 "AE-SBX-017: provision needs the .git-free export, which was "
@@ -812,7 +835,23 @@ class DockerBackend(Sandbox):
         payload = docker_provision_payload(
             run_id=self._run_id, image=self._image, export_root=self._export_root,
             setup_cmd=setup_cmd, cache_mounts=self._cache_mounts, env=env)
-        res = self._runner.run(payload, timeout=PROVISION_TIMEOUT_SECONDS)
+        with self._provision_lock:
+            if self._stop.is_set():
+                raise SandboxError(
+                    "setup command cancelled: the run is shutting down")
+            if self._provision_active:
+                raise SandboxError(
+                    "setup command already running: provision is one-shot "
+                    "per step entry")
+            self._provision_active = True
+        try:
+            res = self._runner.run(payload, timeout=PROVISION_TIMEOUT_SECONDS)
+        finally:
+            with self._provision_lock:
+                self._provision_active = False
+        if self._stop.is_set():
+            raise SandboxError(
+                f"setup command cancelled: {setup_cmd!r} was stopped")
         if res.exit_code != 0:
             tail = (res.stdout or res.stderr or "")[-4000:]
             raise SandboxError(
@@ -873,6 +912,11 @@ class DockerBackend(Sandbox):
                     "failing closed (BR-11.3): no networked execution runs "
                     "without egress enforcement")
         result = self._exec(request, prof.name)
+        # PR 20 review: a stop set before exec returned means cancel/close
+        # killed the command mid-write. Never promote that partial export
+        # state into the real repository.
+        if self._stop.is_set():
+            return result
         report: SyncBackReport | None = None
         if mount_set.rw_paths() and self._export_root is not None:
             report = self._sync_back(mount_set, request.allowlist)
@@ -1112,7 +1156,8 @@ class DockerBackend(Sandbox):
         return res.exit_code == 0 and res.stdout.strip() == "true"
 
     def _rm_container(self, name: str) -> None:
-        """Best-effort stop + rm for a proxy container; never raises."""
+        """Best-effort stop + rm for a proxy or provision container; never
+        raises."""
         self._runner.run(["docker", "stop", "-t", "5", name], timeout=60)
         self._runner.run(["docker", "rm", "-f", name], timeout=60)
 
@@ -1147,9 +1192,13 @@ class DockerBackend(Sandbox):
         return report
 
     def cancel(self, reason: str = "cancelled") -> None:
-        """Best-effort stop of this run's pooled containers and egress
-        proxies. close() still performs the full reaping and network removal;
-        cancellation only shortens the life of already-started objects."""
+        """Best-effort stop of this run's pooled containers, egress proxies,
+        and any in-flight provision container. close() still performs the full
+        reaping and network removal; cancellation only shortens the life of
+        already-started objects. The stop flag is set first so an execution
+        that returns after this point never syncs partial changes."""
+        self._stop.set()
+        self._stop_provision_container()
         for prof in list(self._pool.values()):
             if prof.started:
                 self._rm_container(prof.name)
@@ -1165,7 +1214,10 @@ class DockerBackend(Sandbox):
         runs, so a nonzero stop/rm exit code ("no such container") is treated
         as success, never raised (D2). Every pooled profile container and its
         proxy container are destroyed too (BR-10.2/BR-11.3), then the internal
-        network is removed and enforcement events are merged into the audit log."""
+        network is removed and enforcement events are merged into the audit log.
+        A provision still in flight is stopped first, like cancel()."""
+        self._stop.set()
+        self._stop_provision_container()
         if self._started:
             self._runner.run(["docker", "stop", "-t", "5", self._container],
                              timeout=60)
@@ -1193,6 +1245,25 @@ class DockerBackend(Sandbox):
             self._network_created = False
         merge_egress_events(self._iso_state_dir, self._egress_events_path)
         self._verify_and_prune_registry()
+
+    def _stop_provision_container(self) -> None:
+        """Stop + remove a provision container whose worker is still active.
+
+        The worker holds ``_provision_active`` for the whole ``docker run``;
+        the fixed name lets a stop issued before the container exists be
+        retried until the worker sees the stop and clears the flag. Bounded so
+        an unresponsive daemon cannot wedge shutdown. Best effort: never
+        raises."""
+        deadline = time.monotonic() + PROVISION_STOP_GRACE_SECONDS
+        while time.monotonic() < deadline:
+            with self._provision_lock:
+                if not self._provision_active:
+                    return
+            self._rm_container(self._provision_container)
+            with self._provision_lock:
+                if not self._provision_active:
+                    return
+            time.sleep(PROVISION_STOP_POLL_SECONDS)
 
     def _register_container(self, name: str) -> None:
         """Record one exec/proxy container in the host registry (030 D4, 042

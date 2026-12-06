@@ -55,8 +55,11 @@ def _imports(module: str, package: str, tree: ast.AST):
 def _module_imports(path: Path, tree: ast.AST):
     module = "fabriek." + ".".join(
         path.relative_to(CORE.parent).with_suffix("").parts)
-    package = (module if path.name == "__init__.py"
-               else module.rpartition(".")[0])
+    # An initializer's relative imports resolve against its package, so the
+    # package is always the module's parent. The module name of __init__.py
+    # keeps a trailing ".__init__" that must not become the package: from
+    # core/__init__.py, "..backends" means fabriek.backends.
+    package = module.rpartition(".")[0]
     return _imports(module, package, tree)
 
 
@@ -112,6 +115,16 @@ def test_guard_resolves_relative_and_aliased_imports():
     modules = set(_imports("fabriek.core.probe", "fabriek.core", tree))
     assert "fabriek.engine" in modules
     assert "fabriek.engine.stages" in modules
+
+
+def test_guard_resolves_imports_inside_a_package_initializer():
+    """``..`` from ``core/__init__.py`` means the fabriek package, not
+    ``fabriek.core.__init__``: an initializer is its own package."""
+    init = CORE / "__init__.py"
+    tree = ast.parse("from ..backends import docker\n")
+    modules = set(_module_imports(init, tree))
+    assert "fabriek.backends" in modules
+    assert "fabriek.backends.docker" in modules
 
 
 def _run(code: str) -> subprocess.CompletedProcess:

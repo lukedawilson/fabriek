@@ -65,10 +65,6 @@ from .fanout_progress import (
 from fabriek.core.fanout import (
     Fanout,
     FanoutEntry,
-    FanoutHandle,
-    FanoutLaunchRequest,
-    FanoutLauncher,
-    FanoutObservation,
 )
 
 SIGTERM_GRACE_SECONDS = 10.0
@@ -416,17 +412,16 @@ def _terminate(procs: list[subprocess.Popen], *,
                 pass
 
 
-class LocalFanoutLauncher(FanoutLauncher):
-    """FanoutLauncher port over the existing parent/child process farm.
+class LocalFanoutLauncher:
+    """The local parent/child process farm for one cross-repo fanout.
 
-    The launcher starts and observes children and terminates them on
-    interruption. It decides no entry state, final outcome, or page shape:
-    the shared ``Fanout`` aggregate records those.
+    ``run`` starts every repo child and returns the flat rows; ``cancel``
+    stops any child still owed a shutdown. The shared ``Fanout`` aggregate
+    records entry state and the final outcome; this class decides neither.
     """
 
     def __init__(self) -> None:
         self.procs: list[subprocess.Popen] = []
-        self._handle = FanoutHandle(token="")
 
     def run(self, repos, *, base_ref: str, worktree_root: Path | None,
             shared_flags: tuple[str, ...], fanout_id: str, progress=None,
@@ -438,15 +433,7 @@ class LocalFanoutLauncher(FanoutLauncher):
         self.procs.extend(children)
         return rows, exit_code, interrupted
 
-    def launch(self, request: FanoutLaunchRequest) -> FanoutHandle:
-        self._handle = FanoutHandle(token=request.fanout_id)
-        return self._handle
-
-    def observe(self, handle: FanoutHandle) -> FanoutObservation:
-        finished = not any(proc.poll() is None for proc in self.procs)
-        return FanoutObservation(finished=finished)
-
-    def cancel(self, handle: FanoutHandle, reason: str) -> None:
+    def cancel(self, reason: str) -> None:
         _terminate(self.procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
 
 
@@ -783,7 +770,7 @@ def _run_repo_fanout(argv: list[str]) -> int:
                 pass
         return exit_code
     finally:
-        launcher.cancel(launcher._handle, "shutdown")
+        launcher.cancel("shutdown")
         if history is not None:
             history[0].shutdown()
         signal.signal(signal.SIGTERM, previous)

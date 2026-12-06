@@ -1,8 +1,9 @@
 """Fanout launcher port.
 
-The local parent/child process launcher implements this port. The aggregate
-and this port never decide entry state on their own: the launcher reports
-observations and the aggregate records transitions.
+This protocol is a future seam. Unit 7 uses the local process farm directly
+through ``LocalFanoutLauncher.run`` and ``cancel``; no production code calls
+this port yet. The aggregate never decides entry state on its own: a launcher
+reports observations and the aggregate records transitions.
 """
 
 from __future__ import annotations

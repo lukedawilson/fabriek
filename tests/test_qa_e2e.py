@@ -279,6 +279,18 @@ def test_bare_python_command_name_is_resolved_through_path(tmp_path):
     assert (tmp_path / "workspace" / "fanout.yaml").is_file()
 
 
+def test_child_stream_tolerates_interleaved_child_lines():
+    log = (
+        "[alpha] [plan a] Running write agent...\n"
+        "[alpha] [plan a] Running verify agent..."
+        "[beta] [plan b] Running write agent...\n"
+        "[beta] [plan b] Running verify agent..."
+        "[beta] [plan b] VERDICT: PASS\n"
+        "[alpha] [plan a] VERDICT: PASS\n"
+    )
+    _assert_child_stream(log, ("alpha", "beta"))
+
+
 def test_default_demo_runs_for_three_minutes(tmp_path):
     result = _run(tmp_path)
 
@@ -526,16 +538,19 @@ class _RealRun:
         self._log.close()
 
 
+def _child_has(log: str, prefix: str, token: str) -> bool:
+    pattern = rf"\[{re.escape(prefix)}\][^\n]*{re.escape(token)}"
+    return re.search(pattern, log) is not None
+
+
 def _assert_child_stream(log: str, prefixes: tuple[str, ...]) -> None:
-    lines = log.splitlines()
     for prefix in prefixes:
-        child_lines = [line for line in lines if line.startswith(f"[{prefix}]")]
-        assert child_lines, f"no [{prefix}] stream in the fanout log"
-        assert any(WRITE_TOKEN in line for line in child_lines), (
+        assert f"[{prefix}]" in log, f"no [{prefix}] stream in the fanout log"
+        assert _child_has(log, prefix, WRITE_TOKEN), (
             f"[{prefix}] did not run the write agent")
-        assert any(VERIFY_TOKEN in line for line in child_lines), (
+        assert _child_has(log, prefix, VERIFY_TOKEN), (
             f"[{prefix}] did not run the verify agent")
-        assert any("VERDICT: PASS" in line for line in child_lines), (
+        assert _child_has(log, prefix, "VERDICT: PASS"), (
             f"[{prefix}] did not record a passing verdict")
 
 

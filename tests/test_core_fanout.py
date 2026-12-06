@@ -76,6 +76,19 @@ def test_repo_with_no_entries_is_not_success():
     assert fanout.exit_code() == 1
 
 
+def test_planned_repo_with_no_entries_fails_even_when_the_other_passes():
+    """A two-repo plan where one repo produced no entry at all is a failure:
+    the other repo reporting success and passing must not mask it."""
+    a = _entry("repo-a", "a")
+    fanout = Fanout.plan([a], "container", fanout_id="f")
+    a.state = FanoutEntryState.PASSED
+    fanout.repo_finished("repo-a", "success")
+    fanout.repo_started("repo-b")
+    fanout.repo_finished("repo-b", "success")
+    assert fanout.finish().outcome is FanoutOutcome.FAILED
+    assert fanout.exit_code() == 1
+
+
 def test_failed_entry_yields_failure_exit_one():
     a = _entry("r", "a")
     fanout = Fanout.plan([a], "container", fanout_id="f")

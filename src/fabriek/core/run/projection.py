@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .model import RunSnapshot, RunStatus, StepAttemptRecord
+from .model import RunSnapshot, RunStatus, StepAttemptRecord, _now
 
 LOOP_STATE_KEYS: tuple[str, ...] = (
     "subject",
@@ -88,12 +88,21 @@ def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
     run_id = str(state.get("thread_id") or state.get("run_id") or "")
     records = tuple(
         _record(raw) for raw in (state.get("step_attempts") or ()))
+    # A persisted checkpoint is by definition an in-progress run: absent a
+    # terminal outcome it projects as RUNNING, never as a fresh PENDING. A
+    # checkpoint that proves a terminal outcome but carries no finished_at
+    # (the qa-e2e shape) gets one here, so terminal hydration is never
+    # terminal with an empty timestamp.
+    status = (_status(raw_outcome) if raw_outcome else (
+        RunStatus.FAILED if state.get("failed") else RunStatus.RUNNING))
+    finished_at = str(state.get("finished_at") or "")
+    if not finished_at and status.terminal:
+        finished_at = _now()
     return RunSnapshot(
         run_id=run_id,
         subject=str(state.get("subject") or ""),
         pipeline=str(state.get("pipeline") or ""),
-        status=_status(raw_outcome) if raw_outcome else (
-            RunStatus.FAILED if state.get("failed") else RunStatus.PENDING),
+        status=status,
         attempt=int(state.get("attempt") or 1),
         max_attempts=int(state.get("max_attempts") or 1),
         failed=bool(state.get("failed")),
@@ -117,7 +126,7 @@ def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
         commit_allowed=bool(state.get("commit_allowed")),
         state_dir=str(state.get("state_dir") or ""),
         started_at=str(state.get("started_at") or ""),
-        finished_at=str(state.get("finished_at") or ""),
+        finished_at=finished_at,
         tooling_paths=tuple(state.get("tooling_paths") or ()),
         fanout=fanout,
         extra=extra,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ast
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -140,11 +141,13 @@ def test_session_uses_the_payload_or_translates_a_payload_free_request(
 def test_export_reports_written_read_only_and_zero_execution_runs(monkeypatch, tmp_path):
     written = _FakeSandbox(str(tmp_path), wrote=True)
     session = _session(monkeypatch, written, tmp_path)
+    asyncio.run(session.prepare(PrepareRequest(str(tmp_path), "/s")))
     asyncio.run(session.execute(ExecutionRequest(command="pytest")))
     assert asyncio.run(session.export(ExportRequest())).exported is True
 
     readonly = _FakeSandbox(str(tmp_path), wrote=False)
     session = _session(monkeypatch, readonly, tmp_path)
+    asyncio.run(session.prepare(PrepareRequest(str(tmp_path), "/s")))
     asyncio.run(session.execute(ExecutionRequest(command="pytest")))
     report = asyncio.run(session.export(ExportRequest()))
     assert report.exported is False and "read-only" in report.detail
@@ -165,3 +168,77 @@ def test_cancel_delegates_to_the_peer_backend(monkeypatch, tmp_path):
     asyncio.run(session.close())
     assert sandbox.cancelled == ["ctrl+c"]
     assert sandbox.closed == 1
+
+
+def test_cancel_reaches_the_peer_while_a_provision_is_in_flight(
+        monkeypatch, tmp_path):
+    """A long provision runs in a worker thread; session.cancel must reach the
+    peer's cancel so the provision container can be stopped instead of holding
+    the worker until its timeout."""
+    started = threading.Event()
+    stopped = threading.Event()
+
+    class _SlowProvisionSandbox(_FakeSandbox):
+        def provision(self, command, env):
+            self.provisioned.append((command, dict(env)))
+            started.set()
+            assert stopped.wait(timeout=5)
+
+        def cancel(self, reason):
+            super().cancel(reason)
+            stopped.set()
+
+    sandbox = _SlowProvisionSandbox(str(tmp_path))
+    session = _session(monkeypatch, sandbox, tmp_path)
+
+    async def scenario():
+        task = asyncio.create_task(session.provision("make setup", {"A": "1"}))
+        assert await asyncio.to_thread(started.wait, 5)
+        await session.cancel("ctrl+c")
+        await task
+
+    asyncio.run(scenario())
+    assert sandbox.provisioned == [("make setup", {"A": "1"})]
+    assert sandbox.cancelled == ["ctrl+c"]
+
+
+def test_prepare_establishes_the_export_root_for_payload_free_execution(
+        monkeypatch, tmp_path):
+    """A payload-free request resolves its container cwd against the prepared
+    export root, which is what the container mounts - never the host checkout
+    path, which is not mounted."""
+    export = tmp_path / "prepared-export"
+    export.mkdir()
+    sandbox = _FakeSandbox(str(export))
+    provider = DockerBackendProvider()
+    monkeypatch.setattr(provider_module, "build_peer_backend",
+                        lambda request: sandbox)
+    open_request = BackendOpenRequest(run_id="run-1",
+                                      workspace="/host/checkout",
+                                      state_dir="/s")
+    session = provider.open(open_request)
+    prepared = asyncio.run(session.prepare(
+        PrepareRequest("/host/checkout", "/s")))
+    assert prepared.root == str(export)
+
+    asyncio.run(session.execute(ExecutionRequest(command="pytest -q")))
+    asyncio.run(session.execute(
+        ExecutionRequest(command="pytest -q", cwd="src")))
+    asyncio.run(session.execute(
+        ExecutionRequest(command="pytest -q", cwd="/container/absolute")))
+
+    assert sandbox.runs[0].cwd == str(export)
+    assert sandbox.runs[1].cwd == str(export / "src")
+    assert sandbox.runs[2].cwd == "/container/absolute"
+    assert all("/host/checkout" not in run.cwd for run in sandbox.runs)
+
+
+def test_payload_free_relative_cwd_requires_a_prepared_export(
+        monkeypatch, tmp_path):
+    """Without prepare there is no known container-side root; resolving to the
+    host checkout would execute outside the mounted export, so fail loudly."""
+    sandbox = _FakeSandbox(str(tmp_path))
+    session = _session(monkeypatch, sandbox, tmp_path)
+    with pytest.raises(BackendError, match="prepare"):
+        asyncio.run(session.execute(ExecutionRequest(command="pytest")))
+    assert sandbox.runs == []

@@ -16,7 +16,7 @@ from fabriek.core.fanout import (
     FanoutOutcome,
     FanoutState,
 )
-from fabriek.core.orchestration import compute_outcome
+from fabriek.core.orchestration import outcome_from_update
 from fabriek.core.run import (
     Run,
     StepOutcome,
@@ -32,7 +32,7 @@ TERMINAL_ENTRY_STATES = [
 
 outcomes = st.sampled_from([None, "SUCCEEDED", "FAILED", "CANCELLED"])
 verdicts = st.one_of(st.none(), st.sampled_from(["pass", "fail",
-                                                 "unverifiable", "clear"]))
+                                                 "unverifiable", "env"]))
 
 
 @settings(max_examples=50, deadline=None)
@@ -51,8 +51,6 @@ verdicts = st.one_of(st.none(), st.sampled_from(["pass", "fail",
 def test_run_projection_round_trip(subject, attempt, max_attempts, failed,
                                    outcome, notes, artifacts, extra_key,
                                    extra_value):
-    result = compute_outcome(BackendResult(exit_code=0))
-    assert result is StepOutcome.PASSED
     state = {
         "thread_id": "r1",
         "subject": subject,
@@ -86,28 +84,33 @@ def test_run_projection_round_trip(subject, attempt, max_attempts, failed,
 
 @settings(max_examples=100, deadline=None)
 @given(
-    exit_code=st.one_of(st.none(), st.integers(min_value=-5, max_value=5)),
-    timed_out=st.booleans(),
     verdict=verdicts,
-    has_verdict=st.booleans(),
+    failed=st.booleans(),
     retry=st.one_of(st.none(), st.text(min_size=1, max_size=5)),
-    cancelled=st.booleans(),
+    verified_failed=st.booleans(),
 )
 def test_step_outcome_passes_only_under_approved_conditions(
-        exit_code, timed_out, verdict, has_verdict, retry, cancelled):
-    result = BackendResult(exit_code=exit_code, timed_out=timed_out)
-    outcome = compute_outcome(result, cancelled=cancelled, verdict=verdict,
-                              has_verdict=has_verdict, retry_target=retry)
-    if outcome is StepOutcome.PASSED:
-        assert not cancelled
-        assert exit_code == 0 and not timed_out
-        assert retry is None
-        if has_verdict:
-            assert verdict in ("pass", "unverifiable")
-    if not cancelled and (exit_code not in (0, None) or timed_out):
+        verdict, failed, retry, verified_failed):
+    update = {
+        "failed": failed,
+        "step_verdicts": {} if verdict is None else {"step": verdict},
+        "retry_target": retry,
+        "verified_state": (
+            {"step": "failed: check rejected"} if verified_failed else {}),
+    }
+    outcome, _failure_class, _artifact = outcome_from_update("step", update)
+    if failed:
         assert outcome is StepOutcome.FAILED
-    if cancelled:
-        assert outcome is StepOutcome.CANCELLED
+    elif verdict == "fail":
+        assert outcome is StepOutcome.FAILED
+    elif verdict in ("unverifiable", "env"):
+        assert outcome is StepOutcome.UNVERIFIABLE
+    elif verified_failed:
+        assert outcome is StepOutcome.FAILED
+    elif verdict is None and retry is not None:
+        assert outcome is StepOutcome.UNVERIFIABLE
+    else:
+        assert outcome is StepOutcome.PASSED
 
 
 @settings(max_examples=50, deadline=None)
@@ -232,8 +235,8 @@ def test_step_attempt_to_step_result_is_stable(step, attempt, verdict):
     from fabriek.core.run import StepAttempt
     attempt_obj = StepAttempt(step_name=step, attempt_no=attempt)
     result = BackendResult(exit_code=0, backend_name="host")
-    outcome = compute_outcome(result, has_verdict=verdict is not None,
-                              verdict=verdict)
+    update = {} if verdict is None else {"step_verdicts": {step: verdict}}
+    outcome, _failure_class, _artifact = outcome_from_update(step, update)
     attempt_obj.complete(result, outcome)
     projected = attempt_obj.to_step_result()
     assert projected.step_name == step and projected.attempt_no == attempt

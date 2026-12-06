@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from fabriek.core.backend import BackendResult, ExecutionRequest
-from fabriek.core.orchestration import StepExecutor, compute_outcome
+from fabriek.core.orchestration import StepExecutor, outcome_from_update
 from fabriek.core.run import StepAttempt, StepOutcome
 
 
@@ -56,41 +56,59 @@ def test_to_step_result_uses_attempt_identity_and_records_backend_result():
     assert attempt.backend_result is not None
 
 
+def _update(*, verdict=None, failed=False, retry_target=None,
+            verified=None, artifacts=None, failure_class=None):
+    return {
+        "failed": failed,
+        "failure_class": failure_class,
+        "step_verdicts": {} if verdict is None else {"test": verdict},
+        "verified_state": dict(verified or {}),
+        "artifacts": dict(artifacts or {}),
+        "retry_target": retry_target,
+    }
+
+
 @pytest.mark.parametrize(
-    "kwargs,expected",
+    "verdict,expected",
     [
-        ({"exit_code": 0}, StepOutcome.PASSED),
-        ({"exit_code": 1}, StepOutcome.FAILED),
-        ({"exit_code": 0, "timed_out": True}, StepOutcome.FAILED),
-        ({"exit_code": None}, StepOutcome.FAILED),
+        (None, StepOutcome.PASSED),
+        ("pass", StepOutcome.PASSED),
+        ("unverifiable", StepOutcome.UNVERIFIABLE),
+        ("env", StepOutcome.UNVERIFIABLE),
+        ("fail", StepOutcome.FAILED),
     ],
 )
-def test_outcome_from_exit_and_timeout(kwargs, expected):
-    assert compute_outcome(BackendResult(**kwargs)) is expected
+def test_the_single_production_verdict_rule(verdict, expected):
+    outcome, _failure_class, _artifact = outcome_from_update(
+        "test", _update(verdict=verdict))
+    assert outcome is expected
 
 
-def test_cancelled_is_always_cancelled():
-    assert compute_outcome(
-        BackendResult(exit_code=0), cancelled=True) is StepOutcome.CANCELLED
+def test_failed_flag_wins_over_a_pass_verdict():
+    outcome, failure_class, _artifact = outcome_from_update(
+        "test", _update(verdict="pass", failed=True,
+                        failure_class="ActionError"))
+    assert outcome is StepOutcome.FAILED
+    assert failure_class == "ActionError"
 
 
-def test_verdict_gate():
-    ok = BackendResult(exit_code=0)
-    assert compute_outcome(ok, has_verdict=True,
-                           verdict="pass") is StepOutcome.PASSED
-    assert compute_outcome(ok, has_verdict=True,
-                           verdict="unverifiable") is StepOutcome.PASSED
-    assert compute_outcome(ok, has_verdict=True,
-                           verdict="fail") is StepOutcome.FAILED
-    assert compute_outcome(ok, has_verdict=True,
-                           verdict=None) is StepOutcome.UNVERIFIABLE
+def test_a_failed_verified_fact_never_passes():
+    outcome, _failure_class, _artifact = outcome_from_update(
+        "test", _update(verdict="pass",
+                        verified={"commit": "failed: nothing to commit"}))
+    assert outcome is StepOutcome.FAILED
 
 
 def test_unresolved_retry_target_never_passes():
-    assert compute_outcome(BackendResult(exit_code=0),
-                           retry_target="dev") is StepOutcome.FAILED
+    outcome, _failure_class, _artifact = outcome_from_update(
+        "test", _update(retry_target="dev"))
+    assert outcome is StepOutcome.UNVERIFIABLE
 
 
-def test_never_passed_for_nonzero_even_with_pass_verdict():
-    assert compute_outcome(BackendResult(exit_code=1), has_verdict=True,
-                           verdict="pass") is StepOutcome.FAILED
+def test_artifact_and_failure_class_flow_through():
+    outcome, failure_class, artifact = outcome_from_update(
+        "test", _update(verdict="pass", artifacts={"test": "report.md"},
+                        failure_class=None))
+    assert outcome is StepOutcome.PASSED
+    assert failure_class is None
+    assert artifact == "report.md"

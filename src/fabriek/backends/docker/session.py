@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Callable, Mapping
+from pathlib import PurePosixPath
 
 from fabriek.core.execution import (
     EgressPolicy,
@@ -49,6 +50,7 @@ class DockerBackendSession:
         self._open_request = open_request
         self._factory = sandbox_factory
         self._sandbox: object | None = None
+        self._prepared_root: str | None = None
         self._closed = False
         self._cancelled = False
         self._wrote_workspace = False
@@ -72,6 +74,7 @@ class DockerBackendSession:
             raise BackendError(
                 f"prepare failed: the container export {path!r} for request "
                 f"{self._open_request.run_id!r} is missing or unreadable")
+        self._prepared_root = path
         return PreparedWorkspace(root=path)
 
     async def provision(self, command: str, env: Mapping[str, str]) -> None:
@@ -101,13 +104,24 @@ class DockerBackendSession:
         The engine normally carries the richer prepared request in
         ``payload``. A caller using only the core contract must still get a
         safe, typed peer request instead of the core value reaching
-        ``Sandbox.run`` and failing on missing ``argv``.
+        ``Sandbox.run`` and failing on missing ``argv``. A relative or omitted
+        ``cwd`` resolves against the prepared export root (the container's
+        mounted tree), never the unmounted host checkout.
         """
         if not request.command:
             raise BackendError("execution request requires a command")
-        cwd = request.cwd or self._open_request.workspace
-        if not os.path.isabs(cwd):
-            cwd = os.path.join(self._open_request.workspace, cwd)
+        cwd = request.cwd
+        if not cwd or not (os.path.isabs(cwd)
+                           or PurePosixPath(cwd).is_absolute()):
+            # The container mounts the prepared export at its own path; the
+            # host checkout (open_request.workspace) is not mounted, so a
+            # relative or omitted cwd must never resolve against it.
+            root = self._prepared_root
+            if root is None:
+                raise BackendError(
+                    "payload-free execution needs the prepared export root to "
+                    "resolve a relative or omitted cwd - call prepare() first")
+            cwd = os.path.join(root, cwd) if cwd else root
         mounts = MountSet(tuple(Mount(path=str(path), mode="ro")
                                 for path in request.mounts))
         egress_policy = None

@@ -35,14 +35,47 @@ from fabriek.core.backend import (
 )
 
 DEFAULT_TIMEOUT = 10.0
+# A timed-out command gets SIGTERM, then SIGKILL if it has not exited within
+# this grace. The final communicate is bounded too: a child that escaped the
+# process group must never hang the test process.
+TERMINATE_GRACE_SECONDS = 1.0
+REAP_TIMEOUT_SECONDS = 5.0
+
+
+def _signal_process_group(process: subprocess.Popen, sig: int) -> None:
+    try:
+        os.killpg(os.getpgid(process.pid), sig)
+    except (ProcessLookupError, PermissionError):
+        try:
+            process.send_signal(sig)
+        except OSError:
+            pass
 
 
 def _terminate_process(process: subprocess.Popen) -> None:
     """Terminate the shell and its children, not only the shell process."""
+    _signal_process_group(process, signal.SIGTERM)
+
+
+def _kill_process(process: subprocess.Popen) -> None:
+    _signal_process_group(process, signal.SIGKILL)
+
+
+def _wait_bounded(process: subprocess.Popen, timeout: float) -> bool:
     try:
-        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        process.terminate()
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    """SIGTERM the process group, then SIGKILL it when the grace expires."""
+    _terminate_process(process)
+    if _wait_bounded(process, TERMINATE_GRACE_SECONDS):
+        return
+    _kill_process(process)
+    _wait_bounded(process, REAP_TIMEOUT_SECONDS)
 
 
 class HostProcessBackendSession:
@@ -105,8 +138,12 @@ class HostProcessBackendSession:
                     wrote_workspace=True,
                     backend_name=self.backend_name)
             except subprocess.TimeoutExpired:
-                _terminate_process(process)
-                stdout, stderr = await asyncio.to_thread(process.communicate)
+                await asyncio.to_thread(_stop_process, process)
+                try:
+                    stdout, stderr = await asyncio.to_thread(
+                        process.communicate, timeout=REAP_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    stdout, stderr = "", ""
                 return BackendResult(
                     exit_code=None,
                     stdout=stdout or "",

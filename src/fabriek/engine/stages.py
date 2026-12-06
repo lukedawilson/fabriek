@@ -41,6 +41,7 @@ from .completion import classify_completion, completion_evidence
 from fabriek.core.config import TERMINALS, PipelineConfig, Route, StepConfig, route_target
 from fabriek.core.failure import FailureClass
 from fabriek.core.paths import _has_wildcards
+from fabriek.core.orchestration import outcome_from_update
 from fabriek.core.run import Run, StepOutcome
 from .deps import extension_message, parse_missing_dependencies, policy_injection
 from fabriek.core.execution.egress_policy import assemble_egress_policy
@@ -398,31 +399,6 @@ class CommandExecution:
     backend_result: object | None = None
 
 
-def _outcome_from_update(step: StepConfig, update: dict) -> tuple[StepOutcome, str | None, str | None]:
-    """Classify a stage update into the aggregate's step outcome.
-
-    The stage node still decides routing and verdicts; this only mirrors its
-    decision into the attempt record. A failed verified fact (the host-side
-    commit action) counts as FAILED, never PASSED."""
-    failure_class = update.get("failure_class")
-    if update.get("failed"):
-        return StepOutcome.FAILED, failure_class, None
-    verdict = (update.get("step_verdicts") or {}).get(step.name)
-    if verdict == "fail":
-        return StepOutcome.FAILED, failure_class, None
-    if verdict in ("unverifiable", "env"):
-        return StepOutcome.UNVERIFIABLE, failure_class, None
-    verified = update.get("verified_state") or {}
-    for key in (step.name, "commit"):
-        fact = verified.get(key)
-        if isinstance(fact, str) and fact.startswith("failed:"):
-            return StepOutcome.FAILED, failure_class, None
-    if verdict is None and update.get("retry_target"):
-        return StepOutcome.UNVERIFIABLE, failure_class, None
-    artifact = (update.get("artifacts") or {}).get(step.name)
-    return StepOutcome.PASSED, failure_class, artifact
-
-
 def _recorded_node(runtime: Runtime, step: StepConfig, node):
     """Wrap one stage node so every return and failure path records exactly
     one attempt on the live run aggregate."""
@@ -446,7 +422,8 @@ def _recorded_node(runtime: Runtime, step: StepConfig, node):
                 run.record_step_result(attempt)
             raise
         if attempt is not None:
-            outcome, failure_class, artifact = _outcome_from_update(step, update)
+            outcome, failure_class, artifact = outcome_from_update(
+                step.name, update)
             attempt.complete(
                 runtime._attempt_backend_result, outcome,
                 failure_class=failure_class,

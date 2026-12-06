@@ -31,7 +31,7 @@ class FanoutViewSource(Protocol):
     def snapshot(self) -> FanoutSnapshot | None: ...
 
 
-HistorySource = Callable[[Mapping], Sequence[dict]]
+HistorySource = Callable[[Mapping], Sequence[dict] | Mapping]
 StatsSource = Callable[[Mapping], Mapping]
 RunDetailSource = Callable[[str], Mapping | None]
 
@@ -103,9 +103,16 @@ class ViewReadModel:
         }}
 
     def history_page(self, filters: Mapping | None = None) -> ViewPayload:
+        """The run list as an iterable record sequence.
+
+        The existing history payload already carries its records under
+        ``records``; a source that supplies the bare sequence keeps working.
+        """
         if self._history_source is None:
             return _missing("history", None)
-        runs = [dict(row) for row in self._history_source(filters or {})]
+        payload = self._history_source(filters or {})
+        rows = payload["records"] if isinstance(payload, Mapping) else payload
+        runs = [dict(row) for row in rows]
         return {"shape": "history", "runs": runs}
 
     def stats_page(self, filters: Mapping | None = None) -> ViewPayload:

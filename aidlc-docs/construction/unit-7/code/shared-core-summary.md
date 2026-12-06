@@ -12,10 +12,10 @@
   `V2_CHECKPOINT_DB = loop-checkpoints-v2.sqlite`, detects a legacy checkpoint
   by path only, and emits one path-only warning.
 - `orchestration/`: `StepExecutor` (the single prepared-step path used by every
-  sandbox-executed stage kind), `compute_outcome` (the approved PASSED rule),
+  sandbox-executed stage kind), `outcome_from_update` (the single authoritative step-outcome rule),
   and the `PipelineRunner` port.
 - `fanout/`: in-memory `Fanout` aggregate, `FanoutEntry`, thread-safe
-  `FanoutProgress`, `FanoutSnapshot`, and the `FanoutLauncher` port.
+  `FanoutProgress`, and `FanoutSnapshot`. The `FanoutLauncher` protocol is retained as a future seam; unit 7 production uses `LocalFanoutLauncher.run` and `cancel` directly.
 - `view/`: read-only `ViewReadModel` over injected run, fanout, history, and
   stats sources.
 

@@ -204,7 +204,12 @@ class Fanout:
             return FanoutOutcome.CANCELLED
         if not self.entries:
             return FanoutOutcome.FAILED
+        repos_with_entries = {entry.repo for entry in self.entries}
         for repo in self._repos:
+            # A planned repository that produced no real entry is never a
+            # success, even when another repo passed and reported success.
+            if repo not in repos_with_entries:
+                return FanoutOutcome.FAILED
             if self._repo_outcomes.get(repo) != "success":
                 return FanoutOutcome.FAILED
         if any(entry.state is not FanoutEntryState.PASSED

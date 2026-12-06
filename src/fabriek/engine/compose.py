@@ -19,7 +19,6 @@ import shlex
 import threading
 from collections.abc import Iterable, Mapping
 
-from fabriek.backends.docker import DockerBackendProvider
 from fabriek.core.backend import (
     BackendOpenRequest,
     BackendProvider,
@@ -38,10 +37,18 @@ def build_backend_registry(
 
     ``extra_providers`` is the code-only test/prototype seam; it is not exposed
     on the CLI and is not a public plugin API.
+
+    The Docker adapter import is deliberately local: ``engine.agents`` and
+    ``engine.stages`` import the neutral helpers below from this module, and a
+    module-level adapter import would make either of them load
+    ``fabriek.backends.docker`` (and the container dependency stack).
     """
     registry = BackendRegistry()
-    registry.register(container if container is not None
-                      else DockerBackendProvider())
+    if container is None:
+        from fabriek.backends.docker import DockerBackendProvider
+
+        container = DockerBackendProvider()
+    registry.register(container)
     for provider in extra_providers or ():
         registry.register(provider)
     return registry
@@ -98,7 +105,12 @@ class LiveBackendSession:
         self._session = session
         self._executor = executor or StepExecutor()
         self._prepared = None
-        self._sandbox = getattr(session, "sandbox", None)
+        # The backend's sandbox is a lazy property (for the container backend
+        # it starts the run's containers). Reading it here would run the
+        # startup factory before prepare and outside the close-protected
+        # block, so construction touches nothing and ``infra_error`` stays
+        # None until prepare proves the exec path exists.
+        self._sandbox = None
         self._closed = False
 
     @property

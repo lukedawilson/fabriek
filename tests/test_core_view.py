@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fabriek.core.backend import BackendResult
 from fabriek.core.fanout import Fanout, FanoutEntry
 from fabriek.core.run import Run, StepOutcome
@@ -79,6 +81,24 @@ def test_history_and_stats_delegate_without_computing_metrics():
     model = ViewReadModel(history_source=history, stats_source=stats)
     assert model.history_page({"run": "r9"})["runs"] == [{"run_id": "r9"}]
     assert model.stats_page({})["stats"] == {"provided": True}
+
+
+def test_build_view_model_history_page_is_a_record_sequence(tmp_path):
+    import shutil
+
+    from fabriek.viz.runs_view import build_view_model
+
+    source = Path(__file__).resolve().parent / "fixtures" / "unit12" / "runs"
+    runs = tmp_path / "runs"
+    shutil.copytree(source, runs)
+    model = build_view_model(runs_root=str(runs))
+    payload = model.history_page()
+    assert payload["shape"] == "history"
+    assert isinstance(payload["runs"], list) and payload["runs"]
+    assert all(isinstance(row, dict) for row in payload["runs"])
+    data = model.history_data()
+    assert isinstance(data, dict)
+    assert payload["runs"] == data["records"]
 
 
 def test_absent_sources_yield_error_shapes():

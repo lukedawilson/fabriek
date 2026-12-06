@@ -87,6 +87,23 @@ def test_timeout_is_bounded_and_reported():
         asyncio.run(session.close())
 
 
+def test_timeout_kills_a_process_that_ignores_sigterm():
+    session = _session()
+
+    async def bounded_execute():
+        return await asyncio.wait_for(
+            session.execute(ExecutionRequest(
+                command="trap '' TERM; sleep 10", timeout=0.2)),
+            timeout=8)
+
+    try:
+        result = asyncio.run(bounded_execute())
+        assert result.timed_out is True
+        assert result.exit_code is None
+    finally:
+        asyncio.run(session.close())
+
+
 def test_close_is_idempotent_and_cancel_cleanup():
     session = _session()
     asyncio.run(session.cancel("ctrl+c"))

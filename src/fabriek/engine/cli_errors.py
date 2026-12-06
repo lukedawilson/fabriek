@@ -17,6 +17,7 @@ from typing import TextIO
 import yaml
 from pydantic import ValidationError
 
+from fabriek.core.backend import BackendError
 from fabriek.core.execution.companions import CompanionError
 from fabriek.engine.hostboundary import HostBoundaryError
 from fabriek.core.execution.boundary import SandboxError
@@ -83,7 +84,7 @@ def render_known_error(exc: BaseException) -> RenderedError | None:
     if isinstance(exc, PermissionError):
         return _render_path_error(exc, "permission denied")
     if isinstance(exc, (HostBoundaryError, SecretResolutionError,
-                        SandboxError, CompanionError)):
+                        SandboxError, BackendError, CompanionError)):
         return RenderedError(str(exc))
     if isinstance(exc, ValueError):
         return RenderedError(str(exc))

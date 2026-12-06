@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -1304,6 +1305,50 @@ class TestUnit5RuntimeEnforcement:
         finally:
             backend.close()
 
+    @pytest.mark.parametrize("shutdown", ["cancel", "close"])
+    def test_interrupted_execution_does_not_sync_partial_changes(
+            self, tmp_path, shutdown):
+        """A cancel/close that stops the exec container mid-command must never
+        promote the partially-written export into the real repository."""
+        ws = tmp_path / "ws"
+        (ws / "src").mkdir(parents=True)
+        (ws / "src" / "a.py").write_text("orig")
+        export = tmp_path / "export"
+        (export / "src").mkdir(parents=True)
+        (export / "src" / "a.py").write_text("orig")
+        backend_box = {}
+
+        class _ShutdownOnExec:
+            def run(self, argv, *, timeout=None, check=False, input=None):
+                if argv[:2] == ["docker", "run"]:
+                    return CmdResult(0, "cid", "")
+                if argv[:2] == ["docker", "inspect"]:
+                    return CmdResult(0, "true", "")
+                if argv[:2] == ["docker", "exec"] and "python3" not in argv:
+                    (export / "src" / "a.py").write_text("partial")
+                    backend = backend_box["backend"]
+                    if shutdown == "cancel":
+                        backend.cancel("interrupted")
+                    else:
+                        backend.close()
+                    return CmdResult(137, "", "killed")
+                return CmdResult(0, "", "")
+
+        backend = _backend(tmp_path, _ShutdownOnExec())
+        backend_box["backend"] = backend
+        backend._export_root = str(export)
+        ms = resolve_mount_set([MountSpec(path="src", mode="rw")])
+        req = SandboxExecutionRequest(argv=["python", "-c", "write"],
+                                      cwd=str(export), env={}, network=False,
+                                      mount_set=ms,
+                                      egress_policy=EgressPolicy())
+        result = backend.run(req)
+        assert result.exit_code == 137
+        assert result.wrote_workspace is False
+        assert (ws / "src" / "a.py").read_text() == "orig"
+        audit = (tmp_path / "state" / "sandbox-audit.jsonl").read_text()
+        assert "sync_back" not in audit
+
     def test_whole_tree_rw_syncs_back_and_cache_untouched(self, tmp_path):
         """BR-4 + BR-3/F2: a ``.``-rw step (the shipped pipeline's shape)
         syncs its edits back, while the bind-mounted cache is never classified
@@ -2270,3 +2315,77 @@ def test_peer_backend_cancel_stops_tracked_containers(tmp_path):
     stopped = [call for call in runner.calls if call[:2] == [dk, "stop"]]
     assert any("exec-1" in call for call in stopped)
     assert any("proxy-1" in call for call in stopped)
+
+
+class _ProvisionRunner:
+    """Fake runner whose provision ``docker run`` blocks until a stop lands."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.run_started = threading.Event()
+        self.stop_issued = threading.Event()
+
+    def run(self, argv, *, timeout=None, check=False, input=None):
+        self.calls.append(list(argv))
+        if argv[:2] == ["docker", "run"]:
+            self.run_started.set()
+            assert self.stop_issued.wait(timeout=5), (
+                "the provision container was never stopped")
+            return CmdResult(137, "", "killed")
+        if argv[:2] == ["docker", "stop"]:
+            self.stop_issued.set()
+            return CmdResult(0, "", "")
+        return CmdResult(0, "", "")
+
+
+def _provision_backend(tmp_path, runner):
+    export = tmp_path / "export"
+    export.mkdir()
+    backend = _backend(tmp_path, runner)
+    backend._export_root = str(export)
+    return backend
+
+
+def _provision_in_thread(backend):
+    errors: list[BaseException] = []
+
+    def worker():
+        try:
+            backend.provision("make setup")
+        except BaseException as exc:  # recorded for the assertion below
+            errors.append(exc)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    return thread, errors
+
+
+@pytest.mark.parametrize("shutdown", ["cancel", "close"])
+def test_cancel_or_close_stops_a_running_provision_container(tmp_path, shutdown):
+    """A long provision must not outlive cancellation: the tracked provision
+    container is stopped and removed, which unblocks the worker."""
+    runner = _ProvisionRunner()
+    backend = _provision_backend(tmp_path, runner)
+    thread, errors = _provision_in_thread(backend)
+    try:
+        assert runner.run_started.wait(timeout=5)
+        if shutdown == "cancel":
+            backend.cancel("interrupted")
+        else:
+            backend.close()
+    finally:
+        thread.join(timeout=10)
+    assert not thread.is_alive()
+    name = f"{backend._run_id}-provision"
+    assert ["docker", "stop", "-t", "5", name] in runner.calls
+    assert ["docker", "rm", "-f", name] in runner.calls
+    assert errors and "cancel" in str(errors[0]).lower()
+
+
+def test_provision_does_not_start_after_cancel(tmp_path):
+    runner = _ProvisionRunner()
+    backend = _provision_backend(tmp_path, runner)
+    backend.cancel("interrupted")
+    with pytest.raises(SandboxError, match="cancel"):
+        backend.provision("make setup")
+    assert not [c for c in runner.calls if c[:2] == ["docker", "run"]]

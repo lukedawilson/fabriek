@@ -1253,6 +1253,27 @@ def test_terminate_accepts_parent_grace():
     repo_fanout._terminate([], grace=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
 
 
+def test_local_launcher_cancel_terminates_running_children():
+    launcher = repo_fanout.LocalFanoutLauncher()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True)
+    launcher.procs.append(proc)
+    try:
+        launcher.cancel("shutdown")
+        assert proc.poll() is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_local_launcher_exposes_only_the_started_run_lifecycle():
+    launcher = repo_fanout.LocalFanoutLauncher()
+    assert not hasattr(launcher, "launch")
+    assert not hasattr(launcher, "observe")
+
+
 def test_sigterm_handler_uses_parent_grace(monkeypatch):
     seen = []
     monkeypatch.setattr(

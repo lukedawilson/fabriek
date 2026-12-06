@@ -1,10 +1,10 @@
 """One execution path for every sandbox-executed step.
 
 Agent, brief, command, and sandbox-action stage nodes all call this service so
-they share the same provision-and-execute sequence. It contains no business
-rule: it calls the active session, normalizes the backend result, and computes
-the mechanical step outcome from execution facts. The stage node still decides
-routing, retries, and verdict policy.
+they share the same provision-and-execute sequence. It contains no routing
+rule: it calls the active session, normalizes the backend result, and owns the
+single mechanical step-outcome rule that the stage recorder applies. The stage
+node still decides routing, retries, and verdict policy.
 """
 
 from __future__ import annotations
@@ -19,32 +19,33 @@ from fabriek.core.backend import (
 from fabriek.core.run import StepAttempt, StepOutcome, StepResult
 
 
-def compute_outcome(result: BackendResult, *, cancelled: bool = False,
-                    verdict: str | None = None,
-                    has_verdict: bool = False,
-                    retry_target: str | None = None) -> StepOutcome:
-    """Derive the step outcome from execution facts and the verdict decision.
+def outcome_from_update(
+        step_name: str,
+        update: Mapping) -> tuple[StepOutcome, str | None, str | None]:
+    """Classify a stage update into the aggregate's step outcome.
 
-    ``PASSED`` only under the approved conditions: exit code 0, no timeout, no
-    unresolved retry target, and either no verdict or a pass/unverifiable one.
-
-    A configured but missing/ambiguous verdict yields ``UNVERIFIABLE``, which is
-    never ``PASSED``; the stage layer's existing retry path treats it as an
-    unclear attempt (the safe, non-passing outcome required by the algorithm).
+    This is the single authoritative rule: production stage recording and
+    the tests both call it. A failed verified fact (the host-side commit
+    action) counts as FAILED, never PASSED, and an unverifiable or
+    environment-failure verdict is UNVERIFIABLE, never PASSED.
     """
-    if cancelled:
-        return StepOutcome.CANCELLED
-    if result.timed_out or result.exit_code != 0:
-        return StepOutcome.FAILED
-    if retry_target is not None:
-        return StepOutcome.FAILED
-    if has_verdict:
-        if verdict in ("pass", "unverifiable"):
-            return StepOutcome.PASSED
-        if verdict == "fail":
-            return StepOutcome.FAILED
-        return StepOutcome.UNVERIFIABLE
-    return StepOutcome.PASSED
+    failure_class = update.get("failure_class")
+    if update.get("failed"):
+        return StepOutcome.FAILED, failure_class, None
+    verdict = (update.get("step_verdicts") or {}).get(step_name)
+    if verdict == "fail":
+        return StepOutcome.FAILED, failure_class, None
+    if verdict in ("unverifiable", "env"):
+        return StepOutcome.UNVERIFIABLE, failure_class, None
+    verified = update.get("verified_state") or {}
+    for key in (step_name, "commit"):
+        fact = verified.get(key)
+        if isinstance(fact, str) and fact.startswith("failed:"):
+            return StepOutcome.FAILED, failure_class, None
+    if verdict is None and update.get("retry_target"):
+        return StepOutcome.UNVERIFIABLE, failure_class, None
+    artifact = (update.get("artifacts") or {}).get(step_name)
+    return StepOutcome.PASSED, failure_class, artifact
 
 
 class StepExecutor:

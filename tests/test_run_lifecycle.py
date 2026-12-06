@@ -11,8 +11,10 @@ import asyncio
 import os
 import signal
 
+import pytest
+
 from fabriek.core.backend import BackendOpenRequest, ExecutionRequest
-from fabriek.core.orchestration import StepExecutor, compute_outcome
+from fabriek.core.orchestration import StepExecutor, outcome_from_update
 from fabriek.core.run import (
     LEGACY_CHECKPOINT_DB,
     Run,
@@ -53,7 +55,8 @@ def test_minimal_real_pipeline_through_registry_run_and_executor(tmp_path):
     attempt = run.begin_step("test")
     result = asyncio.run(executor.execute(
         session, ExecutionRequest(command="printf ok", step="test")))
-    outcome = compute_outcome(result)
+    outcome = outcome_from_update(
+        "test", {"step_verdicts": {"test": "pass"}})[0]
     attempt.complete(result, outcome)
     run.record_step_result(attempt)
     run.succeed()
@@ -79,7 +82,8 @@ def test_nonzero_step_never_reports_passed():
     attempt = run.begin_step("test")
     result = asyncio.run(StepExecutor().execute(
         session, ExecutionRequest(command="exit 7")))
-    outcome = compute_outcome(result)
+    outcome = outcome_from_update(
+        "test", {"step_verdicts": {"test": "fail"}})[0]
     attempt.complete(result, outcome)
     run.record_step_result(attempt)
     asyncio.run(session.close())
@@ -316,6 +320,52 @@ def test_minimal_real_pipeline_through_registry_run_and_executor_records_attempt
     run = Run.start("s", "p", 2, run_id="r1")
     attempt = run.begin_step("test")
     result = asyncio.run(session.execute(ExecutionRequest(command="printf ok")))
-    attempt.complete(result, compute_outcome(result))
+    attempt.complete(result, outcome_from_update(
+        "test", {"step_verdicts": {"test": "pass"}})[0])
     run.record_step_result(attempt)
     assert run.snapshot().step_results[0].invocation_no == 1
+
+
+def test_terminal_hydration_from_checkpoint_carries_finished_at():
+    """The checkpoint proves the run is terminal; the hydrated Run must not be
+    terminal with an empty finished_at (the qa-e2e shape has no timestamp)."""
+    final = {
+        "thread_id": "r1", "subject": "s", "pipeline": "pipeline.yaml",
+        "outcome": "success", "failed": False,
+    }
+    run = Run.hydrate_from_state(final)
+    assert run.status is RunStatus.SUCCEEDED
+    assert run.finished_at
+    assert run.to_checkpoint_state()["finished_at"] == run.finished_at
+
+
+def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
+    """Construction must not touch the backend's lazy sandbox property: the
+    startup factory runs for the first time inside prepare, so its errors are
+    neither raised before the close-protected block nor swallowed."""
+    from fabriek.core.backend import PrepareRequest, PreparedWorkspace
+    from fabriek.engine.compose import LiveBackendSession
+
+    class _LazySandboxSession:
+        backend_name = "docker"
+
+        def __init__(self):
+            self.sandbox_reads = 0
+
+        @property
+        def sandbox(self):
+            self.sandbox_reads += 1
+            raise RuntimeError("sandbox started before prepare")
+
+        async def prepare(self, request):
+            self.sandbox
+            return PreparedWorkspace(root=str(tmp_path))
+
+    session = _LazySandboxSession()
+    live = LiveBackendSession(session)
+    assert session.sandbox_reads == 0
+    assert live.infra_error is None
+    with pytest.raises(RuntimeError, match="before prepare"):
+        live.prepare(PrepareRequest(workspace=str(tmp_path),
+                                    state_dir=str(tmp_path)))
+    assert session.sandbox_reads == 1

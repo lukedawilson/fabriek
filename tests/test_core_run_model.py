@@ -286,3 +286,61 @@ def test_duplicate_attempt_and_terminal_run_rules_still_hold():
     run.fail("dev")
     with pytest.raises(ValueError, match="terminal"):
         run.begin_step("dev")
+
+
+def test_persisted_checkpoint_without_outcome_projects_running():
+    """A stored checkpoint is an in-progress run, never a fresh PENDING one."""
+    state = {
+        "thread_id": "r1",
+        "subject": "s",
+        "pipeline": "pipeline.yaml",
+        "failed": False,
+        "outcome": None,
+        "step_attempts": [
+            {"step_name": "dev", "attempt_no": 1, "invocation_no": 1,
+             "outcome": None},
+        ],
+    }
+    snapshot = run_snapshot_from_loop_state(state)
+    assert snapshot.status is RunStatus.RUNNING
+    assert Run.from_checkpoint_state(state).status is RunStatus.RUNNING
+
+
+@pytest.mark.parametrize("state, status", [
+    ({"outcome": "success", "failed": False}, RunStatus.SUCCEEDED),
+    ({"outcome": "FAILED", "failed": True}, RunStatus.FAILED),
+    ({"outcome": "cancelled", "failed": False}, RunStatus.CANCELLED),
+    ({"outcome": None, "failed": True}, RunStatus.FAILED),
+])
+def test_terminal_checkpoint_projection_sets_finished_at(state, status):
+    """Terminal hydration must land a timestamp: the qa-e2e checkpoint shape
+    carries outcome=success with no finished_at."""
+    snapshot = run_snapshot_from_loop_state(
+        {"thread_id": "r1", "subject": "s", **state})
+    assert snapshot.status is status
+    assert snapshot.finished_at
+
+
+def test_terminal_checkpoint_projection_preserves_a_recorded_finished_at():
+    snapshot = run_snapshot_from_loop_state({
+        "thread_id": "r1",
+        "subject": "s",
+        "outcome": "success",
+        "failed": False,
+        "finished_at": "2026-12-06T10:01:00+00:00",
+    })
+    assert snapshot.status is RunStatus.SUCCEEDED
+    assert snapshot.finished_at == "2026-12-06T10:01:00+00:00"
+
+
+def test_terminal_hydration_writes_finished_at_into_the_checkpoint():
+    run = Run.from_checkpoint_state({
+        "thread_id": "r1",
+        "subject": "s",
+        "pipeline": "pipeline.yaml",
+        "outcome": "success",
+        "failed": False,
+    })
+    assert run.status is RunStatus.SUCCEEDED
+    assert run.finished_at
+    assert run.to_checkpoint_state()["finished_at"] == run.finished_at
