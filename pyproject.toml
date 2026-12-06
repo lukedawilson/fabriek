@@ -103,7 +103,7 @@ where = ["src"]
 fabriek = ["py.typed"]
 "fabriek.core.profiles" = ["data/*.yaml"]
 "fabriek.engine" = ["*.md"]
-"fabriek.engine.seccomp" = ["*.json"]
+"fabriek.core.execution.seccomp" = ["*.json"]
 "fabriek.engine.onboarding" = ["recipes/*.yaml", "templates/*"]
 # The viz page loads Carbon web-component modules from /vendor/* at runtime;
 # server.py serves them from this directory on disk (see

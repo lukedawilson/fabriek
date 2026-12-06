@@ -30,7 +30,7 @@ from typing import TextIO
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from fabriek.backends.docker.companions import CompanionError, expand_env
+from fabriek.core.execution.companions import CompanionError, expand_env
 from .fanout import (
     ABORTED,
     ENTRY_PREFIX,

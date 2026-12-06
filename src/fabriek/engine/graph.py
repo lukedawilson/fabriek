@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from fabriek import viz
 from .actions import git_worktree_clean, kill_listeners_on_port
 from .agents import validate_agent_contracts
-from fabriek.backends.docker.companions import CompanionSet, resolve_companions
+from fabriek.core.execution.companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
 from fabriek.core.backend import BackendOpenRequest, PrepareRequest
@@ -34,7 +34,7 @@ from .fanout import (
 )
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
-from fabriek.backends.docker.backend import isolation_state_dir
+from fabriek.core.execution.boundary import isolation_state_dir
 from .llm import build_llm
 from .loaders import resolve_docs
 from .provider_wire import provider_name

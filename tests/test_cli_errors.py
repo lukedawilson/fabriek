@@ -17,7 +17,7 @@ from fabriek.engine.cli_errors import (
     report_error,
     traceback_requested,
 )
-from fabriek.backends.docker.companions import CompanionError
+from fabriek.core.execution.companions import CompanionError
 from fabriek.engine.hostboundary import HostBoundaryError
 from fabriek.backends.docker.backend import SandboxError
 from fabriek.engine.secrets import SecretResolutionError

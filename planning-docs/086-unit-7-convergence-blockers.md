@@ -1,5 +1,9 @@
 # Unit 7 convergence blockers and residual cleanup - Plan
 
+> **Status: IN PROGRESS - items 3, 2, 1, and 5 complete and verified; item 4 (real Docker plus LLM e2e) pending.**
+>
+> **Implementation result (2026-12-06):** the engine now imports shared execution values and helpers from `fabriek.core.execution`; only `engine/compose.py` and `engine/cli.py` import `fabriek.backends`; `tests/test_engine_import_direction.py` enforces that boundary. The SIGTERM test now runs the real `run_pipeline` entry point and proves the backend cancel path. The full non-Docker suite, Docker-marked suite, ASCII gate, and em-dash gate are green. Real Docker plus real LLM e2e remains pending.
+
 **Goal:** Close the five remaining unit-7 review blockers from attempt 3 and the residual cleanup, so the branch has one production Run lifecycle, truthful Docker prepare/export/cancel behavior, a Docker backend physically relocated into its peer package, and plan/state records that match the committed code.
 
 **Size:** Medium. The work changes the shared run model, graph lifecycle, stage attempt recording, the Docker session contract, and the AIDLC plan/state records. It adds no product capability and no Kubernetes code.

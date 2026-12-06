@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from fabriek.backends.docker.companions import CompanionError, resolve_companions
+from fabriek.core.execution.companions import CompanionError, resolve_companions
 from .fanout_progress import (
     ABORTED,
     FAILED,
@@ -996,7 +996,7 @@ def _print_companion_preflight(cfg, pipeline: Path, workspace: Path) -> None:
     same companion path errors as a run instead of only rendering the
     worktree plan.
     """
-    from fabriek.backends.docker.backend import isolation_state_dir
+    from fabriek.core.execution.boundary import isolation_state_dir
 
     base = pipeline.resolve().parent
     run_state_dir = Path(cfg.state_dir).expanduser()

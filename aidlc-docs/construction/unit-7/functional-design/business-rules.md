@@ -294,3 +294,24 @@
 | NFR-7.11 Property-based testing | BR-STEP-9, BR-FAN-6, BR-FAN-9, BR-NFR-11 |
 | NFR-7.12 Documentation | BR-NFR-12 |
 | NFR-7.13 V2 release gate | BR-NFR-1, BR-NFR-10 |
+
+## Remediation amendment 2026-12-06 (plan 086)
+
+- **BR-DATA amendment**: `step_attempts` is persisted inside the existing v2
+  `LoopState` mapping. Complete records and explicitly written incomplete
+  records (failed or cancelled) survive serialization; a process kill before a
+  node returns does not claim crash-mid-node recovery. Duplicate
+  `(step_name, invocation_no)` records are a loud error, never a replacement.
+- **BR-STEP amendment**: the run retry attempt (`Run.attempt`) mirrors
+  `LoopState.attempt` and is updated by the bump node, never by
+  `begin_step`. `_from_snapshot` restores invocation numbers, replay flags, and
+  the invocation counter. Every stage return path records an attempt, including
+  provision failure, agent failure, structural failure, missing dependency,
+  capture error, brief coverage exhaustion, and the host-side commit action; a
+  failed commit verified fact records `FAILED`, never `PASSED`.
+- **BR-SESSION amendment**: `prepare` validates the export the peer backend
+  factory already materialised and raises a typed error naming the request when
+  it is absent. `export` reports `exported=True` only when at least one
+  execution wrote a declared-rw path; read-only and zero-execution runs report
+  false with an accurate detail. `cancel` is a best-effort peer delegation;
+  `close` remains the resource-reaping guarantee.

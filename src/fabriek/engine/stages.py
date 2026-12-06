@@ -36,25 +36,25 @@ from .agents import (BRIEF_AGENT_NAME, load_agent, load_brief_agent,
                       register_sandbox_terminal)
 from .brief_coverage import extract_anchors, missing_anchors
 from .brief_prompt import BRIEF_PROMPT_VERSION
-from fabriek.backends.docker.companions import CompanionSet, companion_prompt_section
+from fabriek.core.execution.companions import CompanionSet, companion_prompt_section
 from .completion import classify_completion, completion_evidence
 from fabriek.core.config import TERMINALS, PipelineConfig, Route, StepConfig, route_target
 from fabriek.core.failure import FailureClass
 from fabriek.core.paths import _has_wildcards
 from fabriek.core.run import Run, StepOutcome
 from .deps import extension_message, parse_missing_dependencies, policy_injection
-from fabriek.backends.docker.egress_policy import assemble_egress_policy
+from fabriek.core.execution.egress_policy import assemble_egress_policy
 from .forbidden import resolve_forbidden_rules
-from fabriek.backends.docker.backend import (SandboxError, SandboxExecutionRequest, command_argv,
+from fabriek.core.execution.boundary import (SandboxError, SandboxExecutionRequest, command_argv,
                         resolve_sandbox_env)
 from .compose import execute_sandbox_request, provision_sandbox
 from .llm import build_llm
-from fabriek.backends.docker.mounts import resolve_mount_set
+from fabriek.core.execution.mounts import resolve_mount_set
 from .outputs import CapturedOutput
 from .secrets import redact_values, step_secret_env
 from fabriek.core.verdict import (RECORD_VERDICT_TOOL, Verdict,
                                            VerdictChannelError)
-from fabriek.backends.docker.proc import (child_env, host_shell_execution, kill_process_tree,
+from fabriek.core.execution.proc import (child_env, host_shell_execution, kill_process_tree,
                    needs_shell, split_command)
 from .registry import Registry
 from .visualizer import NoRuleVisualizer
@@ -62,7 +62,7 @@ from .visualizer import NoRuleVisualizer
 if TYPE_CHECKING:
     from openhands.sdk import LLM
 
-    from fabriek.backends.docker.backend import Sandbox
+    from fabriek.core.execution.boundary import Sandbox
 
 DEFAULT_MAX_ITERATIONS = 500
 DEFAULT_COMMAND_TIMEOUT = 600.0  # seconds - a pytest-class suite budget

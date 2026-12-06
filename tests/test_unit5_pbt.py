@@ -4,10 +4,10 @@ invariants, sync-back exclude planning."""
 from hypothesis import given, strategies as st
 
 from fabriek.core.config import EgressSpec, MountSpec
-from fabriek.backends.docker.egress_policy import (
+from fabriek.core.execution.egress_policy import (
     TargetEntry, assemble_egress_policy,
 )
-from fabriek.backends.docker.mounts import resolve_mount_set
+from fabriek.core.execution.mounts import resolve_mount_set
 
 mount_specs = st.lists(
     st.builds(

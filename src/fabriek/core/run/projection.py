@@ -15,6 +15,7 @@ from .model import RunSnapshot, RunStatus, StepAttemptRecord
 
 LOOP_STATE_KEYS: tuple[str, ...] = (
     "subject",
+    "pipeline",
     "attempt",
     "max_attempts",
     "failed",
@@ -124,6 +125,7 @@ def loop_state_from_run_snapshot(snapshot: RunSnapshot) -> dict:
     state = dict(snapshot.extra)
     state.update({
         "subject": snapshot.subject,
+        "pipeline": snapshot.pipeline,
         "attempt": snapshot.attempt,
         "max_attempts": snapshot.max_attempts,
         "failed": snapshot.failed,

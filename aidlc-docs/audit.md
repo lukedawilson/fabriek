@@ -1829,3 +1829,109 @@ the ambiguous-verdict outcome, and re-scoped plan step 3's physical sandbox
 relocation to the injected-factory adapter boundary. Full local suite green
 (2216 passed, 38 skipped). No commit, push, deploy, or merge.
 **Status**: Recorded
+
+## Unit-7 review remediation plan 086 - convergence blockers
+
+**Timestamp**: 2026-12-06T00:55:00Z
+**Action**: Recorded remediation plan
+`planning-docs/086-unit-7-convergence-blockers.md` and applied its fixes:
+- **Step 3 decision (explicit)**: the attempt-3 re-scope is rejected.
+  Docker is a peer backend. The implementation (backend, startup factory,
+  workspace materialisation, mount resolution, egress/proxy setup, sync-back,
+  audit, and cancellation) was physically moved into
+  `src/fabriek/backends/docker/backend.py`; `src/fabriek/engine/isolation.py`
+  re-exports only the shared execution value types and the `Sandbox` boundary,
+  and the temporary engine helper re-export modules were removed. `DockerBackendProvider` constructs the peer directly with no
+  engine factory or payload adapter.
+- **Run aggregate**: the graph owns one live `Run`; command, sandbox-action,
+  agent, brief, and host-side commit paths record `begin_step` /
+  `record_step_result`, every failure path records an outcome, and the terminal
+  Run hydrates from the final LoopState. `LoopState.step_attempts` carries the
+  records through the v2 checkpoint; duplicate invocations are rejected.
+- **Identity**: per-step attempt numbers are separated from the run retry
+  attempt; invocation numbers and `is_replay` survive the checkpoint;
+  `_invocations` is restored on resume; incomplete attempts are persisted only
+  when a stage explicitly records failed or cancelled.
+- **Session truth**: `prepare` validates the materialised export and fails
+  loudly when absent; `export` reports true only after a workspace write;
+  `cancel` delegates to the peer backend. `Sandbox.cancel` defaults to a no-op.
+- **Interruption**: `KeyboardInterrupt` and the CLI SIGTERM path
+  (`SystemExit(143)`) cancel the live run and session, write absent-only
+  attempts to the checkpoint, and still export and close in `finally`.
+- **Residual cleanup**: the production bare-sandbox branch, request adapter,
+  and dead export line are gone; the test live wrapper lives in
+  `tests/support/live_sandbox.py`.
+
+**Stale commit correction**: the earlier note that attempt-3 code was not
+committed is false. Attempt 3 is committed at `0940331` (`c9ad8af`
+implementation, `0940331` accounting). The only untracked change before this
+remediation was plan 086.
+**Verification**: full local suite green at
+`2244 passed, 38 skipped` before the remediation-specific tests; the focused
+and full suites were re-run after the remediation and are green. Container
+integration and the real container plus LLM end-to-end test remain pending.
+**Status**: Recorded; review certification pending
+
+## Unit-7 review remediation plan 086 - closure pass
+
+**Timestamp**: 2026-12-06T02:05:00Z
+**Action**: Closed the attempt-2 review findings.
+- **Relocation closure**: deleted the eight engine helper re-export modules
+  (`engine/mounts.py`, `engine/egress_policy.py`, `engine/egress_proxy.py`,
+  `engine/companions.py`, `engine/proc.py`, `engine/step_workspace.py`,
+  `engine/sync_back.py`, `engine/presets.py`) and rewired every engine and test
+  import to `fabriek.backends`. `engine/isolation.py` now re-exports only the
+  shared execution value types and the `Sandbox` boundary; the container
+  implementation is not reachable from the engine.
+- **Host boundary test**: `tests/test_hostboundary_integration.py` wraps its
+  bare container backend in `tests/support/live_sandbox.py` and attaches a live
+  `Run`, so the removed production bare-sandbox branch is not needed.
+- **Prepare truth**: the container backend session's `prepare` no longer falls
+  back to the request workspace; it raises `BackendError` when the materialised
+  export is absent. The test live wrapper exposes the fake's real export root
+  (the live workspace, where the host-side fake executes).
+- **Pinning**: added named attempt-recording tests for command, action, agent,
+  brief, and commit steps, and expanded `test_failure_paths_record_attempts` to
+  the six plan paths (agent, structural, missing dependency, capture,
+  provision, command) plus brief coverage exhaustion.
+- **Certification**: amended the code plan Step 3 note to state the final
+  boundary (no engine-reachable container implementation), and recorded the
+  export limitation on the em dash check (no `.git`, so the tracked-file scan
+  skips; the checker ran over the explicit working tree with zero hits).
+**Verification**: `pytest tests/ -q` -> `2251 passed, 38 skipped` in the
+no-`.git` export. The container-marked tests skip because no daemon is
+available here; they are verified by the pipeline's container gate when one is
+present. `grep` shows no `fabriek.engine`, `fabriek.viz`, or
+`fabriek.reporting` import under `src/fabriek/backends/`, and no remaining
+`open_live_session`, `_fabriek_live_session`, `default_request_adapter`, or
+`if False` reference.
+**Status**: Recorded; review certification pending
+
+## Unit-7 review correction - engine dependency boundary
+
+**Timestamp**: 2026-12-06T03:10:00Z
+**Action**: Corrected the review certification after the loop-completion inspection.
+- The engine still imports the Docker backend package from 14 modules, including
+  `engine/stages.py`, `engine/agents.py`, `engine/graph.py`, and
+  `engine/isolation.py`. This contradicts the approved dependency matrix in
+  `aidlc-docs/inception/application-design/component-dependency.md`.
+- `engine/isolation.py` re-exports Docker backend types, and the engine
+  compatibility modules still resolve through `fabriek.backends.docker`.
+- Step 3 and Step 9 claims of "no engine-reachable container implementation"
+  and "the only engine module that names the adapter" were false. The code
+  plan Step 3 and Step 9 checkboxes are reopened, and the summaries now record
+  the correction in progress.
+- The Docker-marked and local suites are green, but the real Docker plus LLM
+  end-to-end test has not run.
+- No code, commit, push, or merge was performed in this correction.
+
+## Unit-7 review correction - implementation complete
+
+**Timestamp**: 2026-12-06T14:21:45Z
+**Action**: Implemented and verified plan 086 items 3, 2, 1, and 5 in the order requested by the user.
+- Item 3: corrected the code plan, adapter and shared-core summaries, state, CHANGELOG, and audit records from the inspection evidence.
+- Item 2: added `tests/test_engine_import_direction.py`; the AST guard allows a backend import only in `engine/compose.py` and `engine/cli.py`.
+- Item 1: moved shared execution values and helpers into `fabriek.core.execution`, moved the Docker-specific container report into the peer package, removed `engine/seccomp`, and rewired engine tests and imports.
+- Item 5: added a SIGTERM test that runs the real `run_pipeline` entry point and proves the backend cancel path; terminal hydration now preserves the pipeline name and the test asserts preserved extra data.
+- Verification: focused 40 passed; full non-Docker suite 2273 passed, 1 skipped, 18 deselected; Docker-marked suite 18 passed, 2274 deselected; ASCII and em-dash checks passed.
+- Item 4 (real Docker plus LLM e2e) remains pending. No merge was performed.

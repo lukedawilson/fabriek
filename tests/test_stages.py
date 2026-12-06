@@ -21,7 +21,7 @@ from openhands.sdk.tool.builtins.finish import FinishAction
 
 from fabriek.core.run import Run
 from fabriek.core.config import PipelineConfig
-from fabriek.backends.docker.companions import Companion, CompanionSet
+from fabriek.core.execution.companions import Companion, CompanionSet
 from fabriek.backends.docker.backend import SandboxError
 from fabriek.engine.registry import Registry, default_registry
 from fabriek.engine.stages import (

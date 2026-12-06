@@ -24,13 +24,11 @@ import json
 import math
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import time
 import uuid
-from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -39,13 +37,33 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 from fabriek.core.config import IsolationConfig, PipelineConfig
-from . import egress_policy as egress_policy_module
-from . import egress_proxy as egress_proxy_module
-from .companions import CompanionSet, companion_mount_flags
-from .egress_policy import EgressPolicy
-from .mounts import Mount, MountSet
-from .proc import needs_shell, split_command
-from .seccomp import resolve_seccomp_profile
+from fabriek.core.execution import egress_policy as egress_policy_module
+from fabriek.core.execution import egress_proxy as egress_proxy_module
+from fabriek.core.execution.boundary import (
+    DEFAULT_DEV_IMAGE,
+    DEFAULT_DEV_IMAGE_REF,
+    DEFAULT_EXEC_CPUS,
+    DEFAULT_EXEC_MEMORY,
+    DEFAULT_PROVISION_CPUS,
+    DEFAULT_PROVISION_MEMORY,
+    IMAGE_ENV_OVERRIDE,
+    SANDBOX_ENV_BASE,
+    EffectiveProfile,
+    Sandbox,
+    SandboxError,
+    SandboxExecutionRequest,
+    SandboxExecutionResult,
+    command_argv,
+    isolation_state_dir,
+    resolve_effective_profile,
+    resolve_image_ref,
+    resolve_sandbox_env,
+    resolved_seccomp_profile,
+)
+from fabriek.core.execution.companions import CompanionSet, companion_mount_flags
+from fabriek.core.execution.egress_policy import EgressPolicy
+from fabriek.core.execution.mounts import Mount, MountSet
+from fabriek.core.execution.proc import needs_shell, split_command
 from .step_workspace import StepWorkspace
 from .sync_back import SyncBackReport, sync_back
 
@@ -53,27 +71,7 @@ from .sync_back import SyncBackReport, sync_back
 # Constants (KD-2 / ID-4)
 # ---------------------------------------------------------------------------
 
-DEFAULT_DEV_IMAGE = "ghcr.io/lukedawilson/fabriek/dev"
-# Digest-pinned; filled after first publish (KD-2). An empty ref fails fast at
-# runtime unless FABRIEK_DEV_IMAGE overrides it - never a silent
-# `latest` fallback.
-DEFAULT_DEV_IMAGE_REF = "ghcr.io/lukedawilson/fabriek/dev@sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe"
-IMAGE_ENV_OVERRIDE = "FABRIEK_DEV_IMAGE"
-
-DEFAULT_EXEC_MEMORY = "4g"
-DEFAULT_EXEC_CPUS = 2.0
-DEFAULT_PROVISION_MEMORY = "8g"
-DEFAULT_PROVISION_CPUS = 4.0
-
 ENGINE_API_FLOOR = "1.43"
-
-SANDBOX_ENV_BASE = {
-    "PATH": "/usr/local/bin:/usr/bin:/bin",
-    "HOME": "/tmp",
-    "LANG": "C.UTF-8",
-    "LC_ALL": "C.UTF-8",
-    "TERM": "xterm",
-}
 
 TIMEOUT_EXIT_CODE = 124  # timeout(1) convention inside the container
 AUDIT_MAX_BYTES = 5 * 1024 * 1024
@@ -103,88 +101,6 @@ PROXY_READY_ATTEMPTS = 5
 PROXY_READY_DELAY = 0.2
 
 
-class SandboxError(RuntimeError):
-    """A loud fail-fast sandbox failure; the message names the problem and
-    points at docs/setup.md."""
-
-
-# ---------------------------------------------------------------------------
-# Value objects
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class SandboxExecutionRequest:
-    """One command to execute inside the boundary (SECURITY-05 invariants)."""
-
-    argv: list[str]  # full command, argv[0] = program
-    cwd: str  # absolute container-side path (== host mount path)
-    env: dict[str, str]  # resolved sandbox env (already scrubbed)
-    timeout: float | None = None  # seconds; None = no limit
-    network: bool = False  # route to a network-enabled container when True
-    # unit-5: the resolved per-step mount set + egress policy (BR-1/BR-5).
-    # None keeps the legacy two-container model (workspace mount, no proxy).
-    mount_set: MountSet | None = None
-    egress_policy: EgressPolicy | None = None
-    # 076: resolved read-only sibling mounts; never part of the export or
-    # sync-back.
-    companions: CompanionSet = field(default_factory=CompanionSet)
-    # Host-side audit metadata (BR-11) - never sent into the container.
-    pipeline: str | None = None
-    step: str | None = None
-    # 036 lane boundary (v1): the unit allowlist every synced path must match.
-    # None = unrestricted (no engine-allowlist.yaml); an empty tuple = present
-    # but empty file (deny all synced paths).
-    allowlist: tuple[str, ...] | None = None
-
-    def __post_init__(self) -> None:
-        if not self.argv:
-            raise ValueError("SandboxExecutionRequest.argv must be non-empty")
-        # Coerce Path-like cwd to str so the invariant "cwd is always a str"
-        # holds at the boundary (audit digest etc. serialize it).
-        object.__setattr__(self, "cwd", os.fspath(self.cwd))
-        if not (Path(self.cwd).is_absolute()
-                or PurePosixPath(self.cwd).is_absolute()):
-            raise ValueError(f"SandboxExecutionRequest.cwd must be absolute: {self.cwd!r}")
-        if self.timeout is not None and self.timeout <= 0:
-            raise ValueError(
-                f"SandboxExecutionRequest.timeout must be > 0, got {self.timeout!r}")
-
-
-@dataclass(frozen=True)
-class SandboxExecutionResult:
-    exit_code: int | None
-    stdout: str
-    stderr: str
-    duration_seconds: float
-    backend: str  # "docker"
-    timed_out: bool = False
-    wrote_workspace: bool = False  # declared-rw paths changed (032)
-
-    @property
-    def succeeded(self) -> bool:
-        return self.exit_code == 0
-
-    @property
-    def is_timeout(self) -> bool:
-        return self.timed_out
-
-
-@dataclass(frozen=True)
-class EffectiveProfile:
-    """The resolved isolation profile (BR-5): opinionated defaults merged with
-    author overrides. Pure data - no environment access."""
-
-    network_off: bool
-    read_only_rootfs: bool
-    writes_only_on_mounts: bool
-    drop_all_capabilities: bool
-    git_mutations_blocked: bool
-    image: str
-    memory: str
-    cpus: float
-
-
 @dataclass(frozen=True)
 class ProbeResult:
     api_version: str
@@ -194,31 +110,6 @@ class ProbeResult:
 # ---------------------------------------------------------------------------
 # Pure functions (no I/O, no env access - PBT-03 targets)
 # ---------------------------------------------------------------------------
-
-
-def resolve_effective_profile(isolation: IsolationConfig | None) -> EffectiveProfile:
-    """BR-5 defaults: network off, rootfs ro, writes only on mounts, all caps
-    dropped, git mutations blocked unless the profile re-allows them. The
-    image and resource caps come from the author's overrides or the harness
-    defaults."""
-    if isolation is None:
-        image, memory, cpus = DEFAULT_DEV_IMAGE_REF, DEFAULT_EXEC_MEMORY, DEFAULT_EXEC_CPUS
-        allow_git = False
-    else:
-        image = isolation.image or DEFAULT_DEV_IMAGE_REF
-        memory = isolation.memory or DEFAULT_EXEC_MEMORY
-        cpus = isolation.cpus if isolation.cpus is not None else DEFAULT_EXEC_CPUS
-        allow_git = isolation.allow_git_mutations
-    return EffectiveProfile(
-        network_off=True,
-        read_only_rootfs=True,
-        writes_only_on_mounts=True,
-        drop_all_capabilities=True,
-        git_mutations_blocked=not allow_git,
-        image=image,
-        memory=memory,
-        cpus=cpus,
-    )
 
 
 def container_profile_key(mount_set: MountSet, policy: EgressPolicy,
@@ -367,46 +258,6 @@ def mount_set_docker_flags(export_root: str, mount_set: MountSet) -> list[str]:
         if m.mode == "rw":
             flags += ["-v", f"{export_root}/{m.path}:{export_root}/{m.path}"]
     return flags
-
-
-def resolve_sandbox_env(step_env: dict[str, str | None] | None, *,
-                        host_env: Mapping[str, str] | None = None,
-                        secrets: Mapping[str, str] | None = None,
-                        export_root: str | None = None) -> dict[str, str]:
-    """Fixed safe base (PATH/HOME/LANG/LC_ALL/TERM) + the step's declared
-    ``env:`` mapping only. A declared value of ``None`` inherits the host
-    value; the global ``env_allowlist`` is never consulted and the LLM key is
-    never auto-added (NFR-3.1 / BR-9).
-
-    ``secrets`` (019) carries the per-step resolved secret env - injected last,
-    so a declared ref is authoritative over any same-named ``env:`` entry. It
-    arrives only from ``step_secret_env``, which maps only the refs the step
-    declared, so no secret ever reaches an undeclaring step.
-
-    ``export_root`` is the container-side path of the mounted workspace/export
-    root. When given, the literal token ``{export}`` in declared values (never
-    in the base env, never in secrets) is replaced with it, so recipes can
-    point absolute-path env vars (CARGO_HOME, GOPATH, ...) at bind-mounted
-    locations without knowing the host path. The token survives verbatim when
-    no root is available (e.g. host-run steps)."""
-    source = os.environ if host_env is None else host_env
-    env = dict(SANDBOX_ENV_BASE)
-    declared: set[str] = set()
-    for name, value in (step_env or {}).items():
-        declared.add(name)
-        if value is None:
-            if name in source:
-                env[name] = source[name]
-        else:
-            env[name] = value
-    for name, value in (secrets or {}).items():
-        env[name] = value
-    if export_root is not None:
-        for name in declared:
-            value = env.get(name)
-            if isinstance(value, str) and "{export}" in value:
-                env[name] = value.replace("{export}", export_root)
-    return env
 
 
 _KNOWN_READ_SUBCOMMANDS = frozenset({
@@ -680,15 +531,6 @@ def select_backend(platform: str, probe_result: ProbeResult) -> type["Sandbox"]:
     return DockerBackend
 
 
-def command_argv(command: str) -> list[str]:
-    """Translate a command string into a sandbox argv. Simple commands are
-    shlex-split and run argv-style; shell-metacharacter commands run via the
-    container's shell (backward compatible with unit-2's classification)."""
-    if needs_shell(command):
-        return ["/bin/sh", "-c", command]
-    return split_command(command)
-
-
 # ---------------------------------------------------------------------------
 # Command runner seam (unit tests inject this - NOT monkeypatching)
 # ---------------------------------------------------------------------------
@@ -733,33 +575,6 @@ _default_runner = SubprocessRunner()
 # ---------------------------------------------------------------------------
 # Sandbox surface
 # ---------------------------------------------------------------------------
-
-
-class Sandbox(ABC):
-    @abstractmethod
-    def run(self, request: SandboxExecutionRequest) -> SandboxExecutionResult: ...
-
-    @abstractmethod
-    def close(self) -> None: ...
-
-    def cancel(self, reason: str = "cancelled") -> None:
-        """Best-effort cancellation. The default is a no-op: close() remains
-        the resource-reaping guarantee; backends with live containers override
-        this to stop them promptly."""
-        return None
-
-    def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
-        """Run a setup hook at the step boundary (052). The default is a no-op
-        so fakes and legacy backends without setup stay compatible."""
-        return None
-
-    @property
-    def infra_error(self) -> SandboxError | None:
-        """The sticky sandbox infra failure (030, D1/D2), or None. Backends
-        that classify daemon-side failures override this; the default keeps
-        every other Sandbox implementation healthy-sandbox compatible."""
-        return None
 
 
 def _guard_git(request: SandboxExecutionRequest,
@@ -1789,35 +1604,6 @@ def resolve_ignored_paths(repo: str | Path,
         if token:
             ignored.add(token)
     return frozenset(ignored)
-
-
-def isolation_state_dir(cfg: PipelineConfig) -> Path:
-    """The resolved host-only isolation state dir (host-side caches + audit)."""
-    iso = cfg.isolation or IsolationConfig()
-    return Path(iso.state_dir).expanduser()
-
-
-def resolved_seccomp_profile(cfg: PipelineConfig) -> str | None:
-    """The pipeline's seccomp profile with any ``bundled:<name>`` sentinel
-    expanded to a real host path (025). A raw path passes through unchanged
-    and is still validated by Docker at container-create time."""
-    return resolve_seccomp_profile(
-        cfg.isolation.seccomp_profile if cfg.isolation else None)
-
-
-def resolve_image_ref(image: str, environ: Mapping[str, str] | None = None) -> str:
-    """FABRIEK_DEV_IMAGE override (tag OR digest) → else the profile
-    image (digest-pinned) → if empty, fail fast AE-SBX-005."""
-    src = os.environ if environ is None else environ
-    override = src.get(IMAGE_ENV_OVERRIDE)
-    if override:
-        return override
-    if not image:
-        raise SandboxError(
-            f"AE-SBX-005: no pinned digest published and no "
-            f"{IMAGE_ENV_OVERRIDE} override - set {IMAGE_ENV_OVERRIDE} to a "
-            "dev image ref (docs/setup.md §2)")
-    return image
 
 
 _MODULE_TAG = __name__.rsplit(".", 1)[-1]

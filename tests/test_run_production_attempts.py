@@ -310,7 +310,8 @@ def test_failure_paths_record_attempts(tmp_path, fake_sandbox, fake_agents,
 
 def test_terminal_run_hydrates_from_the_final_state():
     final = {
-        "thread_id": "r1", "subject": "s", "attempt": 2, "max_attempts": 4,
+        "thread_id": "r1", "subject": "s", "pipeline": "pipeline.yaml",
+        "attempt": 2, "max_attempts": 4,
         "failed": False, "outcome": "success",
         "step_verdicts": {"review": "pass"}, "artifacts": {"dev": "body"},
         "notes": ["n"], "mechanical_notes": ["m"],
@@ -326,6 +327,8 @@ def test_terminal_run_hydrates_from_the_final_state():
     attempt.complete(None, StepOutcome.PASSED)
     live.record_step_result(attempt)
     run = Run.hydrate_from_state(final, live=live)
+    assert run.pipeline == "pipeline.yaml"
+    assert run.snapshot().extra["docs"] == {"plan": "p"}
     assert run.verdicts == {"review": "pass"}
     assert run.artifacts == {"dev": "body"} and run.notes == ["n"]
     assert run.verified_state == {"test": "exit 0"}

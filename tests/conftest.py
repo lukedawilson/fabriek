@@ -37,7 +37,7 @@ def _child_run_mode(monkeypatch):
 from fabriek.backends.docker.backend import (Sandbox, SandboxExecutionRequest,
                                         SandboxExecutionResult, SandboxError,
                                         is_git_mutation)
-from fabriek.backends.docker.proc import kill_process_tree
+from fabriek.core.execution.proc import kill_process_tree
 from fabriek.engine.stages import AgentResult, verdict_map
 from fabriek.core.failure import FailureClass
 from fabriek.core.verdict import (Verdict, VerdictChannelError,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 
 from fabriek.core.backend import BackendOpenRequest, ExecutionRequest
 from fabriek.core.orchestration import StepExecutor, compute_outcome
@@ -165,6 +166,93 @@ def test_sigterm_takes_the_same_cancellation_path():
                             capture_output=True, text=True)
     assert "exit 143" in result.stdout
     assert "restored True" in result.stdout
+
+
+def test_sigterm_reaches_the_run_interruption_path(tmp_path):
+    """SIGTERM must cancel the live backend session through run_pipeline, not
+    only exercise the signal handler in isolation."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    started_path = repo / "started"
+    (repo / "pipeline.yaml").write_text(f"""\
+name: sigterm-run
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+state_dir: .pr
+deps_policy: open
+agents_dir: agents
+steps:
+  - name: dev
+    command: "touch {started_path} && sleep 3"
+    on_pass: success
+""")
+    (repo / "plan.md").write_text("THE PLAN")
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"],
+                   cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"],
+                   cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True,
+                   capture_output=True)
+
+    code = """\
+import argparse
+import signal
+from pathlib import Path
+
+from fabriek.engine.cli import _install_sigterm_handler, _restore_sigterm_handler
+from fabriek.engine.graph import run_pipeline
+from tests.support.host_backend import HostProcessBackendProvider
+
+class Provider(HostProcessBackendProvider):
+    def open(self, request):
+        session = super().open(request)
+        original = session.cancel
+        async def cancel(reason):
+            Path("cancelled.txt").write_text(reason)
+            await original(reason)
+        session.cancel = cancel
+        return session
+
+previous = _install_sigterm_handler()
+try:
+    run_pipeline(
+        "pipeline.yaml",
+        argparse.Namespace(plan=Path("plan.md"), resume=None,
+                           max_attempts=None, no_viz=True),
+        backend_name="host", backend_providers=[Provider()])
+except SystemExit as exc:
+    print("exit", exc.code)
+finally:
+    _restore_sigterm_handler(previous)
+"""
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, PYTHONPATH=f"{root / 'src'}:{root}",
+               TEST_LLM_KEY="sk-test")
+    proc = subprocess.Popen([sys.executable, "-c", code], cwd=repo, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True)
+    started = started_path
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline and not started.exists():
+        if proc.poll() is not None:
+            out, err = proc.communicate()
+            raise AssertionError(
+                f"run entry point exited before the command started: {out}\n{err}")
+        time.sleep(0.05)
+    assert started.exists(), "run entry point never started the command"
+    proc.send_signal(signal.SIGTERM)
+    out, err = proc.communicate(timeout=30)
+    assert "exit 143" in out, (proc.returncode, out, err)
+    assert (repo / "cancelled.txt").read_text() == "interrupted"
 
 
 def test_interruption_checkpoint_update_does_not_duplicate_an_attempt():

@@ -23,9 +23,10 @@
 
 - `fabriek.backends.docker` implements the core contract over the existing
   run-scoped sandbox through `asyncio.to_thread`; it imports core only.
-- `fabriek.engine.compose` is the one engine module that names the container
-  adapter. It builds the registry and selects by name; extra providers are the
-  code-only test seam.
+- `fabriek.engine.compose` and `fabriek.engine.cli` are the only engine
+  modules that name a concrete adapter. `compose` builds the registry and
+  selects by name; extra providers are the code-only test seam. Shared
+  execution values and helpers live in `fabriek.core.execution`.
 - `tests/support/host_backend.py` is the test-only host-process backend. It is
   never exported from `fabriek` and is not user-selectable.
 
@@ -43,5 +44,6 @@
 
 `tests/test_core_import_direction.py` scans every core module with the AST and
 proves, in a fresh subprocess, that importing core reaches no engine, viz,
-reporting, or backend package. The backend adapter imports without loading the
-engine.
+reporting, or backend package. `tests/test_engine_import_direction.py` scans
+every engine module and allows a backend import only in `compose.py` and
+`cli.py`. The backend adapter imports without loading the engine.

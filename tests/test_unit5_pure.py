@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 
 from fabriek.core.config import EgressSpec, MountSpec
-from fabriek.backends.docker.egress_policy import (
+from fabriek.core.execution.egress_policy import (
     ALLOWLIST, BROWSER, EgressPolicy, TargetEntry, assemble_egress_policy,
     match_target,
 )
 from fabriek.backends.docker.backend import container_profile_key
-from fabriek.backends.docker.mounts import MountSet, resolve_mount_set
+from fabriek.core.execution.mounts import MountSet, resolve_mount_set
 from fabriek.backends.docker.step_workspace import plan_step_workspace
 from fabriek.backends.docker.sync_back import plan_sync_back
 

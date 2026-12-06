@@ -17,9 +17,9 @@ import pytest
 
 from fabriek.core.config import IsolationConfig
 from fabriek.core.config import MountSpec
-from fabriek.backends.docker.companions import Companion, CompanionSet
-from fabriek.backends.docker.egress_policy import EgressPolicy, TargetEntry
-from fabriek.backends.docker.mounts import MountSet, resolve_mount_set
+from fabriek.core.execution.companions import Companion, CompanionSet
+from fabriek.core.execution.egress_policy import EgressPolicy, TargetEntry
+from fabriek.core.execution.mounts import MountSet, resolve_mount_set
 from fabriek.backends.docker.backend import (
     AUDIT_MAX_BYTES, CONTAINER_REGISTRY, CmdResult, DEFAULT_DEV_IMAGE,
     PROXY_CPUS, PROXY_MEMORY, PROXY_READY_ATTEMPTS, PROXY_USER,
@@ -824,7 +824,7 @@ class TestStartupSandbox:
         packaged path before the exec payload is built, so the payload sees a
         plain path and emits the profile plus the cap-gated SYS_CHROOT add."""
         from fabriek.backends.docker.backend import startup_sandbox
-        from fabriek.engine.seccomp import chromium_userns_profile_path
+        from fabriek.core.execution.seccomp import chromium_userns_profile_path
 
         ws = tmp_path / "ws"
         ws.mkdir()
@@ -877,7 +877,7 @@ class TestBundledSeccompProfile:
     @staticmethod
     def _doc():
         from importlib.resources import files
-        traversable = files("fabriek.engine.seccomp").joinpath(
+        traversable = files("fabriek.core.execution.seccomp").joinpath(
             "chromium-userns.json")
         return json.loads(traversable.read_text(encoding="utf-8"))
 
@@ -958,7 +958,7 @@ class TestBundledSeccompProfile:
         """023: the public helper returns a real, readable host path to the
         bundled profile (what a consumer passes as
         ``isolation.seccomp_profile``)."""
-        from fabriek.engine.seccomp import chromium_userns_profile_path
+        from fabriek.core.execution.seccomp import chromium_userns_profile_path
 
         path = Path(chromium_userns_profile_path())
         assert path.is_file()
@@ -971,7 +971,7 @@ class TestResolveSeccompProfile:
     every known bundled name."""
 
     def test_bundled_sentinel_resolves_to_real_path(self):
-        from fabriek.engine.seccomp import (chromium_userns_profile_path,
+        from fabriek.core.execution.seccomp import (chromium_userns_profile_path,
                                                      resolve_seccomp_profile)
 
         resolved = resolve_seccomp_profile("bundled:chromium-userns")
@@ -979,30 +979,30 @@ class TestResolveSeccompProfile:
         assert Path(resolved).is_file()
 
     def test_unknown_bundled_name_lists_known(self):
-        from fabriek.engine.seccomp import resolve_seccomp_profile
+        from fabriek.core.execution.seccomp import resolve_seccomp_profile
 
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             resolve_seccomp_profile("bundled:unknown-name")
 
     def test_empty_bundled_name_lists_known(self):
-        from fabriek.engine.seccomp import resolve_seccomp_profile
+        from fabriek.core.execution.seccomp import resolve_seccomp_profile
 
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             resolve_seccomp_profile("bundled:")
 
     def test_none_passes_through(self):
-        from fabriek.engine.seccomp import resolve_seccomp_profile
+        from fabriek.core.execution.seccomp import resolve_seccomp_profile
 
         assert resolve_seccomp_profile(None) is None
 
     def test_raw_path_passes_through(self):
-        from fabriek.engine.seccomp import resolve_seccomp_profile
+        from fabriek.core.execution.seccomp import resolve_seccomp_profile
 
         assert resolve_seccomp_profile(
             "/host/chromium-userns.json") == "/host/chromium-userns.json"
 
     def test_bundled_profile_path_unknown_name(self):
-        from fabriek.engine.seccomp import bundled_profile_path
+        from fabriek.core.execution.seccomp import bundled_profile_path
 
         with pytest.raises(ValueError, match="bundled:chromium-userns"):
             bundled_profile_path("nope")
@@ -1010,7 +1010,7 @@ class TestResolveSeccompProfile:
     def test_sentinel_resolves_into_payload(self):
         """025: the resolved sentinel path reaches ``docker_create_payload``
         unchanged, producing the profile security-opt and the cap-add."""
-        from fabriek.engine.seccomp import resolve_seccomp_profile
+        from fabriek.core.execution.seccomp import resolve_seccomp_profile
 
         resolved = resolve_seccomp_profile("bundled:chromium-userns")
         payload = docker_create_payload(
@@ -1409,7 +1409,7 @@ class TestDeclaredCachesAndSyncExcludes:
 
     def test_no_engine_cache_whitelist_remains(self):
         import fabriek.backends.docker.backend as isolation
-        import fabriek.backends.docker.presets as presets
+        import fabriek.core.execution.presets as presets
         assert not hasattr(presets, "CACHE_DIRS")
         assert not hasattr(isolation, "discover_cache_paths")
 

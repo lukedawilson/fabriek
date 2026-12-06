@@ -17,9 +17,9 @@ from typing import TextIO
 import yaml
 from pydantic import ValidationError
 
-from fabriek.backends.docker.companions import CompanionError
+from fabriek.core.execution.companions import CompanionError
 from fabriek.engine.hostboundary import HostBoundaryError
-from fabriek.backends.docker.backend import SandboxError
+from fabriek.core.execution.boundary import SandboxError
 from fabriek.engine.secrets import SecretResolutionError
 
 TRACEBACK_ENV = "FABRIEK_TRACEBACK"

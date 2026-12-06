@@ -27,14 +27,14 @@ from .forbidden import ForbiddenRule, match_forbidden_command
 from .brief_prompt import render_brief_prompt
 from fabriek.core.verdict import RECORD_VERDICT_TOOL
 
-from fabriek.backends.docker.backend import (SandboxError, SandboxExecutionRequest, command_argv,
+from fabriek.core.execution.boundary import (SandboxError, SandboxExecutionRequest, command_argv,
                         resolve_sandbox_env)
 from .compose import execute_sandbox_request
 
 if TYPE_CHECKING:
     from openhands.sdk.agent.agent import Agent
 
-    from fabriek.backends.docker.backend import Sandbox
+    from fabriek.core.execution.boundary import Sandbox
 
 # 049, D3: the internal brief agent name is a fixed UUID4 string, never the
 # literal "brief", so a consumer vendoring a `brief.agent.md` cannot mint a

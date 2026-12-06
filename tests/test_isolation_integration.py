@@ -14,14 +14,14 @@ import threading
 import pytest
 
 from fabriek.core.config import IsolationConfig, MountSpec
-from fabriek.backends.docker.companions import Companion, CompanionSet
-from fabriek.backends.docker.egress_policy import EgressPolicy, TargetEntry
+from fabriek.core.execution.companions import Companion, CompanionSet
+from fabriek.core.execution.egress_policy import EgressPolicy, TargetEntry
 from fabriek.backends.docker.backend import (
     CONTAINER_REGISTRY, DockerBackend, SandboxExecutionRequest, SandboxError,
     SubprocessRunner, probe_docker, process_start,
     reap_orphaned_containers, resolve_effective_profile,
 )
-from fabriek.backends.docker.mounts import resolve_mount_set
+from fabriek.core.execution.mounts import resolve_mount_set
 from fabriek.backends.docker.step_workspace import StepWorkspace
 
 pytestmark = pytest.mark.docker

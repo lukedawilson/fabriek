@@ -6,7 +6,7 @@ that engine code and tests resolve through the engine namespace. Import the
 container backend itself from ``fabriek.backends`` directly.
 """
 
-from fabriek.backends.docker.backend import (
+from fabriek.core.execution import (
     EffectiveProfile,
     Sandbox,
     SandboxError,
