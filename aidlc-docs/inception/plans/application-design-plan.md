@@ -1,278 +1,253 @@
-# Application Design Plan - Unit 7 (Shared Core with a Local Backend Seam)
+# Unit-14 Application Design Plan - Public Backend Plugin API
 
 **Stage**: INCEPTION - Application Design
-**Status**: APPROVED (2026-12-05T18:49:06Z). User: "approve and continue".
-**Inputs**: approved `aidlc-docs/inception/requirements/unit-7-requirements.md`, approved `aidlc-docs/inception/plans/execution-plan.md`, reverse-engineering artifacts, current code in `src/fabriek/`
 
-**Scope note**: Domain Standards is blocking. This stage runs Domain Exposition before proposing component models. `services.md` is generated as a descent audit (helper -> value object -> entity method -> new entity -> domain service -> application service), not a service-layer proposal. No Repository, DAO, generic persistence abstraction, or new deployment topology is proposed. Detailed business rules and the ERD belong to Functional Design.
+**Status**: APPROVED (2026-12-06). User: "commit the docs, approve and continue".
+
+**Inputs**:
+- `aidlc-docs/inception/requirements/unit-14-requirements.md` (approved 2026-12-06T18:51:56Z)
+- `aidlc-docs/inception/requirements/unit-14-requirement-verification-questions.md`
+- `aidlc-docs/unit-14-intent-public-plugin-api.md`
+- `aidlc-docs/inception/plans/execution-plan.md` (approved 2026-12-06T19:00:19Z)
+- Current code under `src/fabriek/core`, `src/fabriek/engine`, `src/fabriek/backends/docker`, and tests.
+
+**Scope note**: Domain Standards requires exposition before model proposals.
+This plan asks only the decisions needed for component boundaries, contracts,
+and dependency direction. Detailed business rules, persistence, and the ERD
+remain in Functional Design. `services.md` is a descent audit, not a proposal
+for a service layer.
 
 ## Artifact Handling
 
-The prior Oct 25 Application Design artifacts are archived at
-`aidlc-docs/inception/application-design/archive/unit-1-3/`. The prior plan is
-archived at
-`aidlc-docs/inception/plans/application-design-plan-unit-1-3-archived.md`.
-They are historical context only.
+The approved unit-7 application-design artifacts were archived to
+`aidlc-docs/inception/application-design/archive/unit-7/`. The unit-7
+application-design plan was archived to
+`aidlc-docs/inception/plans/application-design-plan-unit-7-archived.md`.
+
+Unit-14 artifacts will be generated in
+`aidlc-docs/inception/application-design/` after all questions are answered.
 
 ## Design Plan Checklist
 
-- [x] Read the Application Design rules, approved requirements, approved execution plan, and current architecture
-- [x] Inspect and archive the prior unit-1-3 Application Design artifacts and plan
-- [x] Domain Exposition Q&A (questions below, answers recorded here)
-- [x] Analyze answers for ambiguity, contradictions, missing decisions, or merged options; ask follow-ups if needed
-- [x] Generate `components.md` - component definitions and responsibilities
-- [x] Generate `component-methods.md` - signatures and high-level purpose (business rules remain in Functional Design)
-- [x] Generate `services.md` - descent audit under Domain Standards
-- [x] Generate `component-dependency.md` - dependency matrix, allowed direction, communication patterns
-- [x] Generate `application-design.md` - consolidated design and requirements traceability
-- [x] Validate completeness and consistency, including every FR-7.x and NFR-7.x requirement
+- [x] Q-AD1 answered: public API package and dependency direction
+- [x] Q-AD2 answered: public contract shape
+- [x] Q-AD3 answered: registration bridge
+- [x] Q-AD4 answered: Docker conformance relationship
+- [x] Q-AD5 answered: bundled local backend plugin
+- [x] Q-AD6 answered: in-repo conformance seam
+- [x] Q-AD7 answered: version negotiation
+- [x] Q-AD8 answered: configuration and authentication handoff
+- [x] Q-AD9 answered: documentation deliverable
+- [x] Q-AD10 answered: contract compatibility tests and release gate
+- [x] Generate `components.md`
+- [x] Generate `component-methods.md`
+- [x] Generate `services.md` as a descent audit
+- [x] Generate `component-dependency.md`
+- [x] Generate `application-design.md`
+- [x] Validate every FR-14.x and NFR-14.x
 - [x] Present the Application Design approval gate
-- [x] Application Design approved by the user 2026-12-05T18:49:06Z
 
 ## Domain Exposition Questions (Phase 1)
 
-### Q-AD1 - Shared-core ownership and package boundary
+### Q-AD1. Public API package and dependency direction
 
-Unit 7 needs one shared core that owns orchestration, run state, fanout, and
-view projections without importing a backend. Choose where those components
-live and how the dependency direction is made clear.
+The public API must be a stable module inside the main Fabriek distribution,
+and plugins must not reach into the Fabriek implementation. Unit 14 also needs
+one source of truth for the public protocols, value types, and error taxonomy.
 
-A) Expand `fabriek/core` into the dependency-safe shared layer, with focused
-submodules for backend contract, orchestration, run model, fanout, and view
-projections. `fabriek/engine` keeps the Docker adapter and concrete stage
-implementations but imports the shared contract; `fabriek/viz` consumes the
-shared view projections. (Recommended)
+A) Keep the public API inside the main Fabriek distribution under
+`fabriek.plugin`, and make that module self-contained: protocols, frozen value
+types, capabilities, and errors. Fabriek core may import it; plugins import only
+`fabriek.plugin`, never `fabriek.core` or `fabriek.engine`. A loader-time import
+audit, conformance checks, and contract tests enforce the boundary. A separate
+distribution is deferred. (Recommended)
 
-B) Create a new top-level package such as `fabriek/runtime` for the shared
-components, leaving `fabriek/core` as configuration and value objects only.
+B) Ship a separate `fabriek-plugin-api` distribution that owns the
+`fabriek.plugin` package; Fabriek core imports it and external plugins depend
+only on it.
 
-C) Keep the shared abstractions inside `fabriek/engine` and enforce the
-dependency direction with import tests, without introducing a new package
-boundary.
-
-D) Other (please describe after [Answer]: tag below)
-
-[Answer]: A, with one refinement: the Docker adapter lives in its own
-internal package, for example `fabriek.backends.docker`, loaded and registered
-by the engine. It is not a public plugin API yet, but the package boundary and
-loader shape should be ready for entry-point discovery later. Every backend is
-a sibling at the same adapter boundary and goes through the same engine loader
-and registry. A future external distribution uses entry points or an explicit
-module override, and tests must be able to monkey-patch an external provider
-in through that loader without core knowing about it.
-
-### Q-AD2 - Backend lifecycle and async contract shape
-
-Requirements Q5 selects one asynchronous backend contract with a thin shim
-for the existing synchronous Docker path. Choose what a backend instance owns.
-
-A) A run-scoped backend session created by the factory. The session exposes
-asynchronous prepare, execute, export, cancel, and close operations; the
-Docker adapter implements them as a thin shim over the current per-run sandbox
-and startup path. (Recommended)
-
-B) A stateless backend with async operations per step; the orchestration layer
-creates and disposes any runtime resources around each step.
-
-C) Keep the current `Sandbox` lifecycle as the contract and put async,
-cancellation, and export orchestration in a separate adapter above it.
+C) Publish a separate top-level `fabriek_plugin` package name rather than a
+`fabriek.plugin` namespace, and have core import it.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A, with one addition: the session lifecycle also keeps a per-step
-`provision` phase alongside prepare, execute, export, cancel, and close, so the
-existing setup semantics stay behavior-preserving.
+[Answer]: B. Keep the public API inside the main Fabriek distribution under fabriek.plugin. Core may import it; plugins import only fabriek.plugin and never fabriek.core or fabriek.engine. A loader-time import audit, conformance checks, and contract tests enforce the boundary; a separate distribution is deferred.
 
-### Q-AD3 - Backend registry and selection surface
+### Q-AD2. Public contract shape
 
-Requirements FR-7.17 and Q8 require an internal registry, Docker as the
-default, and additive selection without changing existing invocations.
+The public contract needs a lifecycle that existing Docker and future
+Kubernetes implementations can satisfy without inheriting engine internals.
 
-A) A named registry and factory in the shared core. Docker is registered as
-the built-in default; an additive CLI flag and environment override select a
-registered backend by name; unknown or duplicate names fail loudly; the
-test-only host backend is registered only in test support. No external plugin
-discovery. (Recommended)
+A) Use `typing.Protocol` interfaces plus frozen dataclasses for requests,
+results, capabilities, configuration, and errors. No plugin must subclass a
+Fabriek base class. (Recommended)
 
-B) The same internal registry and factory, but selection stays code-only for
-unit 7; the additive user-facing selector is deferred.
+B) Use abstract base classes for providers and sessions, with Fabriek-owned
+base classes that plugins subclass.
 
-C) Select the backend in pipeline configuration rather than an invocation
-flag or environment override.
+C) Use protocols for providers but abstract base classes for sessions.
 
-D) Other (please describe after [Answer]: tag below)
+D) Other (please describe after [Answer]: A. Use typing.Protocol interfaces plus frozen dataclasses for requests, results, capabilities, configuration, and errors. No plugin must subclass a Fabriek base class. tag below)
 
-[Answer]: B. Keep the internal registry and factory, and keep backend
-selection code-only for unit 7. The engine composition takes an explicit
-registry and backend name so tests can register and select the host backend
-through the real factory. The CLI flag and environment selector are deferred.
+[Answer]: A. Add pytest contract-compatibility tests pinning the public import surface, protocol and method signatures, dataclass fields and defaults, capability and error taxonomy, version constants, and serialization round trips, as a release blocker. Also add Hypothesis property-based tests for serialization round trips, mapping and idempotence invariants, signature and field invariants, and generator quality.
 
-### Q-AD4 - Shared run model and persistence projection
+### Q-AD3. Registration bridge
 
-Requirements FR-7.8 requires a shared run model that serializes to the
-existing checkpoint and history without loss, while FR-7.3 keeps the current
-SQLite checkpoint and run history authoritative.
+The extension loader already imports explicit `module:Class` references and
+calls `Extension.register(registry)`. The internal backend registry is separate
+and currently registers only Docker in composition.
 
-A) Add immutable shared run and step-result value objects in the shared core.
-The existing `LoopState` and checkpoint schema remain the persistence
-projection; explicit mappers prove lossless round trips in both directions.
-Historical readers and the view model consume the shared model through those
-mappers. (Recommended)
+A) Define a small public `PluginRegistry` protocol with `add_backend(provider)`.
+The engine registry adapts to it, so an extension can register a backend the
+same way it registers a document loader. No entry-point discovery.
+(Recommended)
 
-B) Move `LoopState` and the checkpoint schema into the shared run model so
-there is one model rather than a model plus projection.
+B) Expose the engine `Registry` directly to plugins and add `add_backend` on it.
 
-C) Define only a shared protocol over the existing per-surface records and
-leave all concrete run models where they are.
+C) Add a separate `backends:` pipeline list with its own loader and validation
+path.
 
-D) Other (please describe after [Answer]: tag below)
+D) Other (please describe after [Answer]: A. Public `PluginRegistry` protocol with `add_backend(provider)`; the engine registry adapts it; registration uses the existing pipeline `extensions:` list and `Extension.register`, with no entry-point discovery.
 
-[Answer]: A. Add immutable shared run and step-result value objects in the
-shared core. Keep LoopState and the checkpoint schema as the authoritative
-persistence projection, with explicit lossless mappers in both directions.
-Historical readers and the view model consume the shared model through those
-mappers.
+[Answer]:
 
-### Q-AD5 - One step execution path
+### Q-AD4. Docker conformance relationship
 
-Requirements FR-7.7 requires command, action, agent, and brief steps to use one
-execution path, while retries, routing, and verdicts stay in the shared
-orchestration layer.
+Docker remains the default backend. Unit 14 also needs to prove that the
+public contract is implementable and that conformance is real.
 
-A) Add a shared `StepExecutor` that all stage-node kinds call with a common
-prepared execution request. The graph and stage nodes keep traversal,
-routing, retry, and verdict semantics; the backend only executes the prepared
-request; agent and brief terminal paths use the same executor. (Recommended)
+A) Wrap the existing internal Docker provider behind the public provider and
+session protocols. Keep Docker built in and default. Run the public conformance
+suite against it and against the bundled local backend plugin. (Recommended)
 
-B) Move the command, action, agent, and brief stage implementations into the
-shared orchestration package, leaving only graph wiring in `engine`.
+B) Move Docker out into an external plugin distribution now, and make the
+built-in default a tiny internal bootstrap that loads it.
 
-C) Share only the request and result value objects and keep the current
-per-step-kind execution branches.
+C) Keep Docker entirely internal and test the public contract only through the
+bundled local backend plugin.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Add a shared StepExecutor called by every stage-node kind with a
-common prepared execution request. Traversal, routing, retries, and verdicts
-stay in the shared orchestration and stage layer. The backend only executes
-the prepared request, and the agent and brief terminal paths use the same
-executor.
+[Answer]: A. Wrap the existing internal Docker provider behind the public provider and session protocols, keep Docker built in and the default, and run the public conformance suite against Docker and the bundled local backend plugin.
 
-### Q-AD6 - Fanout model and local launcher ownership
+### Q-AD5. Bundled local backend plugin
 
-Requirements FR-7.9 requires one shared fanout model and a local
-parent/child launcher, with one backend selected for the whole fanout. The
-codebase already has a stdlib-only thread-safe `FanoutProgress` model.
+The local host-process backend is a bundled plugin, not an example. It proves
+the same registration and conformance path that a future extracted Docker
+plugin will use.
 
-A) Promote `FanoutProgress` into the shared fanout component and add a small
-`FanoutOrchestrator` for launch, child observation, cancellation, and final
-result assembly. The existing local parent/child process launcher becomes an
-adapter behind that component; all entries use the backend selected once at
-fanout start. (Recommended)
+A) Ship a bundled local host-process backend plugin inside the main
+distribution under `src/fabriek/plugins/local/`. It implements the public
+`fabriek.plugin` API, registers through the normal plugin path, streams logs,
+executes a real pipeline, and passes conformance. It is selected by name,
+documented as trusted local execution without sandboxing, and is not a
+production default. Docker remains built in for now and may become a bundled
+plugin in a later unit. (Recommended)
 
-B) Keep `repo_fanout` and `FanoutProgress` where they are and define only an
-internal fanout interface for a future backend.
+B) Ship the bundled local backend as a separately installable distribution that
+is still packaged and released with Fabriek.
 
-C) Build a new fanout model and orchestrator and leave the existing progress
-model as a compatibility view.
+C) Keep the local backend under `tests/support/` only and do not ship it as a
+plugin.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Promote FanoutProgress into the shared fanout component. Add a
-small FanoutOrchestrator for launch, child observation, cancellation, and
-final result assembly. The local parent/child process launcher becomes an
-adapter behind it, and one backend is selected for the whole fanout at launch.
+[Answer]: A. Ship a bundled local host-process backend plugin inside the main distribution under `src/fabriek/plugins/local/`; implement the public `fabriek.plugin` API, register through the normal plugin path, stream logs, execute a real pipeline, pass conformance, and select by name. Document it as trusted local execution without sandboxing, not a production default.
 
-### Q-AD7 - Shared view-model boundary
+Docker extraction note: design `fabriek.plugin` against Docker's current needs now; keep Docker built in for unit 14 and extract it to `src/fabriek/plugins/docker/` in a follow-up unit.
 
-Requirements FR-7.10 requires a shared view model behind the current local
-graph, stage, fanout, and history experience, without a UI redesign.
+### Q-AD6. In-repo conformance seam
 
-A) Add a shared read-model component that produces the existing page payloads
-from injected run and fanout sources. The viz server and page adapters consume
-it; existing `runs_view` projections move behind the same component where they
-fit; the UI markup and asset pipeline stay unchanged. (Recommended)
+External authors need a way to check compatibility themselves. Fabriek CI also
+needs to protect the published contract without a separate package or CLI.
 
-B) Keep `viz/runs_view.py` as the shared view layer, adding only the fanout
-projection needed for the shared fanout model.
+A) Expose the conformance suite in the main distribution, for example
+`fabriek.plugin.conformance`, with a public `run_conformance(provider)` or
+`assert_conforms(provider)` seam that accepts the plugin provider or its
+session factory. Fabriek CI calls it against Docker and the bundled local
+backend plugin. External authors call the same seam from their own tests with
+their plugin. It is not an approval or support gate. (Recommended)
 
-C) Define a new shared UI contract and adapt each current view separately,
-allowing markup changes where necessary.
+B) Keep the conformance tests in the main repository and tell authors to
+copy them.
 
-D) Other (please describe after [Answer]: tag below)
-
-[Answer]: A. Add a shared read-model component that produces the existing
-page payloads from injected run and fanout sources. The viz server and page
-adapters consume it, existing runs_view projections move behind it where they
-fit, and the UI markup and asset pipeline stay unchanged.
-
-### Q-AD8 - Test-only host backend placement
-
-Requirements FR-7.17 and NFR-7.7 require a non-production host-process backend
-that proves the real factory and shared orchestration without Docker and
-without monkeypatching `startup_sandbox`.
-
-A) Put the adapter under `tests/support/`, register it through the real
-internal registry in tests, and run a minimal real pipeline through the real
-orchestration and factory. It is never exported from the runtime package and
-is not user-selectable. (Recommended)
-
-B) Ship it in the runtime package under an explicit development-only backend
-name that is absent from production help and defaults.
-
-C) Provide it as a standalone example script that constructs the shared
-components directly and does not use the production factory.
+C) Ship a standalone conformance CLI instead of a callable seam.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Put the host-process adapter under `tests/support/`, register
-it through the real internal registry in tests, and run a minimal real
-pipeline through the real orchestration and factory. It is never exported
-from the runtime package and is not user-selectable.
+[Answer]: A. Expose an in-repo conformance seam such as `run_conformance(provider)` in `fabriek.plugin.conformance`. Fabriek CI runs it against Docker and the bundled local backend plugin; external authors pass their own plugin from their tests. No separate package or CLI. It is not an approval or support gate.
 
-### Q-AD9 - Dependency enforcement and removal sequencing
+### Q-AD7. Version negotiation
 
-Requirements FR-7.6 and FR-7.16 require an enforced dependency direction and
-reversible slices, while FR-7.2 requires zero user-facing breakage. Internal
-module movement may still require temporary adapters.
+Plugins are installed packages, not entry-point-discovered services. Fabriek
+must refuse an incompatible plugin before it can affect a run.
 
-A) Add import-direction tests and an explicit allowed-dependency matrix. In
-each slice, prove the new shared path while the old path is still present,
-switch the production call site, remove the duplicate path, and keep no
-long-lived compatibility shims. (Recommended)
+A) The public package defines one API-version constant and a declared major
+version on the provider. Fabriek accepts the same major, supports all minor
+releases on that major, and refuses an incompatible plugin at load time with a
+diagnostic naming both versions. (Recommended)
 
-B) Allow internal compatibility shims and deprecation windows across releases
-to reduce short-term churn, then remove them later.
+B) Rely on Python package metadata and let import errors surface naturally.
 
-C) Replace the old paths in one change after the full shared suite passes,
-with no intermediate compatibility adapters.
+C) Check only advertised capabilities, with no API-version handshake.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Add import-direction tests and an explicit allowed-dependency
-matrix. In each slice, prove the new shared path while the old path is still
-present, switch the production call site, remove the duplicate path, and keep
-no long-lived compatibility shims.
+[Answer]: A. Define one API-version constant in fabriek.plugin and a declared major version on each provider. Fabriek accepts the same major, supports all minor releases on that major, and refuses an incompatible plugin at load time with a diagnostic naming both plugin and Fabriek versions.
 
-### Q-AD10 - Domain model and ERD staging
+### Q-AD8. Configuration and authentication handoff
 
-Application Design must name components and signatures; Functional Design
-owns the detailed domain model and ERD.
+The plugin owns backend authentication. Fabriek core must not read the
+operator environment, acquire AKS credentials, or pass its control-plane token.
 
-A) Application Design defines only the value objects and ports needed to make
-component signatures precise. Functional Design then produces the domain
-model, invariants, relationships, and ERD for run, step, fanout, and backend
-session concepts. (Recommended)
+A) Pass a public `PluginConfig` mapping supplied explicitly by the operator or
+pipeline. The plugin owns credential acquisition, refresh, expiry, and clear
+failure. Core never injects inherited environment variables or secrets.
+(Recommended)
 
-B) Define the full domain model and ERD in Application Design so Functional
-Design only records business rules.
+B) Let plugins read `os.environ` directly, but document which variables are
+reserved.
 
-C) Keep all domain concepts in Functional Design, including the value objects
-used by Application Design signatures.
+C) Have core resolve backend credentials and pass resolved values to the
+plugin.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Application Design defines only the value objects and ports
-needed to make component signatures precise. Functional Design produces the
-domain model, invariants, relationships, and ERD for run, step, fanout, and
-backend session concepts.
+[Answer]: A. Pass the explicit backend configuration mapping from pipeline.yaml to the plugin. The plugin owns credential acquisition, refresh, expiry, and clear failure. Core does not inject inherited environment variables or secrets.
+
+### Q-AD9. Documentation deliverable
+
+The PyPI page and linked public docs are the product surface for an external
+agent building an AKS backend.
+
+A) Ship `docs/plugin-api.md` plus the PyPI README, a complete local example,
+and an AKS-oriented walkthrough covering imports, registration, lifecycle,
+value types, errors, capabilities, config, auth, packaging, conformance, and
+selection. The acceptance test is an external agent building a working backend
+from the PyPI URL without reading Fabriek source. (Recommended)
+
+B) Rely on public docstrings and a short README.
+
+C) Publish a separate documentation site with no repository-level guide.
+
+D) Other (please describe after [Answer]: A. Ship docs/plugin-api.md and the PyPI README, plus a complete local example and an AKS-oriented walkthrough; update the GitHub Pages docs site with the same material. Acceptance is an external agent can build and select an AKS backend from the PyPI page and linked docs without reading Fabriek source.
+
+[Answer]:
+
+### Q-AD10. Contract compatibility tests and release gate
+
+The public contract is now versioned. A release must fail if the published
+import surface or value shapes change unexpectedly.
+
+A) Add pytest contract-compatibility tests that pin the public import surface,
+protocol and method signatures, dataclass fields and defaults, capability and
+error taxonomy, version constants, and serialization round trips. They are a
+release blocker for unit 14. (Recommended)
+
+B) Rely on the conformance suite alone.
+
+C) Rely on manual API review before each release.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]:

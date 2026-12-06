@@ -1940,3 +1940,395 @@ present. `grep` shows no `fabriek.engine`, `fabriek.viz`, or
 
 **Timestamp**: 2026-12-06T14:26:27Z
 **Action**: Deleted `src/fabriek/engine/isolation.py`, the compatibility re-export facade for shared execution types. Every caller now imports `fabriek.core.execution` directly. Updated the code-generation plan, application-design component map, unit-14 and unit-15 intents, plan 086 records, and CHANGELOG. `tests/test_engine_import_direction.py`, focused lifecycle tests, ASCII, and em-dash checks pass. No merge.
+## Unit-14 Requirements Analysis started and Q2 registration direction
+
+**Timestamp**: 2026-12-06T17:23:52Z
+**User input**: "Next, a public surface for slotting in backends (e.g. AKS). We have an intent already, start functional requirements"; "For consistency, the mechanism for registering a new backend should mirror the one for registering a docs extension"; "That can mean changing the way docs extensions work if necessary"; "A"; "Will also need to be properly documented so an agent can build against it if I point them to https://pypi.org/project/fabriek/ and say 'go build me an AKS backend for this'".
+**Action**: Created the unit-14 requirement verification questions. Recorded Q2 as A: explicit module:Class registration through the pipeline extensions: list, public registry protocol add_backend, no entry-point discovery. Corrected the unit-14 intent from package entry points to explicit extension registration. Recorded the PyPI documentation acceptance criterion. No code, commit, push, or merge.
+
+## Unit-14 Q1 answer and contract-compatibility tests
+
+**Timestamp**: 2026-12-06T17:27:18Z
+**User input**: "A
+Versioning now becomes a thing, so we need extra tests to verify we don't break the contract"
+**Action**: Recorded Q1 A: a separate `fabriek-plugin-api` distribution with a versioned `fabriek.plugin` module. Added a hard contract-compatibility acceptance criterion covering the public import surface, value types, lifecycle signatures, capability and error taxonomy, version compatibility, and serialization or round-trip behavior. Updated the unit-14 state section. No code, commit, push, or merge.
+
+## Unit-14 requirements Q3 answer
+
+**Timestamp**: 2026-12-06T17:29:39Z
+**User input**: "A"
+**Action**: Recorded Q3 A: add `--backend NAME` to run and fanout commands plus `fabriek backend list` and `fabriek backend inspect NAME`; Docker remains the default. Updated the question file, aidlc-state Current Stage/Unit Order/unit-14 section, and this audit entry. Q4-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q4 lifecycle decision
+
+**Timestamp**: 2026-12-06T17:30:30Z
+**User input**: "A"
+
+**Decision**: Q4 is A. The public contract publishes the unit-7 async run-scoped lifecycle: prepare, provision, execute, export, cancel, and close, with public request, result, capability, and error value types. Recorded in the unit-14 question file, state file, and this audit. No code, commit, push, or merge.
+
+## Unit-14 Q4 viz clarification
+
+**Timestamp**: 2026-12-06T17:34:16Z
+**User input**: "agreed"
+**Action**: Recorded that the public backend lifecycle does not require plugins to build a viz. Plugins supply execution mechanics and execution facts; fabriek core keeps pipeline traversal, retries, verdicts, run state, fanout grouping, checkpoint projection, and the shared ViewReadModel/UI. Plugin-specific visual treatments are out of scope for unit 14.
+
+## Unit-14 Q5 plugin environment boundary
+
+**Timestamp**: 2026-12-06T17:35:22Z
+**User input**: "A"
+
+**Decision**: Q5 is A. A plugin receives only explicit plugin configuration, the workspace or prepared input, and the documented execution request. It does not receive inherited environment, secret store access, or control-plane credentials; secret resolution stays in shared core where possible. Recorded in the unit-14 question file, state file, and this audit. Q6-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q6 plugin trust
+
+**Timestamp**: 2026-12-06T17:52:27Z
+**User input**: "A - plugin is responsible for their own sandboxing, we're just the driver
+A plugin might just be to run on the local system for someone who doesn't want sandboxing and just wants a mechanical orchestrator"
+
+**Decision**: Q6 is A. Plugins are trusted in-process code with the operator's privileges and are responsible for their own sandboxing. Fabriek is the driver only. A plugin may run on the local system for an operator who does not want sandboxing and wants a mechanical orchestrator. Recorded in the unit-14 question file, state file, and this audit. Q7-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q7 capabilities and mandatory streaming logs
+
+**Timestamp**: 2026-12-06T18:35:06Z
+**User input**: "A"
+**Follow-up correction**: "Streaming logs No in the first public contract No No in the first public contract; durable status is the remote capability / We stream the logs in viz - this mustn't be lost"
+
+**Decision**: Q7 is A. Cancellation, workspace import, workspace export, and remote durable status are optional capabilities. Streaming logs are mandatory in the first public contract and must not be lost; every backend must provide a log or event stream or fail loudly. Docker and local host runners stream stdout/stderr; Kubernetes streams pod or Job logs. The shared core checks advertised capabilities and fails loudly when a required operation is unsupported. Recorded in the unit-14 question file, state file, and this audit. Q8-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q8 public API compatibility policy
+
+**Timestamp**: 2026-12-06T18:36:00Z
+**User input**: "A"
+
+**Decision**: Q8 is A. Each plugin declares its public API major version. Fabriek accepts the same major version, supports the current and previous minor releases, and refuses an incompatible plugin at load time with a clear diagnostic naming both plugin and fabriek versions. Recorded in the unit-14 question file, state file, and this audit. Q9-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q8 compatibility correction
+
+**Timestamp**: 2026-12-06T18:36:16Z
+**User input**: "But should support all minor releases on this major"
+**Decision**: Q8 is A, corrected so fabriek supports all minor releases within the accepted public API major version, not only the current and previous minor. Updated the unit-14 question file, state file, and this audit. Q9-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q9 Docker conformance and local example plugin
+
+**Timestamp**: 2026-12-06T18:39:01Z
+**User input**: "A for now" and "By 'ship one small example plugin', do you mean a usable 'execute locally' plugin?"
+
+**Decision**: Q9 is A. Docker remains the built-in default, implements the public backend contract, and is tested by the public conformance suite. The repository ships one usable local host-process example plugin, selected by name, that executes a real pipeline on the local machine, streams logs, and passes conformance. It is an example for trusted local use without sandboxing, not a production default. Recorded in the unit-14 question file, state file, and this audit. Q10-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q10 support framing correction
+
+**Timestamp**: 2026-12-06T18:41:51Z
+**User input**: "Do you mean, what must it prove to us? Nothing, it's their funeral. We're not SaaS, we don't approve or support anything"
+
+**Decision**: Q10 was reframed from an approval gate to a compatibility-help question. Fabriek does not approve, certify, or support external plugins. The pytest conformance suite and example plugin are self-service tools; fabriek CI runs them against Docker and the example to protect the public contract, and external authors may run them themselves. Unit 15's plugin runs the suite as our own release check, not as a support promise. The only technical gates are the load-time major-version check and capability checks. Q10 is pending with the new options. No code, commit, push, or merge.
+
+## Unit-14 Q10 conformance suite decision
+
+**Timestamp**: 2026-12-06T18:43:01Z
+**User input**: "A"
+
+**Decision**: Q10 is A. Ship a pytest-based conformance suite and a usable local example plugin. Fabriek CI runs the suite against Docker and the example to protect the public contract. External authors can run it themselves; it is not an approval, certification, or support gate. Unit 15's AKS plugin runs it as our own release check, not a support promise. Recorded in the unit-14 question file, state file, and this audit. Q11-Q12 remain unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q11 plugin failure and cancellation semantics
+
+**Timestamp**: 2026-12-06T18:47:11Z
+**User input**: "A unless this is a lot more work than C"
+
+**Decision**: Q11 is A. Plugin exceptions are wrapped in the public backend error taxonomy, the run fails, cleanup is attempted, and a plugin failure is never reported as success. Cancellation and cleanup are deterministic and bounded where the contract can enforce them. A is not materially more work than C: the shared core already owns the error taxonomy and cancellation/cleanup path, so A is one central wrapper plus tests, while C pushes mapping into every plugin and still requires core validation. Recorded in the unit-14 question file and state file. Q12 remains unanswered. No code, commit, push, or merge.
+
+## Unit-14 Q12 fanout backend selection
+
+**Timestamp**: 2026-12-06T18:47:59Z
+**User input**: "A"
+
+**Decision**: Q12 is A. One backend applies to the whole fanout invocation; mixed-backend fanout is out of scope. Recorded in the unit-14 question file, state file, and this audit. All twelve requirements questions are now answered. No code, commit, push, or merge.
+
+## Unit-14 requirements document created
+
+**Timestamp**: 2026-12-06T18:50:35Z
+**Action**: Created `aidlc-docs/inception/requirements/unit-14-requirements.md` with status REQUIREMENTS DRAFT - AWAITING USER APPROVAL (2026-12-06). The document records all Q1-Q12 answers, plugin-owned authentication, the PyPI documentation acceptance criterion, contract-compatibility tests, Security/Resiliency/PBT compliance, and the key requirements summary. Updated aidlc-state Current Stage, Unit Order, and the unit-14 section. No code, commit, push, or merge.
+
+## Unit-14 requirements approved
+
+**Timestamp**: 2026-12-06T18:51:56Z
+**User input**: "3"
+
+**Decision**: Requirements Analysis for unit 14 is approved (Approve & Continue). The requirements document `aidlc-docs/inception/requirements/unit-14-requirements.md` is now APPROVED. The next stage is Workflow Planning. No code, commit, push, or merge.
+
+## Unit-14 Workflow Planning plan created
+
+**Timestamp**: 2026-12-06T18:53:36Z
+**Action**: Created `aidlc-docs/inception/plans/execution-plan.md` for unit 14 with status DRAFT - AWAITING WORKFLOW PLANNING APPROVAL (2026-12-06). The old unit-7 plan was archived as `execution-plan-unit-7-archived.md`. The plan covers Application Design, Functional Design, Keep it DRY, NFR Requirements, Code Generation, and Build and Test, with User Stories, Units Generation, NFR Design, and Infrastructure Design skipped. No code, commit, push, or merge.
+
+## Unit-14 Workflow Planning approval
+
+**Timestamp**: 2026-12-06T19:00:19Z
+**User input**: "approve and continue"
+
+**Decision**: The unit-14 execution plan is approved. Workflow Planning is complete and Application Design is next. The approved plan keeps risk High because the public contract is the main risk, implementation Moderate, and testing Complex, mitigated by the usable local example plugin. No code, commit, push, or merge.
+
+## Unit-14 Application Design started
+
+**Timestamp**: 2026-12-06T19:01:31Z
+**User input**: "approve and continue" (Workflow Planning approval)
+
+**Decision**: Workflow Planning is approved. Application Design started for unit 14. Created `aidlc-docs/inception/plans/application-design-plan.md` with Q-AD1 to Q-AD10. Q-AD1 is asked; Q-AD2 to Q-AD10 remain pending. No code, commit, push, or merge.
+
+
+## Unit-14 Application Design Q-AD1 answer
+
+**Timestamp**: 2026-12-06T19:03:26Z
+**User input**: "A"
+
+**Decision**: Q-AD1 is A. A separate fabriek-plugin-api distribution provides the versioned fabriek.plugin module. fabriek imports the public types from it; external plugins import only fabriek.plugin and never fabriek.core or fabriek.engine. No plugin import from core. Recorded in the application design plan and state file. Q-AD2 is asked; Q-AD3 to Q-AD10 remain pending. No code, commit, push, or merge.
+
+## Unit-14 Application Design Q-AD2 answered
+
+**Timestamp**: 2026-12-06T19:06:12Z
+**User input**: "A"
+
+**Decision**: Q-AD2 is A: use typing.Protocol interfaces plus frozen dataclasses for public requests, results, capabilities, configuration, and errors. No plugin must subclass a Fabriek base class. Recorded in the application-design plan and state file. Q-AD3 is asked; Q-AD4 to Q-AD10 remain pending. No code, commit, push, or merge.
+
+## Unit-14 Q-AD3 registration bridge
+
+**Timestamp**: 2026-12-06T19:07:09Z
+**User input**: "A"
+
+**Decision**: Q-AD3 is A. Use a public `PluginRegistry` protocol exposing `add_backend(provider)`; the engine registry adapts it; registration goes through the existing pipeline `extensions:` list and `Extension.register`, with no entry-point discovery. Recorded in the application design plan, state, and this audit. Q-AD4 asked. No code, commit, push, or merge.
+
+## Unit-14 Q1 in-distribution public module
+
+**Timestamp**: 2026-12-06T19:09:00Z
+**User input**: "Wait, I'm thinking - given fabriek will always be present on the box with the plugin, is there any need to have the api as a separate package at this point? I don't think it gains us much." then "Agreed"
+
+**Decision**: Q1 is B. Keep the stable `fabriek.plugin` module inside the main `fabriek` distribution. External plugins depend on `fabriek` but import only `fabriek.plugin`, never `fabriek.core` or `fabriek.engine`. A loader-time import audit rejects internal imports and literal dynamic-import targets; contract-compatibility tests and conformance checks enforce the boundary. A separate `fabriek-plugin-api` distribution is deferred until there is a real need. Recorded in the requirements, question file, application-design plan, state file, and this audit. No code, commit, push, or merge.
+
+## Unit-14 Q-AD4 Docker conformance
+
+**Timestamp**: 2026-12-06T19:13:27Z
+**User input**: "A"
+
+**Decision**: Q-AD4 is A. Wrap the existing internal Docker provider behind the public provider and session protocols, keep Docker built in and the default, and run the public conformance suite against Docker and the example plugin. Q-AD5 is next. No code, commit, push, or merge.
+
+## Unit-14 Q-AD5 bundled plugin correction
+
+**Timestamp**: 2026-12-06T19:15:21Z
+**User input**: "Maybe not examples? We plan to extract the docker backend into a plugin in a future version, so the model is bundled plugins, not examples"
+
+**Decision**: The local host-process backend is a bundled plugin, not an example. Q-AD5 now asks where the bundled local backend plugin lives; the recommended option is a bundled package under `src/fabriek/plugins/local/` implementing `fabriek.plugin`, registered through the normal plugin path, with real execution, logs, and conformance, documented as trusted unsandboxed local execution and not a production default. Docker remains built in for now and may become a bundled plugin later. Question file, requirements, application-design plan, state, and this audit use bundled-plugin wording. No code, commit, push, or merge.
+
+## Unit-14 Q-AD5 bundled local plugin and Docker extraction deferral
+
+**Timestamp**: 2026-12-06T19:18:57Z
+**User input**: Q-AD5 A; "OK" for the Docker extraction recommendation.
+
+**Decision**: Q-AD5 is A. Ship a bundled local host-process backend plugin inside the main distribution under `src/fabriek/plugins/local/`, implemented against `fabriek.plugin`, registered through the normal plugin path, with real execution, logs, conformance, and selection by name. It is trusted local execution without sandboxing, not a production default. Docker remains built in for unit 14; design the public contract against Docker's current needs now and extract Docker to `src/fabriek/plugins/docker/` in a follow-up unit. Recorded in the application design plan, state file, and this audit. Q-AD6 asked; Q-AD7-Q-AD10 pending. No code, commit, push, or merge.
+
+## Unit-14 Q-AD6 in-repo conformance seam
+
+**Timestamp**: 2026-12-06T19:20:42Z
+**User input**: "No need for a separate package, but can we expose a seam that the plugin can be passed to?"
+
+**Decision**: Q-AD6 is A. Expose an in-repo conformance seam such as `run_conformance(provider)` in `fabriek.plugin.conformance`. Fabriek CI runs it against Docker and the bundled local backend plugin. External authors pass their own plugin from their tests. No separate package or CLI. It is not an approval or support gate. Q-AD7 remains to be asked. No code, commit, push, or merge.
+
+## Unit-14 Q-AD7 version negotiation decision
+
+**Timestamp**: 2026-12-06T19:21:53Z
+**User input**: "A"
+
+**Decision**: Q-AD7 is A. The public package defines one API-version constant and each provider declares its supported major version. Fabriek accepts the same major, supports all minor releases on that major, and refuses an incompatible plugin at load time with a diagnostic naming both plugin and Fabriek versions. Recorded in the application design plan and state file. Q-AD8 was then asked. No code, commit, push, or merge.
+
+## Unit-14 Q-AD8 configuration and authentication handoff
+
+**Timestamp**: 2026-12-06T19:26:41Z
+**User input**: "I think that's fine for now, so everything goes together in pipeline.yaml"
+
+**Decision**: Q-AD8 is A. The selected backend receives an explicit public PluginConfig mapping supplied by the operator or pipeline. For now the canonical home is the top-level backend configuration mapping in pipeline.yaml; there is no separate backend config file. The plugin owns credential acquisition, refresh, expiry, and fail-loud behavior. Core does not merge os.environ, resolve backend credentials, or pass its control-plane token. Recorded in the unit-14 application design plan, state file, and this audit. Q-AD9-Q-AD10 remain pending. No code, commit, push, or merge.
+
+## Unit-14 Q-AD9 documentation deliverable
+
+**Timestamp**: 2026-12-06T19:27:43Z
+**User input**: "A, plus updating the docs we have on github pages"
+
+**Decision**: Q-AD9 is A. Ship docs/plugin-api.md and the PyPI README, plus a complete bundled local backend plugin walkthrough and an AKS-oriented walkthrough. The GitHub Pages documentation site must also be updated with the plugin API material. Acceptance is an external agent can build, package, register, test, and select an AKS backend from the PyPI page and linked docs without reading Fabriek source. Recorded in the application design plan, state file, and this audit. Q-AD10 remains to be asked. No code, commit, push, or merge.
+
+## Unit-14 Q-AD10 contract compatibility and PBT
+
+**Timestamp**: 2026-12-06T19:28:41Z
+**User input**: "A - PBT would make sense here"
+
+**Decision**: Q-AD10 is A. Add pytest contract-compatibility tests pinning the public import surface, protocol and method signatures, dataclass fields and defaults, capability and error taxonomy, version constants, and serialization round trips, as a release blocker. Also add Hypothesis property-based tests for serialization round trips, mapping and idempotence invariants, signature and field invariants, and generator quality. All Q-AD1 to Q-AD10 are answered; Application Design artifacts are next. No code, commit, push, or merge.
+
+## Unit-14 Application Design artifacts generated
+
+**Timestamp**: 2026-12-06T19:41:53Z
+**User input**: "approve and continue"
+
+**Decision**: Generated the unit-14 application design artifacts under `aidlc-docs/inception/application-design/`: `components.md`, `component-methods.md`, `services.md`, `component-dependency.md`, and `application-design.md`. Added an explicit traceability table covering FR-14.1 through FR-14.26 and NFR-14.1 through NFR-14.13. Updated the application-design plan checklist and status, the AI-DLC state, and this audit. The artifacts are untracked and not committed. No code, commit, push, or merge.
+
+## Unit-14 Application Design approval
+
+**Timestamp**: 2026-12-06T19:55:50Z
+**User input**: "commit the docs, approve and continue"
+
+**Decision**: Application Design is approved. The five application-design artifacts and the 39-ID requirement traceability are accepted. The plan status is APPROVED, the state advances to Functional Design next, and the unit-14 docs are committed on `docs/backend-plugin-api-plan` without code, push, or merge.
+
+
+## Unit-14 Functional Design started
+
+**Timestamp**: 2026-12-06T19:57:59Z
+**User input**: "continue"
+
+**Decision**: Application Design is approved and committed at `8ffd04e`. Functional Design is now in progress for the public backend plugin API. The plan is `aidlc-docs/construction/plans/unit-14-functional-design-plan.md`, with Q-FD1 asked and Q-FD2 to Q-FD6 pending. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD1
+
+**Timestamp**: 2026-12-06T20:06:59Z
+**User input**: "pk, approved"
+
+**Decision**: Q-FD1 is A. PluginDescriptor is an immutable value object, PluginRegistry is the aggregate of registered descriptors, BackendProvider is a factory for sessions, BackendSession is a run-scoped transient execution handle with no persistence, and PluginConfig is an immutable value object. No database aggregate exists for plugins or sessions. Q-FD2 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD2
+
+**Timestamp**: 2026-12-06T20:08:07Z
+**User input**: "A"
+
+**Decision**: Q-FD2 is A. The loader resolves explicit module:Class refs from the pipeline extensions list, imports them, instantiates them, checks the declared API version and required capabilities, and only then registers the descriptor. All failures are load-time errors naming the plugin and the mismatch. Q-FD3 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD3
+
+**Timestamp**: 2026-12-06T20:09:37Z
+**User input**: "A"
+
+**Decision**: Q-FD3 is A. PluginConfig is an immutable string-keyed mapping. The plugin defines and validates its own keys. Fabriek checks only that the value is a mapping, passes it to the selected plugin when opening a session, and never reads os.environ, resolves backend credentials, or passes its control-plane token. Missing or invalid credentials raise a public backend error before execution. Q-FD4 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD4
+
+**Timestamp**: 2026-12-06T20:10:48Z
+**User input**: "A unless this will be brittle"
+
+**Decision**: Q-FD4 is A, with a non-brittle lifecycle. BackendSession emits an ordered stream of log events. BackendCapabilities is immutable and checked by core before an optional operation; unsupported optional operations fail loudly. The session exposes an informational status (prepared, provisioned, executing, exported, closed); transitions may skip stages when the backend has no setup, core never gates scheduling on status, and close is idempotent. Q-FD5 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD5
+
+**Timestamp**: 2026-12-06T20:15:53Z
+**User input**: "A"
+
+**Decision**: Q-FD5 is A. run_conformance(provider) accepts a provider or provider factory and runs the public lifecycle assertions: registration, version, capabilities, prepare, provision, execute, log stream, export, cancel, close, and a missing-credential failure case. It returns a structured result. It does not require a live cloud identity; provider-specific live checks stay in that plugin's own tests. Q-FD6 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD6
+
+**Timestamp**: 2026-12-06T20:16:40Z
+**User input**: "A"
+
+**Decision**: Q-FD6 is A. The bundled local backend plugin is a normal plugin under `src/fabriek/plugins/local/`, implementing `fabriek.plugin` and registering through the normal plugin path. Docker remains a built-in adapter that implements the same public protocols. Extracting Docker into `src/fabriek/plugins/docker/` later does not change the domain model or public types. Functional Design artifacts are now being generated. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design artifacts generated
+
+**Timestamp**: 2026-12-06T20:17:28Z
+**User inputs**: Q-FD1 A, Q-FD2 A, Q-FD3 A, Q-FD4 A with non-brittle lifecycle, Q-FD5 A, Q-FD6 A.
+
+**Decision**: Generated `domain-entities.md`, `business-rules.md`, `business-logic-model.md`, and `frontend-components.md` under `aidlc-docs/construction/unit-14/functional-design/`. All 39 FR-14.x and NFR-14.x identifiers are traced. The plan is awaiting Functional Design approval. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design approval
+
+**Timestamp**: 2026-12-06T20:19:13Z
+**User input**: "approved"
+
+**Decision**: Functional Design is approved. The four artifacts under `aidlc-docs/construction/unit-14/functional-design/` are accepted. Keep it DRY is now in progress. No code, commit, push, or merge.
+
+
+## Unit-14 Keep it DRY complete
+
+**Timestamp**: 2026-12-06T20:21:09Z
+**User input**: "approved" (Functional Design approval; Keep it DRY auto-executed under AIDLC)
+
+**Decision**: Generated `aidlc-docs/construction/unit-14/reuse-analysis.md` with 20 capabilities: 1 reuse, 8 extend, 3 generalize, 8 new. DRY-03 resolved the stale execution plan that described a separate fabriek-plugin-api distribution; the plan now names the in-distribution `fabriek.plugin` module and the reuse points. DRY-04 resolved the PluginRegistry/BackendRegistry and test-host/bundled-plugin duplicate risks by generalizing the existing registry and host backend. The FD `business-rules.md` now records the reuse points. Review gate passed; the stage is awaiting user approval. NFR Requirements is next. No code, commit, push, or merge.
+
+
+## Unit-14 Keep it DRY approval and NFR Requirements start
+
+**Timestamp**: 2026-12-06T20:22:05Z
+**User input**: "approved"
+
+**Decision**: Approved the Keep it DRY stage. The reuse analysis is approved with 20 capability decisions (1 reuse, 8 extend, 3 generalize, 8 new, 0 delete/merge). The execution plan is corrected to the in-distribution `fabriek.plugin` module and the bundled local backend plugin, and the Functional Design records the reuse points. NFR Requirements started with `aidlc-docs/construction/plans/unit-14-nfr-requirements-plan.md`. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR1 answered
+
+**Timestamp**: 2026-12-06T20:24:07Z
+**User input**: "A"
+
+**Decision**: Public-module import audit is a static AST scan of the plugin module tree for imports and literal importlib/__import__ targets. It rejects `fabriek.core`, `fabriek.engine`, `fabriek.backends`, `fabriek.viz` and `fabriek.reporting`; only `fabriek.plugin`, the standard library and the plugin package are allowed. Runtime import tests cover the bundled local plugin and contract suite. The audit is a best-effort accidental-coupling guard, not a security boundary. NFR Q-NFR2 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR2 answered
+
+**Timestamp**: 2026-12-06T20:25:01Z
+**User input**: "A"
+
+**Decision**: No hard wall-clock timeout for trusted in-process plugin code. CI records plugin load time and full conformance runtime and fails only on a documented regression threshold, for example more than 2x the recorded baseline. Documentation states that a trusted plugin can block startup. NFR Q-NFR3 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR3 answered
+
+**Timestamp**: 2026-12-06T20:25:43Z
+**User input**: "A"
+
+**Decision**: Conformance runs in CI and locally with no network or cloud dependency. It uses temporary directories, a deterministic echo or short command for execute, real Docker and the bundled local backend plugin, explicit per-operation timeouts, and missing-credential plus unsupported-capability cases. NFR Q-NFR4 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR4 answered
+
+**Timestamp**: 2026-12-06T20:26:22Z
+**User input**: "A"
+
+**Decision**: Contract compatibility runs in CI on every pull request with snapshot tests for the public `__all__`, protocol and method signatures, dataclass fields and defaults, capability and error taxonomy, and version constants; Hypothesis round-trip and invariant properties; and a clean-venv test that installs the built wheel, imports only `fabriek.plugin`, and builds and loads a minimal plugin. All of it is a release blocker. NFR Q-NFR5 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR5 answered
+
+**Timestamp**: 2026-12-06T20:26:55Z
+**User input**: "A"
+
+**Decision**: Core emits structured lifecycle events with plugin name, session id, run id, operation, outcome, and duration. Core logs configuration key names and presence, never values. The plugin owns redaction of its own log output. The public LogEvent stream is mandatory. NFR Q-NFR6 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR6 answered and NFR artifacts generated
+
+**Timestamp**: 2026-12-06T20:28:22Z
+**User input**: "A"
+
+**Decision**: Local trusted in-process plugin model. No new listener, network service, credential store, or production HA/DR commitment. Bounded cancellation and cleanup, no false success, mandatory log stream, and fail-loud authentication, version, and capability errors remain. Production HA/DR, backup, multi-zone, incident response and formal change rules are N/A. Generated `aidlc-docs/construction/unit-14/nfr-requirements/nfr-requirements.md` and `tech-stack-decisions.md`. NFR Requirements is awaiting approval. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Requirements approval
+
+**Timestamp**: 2026-12-06T20:29:59Z
+**User input**: "approve and continue", then "Do NOT write code"
+
+**Decision**: Approved NFR Requirements. NFR-14.1-14.13, category dispositions, security and resiliency compliance, PBT obligations and TS-14.1-14.10 are recorded in `aidlc-docs/construction/unit-14/nfr-requirements/`. The next stage is Code Generation, plan only. No source or test code has been written. No commit, push, or merge.
+
+
+## Unit-14 Code Generation plan drafted
+
+**Timestamp**: 2026-12-06T20:30:43Z
+**User input**: "code generation plan, yes" then "Stop at the gate before code generation begins"
+
+**Decision**: Created `aidlc-docs/construction/plans/unit-14-code-generation-plan.md` (348 lines) as DRAFT - AWAITING USER APPROVAL. The plan defines ten TDD steps for the public module, registry, explicit registration and import audit, CLI and fanout selection, public lifecycle and Docker bridge, bundled local plugin, conformance seam, contract and PBT matrix, documentation, and full verification. No source or test code was written. The plan is stopped at the approval gate. No commit, push, or merge.
+
+
+## Unit-14 Code Generation plan approved for planning
+
+**Timestamp**: 2026-12-06T20:32:42Z
+**User input**: "agreed, commit the docs"
+
+**Decision**: Approved the code generation plan for planning purposes only. Implementation has not started because the user instructed "Do NOT write code". The plan at `aidlc-docs/construction/plans/unit-14-code-generation-plan.md` has ten TDD steps covering the public module, registry and descriptor, explicit loader registration and AST audit, CLI and fanout selection, public lifecycle and Docker bridge, bundled local plugin, conformance seam, contract and PBT matrix, documentation, and full verification. No source or test code has been written. No push or merge.

@@ -53,6 +53,33 @@ code? Will it actually go and look? Anything it could find, you find now:
   and scripts referencing it) and enumerate the results in the Dead code
   section with file:line.
 
+### 3a. Complexity checkpoint
+
+Before writing the full plan, compare the one-sentence requirement with what
+the research found. If the work needs any of the following, stop and present a
+complexity checkpoint inline before writing the plan:
+
+- a new service, container, background job or scheduler
+- a new secret store, credential, admin session or auth path
+- a new proxy branch, controller, write guard, settings merge or data transform
+- a migration, backfill, destructive cleanup or compatibility shim
+- a new probe, fixture, capture harness or live external system
+- more than two new subsystems, or a plan longer than roughly 150 lines
+
+The checkpoint must state:
+
+1. the requirement in one sentence, as the user said it
+2. the smallest version that satisfies that sentence
+3. every extra piece the research found, why it exists, and what it costs
+4. the options: ship the smallest version, accept the extra, split the work, or stop
+5. a recommendation, with the smallest version named first
+
+Do not write the full plan until the user chooses. If the user chooses the
+smallest version, delete the extra scope rather than carrying it forward.
+
+A plan that turns a simple-sounding request into a house of cards is a planning
+failure, not thoroughness.
+
 ## 4. Write the plan
 
 - Location: `planning-docs/<tier>/<NNN>-<slug>.md` where NNN is the highest
