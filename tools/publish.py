@@ -546,6 +546,28 @@ def main(argv: list[str] | None = None) -> int:
         else:
             git(root, "add", "-A")
             git(root, "commit", "-m", f"release: {tag}")
+        git(root, "fetch", "--tags", "origin")
+        before = git(root, "rev-parse", f"origin/{args.base}").strip()
+        guard = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("release_guard.py")),
+                "commit",
+                "--rev",
+                "HEAD",
+                "--before",
+                before,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        if guard.returncode != 0:
+            raise PublishError(
+                guard.stderr.strip()
+                or guard.stdout.strip()
+                or "release guard rejected the release commit"
+            )
         git(root, "tag", "-a", tag, "-m", f"release {tag}")
         git(root, "push", "origin", branch)
         git(root, "push", "origin", tag)

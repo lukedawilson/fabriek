@@ -155,9 +155,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install guard dependency
+        run: pip install packaging
+      - name: Verify the release commit is release-only
+        env:
+          BEFORE: ${{ github.ref_type == 'branch' && github.event.before || '' }}
+        run: |
+          python tools/release_guard.py commit --rev HEAD --before "$BEFORE"
       - name: Create and push the release tag
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
