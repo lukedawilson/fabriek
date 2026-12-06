@@ -29,6 +29,8 @@ LOOP_STATE_KEYS: tuple[str, ...] = (
     "verified_state",
     "retry_target",
     "thread_id",
+    "started_at",
+    "finished_at",
     "brief_hashes",
     "brief_retries",
     "artifacts",
@@ -84,6 +86,8 @@ def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
               if k in state}
     raw_outcome = state.get("outcome")
     run_id = str(state.get("thread_id") or state.get("run_id") or "")
+    records = tuple(
+        _record(raw) for raw in (state.get("step_attempts") or ()))
     return RunSnapshot(
         run_id=run_id,
         subject=str(state.get("subject") or ""),
@@ -93,8 +97,10 @@ def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
         attempt=int(state.get("attempt") or 1),
         max_attempts=int(state.get("max_attempts") or 1),
         failed=bool(state.get("failed")),
-        step_attempts=tuple(
-            _record(raw) for raw in (state.get("step_attempts") or ())),
+        step_attempts=records,
+        step_results=tuple(
+            record.to_step_result() for record in records
+            if record.outcome is not None),
         verdicts=dict(state.get("step_verdicts") or {}),
         artifacts=dict(state.get("artifacts") or {}),
         verified_state=dict(state.get("verified_state") or {}),
@@ -110,6 +116,8 @@ def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
         resume_prefix=tuple(state.get("resume_prefix") or ()),
         commit_allowed=bool(state.get("commit_allowed")),
         state_dir=str(state.get("state_dir") or ""),
+        started_at=str(state.get("started_at") or ""),
+        finished_at=str(state.get("finished_at") or ""),
         tooling_paths=tuple(state.get("tooling_paths") or ()),
         fanout=fanout,
         extra=extra,
@@ -139,6 +147,8 @@ def loop_state_from_run_snapshot(snapshot: RunSnapshot) -> dict:
         "verified_state": dict(snapshot.verified_state),
         "retry_target": snapshot.retry_target,
         "thread_id": snapshot.run_id,
+        "started_at": snapshot.started_at,
+        "finished_at": snapshot.finished_at,
         "brief_hashes": dict(snapshot.brief_hashes),
         "brief_retries": dict(snapshot.brief_retries),
         "artifacts": dict(snapshot.artifacts),

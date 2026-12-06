@@ -19,6 +19,7 @@ from fabriek.core.backend import (
     ExportRequest,
     PrepareRequest,
 )
+from fabriek.core.execution import SandboxExecutionRequest
 
 
 class _FakeSandbox:
@@ -115,16 +116,25 @@ def test_prepare_rejects_an_unmaterialised_export(monkeypatch, tmp_path):
         asyncio.run(session.prepare(PrepareRequest(str(tmp_path), "/s")))
 
 
-def test_session_uses_the_core_execution_request(monkeypatch, tmp_path):
+def test_session_uses_the_payload_or_translates_a_payload_free_request(
+        monkeypatch, tmp_path):
     sandbox = _FakeSandbox(str(tmp_path))
     session = _session(monkeypatch, sandbox, tmp_path)
     prepared = object()
     request = ExecutionRequest(command="pytest", payload=prepared)
     asyncio.run(session.execute(request))
     assert sandbox.runs == [prepared]
-    plain = ExecutionRequest(command="pytest")
+
+    plain = ExecutionRequest(command="pytest -q", cwd="/w",
+                             env={"A": "B"}, timeout=5.0, network=True)
     asyncio.run(session.execute(plain))
-    assert sandbox.runs[1] is plain
+    translated = sandbox.runs[1]
+    assert isinstance(translated, SandboxExecutionRequest)
+    assert translated.argv == ["pytest", "-q"]
+    assert translated.cwd == "/w"
+    assert translated.env == {"A": "B"}
+    assert translated.timeout == 5.0
+    assert translated.network is True
 
 
 def test_export_reports_written_read_only_and_zero_execution_runs(monkeypatch, tmp_path):

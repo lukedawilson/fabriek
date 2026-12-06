@@ -190,7 +190,7 @@ deps_policy: open
 agents_dir: agents
 steps:
   - name: dev
-    command: "touch {started_path} && sleep 3"
+    command: "touch {started_path} && sleep 20"
     on_pass: success
 """)
     (repo / "plan.md").write_text("THE PLAN")
@@ -250,9 +250,12 @@ finally:
         time.sleep(0.05)
     assert started.exists(), "run entry point never started the command"
     proc.send_signal(signal.SIGTERM)
-    out, err = proc.communicate(timeout=30)
+    cancelled_at = time.monotonic()
+    out, err = proc.communicate(timeout=10)
+    elapsed = time.monotonic() - cancelled_at
     assert "exit 143" in out, (proc.returncode, out, err)
     assert (repo / "cancelled.txt").read_text() == "interrupted"
+    assert elapsed < 10.0, f"cancellation waited for the command ({elapsed:.1f}s)"
 
 
 def test_interruption_checkpoint_update_does_not_duplicate_an_attempt():

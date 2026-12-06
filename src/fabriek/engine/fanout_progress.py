@@ -119,6 +119,7 @@ class FanoutProgress:
     def repo_started(self, repo: str) -> None:
         with self._lock:
             self._state = "running"
+            self._aggregate.repo_started(repo)
 
     def entry_planned(self, repo: str, payload: dict[str, str]) -> None:
         with self._lock:
@@ -194,6 +195,8 @@ class FanoutProgress:
                     entry.abort("repository finished")
                     if not entry.finished_at:
                         entry.finished_at = now
+            self._aggregate.repo_finished(
+                repo, "success" if outcome.upper() == "SUCCESS" else "failure")
             if outcome == "SUCCESS":
                 return
             if not any(e.slug != _PLACEHOLDER for e in rows):
@@ -211,6 +214,8 @@ class FanoutProgress:
             self._finished_at = _utc_now()
             self._interrupted = bool(interrupted)
             self._exit_code = exit_code
+            if self._interrupted:
+                self._aggregate.cancel("interrupted")
             self._aggregate.finish()
 
     def snapshot(self) -> dict[str, object]:

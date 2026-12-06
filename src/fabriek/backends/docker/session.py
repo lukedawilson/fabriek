@@ -12,6 +12,15 @@ import asyncio
 import os
 from collections.abc import Callable, Mapping
 
+from fabriek.core.execution import (
+    EgressPolicy,
+    Mount,
+    MountSet,
+    SandboxExecutionRequest,
+    TargetEntry,
+    command_argv,
+)
+
 from fabriek.core.backend import (
     BackendCapabilities,
     BackendError,
@@ -77,13 +86,53 @@ class DockerBackendSession:
         run = getattr(sandbox, "run", None)
         if run is None:
             raise BackendError("container sandbox does not support execution")
-        prepared = request.payload if request.payload is not None else request
+        prepared = (request.payload if request.payload is not None
+                    else self._translate(request))
         raw = await asyncio.to_thread(run, prepared)
         result = to_backend_result(raw, self.backend_name)
         self._executions += 1
         if result.wrote_workspace:
             self._wrote_workspace = True
         return result
+
+    def _translate(self, request: ExecutionRequest) -> SandboxExecutionRequest:
+        """Translate a payload-free core request into the peer request.
+
+        The engine normally carries the richer prepared request in
+        ``payload``. A caller using only the core contract must still get a
+        safe, typed peer request instead of the core value reaching
+        ``Sandbox.run`` and failing on missing ``argv``.
+        """
+        if not request.command:
+            raise BackendError("execution request requires a command")
+        cwd = request.cwd or self._open_request.workspace
+        if not os.path.isabs(cwd):
+            cwd = os.path.join(self._open_request.workspace, cwd)
+        mounts = MountSet(tuple(Mount(path=str(path), mode="ro")
+                                for path in request.mounts))
+        egress_policy = None
+        if request.egress:
+            if request.egress == "browser":
+                egress_policy = EgressPolicy(policy_class="browser")
+            else:
+                egress_policy = EgressPolicy(
+                    targets=(TargetEntry.from_spec(request.egress),))
+        if request.companions:
+            raise BackendError(
+                "payload-free execution cannot resolve companion host paths; "
+                "use the prepared engine request")
+        return SandboxExecutionRequest(
+            argv=command_argv(request.command),
+            cwd=cwd,
+            env=dict(request.env),
+            timeout=request.timeout,
+            network=request.network,
+            mount_set=mounts,
+            egress_policy=egress_policy,
+            pipeline=request.pipeline,
+            step=request.step,
+            allowlist=(tuple(request.allowlist) if request.allowlist else None),
+        )
 
     async def export(self, request: ExportRequest) -> ExportReport:
         if self._wrote_workspace:

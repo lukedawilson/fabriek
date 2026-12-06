@@ -14,8 +14,10 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
 
@@ -35,6 +37,14 @@ from fabriek.core.backend import (
 DEFAULT_TIMEOUT = 10.0
 
 
+def _terminate_process(process: subprocess.Popen) -> None:
+    """Terminate the shell and its children, not only the shell process."""
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        process.terminate()
+
+
 class HostProcessBackendSession:
     backend_name = "host"
     backend_capabilities = BackendCapabilities(export=True)
@@ -44,6 +54,8 @@ class HostProcessBackendSession:
         self._root: str | None = None
         self._closed = False
         self._cancelled = False
+        self._process: subprocess.Popen | None = None
+        self._process_lock = threading.Lock()
 
     @property
     def root(self) -> str:
@@ -74,32 +86,48 @@ class HostProcessBackendSession:
         child_env = dict(os.environ)
         child_env.update(env)
         start = time.monotonic()
+        process = subprocess.Popen(
+            command, cwd=cwd, env=child_env, shell=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True)
+        with self._process_lock:
+            self._process = process
         try:
-            completed = await asyncio.to_thread(
-                subprocess.run, command, cwd=cwd, env=child_env,
-                shell=True, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            return BackendResult(
-                exit_code=None,
-                stdout=(exc.stdout or "") if isinstance(exc.stdout, str) else "",
-                stderr=(exc.stderr or "") if isinstance(exc.stderr, str) else "",
-                duration_seconds=time.monotonic() - start,
-                timed_out=True,
-                backend_name=self.backend_name)
-        return BackendResult(
-            exit_code=completed.returncode,
-            stdout=completed.stdout,
-            stderr=completed.stderr,
-            duration_seconds=time.monotonic() - start,
-            timed_out=False,
-            wrote_workspace=True,
-            backend_name=self.backend_name)
+            try:
+                stdout, stderr = await asyncio.to_thread(
+                    process.communicate, timeout=timeout)
+                return BackendResult(
+                    exit_code=process.returncode,
+                    stdout=stdout,
+                    stderr=stderr,
+                    duration_seconds=time.monotonic() - start,
+                    timed_out=False,
+                    wrote_workspace=True,
+                    backend_name=self.backend_name)
+            except subprocess.TimeoutExpired:
+                _terminate_process(process)
+                stdout, stderr = await asyncio.to_thread(process.communicate)
+                return BackendResult(
+                    exit_code=None,
+                    stdout=stdout or "",
+                    stderr=stderr or "",
+                    duration_seconds=time.monotonic() - start,
+                    timed_out=True,
+                    backend_name=self.backend_name)
+        finally:
+            with self._process_lock:
+                if self._process is process:
+                    self._process = None
 
     async def export(self, request: ExportRequest) -> ExportReport:
         return ExportReport(exported=True, detail=self.root)
 
     async def cancel(self, reason: str) -> None:
         self._cancelled = True
+        with self._process_lock:
+            process = self._process
+        if process is not None and process.poll() is None:
+            _terminate_process(process)
 
     async def close(self) -> None:
         if self._closed:

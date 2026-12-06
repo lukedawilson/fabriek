@@ -711,6 +711,30 @@ class TestFanoutProgressRows:
         assert rows[0]["state"] == "skipped"
         assert rows[0]["live"] == "http://x"
 
+    def test_repo_outcome_updates_the_shared_aggregate(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        progress.entry_final("api", {
+            "slug": "a", "outcome": PASSED, "branch": "b",
+            "started_at": "", "finished_at": ""})
+        progress.repo_outcome("api", "SUCCESS")
+        progress.finish(0, False)
+        snapshot = progress._aggregate.snapshot()
+        assert snapshot.outcome.value == "SUCCEEDED"
+        assert snapshot.exit_code == 0
+
+    def test_interrupted_finish_cancels_the_shared_aggregate(self):
+        progress = _progress("api")
+        progress.repo_started("api")
+        progress.repo_outcome("api", "SUCCESS")
+        progress.finish(1, True)
+        snapshot = progress._aggregate.snapshot()
+        assert snapshot.state.value == "CANCELLED"
+        assert snapshot.outcome.value == "CANCELLED"
+        assert snapshot.exit_code == 1
+
     def test_finish_sets_terminal_state_and_elapsed(self):
         progress = _progress("api")
         progress.finish(1, True)

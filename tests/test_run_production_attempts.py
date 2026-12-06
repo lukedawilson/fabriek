@@ -124,6 +124,13 @@ def test_graph_records_one_attempt_for_each_production_step(
     assert all(a.invocation_no for a in live.step_attempts)
 
 
+def test_loop_state_carries_pipeline_and_run_timestamps():
+    from fabriek.engine.graph import LoopState
+
+    channels = set(LoopState.__annotations__)
+    assert {"pipeline", "started_at", "finished_at"} <= channels
+
+
 def test_checkpoint_step_attempts_survive_a_resumed_run(
         repo, fake_agents, monkeypatch):
     fake_agents.set("dev", [("write", "implementation-summary.md", "done")])

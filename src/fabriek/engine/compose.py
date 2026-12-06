@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import threading
 from collections.abc import Iterable, Mapping
 
 from fabriek.backends.docker import DockerBackendProvider
@@ -109,32 +110,61 @@ class LiveBackendSession:
         sandbox = self._sandbox
         return getattr(sandbox, "infra_error", None) if sandbox is not None else None
 
+    def _run_async(self, operation):
+        """Run one async operation on a daemon worker.
+
+        ``asyncio.run`` in this thread would wait for a blocked
+        ``asyncio.to_thread`` command when SIGTERM raises ``SystemExit``.
+        A daemon worker lets the signal handler unwind the run, after which
+        ``cancel``/``close`` can stop the peer command. The worker is never
+        joined again, so a cancelled command cannot hold the process open.
+        """
+        outcome: dict[str, object] = {}
+
+        def worker() -> None:
+            try:
+                outcome["value"] = asyncio.run(operation())
+            except BaseException as exc:  # propagated on the caller thread
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join()
+        error = outcome.get("error")
+        if error is not None:
+            raise error
+        return outcome.get("value")
+
     def prepare(self, request):
-        self._prepared = asyncio.run(self._session.prepare(request))
+        self._prepared = self._run_async(
+            lambda: self._session.prepare(request))
         self._sandbox = getattr(self._session, "sandbox", self._sandbox)
         return self._prepared
 
     def execute_prepared(self, prepared: object) -> BackendResult:
         request = _prepared_to_core_request(prepared)
-        return asyncio.run(self._executor.execute(self._session, request))
+        return self._run_async(
+            lambda: self._executor.execute(self._session, request))
 
     def run(self, prepared: object) -> BackendResult:
         return self.execute_prepared(prepared)
 
     def provision(self, command: str, env: Mapping[str, str] | None = None) -> None:
-        asyncio.run(self._executor.provision(self._session, command, env or {}))
+        self._run_async(
+            lambda: self._executor.provision(self._session, command,
+                                             env or {}))
 
     def export(self):
-        return asyncio.run(self._session.export(ExportRequest()))
+        return self._run_async(lambda: self._session.export(ExportRequest()))
 
     def cancel(self, reason: str = "interrupted") -> None:
-        asyncio.run(self._session.cancel(reason))
+        self._run_async(lambda: self._session.cancel(reason))
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        asyncio.run(self._session.close())
+        self._run_async(lambda: self._session.close())
 
 
 def execute_sandbox_request(sandbox: object,

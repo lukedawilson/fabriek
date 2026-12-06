@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -30,21 +31,39 @@ def _modules():
         yield path, ast.parse(path.read_text(encoding="utf-8"), str(path))
 
 
-def _absolute_imports(tree: ast.AST):
+def _imports(module: str, package: str, tree: ast.AST):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield alias.name
         elif isinstance(node, ast.ImportFrom):
             if node.level:
-                continue
-            yield node.module or ""
+                try:
+                    base = importlib.util.resolve_name(
+                        "." * node.level + (node.module or ""), package)
+                except (ImportError, ValueError):
+                    continue
+            else:
+                base = node.module or ""
+            if base:
+                yield base
+            for alias in node.names:
+                if alias.name != "*" and base:
+                    yield f"{base}.{alias.name}"
+
+
+def _module_imports(path: Path, tree: ast.AST):
+    module = "fabriek." + ".".join(
+        path.relative_to(CORE.parent).with_suffix("").parts)
+    package = (module if path.name == "__init__.py"
+               else module.rpartition(".")[0])
+    return _imports(module, package, tree)
 
 
 def test_core_never_imports_an_adapter_engine_viz_or_reporting():
     offenders = []
     for path, tree in _modules():
-        for module in _absolute_imports(tree):
+        for module in _module_imports(path, tree):
             if module.startswith(FORBIDDEN_INTERNAL):
                 offenders.append((path.name, module))
             elif module.startswith("fabriek.") and not module.startswith(
@@ -59,7 +78,7 @@ def test_new_core_modules_import_only_stdlib_or_core():
         package = path.parent.name
         if package not in NEW_PACKAGES and path.name not in NEW_PACKAGES:
             continue
-        for module in _absolute_imports(tree):
+        for module in _module_imports(path, tree):
             top = module.split(".")[0]
             if top in ("", "fabriek"):
                 continue
@@ -82,6 +101,17 @@ def test_core_has_no_dynamic_adapter_imports():
                     if arg.value.startswith(FORBIDDEN_INTERNAL):
                         offenders.append((path.name, arg.value))
     assert offenders == [], offenders
+
+
+def test_guard_resolves_relative_and_aliased_imports():
+    import ast
+
+    tree = ast.parse(
+        "from ..engine import stages\n"
+        "from fabriek import engine\n")
+    modules = set(_imports("fabriek.core.probe", "fabriek.core", tree))
+    assert "fabriek.engine" in modules
+    assert "fabriek.engine.stages" in modules
 
 
 def _run(code: str) -> subprocess.CompletedProcess:
@@ -113,7 +143,7 @@ def _adapter_modules():
 def test_backend_adapter_never_imports_engine_viz_or_reporting_statically():
     offenders = []
     for path, tree in _adapter_modules():
-        for module in _absolute_imports(tree):
+        for module in _module_imports(path, tree):
             if module.startswith(("fabriek.engine", "fabriek.viz",
                                   "fabriek.reporting")):
                 offenders.append((path.name, module))

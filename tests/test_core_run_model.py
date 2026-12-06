@@ -219,6 +219,40 @@ def test_checkpoint_includes_incomplete_attempts():
     assert [r.step_name for r in restored.snapshot().step_results] == ["dev"]
 
 
+def test_projection_populates_completed_step_results():
+    state = {
+        "thread_id": "r1",
+        "subject": "s",
+        "step_attempts": [
+            {"step_name": "dev", "attempt_no": 1, "invocation_no": 1,
+             "outcome": "PASSED", "backend_name": "peer", "exit_code": 0},
+            {"step_name": "test", "attempt_no": 1, "invocation_no": 2,
+             "outcome": None},
+        ],
+    }
+    snapshot = run_snapshot_from_loop_state(state)
+    assert [r.step_name for r in snapshot.step_results] == ["dev"]
+    assert snapshot.step_results[0].outcome is StepOutcome.PASSED
+
+
+def test_projection_round_trip_preserves_timestamps_and_pipeline():
+    state = {
+        "thread_id": "r1",
+        "subject": "s",
+        "pipeline": "pipeline.yaml",
+        "started_at": "2026-12-06T10:00:00+00:00",
+        "finished_at": "2026-12-06T10:01:00+00:00",
+    }
+    snapshot = run_snapshot_from_loop_state(state)
+    assert snapshot.pipeline == "pipeline.yaml"
+    assert snapshot.started_at == "2026-12-06T10:00:00+00:00"
+    assert snapshot.finished_at == "2026-12-06T10:01:00+00:00"
+    rebuilt = loop_state_from_run_snapshot(snapshot)
+    assert rebuilt["pipeline"] == "pipeline.yaml"
+    assert rebuilt["started_at"] == "2026-12-06T10:00:00+00:00"
+    assert rebuilt["finished_at"] == "2026-12-06T10:01:00+00:00"
+
+
 def test_projection_round_trip_preserves_step_attempts():
     state = {
         "thread_id": "r1",

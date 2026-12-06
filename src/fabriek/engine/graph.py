@@ -97,6 +97,9 @@ class LoopState(TypedDict):
     (append reducer), `artifacts` accumulates across stages (merge reducer);
     every other key is last-write-wins."""
     subject: str
+    pipeline: NotRequired[str]
+    started_at: NotRequired[str]
+    finished_at: NotRequired[str]
     docs: dict[str, str]
     doc_sources: dict[str, str]        # doc key -> source path (033 regeneration gate)
     artifacts: Annotated[dict[str, str], _merge_artifacts]  # step name -> artifact text
