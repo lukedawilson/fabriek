@@ -55,8 +55,9 @@ The public module exports:
 - `BackendSession` protocol with async `prepare`, `provision`, `execute`,
   `export`, `cancel`, `close` and the mandatory log stream.
 - `PluginConfig` immutable string-keyed mapping.
-- `ExecutionRequest`, `BackendResult`, `BackendCapabilities`, `LogEvent`,
-  `ExportReport` and the public error taxonomy.
+- `BackendOpenRequest`, `PrepareRequest`, `PreparedWorkspace`,
+  `ExecutionRequest`, `BackendResult`, `BackendCapabilities`, `LogEvent`,
+  `ExportRequest`, `ExportReport` and the public error taxonomy.
 
 Public values are frozen dataclasses or protocols. No plugin subclasses a
 Fabriek base class. The module is self-contained and imports only the standard
@@ -86,10 +87,14 @@ Extend `src/fabriek/engine/registry.py`:
 
 - Add `Registry.add_backend` delegating to the backend registry.
 - In `load_extensions`, after importing a `module:Class` ref, call the
-  extension's `register(registry)`, then resolve and register any backend.
-- Check the declared public API major version and required capabilities before
-  registration. Fail at load time with the plugin name and both versions or
-  the missing capability.
+  extension's `register(registry)`. The extension submits providers through
+  `Registry.add_backend`; the loader does not resolve or register a backend
+  again after the callback. Document-only extensions keep working.
+- `Registry.add_backend` applies the public import audit, checks the declared
+  public API major version, checks mandatory streaming logs and the provider's
+  declared capabilities, and registers atomically. A failed check leaves no
+  partial registry entry and fails at load time with the plugin name and both
+  versions or the missing capability.
 - Reuse the existing workspace-resident refusal before import.
 
 Add `src/fabriek/engine/plugin_audit.py` with the static AST scan:

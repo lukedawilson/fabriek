@@ -8,13 +8,18 @@
   `module:Class` ref in the pipeline `extensions:` list. There is no entry-point
   discovery, plugin marketplace, or automatic import of installed packages.
 - **BR-PLUG-2** The loader resolves the ref, applies the public import audit,
-  imports the module, and instantiates the provider before registration.
-  Workspace-resident or internal-module imports are rejected before import.
-- **BR-PLUG-3** The loader checks the declared public API major version and the
-  provider's required capabilities before registration. An incompatible
-  version is rejected at load time with a diagnostic naming both versions.
-- **BR-PLUG-4** Registration happens only after version and capability checks
-  pass. A failed plugin does not leave a partial registry entry.
+  and rejects workspace-resident or internal-module imports before import. It
+  imports the module and instantiates the extension. The extension's
+  `register(registry)` submits providers through `add_backend`; document-only
+  extensions keep working.
+- **BR-PLUG-3** `add_backend` applies the public import audit to the provider
+  module, checks the declared public API major version, checks mandatory
+  streaming logs and the provider's declared capabilities, and only then
+  registers. An incompatible version is rejected at load time with a
+  diagnostic naming both versions.
+- **BR-PLUG-4** Registration is atomic: `add_backend` validates before adding.
+  A failed plugin does not leave a partial registry entry, and there is no
+  second registration pass after `register(registry)` returns.
 - **BR-PLUG-5** Duplicate names and unknown names fail loudly. Name resolution
   is deterministic.
 - **BR-PLUG-6** A registered descriptor is immutable. A later extension cannot

@@ -7,16 +7,17 @@
 1. Fabriek reads the pipeline `extensions:` list.
 2. For each explicit `module:Class` ref, the loader applies the public import
    audit and rejects internal or workspace-resident imports.
-3. The loader imports the module and instantiates the provider.
-4. The loader checks the provider's declared public API major version against
-   the Fabriek API version. A mismatch fails at load time and names both
-   versions.
-5. The loader checks the provider's declared capabilities and the contract
-   version.
-6. The loader creates an immutable `PluginDescriptor` and registers it in the
-   `PluginRegistry`.
-7. A duplicate name or an unknown name fails loudly. No partial descriptor is
-   retained.
+3. The loader imports the module and instantiates the extension.
+4. The loader calls the extension's `register(registry)`. Document-only
+   extensions keep working; a backend extension submits providers through
+   `add_backend`.
+5. For each submitted provider, `add_backend` checks the declared public API
+   major version against the Fabriek API version. A mismatch fails at load time
+   and names both versions.
+6. `add_backend` checks mandatory streaming logs, the provider's declared
+   capabilities, and applies the public import audit to the provider module.
+7. `add_backend` creates an immutable `PluginDescriptor` and registers it
+   atomically. A duplicate name or a failed check leaves no partial descriptor.
 
 Docker is registered as the built-in default. The bundled local backend plugin
 is registered through the same loader path when the pipeline lists it.
@@ -40,8 +41,8 @@ is registered through the same loader path when the pipeline lists it.
    state directory, and explicit config.
 4. The provider returns a run-scoped `BackendSession`.
 5. Core calls `prepare` with the prepared workspace or input request.
-6. If the provider advertises provision support and setup work exists, core
-   calls `provision`.
+6. If setup work exists, core calls `provision`. Provision is a lifecycle
+   method, not an advertised capability.
 7. A missing or invalid credential raises `BackendError` before execution.
    Core fails the run and does not retry authentication as transient.
 
@@ -57,8 +58,11 @@ is registered through the same loader path when the pipeline lists it.
    timeout, and workspace-write facts.
 6. Core records the result and applies stage routing, retry, verdict, and
    fanout rules. The plugin does not decide those rules.
-7. If the provider supports export, core calls `export` after execution.
-8. Core calls `close` in a finally-equivalent path. Close is idempotent.
+7. Core returns the step result to the stage. Export and close are not
+   per-step operations.
+8. At run finalization, after the final step or terminal failure or
+   cancellation, core calls `export` once if the provider supports it, then
+   calls `close` once. Close is idempotent.
 
 ## Failure and Cancellation Flow
 
