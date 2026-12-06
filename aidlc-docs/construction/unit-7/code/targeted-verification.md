@@ -1,6 +1,6 @@
 # Unit-7 Targeted Verification - Refactor-Specific Tests
 
-**Status:** Recorded 2026-12-06 at commit `71b490a`.
+**Status:** Recorded 2026-12-06 at commit `59f343f`.
 
 ## Why this matrix exists
 
@@ -40,8 +40,9 @@ The end-to-end QA step defines three runs of `qa-e2e.sh --keep`:
    started, then send SIGINT to the qa-e2e process group. Assert the run stops
    and record the final fanout state.
 
-In the current runs, test 1 passed and tests 2 and 3 stopped the runs but
-reported FAILED rather than CANCELLED.
+In the final regression run, test 1 passed. Tests 2 and 3 did not produce a
+prompt stop on SIGINT; TERM was required and no final fanout table or
+CANCELLED state was printed.
 
 ### Findings
 
@@ -50,40 +51,42 @@ reported FAILED rather than CANCELLED.
    live pages, history, analytics, and v2 checkpoint writes all worked. No
    product regression appeared in this path.
 
-2. **Live interruption is reported as FAILED, not CANCELLED.** Both interrupted
-   runs ended with `alpha FAILED`, `beta FAILED`, `2 runs across 2 repos: 0
-   passed 2 failed`, exit 1. No CANCELLED state was reported. The unit-level
+2. **Live interruption does not stop promptly on SIGINT.** In the RUNNING
+   kill, both agents were running when SIGINT was sent to the qa-e2e process
+   group. The process was still alive after 20 seconds, so TERM was required.
+   Both agents ran `write` and `verify` to exit 0 and exported changes before
+   termination. No final fanout table or CANCELLED state was printed. This is
+   a live cancellation-gap finding. The unit-level
    `test_interrupted_finish_cancels_the_shared_aggregate` proves the shared
    aggregate can report CANCELLED, but the live qa-e2e parent path does not
-   currently produce that result. Follow-up: trace SIGINT from `qa-e2e.sh`
-   through the local fanout parent, child termination, and
-   `FanoutProgress.finish`, then add a live-path regression once the parent
-   reports CANCELLED.
+   currently produce that result.
 
-3. **The startup-window kill also reports FAILED.** Killing the process group
-   while both repositories were probing Docker and starting execution
-   containers stopped the run cleanly at the Docker level, but the final table
-   still reported FAILED. This is the same interruption-result gap, not a
-   separate container leak.
+3. **The startup-window kill hits the same cancellation gap.** The valid
+   attempt sent SIGINT while both repositories were probing Docker, before
+   either printed `starting execution container`. The process stayed alive,
+   both execution containers started, and both agents ran. TERM was required
+   and no final fanout table was printed. This is the same interruption-result
+   gap, not a separate container leak.
 
 4. **Docker cleanup is clean.** After the interrupted runs, no `fabriek=true`
    containers, networks, or volumes remained, and no qa-e2e process or port
    listener remained. The `--keep` workspace and per-run directories are
    intentionally retained for inspection.
 
-5. **Checkpoint projection still leaves `finished_at` empty.** The final v2
-   checkpoint contained the pipeline name, `started_at`, the `write` and
-   `verify` attempts as PASSED, `verify: pass`, and `outcome: success`.
-   `finished_at` was an empty string because terminal hydration happens on the
-   in-memory Run after the final graph checkpoint is written; the terminal Run
-   is not written back. This is a residual persistence gap, not a qa-e2e
-   failure.
+5. **Checkpoint projection previously left `finished_at` empty.** The qa-e2e
+   checkpoint inspected before the remediation contained the pipeline name,
+   `started_at`, the `write` and `verify` attempts as PASSED, `verify: pass`,
+   and `outcome: success`, with an empty `finished_at`. The terminal-hydration
+   correction in `59f343f` sets the field on the hydrated terminal Run; the
+   final regression run did not re-inspect the persisted checkpoint. This is a
+   persistence follow-up, not a qa-e2e failure.
 
-6. **Cross-repo log assertion is brittle.** One cross-repo run failed only at
-   `_assert_child_stream` because beta's `Running verify agent...` line was
-   concatenated after an alpha output line, so `line.startswith("[beta]")`
-   missed it. The beta agent did run and recorded PASS. This is a test-harness
-   assertion issue, not a product failure.
+6. **Cross-repo log assertion was brittle.** One earlier cross-repo run failed
+   only at `_assert_child_stream` because beta's `Running verify agent...` line
+   was concatenated after an alpha output line, so `line.startswith("[beta]")`
+   missed it. The beta agent did run and recorded PASS. The assertion now
+   matches tokens anywhere on the line and both live qa-e2e tests passed in the
+   final Docker suite.
 
 ## Step kinds
 
@@ -172,13 +175,17 @@ PYTHONPATH=src .venv/bin/python -m pytest tests/test_repo_ascii.py -q
 
 ## Current evidence
 
-- Full non-Docker suite: `2281 passed, 1 skipped, 18 deselected`.
+- Targeted refactor suite: `205 passed`.
+- Full non-Docker suite: `2310 passed, 1 skipped, 18 deselected`.
 - Docker-marked suite: `18 passed`.
-- Seven-review targeted suite: `144 passed`.
-- qa-e2e: in-repo scenario passed; the cross-repo scenario reached a passing
-  run, but its log assertion `line.startswith("[beta]")` can miss a child
-  line concatenated after an alpha output line. That is a test-harness
-  assertion issue, not a product regression.
+- `tests/test_repo_ascii.py`: `3 passed`.
+- `tools/check_no_em_dash.py`, `git diff --check`, and compileall passed.
+- qa-e2e happy path: `2 passed, 0 failed`, exit 0.
+- qa-e2e RUNNING kill: SIGINT left the process alive; TERM was required; no
+  final table or CANCELLED state.
+- qa-e2e STARTING kill: SIGINT at the Docker-probing window left the process
+  alive; both containers started and both agents ran; TERM was required; no
+  final table.
 
 ## Remaining qa-e2e gap
 
