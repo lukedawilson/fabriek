@@ -20,19 +20,27 @@ import threading
 from collections.abc import Iterable, Mapping
 
 from fabriek.core.backend import (
+    BackendCancelledError,
+    BackendCleanupError,
+    BackendError,
+    BackendExecutionError,
     BackendOpenRequest,
     BackendProvider,
     BackendRegistry,
     BackendResult,
+    BackendSelection,
     ExecutionRequest,
     ExportRequest,
+    ExportReport,
+    PluginDescriptor,
 )
 from fabriek.core.orchestration import StepExecutor
 
 
 def build_backend_registry(
         extra_providers: Iterable[BackendProvider] | None = None, *,
-        container: BackendProvider | None = None) -> BackendRegistry:
+        container: BackendProvider | None = None,
+        descriptors: Iterable[PluginDescriptor] | None = None) -> BackendRegistry:
     """Build the production registry with the container backend registered.
 
     ``extra_providers`` is the code-only test/prototype seam; it is not exposed
@@ -49,9 +57,22 @@ def build_backend_registry(
 
         container = DockerBackendProvider()
     registry.register(container)
+    by_name = {descriptor.name: descriptor for descriptor in descriptors or ()}
     for provider in extra_providers or ():
-        registry.register(provider)
+        registry.register(provider,
+                          descriptor=by_name.get(getattr(provider, "name", "")))
     return registry
+
+
+def resolve_backend_selection(*, cli: str | None = None,
+                              pipeline: str | None = None) -> BackendSelection:
+    """Pick the one backend selection for a run or a fanout invocation.
+
+    The CLI value wins, then the pipeline default, then the built-in default.
+    The caller resolves the name through ``select_backend`` so an unknown name
+    fails loudly before any run is created.
+    """
+    return BackendSelection.resolve(cli=cli, pipeline=pipeline)
 
 
 def select_backend(registry: BackendRegistry, name: str) -> BackendProvider:
@@ -99,12 +120,25 @@ class LiveBackendSession:
     ``run``, ``provision``, ``cancel``, ``close``) while delegating every
     operation to the single underlying core session through the shared
     ``StepExecutor``.
+
+    ``capabilities`` is the selected provider's declared
+    :class:`~fabriek.plugin.BackendCapabilities`; optional operations are
+    gated on it. Plugin exceptions are wrapped in the public error taxonomy so
+    the run fails with a typed backend failure, never a raw plugin exception.
     """
 
-    def __init__(self, session, *, executor: StepExecutor | None = None) -> None:
+    def __init__(self, session, *, capabilities=None,
+                 executor: StepExecutor | None = None) -> None:
         self._session = session
         self._executor = executor or StepExecutor()
         self._prepared = None
+        # The production path passes the selected provider's capabilities
+        # explicitly. A direct construction (tests, prototypes) may instead
+        # carry them on the session; absent both, optional operations are
+        # attempted (the pre-unit-14 behaviour).
+        self._capabilities = (
+            capabilities if capabilities is not None
+            else getattr(session, "backend_capabilities", None))
         # The backend's sandbox is a lazy property (for the container backend
         # it starts the run's containers). Reading it here would run the
         # startup factory before prepare and outside the close-protected
@@ -122,14 +156,31 @@ class LiveBackendSession:
         sandbox = self._sandbox
         return getattr(sandbox, "infra_error", None) if sandbox is not None else None
 
-    def _run_async(self, operation):
-        """Run one async operation on a daemon worker.
+    def _backend_name(self) -> str:
+        return (getattr(self._session, "backend_name", None)
+                or getattr(self._capabilities, "name", None)
+                or "backend")
+
+    def _supports(self, operation: str) -> bool:
+        capabilities = self._capabilities
+        if capabilities is None:
+            return True
+        return bool(getattr(capabilities, operation, False))
+
+    def _run_async(self, operation, *, action: str,
+                   wrap: type[BackendError]) -> object:
+        """Run one async operation on a daemon worker and wrap failures.
 
         ``asyncio.run`` in this thread would wait for a blocked
         ``asyncio.to_thread`` command when SIGTERM raises ``SystemExit``.
         A daemon worker lets the signal handler unwind the run, after which
         ``cancel``/``close`` can stop the peer command. The worker is never
         joined again, so a cancelled command cannot hold the process open.
+
+        A ``BackendError`` from the plugin is re-raised unchanged; any other
+        ``Exception`` is wrapped in the ``wrap`` taxonomy member naming the
+        backend and the failed action. ``BaseException`` members (signal
+        unwinds) propagate unchanged so cleanup can still run.
         """
         outcome: dict[str, object] = {}
 
@@ -144,19 +195,31 @@ class LiveBackendSession:
         thread.join()
         error = outcome.get("error")
         if error is not None:
+            if isinstance(error, BackendError):
+                raise error
+            if isinstance(error, Exception):
+                raise wrap(
+                    f"{self._backend_name()} {action} failed: {error}"
+                ) from error
             raise error
         return outcome.get("value")
 
     def prepare(self, request):
+        if not callable(getattr(self._session, "logs", None)):
+            raise BackendError(
+                "backend session does not expose the mandatory ordered log "
+                "stream; refusing to run")
         self._prepared = self._run_async(
-            lambda: self._session.prepare(request))
+            lambda: self._session.prepare(request),
+            action="prepare", wrap=BackendExecutionError)
         self._sandbox = getattr(self._session, "sandbox", self._sandbox)
         return self._prepared
 
     def execute_prepared(self, prepared: object) -> BackendResult:
         request = _prepared_to_core_request(prepared)
         return self._run_async(
-            lambda: self._executor.execute(self._session, request))
+            lambda: self._executor.execute(self._session, request),
+            action="execute", wrap=BackendExecutionError)
 
     def run(self, prepared: object) -> BackendResult:
         return self.execute_prepared(prepared)
@@ -164,19 +227,34 @@ class LiveBackendSession:
     def provision(self, command: str, env: Mapping[str, str] | None = None) -> None:
         self._run_async(
             lambda: self._executor.provision(self._session, command,
-                                             env or {}))
+                                             env or {}),
+            action="provision", wrap=BackendExecutionError)
 
     def export(self):
-        return self._run_async(lambda: self._session.export(ExportRequest()))
+        if not self._supports("workspace_export"):
+            return ExportReport(
+                exported=False,
+                detail="provider does not advertise workspace_export")
+        return self._run_async(
+            lambda: self._session.export(ExportRequest()),
+            action="export", wrap=BackendExecutionError)
 
     def cancel(self, reason: str = "interrupted") -> None:
-        self._run_async(lambda: self._session.cancel(reason))
+        if not self._supports("cancellation"):
+            return
+        self._run_async(lambda: self._session.cancel(reason),
+                        action="cancel", wrap=BackendCancelledError)
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        self._run_async(lambda: self._session.close())
+        try:
+            self._run_async(lambda: self._session.close(),
+                            action="close", wrap=BackendCleanupError)
+        except BackendError as exc:
+            # Cleanup never masks the original run outcome; record it loudly.
+            print(f"[backend] cleanup failed: {exc}", flush=True)
 
 
 def execute_sandbox_request(sandbox: object,

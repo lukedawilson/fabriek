@@ -1,0 +1,471 @@
+# Backend plugin API
+
+Fabriek can run its pipeline execution through a backend plugin. A plugin
+supplies execution mechanics and execution facts; Fabriek keeps pipeline
+traversal, stage routing, retries, verdicts, run state, checkpoints, fanout
+grouping, and the shared view model.
+
+Plugins are **trusted in-process code with the operator's privileges**. They
+are not sandboxed by the plugin API, and they own their sandboxing,
+authentication, and support.
+
+The bundled container adapter remains the built-in default. The repository also
+ships a bundled local host-process plugin under `src/fabriek/plugins/local/`.
+
+## Minimal working example
+
+The bundled local plugin is the shortest complete implementation to read
+before writing your own:
+
+- `src/fabriek/plugins/local/provider.py` declares the provider name, API
+  version, capabilities, and `open`.
+- `src/fabriek/plugins/local/session.py` implements the async lifecycle and
+  the mandatory ordered `LogEvent` stream.
+- `LocalBackendExtension.register` submits the provider through
+  `registry.add_backend`, exactly the path an external plugin uses.
+
+Copy its shape and replace the session execution mechanics with your AKS
+calls. Register the plugin through the pipeline `extensions:` list and select
+it with `--backend`.
+
+## Public import surface
+
+External plugins import only `fabriek.plugin`:
+
+```python
+from fabriek.plugin import (
+    API_VERSION,
+    BackendCapabilities,
+    BackendOpenRequest,
+    BackendResult,
+    BackendSession,
+    ExecutionRequest,
+    ExportReport,
+    ExportRequest,
+    LogEvent,
+    PluginConfig,
+    PreparedWorkspace,
+    PrepareRequest,
+    run_conformance,
+)
+```
+
+The module uses the Python standard library only. It does not import
+`fabriek.core`, `fabriek.engine`, `fabriek.backends`, `fabriek.viz`, or
+`fabriek.reporting`.
+
+## Version policy
+
+`API_VERSION` is the public contract major version. A provider declares the
+major it was built against:
+
+```python
+class MyProvider:
+    name = "aks"
+    api_version = API_VERSION
+    capabilities = BackendCapabilities()
+```
+
+Fabriek accepts the same major and every supported minor on that major. A
+mismatch fails at load time and names both versions. Removing or changing a
+public symbol, signature, value type, capability, or error code requires a
+major-version bump.
+
+## Registration
+
+Registration is explicit. Fabriek does not discover entry points or import
+installed packages automatically. List a `module:Class` extension ref in the
+pipeline `extensions:` block:
+
+```yaml
+extensions:
+  - my_aks_plugin:MyExtension
+
+backend: aks
+
+backend_config:
+  kubeconfig: /home/operator/.kube/config
+  namespace: agents
+```
+
+The loader audits the plugin module's imports, imports it, instantiates the
+extension, and calls `register(registry)`. The extension registers each
+provider with `add_backend`:
+
+```python
+class MyExtension:
+    name = "aks"
+
+    def register(self, registry):
+        registry.add_backend(MyProvider(), source="my_aks_plugin:MyExtension")
+```
+
+`add_backend` checks the declared major version and capabilities and then
+registers an immutable `PluginDescriptor` atomically. A duplicate name, an
+incompatible version, or a failed import audit leaves no partial entry. The
+import audit is a best-effort accidental-coupling guard, not a security
+boundary.
+
+Document-only extensions keep working unchanged: an extension that does not
+call `add_backend` registers no backend.
+
+## Lifecycle
+
+A provider opens one run-scoped session. Sessions are never shared across runs
+or fanout entries.
+
+```python
+class MyProvider:
+    name = "aks"
+    api_version = API_VERSION
+    capabilities = BackendCapabilities()
+
+    def open(self, request: BackendOpenRequest) -> BackendSession:
+        return MySession(request)
+```
+
+The session implements the async lifecycle:
+
+```python
+class MySession:
+    backend_name = "aks"
+
+    async def prepare(self, request: PrepareRequest) -> PreparedWorkspace: ...
+    async def provision(self, command: str, env: Mapping[str, str]) -> None: ...
+    async def execute(self, request: ExecutionRequest) -> BackendResult: ...
+    async def export(self, request: ExportRequest) -> ExportReport: ...
+    async def cancel(self, reason: str) -> None: ...
+    async def close(self) -> None: ...
+    def logs(self) -> AsyncIterator[LogEvent]: ...
+    status: str
+```
+
+`status` is informational (`prepared`, `provisioned`, `executing`, `exported`,
+`closed`). A backend may skip a stage when it has no setup work; Fabriek never
+gates scheduling on the status.
+
+Fabriek calls `prepare` with the workspace before execution. If setup work
+exists, it calls `provision`. Every execution carries an `ExecutionRequest`
+and returns a `BackendResult` with exit code, output, duration, timeout flag,
+workspace-write flag, and backend name. Export and close happen once at run
+finalization, not per step.
+
+## Log stream
+
+The log stream is mandatory. Fabriek checks that the opened session exposes
+`logs` before prepare or execute; a session without it fails before execution
+instead of producing a silent run. Events are ordered per session:
+
+```python
+LogEvent(sequence=1, message="started", level="info", step="dev")
+```
+
+`sequence` is strictly increasing for the session. `payload` may carry a
+structured mapping.
+
+## Capabilities
+
+`BackendCapabilities` declares optional operations:
+
+| Field | Meaning |
+| --- | --- |
+| `cancellation` | The session can stop an in-flight operation. |
+| `workspace_import` | The provider can import an existing workspace. |
+| `workspace_export` | The provider can export workspace changes or artifacts. |
+| `remote_durable_status` | The provider exposes durable remote status. |
+
+Streaming logs are mandatory and are not a capability flag. Fabriek checks a
+capability before calling an optional operation. `close` is idempotent.
+
+## Value types and error taxonomy
+
+Public values are frozen dataclasses: `PluginConfig`, `BackendOpenRequest`,
+`PrepareRequest`, `PreparedWorkspace`, `ExecutionRequest`, `BackendResult`,
+`ExportRequest`, `ExportReport`, `LogEvent`, `BackendCapabilities`,
+`PluginDescriptor`, `BackendSelection`, and `ConformanceResult`.
+
+Errors derive from `BackendError` and carry a stable code:
+
+| Error | Code |
+| --- | --- |
+| `BackendConfigurationError` | `backend-configuration` |
+| `BackendAuthenticationError` | `backend-authentication` |
+| `BackendVersionError` | `backend-version` |
+| `BackendCapabilityError` | `backend-capability` |
+| `BackendExecutionError` | `backend-execution` |
+| `BackendTimeoutError` | `backend-timeout` |
+| `BackendCancelledError` | `backend-cancelled` |
+| `BackendCleanupError` | `backend-cleanup` |
+
+Fabriek wraps a plugin exception in `BackendError`, marks the run failed, and
+attempts cleanup through cancel and close. No plugin failure is reported as a
+successful run. A cancelled run is never reported as successful.
+
+## Configuration and authentication
+
+`PluginConfig` is an immutable string-keyed mapping built from the explicit
+pipeline `backend_config:` block. Fabriek checks only that the value is a
+mapping and passes it to `open`. It does not merge the ambient environment,
+read a secret store, resolve cloud credentials, or pass its control-plane
+token.
+
+The plugin defines and validates its own keys and owns authentication. It may
+read a kubeconfig path, use workload identity, use an API key, or read a
+credential file. Missing or invalid credentials raise
+`BackendAuthenticationError` before execution starts and are not retried as
+transient failures.
+
+Fabriek logs configuration key names and presence only, never values. A plugin
+must redact its own credential errors.
+
+## Cancellation and cleanup
+
+`cancel(reason)` requests cancellation. Where the contract can enforce a bound,
+cleanup has a bounded wait. `close()` is idempotent and releases resources. A
+close failure is recorded without overwriting the original run failure.
+
+## Conformance
+
+`run_conformance(provider)` is the public compatibility seam. Call it from your
+own tests:
+
+```python
+from fabriek.plugin import run_conformance
+
+result = run_conformance(MyProvider())
+assert result.passed, result.failures
+```
+
+It checks the provider name, version, capabilities, open, prepare, provision,
+execute, a failing command that must not report success, export, cancel, the
+mandatory log stream, missing-credential handling, and idempotent close. Every
+operation is bounded. It needs no network access, cloud identity, or live
+cluster. The missing-credential check is always recorded: a provider that
+declares `requires_credentials = True` must expose a
+`conformance_missing_credential` hook, while a provider that needs no
+credentials passes and reports that it declares none.
+
+Conformance is self-service compatibility help, not approval, certification, or
+a support gate.
+
+A credentialed provider exposes `conformance_missing_credential`, a
+zero-argument callable that raises `BackendAuthenticationError` when
+configured with no credentials, so the seam can check that failure path too.
+
+## Packaging and selection
+
+The public module ships inside the main `fabriek` distribution; there is no
+separate plugin-api package to install. External plugins depend on `fabriek`
+and declare their provider's `api_version`.
+
+Select a backend with `--backend NAME`. The CLI value wins, then the pipeline
+`backend:` value, then the built-in default. One selection applies to a whole
+fanout invocation. An unknown name fails before any run is created and names
+both the request and the registered backends.
+
+Diagnostics:
+
+```bash
+fabriek backend list
+fabriek backend inspect aks
+fabriek backend list --json
+fabriek backend inspect aks --json
+```
+
+## Trust boundary
+
+Plugins run in the Fabriek process with the operator's privileges. The plugin
+API does not sandbox a plugin, and Fabriek does not claim to. A plugin owns the
+sandboxing, network policy, resource limits, authentication, and support for
+the execution it provides. Only install plugins you trust.
+
+## AKS walkthrough
+
+This walkthrough builds a minimal AKS backend. It runs real commands with the
+operator's kube credentials; it does not implement a production sandbox.
+
+**1. Package the plugin.** Create a distribution that depends on `fabriek` and
+exposes one module:
+
+```text
+my_aks_plugin/__init__.py
+my_aks_plugin/extension.py
+pyproject.toml
+```
+
+```toml
+[project]
+name = "my-aks-plugin"
+version = "0.1.0"
+dependencies = ["fabriek"]
+```
+
+**2. Implement the provider and session.**
+
+```python
+# my_aks_plugin/extension.py
+import asyncio
+import os
+import time
+
+from fabriek.plugin import (
+    API_VERSION,
+    BackendAuthenticationError,
+    BackendCapabilities,
+    BackendConfigurationError,
+    BackendError,
+    BackendResult,
+    ExportReport,
+    LogEvent,
+    PreparedWorkspace,
+)
+
+
+class AksProvider:
+    name = "aks"
+    api_version = API_VERSION
+    capabilities = BackendCapabilities(cancellation=True,
+                                       workspace_export=True)
+
+    def open(self, request):
+        return AksSession(request)
+
+
+class AksSession:
+    backend_name = "aks"
+
+    def __init__(self, request):
+        self._request = request
+        self._root = None
+        self._process = None
+        self._events = []
+        self._sequence = 0
+
+    def _config(self, key):
+        return self._request.config.get(key)
+
+    def _require_kubeconfig(self):
+        path = self._config("kubeconfig")
+        if not path or not os.path.isfile(os.path.expanduser(path)):
+            raise BackendAuthenticationError(
+                "aks backend needs backend_config.kubeconfig")
+        return os.path.expanduser(path)
+
+    def _emit(self, message, step=None):
+        self._sequence += 1
+        self._events.append(LogEvent(sequence=self._sequence,
+                                     message=message, step=step))
+
+    async def logs(self):
+        for event in list(self._events):
+            yield event
+
+    async def prepare(self, request):
+        self._require_kubeconfig()
+        self._root = request.workspace
+        return PreparedWorkspace(root=self._root)
+
+    async def provision(self, command, env):
+        if not command:
+            return
+        await self._run(command, env, timeout=600.0)
+
+    async def execute(self, request):
+        return await self._run(request.command, request.env,
+                               timeout=request.timeout or 600.0,
+                               step=request.step)
+
+    async def _run(self, command, env, *, timeout, step=None):
+        self._require_kubeconfig()
+        self._emit("start", step)
+        child_env = dict(os.environ)
+        child_env.update(env)
+        start = time.monotonic()
+        self._process = await asyncio.create_subprocess_shell(
+            command, cwd=self._root, env=child_env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE)
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                self._process.communicate(), timeout=timeout)
+            timed_out = False
+        except asyncio.TimeoutError:
+            self._process.kill()
+            await self._process.communicate()
+            stdout, stderr, timed_out = b"", b"", True
+        code = None if timed_out else self._process.returncode
+        self._emit("done", step)
+        return BackendResult(
+            exit_code=code,
+            stdout=stdout.decode("utf-8", "replace"),
+            stderr=stderr.decode("utf-8", "replace"),
+            duration_seconds=time.monotonic() - start,
+            timed_out=timed_out,
+            wrote_workspace=True,
+            backend_name=self.backend_name)
+
+    async def export(self, request):
+        return ExportReport(exported=True, detail="workspace is the run tree")
+
+    async def cancel(self, reason):
+        if self._process is not None and self._process.returncode is None:
+            self._process.kill()
+
+    async def close(self):
+        self._process = None
+
+
+class MyExtension:
+    name = "aks"
+
+    def register(self, registry):
+        registry.add_backend(AksProvider(), source="my_aks_plugin:MyExtension")
+```
+
+The session deliberately reads only `PluginConfig` and documented execution
+inputs. It never receives the ambient Fabriek control-plane token.
+
+**3. Test it with the conformance seam.**
+
+```python
+from fabriek.plugin import PluginConfig, run_conformance
+
+from my_aks_plugin.extension import AksProvider
+
+
+def test_conformance(tmp_path):
+    kubeconfig = tmp_path / "config"
+    kubeconfig.write_text("apiVersion: v1\n")
+    result = run_conformance(
+        AksProvider(),
+        PluginConfig({"kubeconfig": str(kubeconfig)}))
+    assert result.passed, result.failures
+```
+
+Provider-specific live checks stay in the plugin's own tests.
+
+**4. Register and select it.** Install the plugin outside the workspace (the
+host refuses workspace-resident extension modules), list it in the pipeline,
+and select it:
+
+```yaml
+extensions:
+  - my_aks_plugin:MyExtension
+
+backend: aks
+
+backend_config:
+  kubeconfig: /home/operator/.kube/config
+```
+
+```bash
+fabriek backend list
+fabriek backend inspect aks
+fabriek fabriek/pipeline.yaml --backend aks
+```
+
+The same selection applies to every entry of a fanout invocation.
+
+**5. Own the trust boundary.** Document the credentials the plugin reads, the
+commands it runs, its network access, its resource limits, and its support
+expectations. Fabriek will not sandbox the plugin for you.

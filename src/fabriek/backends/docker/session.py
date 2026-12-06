@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from collections.abc import Callable, Mapping
 from pathlib import PurePosixPath
 
@@ -23,11 +24,13 @@ from fabriek.core.execution import (
 )
 
 from fabriek.core.backend import (
+    API_VERSION,
     BackendCapabilities,
     BackendError,
     BackendOpenRequest,
     BackendResult,
     ExecutionRequest,
+    LogEvent,
     ExportReport,
     ExportRequest,
     PrepareRequest,
@@ -43,6 +46,7 @@ class DockerBackendSession:
     """One run-scoped session over a peer container sandbox."""
 
     backend_name = 'docker'
+    api_version = API_VERSION
     backend_capabilities = BackendCapabilities()
 
     def __init__(self, open_request: BackendOpenRequest, *,
@@ -55,6 +59,24 @@ class DockerBackendSession:
         self._cancelled = False
         self._wrote_workspace = False
         self._executions = 0
+        self._events: list[LogEvent] = []
+        self._sequence = 0
+        self._status = 'new'
+
+    @property
+    def status(self) -> str:
+        return self._status
+
+    def _emit(self, message: str, *, level: str = 'info',
+              step: str | None = None) -> None:
+        self._sequence += 1
+        self._events.append(LogEvent(
+            sequence=self._sequence, message=message,
+            timestamp=f'{time.time():.6f}', level=level, step=step))
+
+    async def logs(self):
+        for event in list(self._events):
+            yield event
 
     @property
     def sandbox(self) -> object:
@@ -75,6 +97,8 @@ class DockerBackendSession:
                 f"prepare failed: the container export {path!r} for request "
                 f"{self._open_request.run_id!r} is missing or unreadable")
         self._prepared_root = path
+        self._status = 'prepared'
+        self._emit(f'prepared {path}')
         return PreparedWorkspace(root=path)
 
     async def provision(self, command: str, env: Mapping[str, str]) -> None:
@@ -82,7 +106,10 @@ class DockerBackendSession:
         provision = getattr(sandbox, "provision", None)
         if provision is None:
             raise BackendError("container sandbox does not support provisioning")
+        self._emit('provision started')
         await asyncio.to_thread(provision, command, env=dict(env))
+        self._status = 'provisioned'
+        self._emit('provision finished')
 
     async def execute(self, request: ExecutionRequest) -> BackendResult:
         sandbox = self.sandbox
@@ -91,8 +118,14 @@ class DockerBackendSession:
             raise BackendError("container sandbox does not support execution")
         prepared = (request.payload if request.payload is not None
                     else self._translate(request))
+        self._status = 'executing'
+        self._emit(f'execute: {request.command}', step=request.step)
         raw = await asyncio.to_thread(run, prepared)
         result = to_backend_result(raw, self.backend_name)
+        self._status = 'executed'
+        self._emit(f'execute finished: exit={result.exit_code!r}',
+                   level='error' if not result.succeeded() else 'info',
+                   step=request.step)
         self._executions += 1
         if result.wrote_workspace:
             self._wrote_workspace = True
@@ -149,6 +182,8 @@ class DockerBackendSession:
         )
 
     async def export(self, request: ExportRequest) -> ExportReport:
+        self._status = 'exported'
+        self._emit('export finished')
         if self._wrote_workspace:
             return ExportReport(
                 exported=True,
@@ -164,6 +199,8 @@ class DockerBackendSession:
         if self._cancelled:
             return
         self._cancelled = True
+        self._emit(f'cancel requested: {reason}',
+                   level='warning')
         sandbox = self._sandbox
         cancel = getattr(sandbox, "cancel", None) if sandbox else None
         if cancel is not None:
@@ -173,6 +210,8 @@ class DockerBackendSession:
         if self._closed:
             return
         self._closed = True
+        self._status = 'closed'
+        self._emit('closed')
         sandbox = self._sandbox
         close = getattr(sandbox, "close", None) if sandbox else None
         if close is not None:

@@ -91,7 +91,7 @@ class FanoutProgress:
         self._exit_code: int | None = None
         self._outcomes: dict[str, str] = {}
         self._aggregate = aggregate or Fanout.plan(
-            [], backend_name="container", fanout_id=fanout_id)
+            [], backend_name="docker", fanout_id=fanout_id)
         for repo in self.repos:
             if not self._entries_for(repo.name):
                 self._aggregate.entries.append(FanoutEntry(

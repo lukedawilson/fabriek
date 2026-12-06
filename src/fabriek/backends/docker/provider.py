@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fabriek.core.backend import (
+    API_VERSION,
     BackendCapabilities,
     BackendOpenRequest,
     BackendError,
@@ -39,6 +40,7 @@ class DockerBackendProvider:
     """Named factory for one run-scoped container session."""
 
     name = 'docker'
+    api_version = API_VERSION
     capabilities = BackendCapabilities()
 
     def open(self, request: BackendOpenRequest) -> BackendSession:

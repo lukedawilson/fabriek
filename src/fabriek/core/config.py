@@ -752,6 +752,19 @@ class PipelineConfig(BaseModel):
     # 055: the toolchain profile resolved at load time. Kept on the validated
     # config so the run records which profile supplied its defaults.
     profile: str | None = None
+    # Unit 14: the pipeline default backend name and the explicit, opaque
+    # plugin configuration mapping. Fabriek checks only that this is a
+    # mapping; the selected plugin defines and validates its own keys.
+    backend: str | None = None
+    backend_config: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("backend")
+    @classmethod
+    def _backend_name_is_non_empty(cls, v: str | None) -> str | None:
+        if v is not None and (not v or v != v.strip()):
+            raise ValueError(
+                "backend must be a non-empty backend name when set")
+        return v
 
     @field_validator("deps_policy")
     @classmethod

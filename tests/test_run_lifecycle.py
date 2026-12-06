@@ -342,8 +342,13 @@ def test_terminal_hydration_from_checkpoint_carries_finished_at():
 def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
     """Construction must not touch the backend's lazy sandbox property: the
     startup factory runs for the first time inside prepare, so its errors are
-    neither raised before the close-protected block nor swallowed."""
-    from fabriek.core.backend import PrepareRequest, PreparedWorkspace
+    neither raised before the close-protected block nor swallowed. The
+    boundary wraps the plugin exception in the public backend taxonomy."""
+    from fabriek.core.backend import (
+        BackendExecutionError,
+        PrepareRequest,
+        PreparedWorkspace,
+    )
     from fabriek.engine.compose import LiveBackendSession
 
     class _LazySandboxSession:
@@ -351,6 +356,10 @@ def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
 
         def __init__(self):
             self.sandbox_reads = 0
+
+        async def logs(self):
+            for _event in ():
+                yield _event
 
         @property
         def sandbox(self):
@@ -365,7 +374,7 @@ def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
     live = LiveBackendSession(session)
     assert session.sandbox_reads == 0
     assert live.infra_error is None
-    with pytest.raises(RuntimeError, match="before prepare"):
+    with pytest.raises(BackendExecutionError, match="before prepare"):
         live.prepare(PrepareRequest(workspace=str(tmp_path),
                                     state_dir=str(tmp_path)))
     assert session.sandbox_reads == 1

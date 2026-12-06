@@ -13,6 +13,7 @@ from fabriek.core.backend import (
 
 
 class _Provider:
+    api_version = 1
     capabilities = BackendCapabilities()
 
     def __init__(self, name: str) -> None:

@@ -65,7 +65,8 @@ def _session(monkeypatch, sandbox, tmp_path):
 def test_provider_constructs_the_peer_backend(monkeypatch):
     provider = DockerBackendProvider()
     assert provider.name == "docker"
-    assert provider.capabilities.execute is True
+    assert provider.capabilities.workspace_export is True
+    assert provider.api_version == 1
     sandbox = _FakeSandbox("/tmp/does-not-need-to-exist")
     seen = []
     monkeypatch.setattr(provider_module, "build_peer_backend",

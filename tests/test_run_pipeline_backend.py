@@ -10,7 +10,13 @@ from __future__ import annotations
 
 import argparse
 
-from fabriek.core.backend import BackendCapabilities
+import pytest
+
+from fabriek.core.backend import (
+    BackendAuthenticationError,
+    BackendCapabilities,
+    BackendExecutionError,
+)
 from fabriek.engine.graph import run_pipeline
 from tests.support.host_backend import HostProcessBackendProvider
 
@@ -35,7 +41,7 @@ class _RecordingSession:
     """Delegates to the real host session while counting lifecycle calls."""
 
     backend_name = "host"
-    backend_capabilities = BackendCapabilities(export=True)
+    backend_capabilities = BackendCapabilities()
 
     def __init__(self, inner):
         self._inner = inner
@@ -56,6 +62,9 @@ class _RecordingSession:
     async def provision(self, command, env):
         return await self._inner.provision(command, env)
 
+    def logs(self):
+        return self._inner.logs()
+
     async def execute(self, request):
         self.executes += 1
         self.commands.append(request.command)
@@ -75,7 +84,8 @@ class _RecordingSession:
 
 class _RecordingProvider:
     name = "host"
-    capabilities = BackendCapabilities(export=True)
+    api_version = 1
+    capabilities = BackendCapabilities()
 
     def __init__(self):
         self.session: _RecordingSession | None = None
@@ -140,3 +150,144 @@ def test_run_pipeline_checkpoint_contains_step_attempts(tmp_path, monkeypatch):
     assert provider.session.exports == 1
     assert provider.session.closes == 1
     assert (repo / ".pr" / "loop-checkpoints-v2.sqlite").exists()
+
+
+class _NoOptionalCapabilitiesProvider(_RecordingProvider):
+    """Declares no export/cancel support; the session itself still claims it."""
+
+    capabilities = BackendCapabilities(workspace_export=False,
+                                       cancellation=False)
+
+
+def test_run_pipeline_gates_finalization_on_provider_capabilities(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    provider = _NoOptionalCapabilitiesProvider()
+    ok, attempts = run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                                backend_providers=[provider])
+
+    assert (ok, attempts) == (True, 1)
+    # Production must gate on the provider's declared capabilities, not on an
+    # undocumented attribute carried by the session fake.
+    assert provider.session.exports == 0
+
+
+class _AuthFailProvider:
+    """A provider whose open refuses to start without a credential."""
+
+    name = "host"
+    api_version = 1
+    capabilities = BackendCapabilities()
+
+    def __init__(self) -> None:
+        self.opened = 0
+
+    def open(self, request):
+        self.opened += 1
+        raise BackendAuthenticationError("no credential for host")
+
+
+def test_run_pipeline_fails_before_execution_on_open_credentials(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    provider = _AuthFailProvider()
+    with pytest.raises(BackendAuthenticationError):
+        run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                     backend_providers=[provider])
+
+    assert provider.opened == 1
+    assert not (repo / ".pr" / "loop-checkpoints-v2.sqlite").exists()
+
+
+class _AuthFailPrepareSession:
+    """Opens and streams logs, then refuses prepare without a credential."""
+
+    backend_name = "host"
+
+    def __init__(self) -> None:
+        self.executes = 0
+        self.closed = 0
+
+    def logs(self):
+        return iter(())
+
+    async def prepare(self, request):
+        raise BackendAuthenticationError("no credential for host")
+
+    async def provision(self, command, env):
+        raise AssertionError("provision must not run without a credential")
+
+    async def execute(self, request):
+        self.executes += 1
+        raise AssertionError("execute must not run without a credential")
+
+    async def export(self, request):
+        raise AssertionError("export must not run on a failed run")
+
+    async def cancel(self, reason):
+        return None
+
+    async def close(self):
+        self.closed += 1
+
+
+class _AuthFailPrepareProvider:
+    name = "host"
+    api_version = 1
+    capabilities = BackendCapabilities(workspace_export=False)
+
+    def __init__(self) -> None:
+        self.session = _AuthFailPrepareSession()
+
+    def open(self, request):
+        return self.session
+
+
+def test_run_pipeline_fails_before_execute_on_prepare_credentials(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    provider = _AuthFailPrepareProvider()
+    with pytest.raises(BackendAuthenticationError):
+        run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                     backend_providers=[provider])
+
+    assert provider.session.executes == 0
+    assert provider.session.closed == 1
+
+
+class _BoomOpenProvider:
+    name = "host"
+    api_version = 1
+    capabilities = BackendCapabilities()
+
+    def open(self, request):
+        raise RuntimeError("socket exploded")
+
+
+def test_run_pipeline_wraps_provider_open_failure(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    with pytest.raises(BackendExecutionError) as excinfo:
+        run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                     backend_providers=[_BoomOpenProvider()])
+    assert "open failed" in str(excinfo.value)
+    assert "socket exploded" in str(excinfo.value)

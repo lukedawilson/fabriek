@@ -1,0 +1,64 @@
+"""Unit-14: the public plugin API documentation surface."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+DOC = REPO / "docs" / "plugin-api.md"
+
+REQUIRED = (
+    "Public import surface",
+    "Version policy",
+    "Registration",
+    "Lifecycle",
+    "Log stream",
+    "Capabilities",
+    "Value types and error taxonomy",
+    "Configuration and authentication",
+    "Cancellation and cleanup",
+    "Conformance",
+    "Packaging and selection",
+    "Trust boundary",
+    "AKS walkthrough",
+)
+
+
+def test_doc_exists_and_is_ascii():
+    text = DOC.read_text(encoding="utf-8")
+    assert all(ord(char) < 128 for char in text)
+
+
+def test_doc_covers_every_required_section():
+    text = DOC.read_text(encoding="utf-8").lower()
+    for section in REQUIRED:
+        assert section.lower() in text, section
+
+
+def test_doc_shows_the_cli_examples_and_public_imports():
+    text = DOC.read_text(encoding="utf-8")
+    assert "--backend" in text
+    assert "fabriek backend list" in text
+    assert "fabriek backend inspect" in text
+    assert "from fabriek.plugin import" in text
+    assert "run_conformance" in text
+
+
+def test_doc_states_the_trust_boundary_plainly():
+    text = DOC.read_text(encoding="utf-8").lower()
+    assert "trusted in-process code" in text
+    assert "not sandboxed" in text or "does not sandbox" in text
+    assert "api_version" in text
+
+
+def test_docs_site_navigation_and_readme_link_the_page():
+    mkdocs = (REPO / "mkdocs.yml").read_text(encoding="utf-8")
+    assert "plugin-api.md" in mkdocs
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "plugin-api" in readme
+
+
+def test_doc_links_the_bundled_local_plugin_as_the_example():
+    text = DOC.read_text(encoding="utf-8")
+    assert "src/fabriek/plugins/local/" in text
+    assert "Minimal working example" in text

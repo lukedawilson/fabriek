@@ -638,6 +638,9 @@ def _parser() -> argparse.ArgumentParser:
                              "ephemeral port of their own")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every repo child")
+    parser.add_argument("--backend", metavar="NAME", default=None,
+                        help="select one registered backend for the whole "
+                             "fanout invocation")
     return parser
 
 
@@ -730,7 +733,8 @@ def _run_repo_fanout(argv: list[str]) -> int:
 
     auto_open = _manifest_entry_count(repos) == 1
     fanout_id = new_fanout_id()
-    aggregate = Fanout.plan([], backend_name="container", fanout_id=fanout_id)
+    aggregate = Fanout.plan(
+        [], backend_name=args.backend or "docker", fanout_id=fanout_id)
     progress = FanoutProgress(
         fanout_id, [ProgressRepo(repo.name, repo.path) for repo in repos],
         aggregate=aggregate)
