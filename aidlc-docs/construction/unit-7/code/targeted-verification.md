@@ -14,6 +14,77 @@ exercise: all step kinds, resume, prompt cancellation, checkpoint projection,
 and dependency direction. These tests are part of the normal non-Docker and
 Docker verification, not a replacement for qa-e2e.
 
+## End-to-end QA
+
+### What was run
+
+`qa-e2e.sh --keep` with the repository virtualenv, real Docker, real LLM, two
+sibling repositories, the two-agent `write` then `verify` pipeline, live child
+graph pages, the fanout landing page, history, analytics, and v2 checkpoints.
+The happy-path run completed both repositories with `verify: PASS`, exported
+workspace changes, and exited 0. Both artifact files and both updated demo
+plans were present, and all four HTTP surfaces returned 200.
+
+### Tests
+
+The end-to-end QA step defines three runs of `qa-e2e.sh --keep`:
+
+1. **Let both runs finish.** Run both repositories through `write` and
+   `verify` to completion and assert `2 passed, 0 failed`, exit 0, exported
+   workspace changes, artifacts, and all four HTTP surfaces.
+2. **Kill when RUNNING.** Wait until both repositories report `Running write
+   agent`, then send SIGINT to the qa-e2e process group. Assert the run stops
+   and record the final fanout state.
+3. **Kill when STARTING.** Wait until both repositories are probing Docker and
+   starting execution containers but before any execution container has
+   started, then send SIGINT to the qa-e2e process group. Assert the run stops
+   and record the final fanout state.
+
+In the current runs, test 1 passed and tests 2 and 3 stopped the runs but
+reported FAILED rather than CANCELLED.
+
+### Findings
+
+1. **Happy-path fanout passes.** The normal run produced `2 runs across 2 repos:
+   2 passed 0 failed`, exit 0. Real Docker, real LLM, worktrees, artifacts,
+   live pages, history, analytics, and v2 checkpoint writes all worked. No
+   product regression appeared in this path.
+
+2. **Live interruption is reported as FAILED, not CANCELLED.** Both interrupted
+   runs ended with `alpha FAILED`, `beta FAILED`, `2 runs across 2 repos: 0
+   passed 2 failed`, exit 1. No CANCELLED state was reported. The unit-level
+   `test_interrupted_finish_cancels_the_shared_aggregate` proves the shared
+   aggregate can report CANCELLED, but the live qa-e2e parent path does not
+   currently produce that result. Follow-up: trace SIGINT from `qa-e2e.sh`
+   through the local fanout parent, child termination, and
+   `FanoutProgress.finish`, then add a live-path regression once the parent
+   reports CANCELLED.
+
+3. **The startup-window kill also reports FAILED.** Killing the process group
+   while both repositories were probing Docker and starting execution
+   containers stopped the run cleanly at the Docker level, but the final table
+   still reported FAILED. This is the same interruption-result gap, not a
+   separate container leak.
+
+4. **Docker cleanup is clean.** After the interrupted runs, no `fabriek=true`
+   containers, networks, or volumes remained, and no qa-e2e process or port
+   listener remained. The `--keep` workspace and per-run directories are
+   intentionally retained for inspection.
+
+5. **Checkpoint projection still leaves `finished_at` empty.** The final v2
+   checkpoint contained the pipeline name, `started_at`, the `write` and
+   `verify` attempts as PASSED, `verify: pass`, and `outcome: success`.
+   `finished_at` was an empty string because terminal hydration happens on the
+   in-memory Run after the final graph checkpoint is written; the terminal Run
+   is not written back. This is a residual persistence gap, not a qa-e2e
+   failure.
+
+6. **Cross-repo log assertion is brittle.** One cross-repo run failed only at
+   `_assert_child_stream` because beta's `Running verify agent...` line was
+   concatenated after an alpha output line, so `line.startswith("[beta]")`
+   missed it. The beta agent did run and recorded PASS. This is a test-harness
+   assertion issue, not a product failure.
+
 ## Step kinds
 
 | Test | What it proves |
