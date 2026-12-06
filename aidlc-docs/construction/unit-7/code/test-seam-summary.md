@@ -12,3 +12,7 @@
   invariants, attempt identity, fanout aggregation, registry uniqueness,
   snapshot consistency, execution request/result facts, step-result stability,
   and view payload stability.
+
+- `aidlc-docs/construction/unit-7/code/targeted-verification.md` records the
+  refactor-specific matrix for step kinds, resume, cancellation, projection,
+  and dependency guards. qa-e2e remains the fanout integration smoke test.

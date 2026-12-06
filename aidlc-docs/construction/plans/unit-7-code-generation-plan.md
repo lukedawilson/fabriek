@@ -281,6 +281,9 @@ Unit boundaries:
 ### Step 12 - Full verification and Build and Test handoff
 
 - [x] Run focused unit and property suites for the new core modules.
+- [x] Record the refactor-specific targeted verification matrix at
+  `aidlc-docs/construction/unit-7/code/targeted-verification.md`
+  (step kinds, resume, cancellation, projection, dependency guards).
 - [x] Run the full non-Docker suite.
 - [x] Run the Docker-marked integration suite: 18 passed, 2274 deselected (2026-12-06).
 - [ ] Run the real Docker plus real LLM end-to-end test.
