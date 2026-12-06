@@ -1,6 +1,6 @@
 # Execution Plan - Unit 14 (Public Backend Plugin API)
 
-> **Status: APPROVED (2026-12-06).** User: "approve and continue" at 2026-12-06T19:00:19Z.
+> **Status: APPROVED (2026-12-06).** User: "approve and continue" at 2026-12-06T19:00:19Z. Updated by Keep it DRY on 2026-12-06 to remove the separate distribution and record the reuse points.
 > Unit 14 requirements are approved at `2026-12-06T18:51:56Z`.
 
 ## Detailed Analysis Summary
@@ -10,13 +10,13 @@
 - **Transformation Type**: New public developer surface over the existing
   internal backend seam. It is additive for external plugin authors while
   preserving the current local Docker default and all unit-7 behavior.
-- **Primary Changes**: Add the separate `fabriek-plugin-api` distribution and
-  versioned `fabriek.plugin` module; publish the backend contract, lifecycle,
+- **Primary Changes**: Add the stable `fabriek.plugin` module inside the main
+  `fabriek` distribution; publish the backend contract, lifecycle,
   value types, capability model, error taxonomy, and compatibility policy;
   register backends through the existing pipeline `extensions:` list using an
   explicit `module:Class` ref and a public `add_backend` registry method; add
   `--backend`, `backend list`, and `backend inspect`; make Docker the built-in
-  conforming backend; ship a usable local example plugin; ship a self-service
+  conforming backend; ship a usable bundled local backend plugin; ship a self-service
   conformance suite; and document the complete public surface so an external
   agent can build an AKS backend from the PyPI page and linked docs.
 - **Related Components**: Core backend contract and registry, extension
@@ -33,7 +33,7 @@
 
 - **User-facing changes**: Yes for plugin authors and operators who select a
   backend. Existing operators see no change without an explicit selection.
-- **Structural changes**: Yes. The public package becomes a new distribution;
+- **Structural changes**: Yes. The public module lives in the main distribution;
   the main fabriek package depends on it; the engine registry implements a
   public registration protocol; plugin discovery remains explicit.
 - **Data model changes**: No persistence or checkpoint schema change.
@@ -45,10 +45,10 @@
 
 ### Component Relationships
 
-- **Primary Components**: `fabriek-plugin-api`, public `fabriek.plugin` module,
+- **Primary Components**: public `fabriek.plugin` module,
   public backend protocol and value types, public registry protocol, extension
   registration bridge, CLI backend selection and diagnostics, Docker backend,
-  local example plugin, conformance suite.
+  bundled local backend plugin, conformance suite.
 - **Shared Components**: Unit-7 core execution boundary, backend registry,
   run lifecycle, orchestration, fanout, view model, configuration loading, and
   existing extension loader.
@@ -62,7 +62,7 @@
 
 - **Risk Level**: High. A public API creates a compatibility obligation and
   exposes lifecycle and error semantics that were previously internal.
-- **Rollback Complexity**: Moderate. The new distribution and additive CLI
+- **Rollback Complexity**: Moderate. The public module and additive CLI
   surface can be unpublished or reverted before broad adoption; Docker remains
   the default and no state migration is involved.
 - **Testing Complexity**: Complex. The proof needs public import/API tests,
@@ -78,19 +78,19 @@ flowchart TD
     subgraph INCEPTION["INCEPTION PHASE"]
         REQ["Requirements<br/><b>APPROVED</b>"]
         US["User Stories<br/><b>SKIP</b>"]
-        WP["Workflow Planning<br/><b>IN PROGRESS</b>"]
-        AD["Application Design<br/><b>EXECUTE</b>"]
+        WP["Workflow Planning<br/><b>APPROVED</b>"]
+        AD["Application Design<br/><b>APPROVED</b>"]
         UG["Units Generation<br/><b>SKIP</b>"]
-        FD["Functional Design<br/><b>EXECUTE</b>"]
+        FD["Functional Design<br/><b>APPROVED</b>"]
         REQ --> US --> WP --> AD --> UG --> FD
     end
 
     subgraph CONSTRUCTION["CONSTRUCTION PHASE"]
-        KID["Keep it DRY<br/><b>EXECUTE</b>"]
-        NFR["NFR Requirements<br/><b>EXECUTE</b>"]
+        KID["Keep it DRY<br/><b>COMPLETE - APPROVED</b>"]
+        NFR["NFR Requirements<br/><b>COMPLETE - APPROVED</b>"]
         NFRD["NFR Design<br/><b>SKIP</b>"]
         ID["Infrastructure Design<br/><b>SKIP</b>"]
-        CG["Code Generation<br/><b>EXECUTE</b>"]
+        CG["Code Generation<br/><b>PLAN APPROVED - IMPLEMENTATION HELD</b>"]
         FD --> KID --> NFR --> NFRD --> ID --> CG
     end
 
@@ -113,55 +113,64 @@ and Test execute.
 |---|---|---|
 | Requirements Analysis | Complete and approved | All 12 questions answered; public API, registration, lifecycle, capabilities, compatibility, authentication, conformance, documentation, and fanout decisions recorded. |
 | User Stories | Skip | This is a public developer API with technical requirements, not an end-user product increment. |
-| Workflow Planning | In progress | This plan. |
-| Application Design | Execute | Define the public package boundary, module layout, component responsibilities, dependency direction, registry protocol, and CLI surface before detailed design. |
+| Workflow Planning | Complete and approved | This plan. |
+| Application Design | Complete and approved | Define the public module boundary, module layout, component responsibilities, dependency direction, registry protocol, and CLI surface before detailed design. |
 | Units Generation | Skip | Unit 14 is one defined unit: the public API and its conformance surface. |
-| Functional Design | Execute | Define the public lifecycle, value objects, error taxonomy, capability matrix, registration flow, conformance behavior, and compatibility rules. |
-| Keep it DRY | Execute | Required per-unit reuse analysis. Reuse the unit-7 backend contract and existing extension loader rather than introducing a second registration path. |
-| NFR Requirements | Execute | Version compatibility tests, documentation sufficiency, packaging, security boundaries, and conformance gates need explicit requirements. |
+| Functional Design | Complete and approved | Define the public lifecycle, value objects, error taxonomy, capability matrix, registration flow, conformance behavior, and compatibility rules. |
+| Keep it DRY | Complete and approved | Required per-unit reuse analysis. Reuse the unit-7 backend contract and existing extension loader rather than introducing a second registration path. |
+| NFR Requirements | Complete and approved | Version compatibility tests, documentation sufficiency, packaging, security boundaries, and conformance gates need explicit requirements. |
 | NFR Design | Skip | Project precedent: no separate NFR design stage. |
 | Infrastructure Design | Skip | No new deployment target or managed infrastructure. Packaging and release configuration belong to Code Generation. |
-| Code Generation | Execute | Implement the public package, engine bridge, CLI, Docker conformance, local example plugin, conformance suite, tests, and documentation. |
+| Code Generation | Plan approved for planning - implementation held | Implement the public module, engine bridge, CLI, Docker conformance, bundled local backend plugin, conformance suite, tests, and documentation. The plan is approved, but no code has been written and implementation is held by the user instruction. |
 | Build and Test | Execute | Run the full suite, conformance, packaging, contract tests, docs checks, and release checks. |
 | Operations | Placeholder | No operations work in this unit beyond the normal release process. |
 
 ## Module Sequence
 
-1. Public package and contract: `fabriek-plugin-api` distribution, versioned
-   `fabriek.plugin` module, public value types, lifecycle protocol, capability
-   model, error taxonomy, and registry protocol.
-2. Engine bridge: make the existing internal registry implement the public
-   `add_backend` protocol; expose the minimal engine registry surface through
-   the existing extension loading path.
-3. Registration: support explicit `module:Class` refs through the pipeline
-   `extensions:` list; keep workspace-resident refusal, duplicate-name
-   rejection, and unknown-name failure.
-4. CLI: add `--backend`, `backend list`, and `backend inspect`; preserve Docker
-   as the default and keep one backend per fanout.
-5. Docker conformance: make the built-in Docker provider implement the public
-   contract and pass the conformance suite without changing its production
-   behavior.
-6. Local example plugin: a usable host-process backend selected by name,
-   documented as trusted local execution without sandboxing.
-7. Conformance suite: a self-service pytest suite, not an approval or support
-   gate; Fabriek CI runs it against Docker and the example.
-8. Contract-compatibility tests: pin the public import surface, value types,
-   lifecycle signatures, capability and error taxonomy, version policy, and
-   serialization or round-trip behavior.
-9. Documentation: public import surface, registration example, lifecycle,
-   request/result/error types, capabilities, authentication, cancellation and
-   cleanup, packaging, conformance, and a complete AKS-oriented walkthrough.
-10. Release: publish the new distribution and main fabriek package with normal
-    versioning, changelog, and compatibility checks.
+1. Public module and contract: ship `fabriek.plugin` inside the main
+   `fabriek` distribution. Generalize the public-safe definitions from
+   `src/fabriek/core/backend/contract.py:31,46,74,94,125,144` into
+   `src/fabriek/plugin/contract.py`; keep compatibility re-exports in the core
+   contract.
+2. Engine bridge: extend `src/fabriek/core/backend/registry.py:13`
+   `BackendRegistry` with `add_backend` and descriptor metadata; reuse
+   `src/fabriek/engine/compose.py:33` `build_backend_registry` and `:57`
+   `select_backend`.
+3. Registration: extend `src/fabriek/engine/registry.py:185`
+   `add_document_loader` and `:245` `load_extensions`; reuse the existing
+   workspace-resident import refusal and add the public import audit. Do not
+   add a second loader.
+4. CLI: extend `src/fabriek/engine/cli.py` with `--backend`, `backend list`,
+   and `backend inspect`; reuse the compose selection function and keep Docker
+   as the default.
+5. Docker conformance: extend `src/fabriek/backends/docker/provider.py:38`
+   `DockerBackendProvider` and `src/fabriek/backends/docker/session.py`
+   `DockerBackendSession` to implement the public protocols and log stream.
+6. Bundled local backend plugin: generalize `tests/support/host_backend.py`
+   into `src/fabriek/plugins/local/`; register it through the normal extension
+   path, and let tests use the bundled plugin or a thin test wrapper.
+7. Conformance seam: add `src/fabriek/plugin/conformance.py` with
+   `run_conformance(provider)`. Reuse the shared lifecycle contracts; do not
+   add a separate conformance package or CLI.
+8. Contract tests: extend `tests/test_core_backend_contract.py`,
+   `tests/test_core_backend_registry.py`, `tests/test_engine_composition.py`,
+   and `tests/test_unit7_pbt.py` with public import, signature, value,
+   version, and PBT checks.
+9. Documentation: add `docs/plugin-api.md`; reuse the existing docs nav,
+   PyPI README, and GitHub Pages site; include the bundled local plugin
+   walkthrough and the AKS-oriented walkthrough.
+10. Release: publish the main `fabriek` package only; there is no separate
+    plugin-api distribution. Update the changelog and compatibility checks.
 
 ## Success Criteria
 
-- A new plugin can depend only on `fabriek-plugin-api` and register through an
-  explicit `module:Class` ref in the pipeline `extensions:` list.
+- A new plugin can depend on `fabriek` but import only `fabriek.plugin` and
+  register through an explicit `module:Class` ref in the pipeline `extensions:`
+  list.
 - Docker remains the default and passes the conformance suite.
 - `--backend`, `backend list`, and `backend inspect` work with clear
   diagnostics and no change to existing invocations.
-- The local example plugin is usable, documented, and selected through the same
+- The bundled local backend plugin is usable, documented, and selected through the same
   real registry path.
 - Contract-compatibility tests fail if the public import surface, value types,
   lifecycle signatures, capabilities, errors, or version policy break.

@@ -2172,3 +2172,163 @@ A plugin might just be to run on the local system for someone who doesn't want s
 **User input**: "commit the docs, approve and continue"
 
 **Decision**: Application Design is approved. The five application-design artifacts and the 39-ID requirement traceability are accepted. The plan status is APPROVED, the state advances to Functional Design next, and the unit-14 docs are committed on `docs/backend-plugin-api-plan` without code, push, or merge.
+
+
+## Unit-14 Functional Design started
+
+**Timestamp**: 2026-12-06T19:57:59Z
+**User input**: "continue"
+
+**Decision**: Application Design is approved and committed at `8ffd04e`. Functional Design is now in progress for the public backend plugin API. The plan is `aidlc-docs/construction/plans/unit-14-functional-design-plan.md`, with Q-FD1 asked and Q-FD2 to Q-FD6 pending. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD1
+
+**Timestamp**: 2026-12-06T20:06:59Z
+**User input**: "pk, approved"
+
+**Decision**: Q-FD1 is A. PluginDescriptor is an immutable value object, PluginRegistry is the aggregate of registered descriptors, BackendProvider is a factory for sessions, BackendSession is a run-scoped transient execution handle with no persistence, and PluginConfig is an immutable value object. No database aggregate exists for plugins or sessions. Q-FD2 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD2
+
+**Timestamp**: 2026-12-06T20:08:07Z
+**User input**: "A"
+
+**Decision**: Q-FD2 is A. The loader resolves explicit module:Class refs from the pipeline extensions list, imports them, instantiates them, checks the declared API version and required capabilities, and only then registers the descriptor. All failures are load-time errors naming the plugin and the mismatch. Q-FD3 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD3
+
+**Timestamp**: 2026-12-06T20:09:37Z
+**User input**: "A"
+
+**Decision**: Q-FD3 is A. PluginConfig is an immutable string-keyed mapping. The plugin defines and validates its own keys. Fabriek checks only that the value is a mapping, passes it to the selected plugin when opening a session, and never reads os.environ, resolves backend credentials, or passes its control-plane token. Missing or invalid credentials raise a public backend error before execution. Q-FD4 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD4
+
+**Timestamp**: 2026-12-06T20:10:48Z
+**User input**: "A unless this will be brittle"
+
+**Decision**: Q-FD4 is A, with a non-brittle lifecycle. BackendSession emits an ordered stream of log events. BackendCapabilities is immutable and checked by core before an optional operation; unsupported optional operations fail loudly. The session exposes an informational status (prepared, provisioned, executing, exported, closed); transitions may skip stages when the backend has no setup, core never gates scheduling on status, and close is idempotent. Q-FD5 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD5
+
+**Timestamp**: 2026-12-06T20:15:53Z
+**User input**: "A"
+
+**Decision**: Q-FD5 is A. run_conformance(provider) accepts a provider or provider factory and runs the public lifecycle assertions: registration, version, capabilities, prepare, provision, execute, log stream, export, cancel, close, and a missing-credential failure case. It returns a structured result. It does not require a live cloud identity; provider-specific live checks stay in that plugin's own tests. Q-FD6 is now asked. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design Q-FD6
+
+**Timestamp**: 2026-12-06T20:16:40Z
+**User input**: "A"
+
+**Decision**: Q-FD6 is A. The bundled local backend plugin is a normal plugin under `src/fabriek/plugins/local/`, implementing `fabriek.plugin` and registering through the normal plugin path. Docker remains a built-in adapter that implements the same public protocols. Extracting Docker into `src/fabriek/plugins/docker/` later does not change the domain model or public types. Functional Design artifacts are now being generated. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design artifacts generated
+
+**Timestamp**: 2026-12-06T20:17:28Z
+**User inputs**: Q-FD1 A, Q-FD2 A, Q-FD3 A, Q-FD4 A with non-brittle lifecycle, Q-FD5 A, Q-FD6 A.
+
+**Decision**: Generated `domain-entities.md`, `business-rules.md`, `business-logic-model.md`, and `frontend-components.md` under `aidlc-docs/construction/unit-14/functional-design/`. All 39 FR-14.x and NFR-14.x identifiers are traced. The plan is awaiting Functional Design approval. No code, commit, push, or merge.
+
+
+## Unit-14 Functional Design approval
+
+**Timestamp**: 2026-12-06T20:19:13Z
+**User input**: "approved"
+
+**Decision**: Functional Design is approved. The four artifacts under `aidlc-docs/construction/unit-14/functional-design/` are accepted. Keep it DRY is now in progress. No code, commit, push, or merge.
+
+
+## Unit-14 Keep it DRY complete
+
+**Timestamp**: 2026-12-06T20:21:09Z
+**User input**: "approved" (Functional Design approval; Keep it DRY auto-executed under AIDLC)
+
+**Decision**: Generated `aidlc-docs/construction/unit-14/reuse-analysis.md` with 20 capabilities: 1 reuse, 8 extend, 3 generalize, 8 new. DRY-03 resolved the stale execution plan that described a separate fabriek-plugin-api distribution; the plan now names the in-distribution `fabriek.plugin` module and the reuse points. DRY-04 resolved the PluginRegistry/BackendRegistry and test-host/bundled-plugin duplicate risks by generalizing the existing registry and host backend. The FD `business-rules.md` now records the reuse points. Review gate passed; the stage is awaiting user approval. NFR Requirements is next. No code, commit, push, or merge.
+
+
+## Unit-14 Keep it DRY approval and NFR Requirements start
+
+**Timestamp**: 2026-12-06T20:22:05Z
+**User input**: "approved"
+
+**Decision**: Approved the Keep it DRY stage. The reuse analysis is approved with 20 capability decisions (1 reuse, 8 extend, 3 generalize, 8 new, 0 delete/merge). The execution plan is corrected to the in-distribution `fabriek.plugin` module and the bundled local backend plugin, and the Functional Design records the reuse points. NFR Requirements started with `aidlc-docs/construction/plans/unit-14-nfr-requirements-plan.md`. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR1 answered
+
+**Timestamp**: 2026-12-06T20:24:07Z
+**User input**: "A"
+
+**Decision**: Public-module import audit is a static AST scan of the plugin module tree for imports and literal importlib/__import__ targets. It rejects `fabriek.core`, `fabriek.engine`, `fabriek.backends`, `fabriek.viz` and `fabriek.reporting`; only `fabriek.plugin`, the standard library and the plugin package are allowed. Runtime import tests cover the bundled local plugin and contract suite. The audit is a best-effort accidental-coupling guard, not a security boundary. NFR Q-NFR2 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR2 answered
+
+**Timestamp**: 2026-12-06T20:25:01Z
+**User input**: "A"
+
+**Decision**: No hard wall-clock timeout for trusted in-process plugin code. CI records plugin load time and full conformance runtime and fails only on a documented regression threshold, for example more than 2x the recorded baseline. Documentation states that a trusted plugin can block startup. NFR Q-NFR3 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR3 answered
+
+**Timestamp**: 2026-12-06T20:25:43Z
+**User input**: "A"
+
+**Decision**: Conformance runs in CI and locally with no network or cloud dependency. It uses temporary directories, a deterministic echo or short command for execute, real Docker and the bundled local backend plugin, explicit per-operation timeouts, and missing-credential plus unsupported-capability cases. NFR Q-NFR4 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR4 answered
+
+**Timestamp**: 2026-12-06T20:26:22Z
+**User input**: "A"
+
+**Decision**: Contract compatibility runs in CI on every pull request with snapshot tests for the public `__all__`, protocol and method signatures, dataclass fields and defaults, capability and error taxonomy, and version constants; Hypothesis round-trip and invariant properties; and a clean-venv test that installs the built wheel, imports only `fabriek.plugin`, and builds and loads a minimal plugin. All of it is a release blocker. NFR Q-NFR5 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR5 answered
+
+**Timestamp**: 2026-12-06T20:26:55Z
+**User input**: "A"
+
+**Decision**: Core emits structured lifecycle events with plugin name, session id, run id, operation, outcome, and duration. Core logs configuration key names and presence, never values. The plugin owns redaction of its own log output. The public LogEvent stream is mandatory. NFR Q-NFR6 was asked. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Q-NFR6 answered and NFR artifacts generated
+
+**Timestamp**: 2026-12-06T20:28:22Z
+**User input**: "A"
+
+**Decision**: Local trusted in-process plugin model. No new listener, network service, credential store, or production HA/DR commitment. Bounded cancellation and cleanup, no false success, mandatory log stream, and fail-loud authentication, version, and capability errors remain. Production HA/DR, backup, multi-zone, incident response and formal change rules are N/A. Generated `aidlc-docs/construction/unit-14/nfr-requirements/nfr-requirements.md` and `tech-stack-decisions.md`. NFR Requirements is awaiting approval. No code, commit, push, or merge.
+
+
+## Unit-14 NFR Requirements approval
+
+**Timestamp**: 2026-12-06T20:29:59Z
+**User input**: "approve and continue", then "Do NOT write code"
+
+**Decision**: Approved NFR Requirements. NFR-14.1-14.13, category dispositions, security and resiliency compliance, PBT obligations and TS-14.1-14.10 are recorded in `aidlc-docs/construction/unit-14/nfr-requirements/`. The next stage is Code Generation, plan only. No source or test code has been written. No commit, push, or merge.
+
+
+## Unit-14 Code Generation plan drafted
+
+**Timestamp**: 2026-12-06T20:30:43Z
+**User input**: "code generation plan, yes" then "Stop at the gate before code generation begins"
+
+**Decision**: Created `aidlc-docs/construction/plans/unit-14-code-generation-plan.md` (348 lines) as DRAFT - AWAITING USER APPROVAL. The plan defines ten TDD steps for the public module, registry, explicit registration and import audit, CLI and fanout selection, public lifecycle and Docker bridge, bundled local plugin, conformance seam, contract and PBT matrix, documentation, and full verification. No source or test code was written. The plan is stopped at the approval gate. No commit, push, or merge.
+
+
+## Unit-14 Code Generation plan approved for planning
+
+**Timestamp**: 2026-12-06T20:32:42Z
+**User input**: "agreed, commit the docs"
+
+**Decision**: Approved the code generation plan for planning purposes only. Implementation has not started because the user instructed "Do NOT write code". The plan at `aidlc-docs/construction/plans/unit-14-code-generation-plan.md` has ten TDD steps covering the public module, registry and descriptor, explicit loader registration and AST audit, CLI and fanout selection, public lifecycle and Docker bridge, bundled local plugin, conformance seam, contract and PBT matrix, documentation, and full verification. No source or test code has been written. No push or merge.
