@@ -125,9 +125,8 @@ Unit boundaries:
   `src/fabriek/engine/isolation.py` into `src/fabriek/backends/` (the peer
   package's `backend.py` owns the backend, startup factory, workspace
   materialisation, mount resolution, egress/proxy setup, sync-back, audit, and
-  cancellation helpers). `engine/isolation.py` re-exports the shared execution value types and the
-  `Sandbox` boundary. Shared execution values and helpers now live in
-  `fabriek.core.execution`, and the engine imports them from core. Only the
+  cancellation helpers). `engine/isolation.py` is deleted. Shared execution
+  value types and helpers live in `fabriek.core.execution`. Only the
   composition modules `engine/compose.py` and `engine/cli.py` import
   `fabriek.backends`, enforced by `tests/test_engine_import_direction.py`.
   The provider constructs the peer backend directly; no engine factory or
@@ -343,8 +342,6 @@ Unit boundaries:
 - `src/fabriek/backends/docker/backend.py` (moved container implementation:
   backend, startup factory, workspace materialisation, mounts, egress/proxy,
   sync-back, audit, cancellation)
-- `src/fabriek/engine/isolation.py` (engine-facing value types and the
-  `Sandbox` boundary only; no container implementation)
 - `src/fabriek/engine/graph.py` (Run aggregate lifecycle, run model mappers, v2 checkpoint path, v1 warning)
 - `src/fabriek/engine/stages.py` (StepExecutor for sandbox-executed step kinds; host built-ins stay stage-layer)
 - `src/fabriek/engine/agents.py` (terminal path through StepExecutor)
@@ -374,6 +371,10 @@ Unit boundaries:
 - `aidlc-docs/construction/unit-7/code/` summaries
 - `aidlc-docs/aidlc-state.md`
 - `aidlc-docs/audit.md`
+
+**Delete**
+
+- `src/fabriek/engine/isolation.py` (compatibility re-export facade; all imports now resolve through `fabriek.core.execution`)
 
 **N/A by design**
 

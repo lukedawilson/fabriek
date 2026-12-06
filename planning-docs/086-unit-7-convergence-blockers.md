@@ -74,7 +74,7 @@ Current code: `src/fabriek/engine/isolation.py:774` owns `DockerBackend` and `:1
 - `src/fabriek/backends/docker/session.py`: implement the core `BackendSession` over the moved peer backend; make `prepare` validate the materialised export and fail loudly when it is absent; make `export` report the per-execution sync-back truthfully; make `cancel` a real best-effort delegation; track whether any execution wrote the workspace. It must not import `fabriek.engine`.
 - `src/fabriek/backends/docker/provider.py`: construct the peer backend directly for each run; remove the injected engine factory and payload adapter; fail loudly if the peer backend cannot be built. The provider must not import `fabriek.engine`.
 - `src/fabriek/backends/docker/runtime.py`: keep Docker-only helpers and remove `default_request_adapter` once no provider defaults to it.
-- `src/fabriek/engine/isolation.py`: remove `DockerBackend`, `startup_sandbox`, and the Docker-only helpers; keep only the shared execution value types and `Sandbox` boundary that stage nodes and tests still use. If the shared boundary keeps a cancel default, add `Sandbox.cancel` with a no-op; the Docker cancellation implementation moves with the peer backend.
+- `src/fabriek/engine/isolation.py`: delete the compatibility facade after every import moves to `fabriek.core.execution`. Shared execution value types and the `Sandbox` boundary live in core, and the Docker cancellation implementation moves with the peer backend.
 - `tests/conftest.py`: give `FakeSandbox` a real temp `export_root` and return the test-only live wrapper from the fixture, so `prepare` validation and the existing `.script()`/`.requests` assertions both work.
 - `tests/test_core_run_model.py`: cover the separated attempt numbers, provenance restoration, `_invocations` restore, incomplete-attempt checkpointing, and step-result round trip.
 - `tests/test_run_lifecycle.py`: cover a production-shaped Run with completed attempts, a production replay marking `is_replay`, interruption cancellation, and terminal hydration.
@@ -119,7 +119,7 @@ The remediation physically moves the Docker runtime into `src/fabriek/backends/d
 - `session.py` implements the core `BackendSession` over the peer backend and uses core request/result types. It must not import `fabriek.engine`.
 - `runtime.py` keeps Docker-only helpers and has no identity request adapter.
 
-`src/fabriek/engine/isolation.py` keeps only the engine-facing value types and the `Sandbox` boundary that stage nodes and tests still use; it no longer owns the Docker implementation. `src/fabriek/engine/compose.py` registers the peer provider and removes the injected engine factory, the payload adapter, and the bare-sandbox branch. `src/fabriek/engine/graph.py` selects the peer provider through the registry and never calls `startup_sandbox` directly.
+Shared execution value types and the `Sandbox` boundary live in `src/fabriek/core/execution/`; `src/fabriek/engine/isolation.py` is deleted and no compatibility facade remains. `src/fabriek/engine/compose.py` registers the peer provider and removes the injected engine factory, the payload adapter, and the bare-sandbox branch. `src/fabriek/engine/graph.py` selects the peer provider through the registry and never calls `startup_sandbox` directly.
 
 The Docker peer may use the core `ExecutionRequest` and `BackendResult` contract and Docker-only internal helpers. It must not import `fabriek.engine`, `fabriek.viz`, or `fabriek.reporting`. The engine composition adapter may translate the engine stage request into the core request, but that translation lives in `engine/compose.py`, not in the backend.
 
@@ -169,7 +169,7 @@ Rejected: keep `self.attempt = max(self.attempt, next_no)`. It makes a retry of 
 
 `DockerBackendProvider` constructs the peer backend directly. It does not take a request adapter and does not receive an engine factory. The composition root's `LiveBackendSession` adapter translates the engine stage request into the core `ExecutionRequest`; that translation stays in `engine/compose.py` and never enters the Docker peer.
 
-The peer `DockerBackend.cancel` best-effort stops its pooled containers and proxies. `DockerBackendSession.cancel` delegates to it. Close remains the resource-reaping guarantee. If the shared `Sandbox` boundary remains in `engine/isolation.py`, it gains a default no-op `cancel`. The session test proves the delegation with a fake peer backend, and the isolation test proves the Docker backend stops its tracked containers.
+The peer `DockerBackend.cancel` best-effort stops its pooled containers and proxies. `DockerBackendSession.cancel` delegates to it. Close remains the resource-reaping guarantee. The shared `Sandbox` boundary in `fabriek.core.execution` gains a default no-op `cancel`. The session test proves the delegation with a fake peer backend, and the isolation test proves the Docker backend stops its tracked containers.
 
 Rejected: make `export` call `close` or a second sync-back. `DockerBackend.close` only reaps containers; sync-back has already happened, and a second copy would duplicate the work and risk lane violations. Rejected: leave cancel as a no-op; the interruption path would still not request backend cancellation.
 
@@ -218,7 +218,7 @@ The dev agent MUST run its own sweep, not only verify the entries below: for eve
 - `src/fabriek/backends/docker/runtime.py`: `default_request_adapter` and its import in `session.py:26,43`.
 - `src/fabriek/backends/docker/session.py:43`: the `request_adapter or default_request_adapter` fallback and all request-adapter plumbing; the peer uses the core `ExecutionRequest` directly.
 - `src/fabriek/backends/docker/provider.py`: the engine factory and request-adapter injection path; the provider constructs the peer backend directly.
-- `src/fabriek/engine/isolation.py`: `DockerBackend`, `startup_sandbox`, and Docker-only helpers after they move to `fabriek.backends.docker`; no production `startup_sandbox` call remains in the engine.
+- `src/fabriek/engine/isolation.py`: delete the compatibility facade after its callers move to `fabriek.core.execution`; no production `startup_sandbox` call remains in the engine.
 - `src/fabriek/engine/compose.py`: `LiveBackendSession._fabriek_live_session` and the duck-typing check once only live sessions are accepted.
 - `src/fabriek/core/run/model.py:272`: `self.attempt = max(self.attempt, next_no)` in `begin_step`.
 - `src/fabriek/core/run/model.py:377-392`: the old `_from_snapshot` attempt reconstruction that omits provenance; replace with the full restore path.

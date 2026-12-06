@@ -249,4 +249,4 @@ public contract.
   `aidlc-docs/unit-15-intent-kubernetes-aks-backend.md`.
 - Existing registry precedent: `src/fabriek/engine/registry.py` and
   `src/fabriek/engine/loaders.py`.
-- Existing execution seam: `src/fabriek/engine/isolation.py`.
+- Existing execution seam: `src/fabriek/core/execution/`.

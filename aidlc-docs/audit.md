@@ -1935,3 +1935,8 @@ present. `grep` shows no `fabriek.engine`, `fabriek.viz`, or
 - Item 5: added a SIGTERM test that runs the real `run_pipeline` entry point and proves the backend cancel path; terminal hydration now preserves the pipeline name and the test asserts preserved extra data.
 - Verification: focused 40 passed; full non-Docker suite 2273 passed, 1 skipped, 18 deselected; Docker-marked suite 18 passed, 2274 deselected; ASCII and em-dash checks passed.
 - Item 4 (real Docker plus LLM e2e) remains pending. No merge was performed.
+
+## Unit-7 engine isolation facade removed
+
+**Timestamp**: 2026-12-06T14:26:27Z
+**Action**: Deleted `src/fabriek/engine/isolation.py`, the compatibility re-export facade for shared execution types. Every caller now imports `fabriek.core.execution` directly. Updated the code-generation plan, application-design component map, unit-14 and unit-15 intents, plan 086 records, and CHANGELOG. `tests/test_engine_import_direction.py`, focused lifecycle tests, ASCII, and em-dash checks pass. No merge.

@@ -337,6 +337,6 @@ control plane and require rework.
   `aidlc-docs/unit-14-intent-public-plugin-api.md`.
 - `src/fabriek/cluster/workers.py`, `cluster/step_runner.py`,
   `cluster/k8s_backend.py`, `cluster/api.py`, `cluster/run_store.py`.
-- `src/fabriek/engine/isolation.py`, `engine/graph.py`, `engine/stages.py`,
+- `src/fabriek/core/execution/`, `engine/graph.py`, `engine/stages.py`,
   `engine/fanout.py`, `engine/repo_fanout.py`.
 - `qa_cloud_e2e.py` and `qa-e2e.sh` as the current cloud and local test shapes.
