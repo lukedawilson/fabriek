@@ -14,6 +14,7 @@ from .model import (
     RunSnapshot,
     RunStatus,
     StepAttempt,
+    StepAttemptRecord,
     StepOutcome,
     StepResult,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "RunSnapshot",
     "RunStatus",
     "StepAttempt",
+    "StepAttemptRecord",
     "StepOutcome",
     "StepResult",
     "LOOP_STATE_KEYS",

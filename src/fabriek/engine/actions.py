@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from .proc import child_env, is_pid_token
+from fabriek.backends.docker.proc import child_env, is_pid_token
 
 
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:

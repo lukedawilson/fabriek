@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fabriek.core.backend import BackendResult, ExecutionRequest
+from fabriek.core.backend import BackendResult
 
 
 def to_backend_result(raw: object, backend_name: str = "docker") -> BackendResult:
@@ -20,8 +20,3 @@ def to_backend_result(raw: object, backend_name: str = "docker") -> BackendResul
         wrote_workspace=bool(getattr(raw, "wrote_workspace", False)),
         backend_name=str(getattr(raw, "backend", backend_name) or backend_name),
     )
-
-
-def default_request_adapter(request: ExecutionRequest) -> ExecutionRequest:
-    """Identity adapter used when no engine-specific builder is injected."""
-    return request

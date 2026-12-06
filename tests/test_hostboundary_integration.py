@@ -11,13 +11,15 @@ import pytest
 from openhands.sdk import LLM
 
 from fabriek.core.config import IsolationConfig, PipelineConfig
-from fabriek.engine.isolation import (
+from fabriek.core.run import Run
+from fabriek.backends.docker.backend import (
     DockerBackend, SandboxError, SubprocessRunner, probe_docker,
     resolve_effective_profile,
 )
 from fabriek.engine.registry import Registry
 from fabriek.engine.stages import Runtime, make_action_node
-from fabriek.engine.step_workspace import StepWorkspace
+from fabriek.backends.docker.step_workspace import StepWorkspace
+from tests.support.live_sandbox import LiveSandbox
 
 pytestmark = pytest.mark.docker
 
@@ -85,7 +87,9 @@ def _runtime(backend, ws, export, script, tmp_path):
     runtime = Runtime(cfg=cfg, registry=reg,
                       llm=LLM(model="openai/test-model", api_key="sk-test"),
                       agents_dir=tmp_path / "agents", state_dir=tmp_path / "state",
-                      workspace=ws, sandbox=backend, sandbox_cwd=Path(export))
+                      workspace=ws, sandbox=LiveSandbox(backend),
+                      sandbox_cwd=Path(export),
+                      run=Run.start("probe", "pipeline.yaml", 2, run_id="r1"))
     return runtime, cfg.steps[0]
 
 

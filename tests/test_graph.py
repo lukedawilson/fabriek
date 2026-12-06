@@ -760,7 +760,7 @@ class _PreludeHarness:
         self.phase = "fresh"
 
     def handler(self, request):
-        from fabriek.engine.isolation import SandboxError
+        from fabriek.backends.docker.backend import SandboxError
         joined = " ".join(request.argv)
         for name in ("deps-one", "deps-two", "deps"):
             if f"{name}-cmd" in joined:

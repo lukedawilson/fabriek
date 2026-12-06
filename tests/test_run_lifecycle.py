@@ -113,3 +113,118 @@ def test_run_records_its_run_scoped_backend_session():
     marker = object()
     run.attach_session(marker)
     assert run.session is marker
+
+
+def test_interruption_marks_the_live_run_cancelled_and_closes_the_session():
+    from fabriek.engine.compose import LiveBackendSession
+
+    calls = []
+
+    class _Session:
+        backend_name = "host"
+
+        async def cancel(self, reason):
+            calls.append(("cancel", reason))
+
+        async def export(self, request):
+            from fabriek.core.backend import ExportReport
+            return ExportReport(exported=True)
+
+        async def close(self):
+            calls.append(("close", None))
+
+    session = _Session()
+    live = LiveBackendSession(session)
+    run = Run.start("s", "p", 2, run_id="r1")
+    attempt = run.begin_step("dev")
+    live.cancel("interrupted")
+    run.cancel("interrupted")
+    live.close()
+    assert attempt.outcome is StepOutcome.CANCELLED
+    assert calls == [("cancel", "interrupted"), ("close", None)]
+
+
+def test_sigterm_takes_the_same_cancellation_path():
+    import subprocess
+    import sys
+
+    code = (
+        "import os, signal\n"
+        "from fabriek.engine.cli import (\n"
+        "    _install_sigterm_handler, _restore_sigterm_handler)\n"
+        "previous = _install_sigterm_handler()\n"
+        "try:\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "except SystemExit as exc:\n"
+        "    print('exit', exc.code)\n"
+        "finally:\n"
+        "    _restore_sigterm_handler(previous)\n"
+        "print('restored', signal.getsignal(signal.SIGTERM) is previous)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], timeout=30,
+                            capture_output=True, text=True)
+    assert "exit 143" in result.stdout
+    assert "restored True" in result.stdout
+
+
+def test_interruption_checkpoint_update_does_not_duplicate_an_attempt():
+    from types import SimpleNamespace
+
+    from fabriek.engine.graph import _record_interruption
+    from fabriek.engine.stages import Runtime
+
+    class _Graph:
+        def __init__(self, existing):
+            self.existing = existing
+            self.updates = []
+
+        def get_state(self, config):
+            return SimpleNamespace(values={"step_attempts": self.existing})
+
+        def update_state(self, config, delta):
+            self.updates.append(delta)
+
+    class _Sandbox:
+        cancelled = []
+
+        def cancel(self, reason):
+            self.cancelled.append(reason)
+
+    runtime = Runtime(cfg=None, registry=None, llm=None, agents_dir=".",
+                      state_dir=".", workspace=".")
+    runtime.run = Run.start("s", "p", 2, run_id="r1")
+    attempt = runtime.run.begin_step("dev")
+    record = attempt.to_record().to_dict()
+
+    graph = _Graph([record])
+    sandbox = _Sandbox()
+    _record_interruption(graph, {}, runtime, sandbox)
+    assert "step_attempts" not in graph.updates[0]
+    assert graph.updates[0]["outcome"] == "CANCELLED"
+    assert sandbox.cancelled == ["interrupted"]
+
+    runtime = Runtime(cfg=None, registry=None, llm=None, agents_dir=".",
+                      state_dir=".", workspace=".")
+    runtime.run = Run.start("s", "p", 2, run_id="r2")
+    second = runtime.run.begin_step("test")
+    graph = _Graph([])
+    _record_interruption(graph, {}, runtime, _Sandbox())
+    assert graph.updates[0]["step_attempts"] == [
+        second.to_record().to_dict()]
+
+
+def test_minimal_real_pipeline_through_registry_run_and_executor_records_attempt():
+    from fabriek.engine.compose import build_backend_registry, select_backend
+    from tests.support.host_backend import HostProcessBackendProvider
+
+    registry = build_backend_registry([HostProcessBackendProvider()])
+    provider = select_backend(registry, "host")
+    session = registry.open("host", BackendOpenRequest(
+        run_id="r1", workspace=os.getcwd(), state_dir="/tmp"))
+    asyncio.run(session.prepare(_prepare("/tmp")))
+    run = Run.start("s", "p", 2, run_id="r1")
+    attempt = run.begin_step("test")
+    result = asyncio.run(session.execute(ExecutionRequest(command="printf ok")))
+    attempt.complete(result, compute_outcome(result))
+    run.record_step_result(attempt)
+    assert run.snapshot().step_results[0].invocation_no == 1

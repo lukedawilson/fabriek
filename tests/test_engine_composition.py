@@ -53,3 +53,15 @@ def test_host_backend_is_not_selected_by_default():
 def test_registry_is_deterministic():
     assert build_backend_registry([_HostProvider()]).names() == (
         "docker", "host")
+
+
+def test_production_registry_selects_the_peer_without_injection():
+    import inspect
+
+    from fabriek.backends.docker import DockerBackendProvider
+
+    provider = select_backend(build_backend_registry(), "docker")
+    assert isinstance(provider, DockerBackendProvider)
+    params = inspect.signature(DockerBackendProvider).parameters
+    assert "sandbox_factory" not in params
+    assert "request_adapter" not in params

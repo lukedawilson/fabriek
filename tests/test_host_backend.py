@@ -11,6 +11,7 @@ from fabriek.core.backend import (
     BackendOpenRequest,
     BackendRegistry,
     ExecutionRequest,
+    ExportRequest,
     PrepareRequest,
 )
 from fabriek.engine.compose import build_backend_registry
@@ -47,8 +48,8 @@ def test_session_lifecycle_prepare_provision_execute_export_close():
             ExecutionRequest(command="printf hello")))
         assert result.exit_code == 0 and result.stdout == "hello"
         assert result.backend_name == "host"
-        report = asyncio.run(session.export(None)) if False else None
-        _ = report
+        report = asyncio.run(session.export(ExportRequest()))
+        assert report.exported is True
     finally:
         asyncio.run(session.close())
         assert session._root is None

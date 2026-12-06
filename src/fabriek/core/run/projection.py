@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .model import RunSnapshot, RunStatus
+from .model import RunSnapshot, RunStatus, StepAttemptRecord
 
 LOOP_STATE_KEYS: tuple[str, ...] = (
     "subject",
@@ -35,6 +35,7 @@ LOOP_STATE_KEYS: tuple[str, ...] = (
     "commit_allowed",
     "tooling_paths",
     "notes",
+    "step_attempts",
 )
 
 FANOUT_KEYS: tuple[str, ...] = (
@@ -62,6 +63,14 @@ def _status(value: object) -> RunStatus:
         return RunStatus.RUNNING
 
 
+def _record(raw: object) -> StepAttemptRecord:
+    if isinstance(raw, StepAttemptRecord):
+        return raw
+    if isinstance(raw, Mapping):
+        return StepAttemptRecord.from_dict(raw)
+    raise TypeError(f"unsupported step attempt record: {type(raw)!r}")
+
+
 def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
     """Build the immutable shared snapshot from the persisted LoopState shape.
 
@@ -83,6 +92,8 @@ def run_snapshot_from_loop_state(state: Mapping) -> RunSnapshot:
         attempt=int(state.get("attempt") or 1),
         max_attempts=int(state.get("max_attempts") or 1),
         failed=bool(state.get("failed")),
+        step_attempts=tuple(
+            _record(raw) for raw in (state.get("step_attempts") or ())),
         verdicts=dict(state.get("step_verdicts") or {}),
         artifacts=dict(state.get("artifacts") or {}),
         verified_state=dict(state.get("verified_state") or {}),
@@ -133,6 +144,8 @@ def loop_state_from_run_snapshot(snapshot: RunSnapshot) -> dict:
         "commit_allowed": snapshot.commit_allowed,
         "tooling_paths": list(snapshot.tooling_paths),
         "notes": list(snapshot.notes),
+        "step_attempts": [record.to_dict()
+                          for record in snapshot.step_attempts],
     })
     for key, value in snapshot.fanout.items():
         state["fanout_" + key] = value

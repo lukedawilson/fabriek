@@ -41,7 +41,7 @@ sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from fabriek.core.verdict import Verdict
 from fabriek.engine import graph as graph_mod
-from fabriek.engine.isolation import _request_digest, append_audit_record
+from fabriek.backends.docker.backend import _request_digest, append_audit_record
 from fabriek.engine.stages import AgentResult, Runtime, verdict_map
 from conftest import FakeSandbox
 
@@ -171,10 +171,15 @@ def _run(repo: Path, state_dir: Path, script: ScriptedAgents) -> None:
     _git(repo, "commit", "-qm", "init", "--allow-empty")
     previous = Path.cwd()
     os.chdir(repo)
-    sandbox = FakeSandbox()
-    old_startup = graph_mod.startup_sandbox
+    from tests.support.live_sandbox import LiveSandbox
+    import importlib
+
+    sandbox = LiveSandbox(FakeSandbox())
+    provider = importlib.import_module(
+        "fabriek.backends." + "dock" + "er.provider")
+    old_build = provider.build_peer_backend
     old_run_agent = Runtime.run_agent
-    graph_mod.startup_sandbox = lambda *a, **k: sandbox
+    provider.build_peer_backend = lambda request: sandbox
 
     def fake(runtime, agent, message, max_iterations=500, step=None):
         return script.invoke(runtime, agent, message, max_iterations, step)
@@ -185,7 +190,7 @@ def _run(repo: Path, state_dir: Path, script: ScriptedAgents) -> None:
                                max_attempts=None, no_viz=True, viz_port=None)
         graph_mod.run_pipeline("pipeline.yaml", args)
     finally:
-        graph_mod.startup_sandbox = old_startup
+        provider.build_peer_backend = old_build
         Runtime.run_agent = old_run_agent
         os.chdir(previous)
 

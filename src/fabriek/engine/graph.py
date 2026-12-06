@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from fabriek import viz
 from .actions import git_worktree_clean, kill_listeners_on_port
 from .agents import validate_agent_contracts
-from .companions import CompanionSet, resolve_companions
+from fabriek.backends.docker.companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
 from fabriek.core.backend import BackendOpenRequest, PrepareRequest
@@ -34,7 +34,7 @@ from .fanout import (
 )
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
-from .isolation import isolation_state_dir, startup_sandbox
+from fabriek.backends.docker.backend import isolation_state_dir
 from .llm import build_llm
 from .loaders import resolve_docs
 from .provider_wire import provider_name
@@ -70,6 +70,17 @@ def _merge_counts(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
     return {**a, **b}
 
 
+def _append_attempts(a: list[dict], b: list[dict]) -> list[dict]:
+    """Append step-attempt records; a duplicate invocation is loud."""
+    seen = {(r.get("step_name"), r.get("invocation_no")) for r in a}
+    for record in b:
+        key = (record.get("step_name"), record.get("invocation_no"))
+        if key in seen:
+            raise ValueError(f"duplicate step attempt {key!r}")
+        seen.add(key)
+    return [*a, *b]
+
+
 def _rerun_prefix(cfg, target: str | None) -> list[str]:
     """The rerun-on-resume steps before `target`, in pipeline order (075)."""
     if target is None:
@@ -100,6 +111,7 @@ class LoopState(TypedDict):
     commit_allowed: bool               # worktree was clean at run start
     state_dir: str                     # resolved pipeline state dir (for the commit action)
     tooling_paths: list[str]          # workspace-relative paths the commit never sweeps
+    step_attempts: Annotated[list[dict], _append_attempts]  # live attempt records
     step_verdicts: dict[str, str | None]  # per-step pass/fail/None(unclear)
     failure_class: str | None          # structural failure class (unit-11)
     mechanical_notes: Annotated[list[str], operator.add]  # command/action output
@@ -182,11 +194,45 @@ def build_graph(runtime: Runtime, checkpointer=None):
 
 
 
-def _terminal_run(final: dict) -> Run:
+def _record_interruption(graph, config, runtime: Runtime, sandbox) -> None:
+    """Mark the live run cancelled and persist only attempts the checkpoint
+    does not already carry. Close still reaps resources in run_pipeline."""
+    run = runtime.run
+    if run is not None:
+        run.cancel("interrupted")
+    cancel = getattr(sandbox, "cancel", None)
+    if cancel is not None:
+        try:
+            cancel("interrupted")
+        except Exception as exc:  # cancellation is best effort
+            print(f"[backend] cancel failed: {exc!r}", flush=True)
+    if graph is None:
+        return
+    try:
+        values = graph.get_state(config).values
+    except Exception:
+        values = {}
+    existing = {(r.get("step_name"), r.get("invocation_no"))
+                for r in (values.get("step_attempts") or ())
+                if isinstance(r, dict)}
+    absent = []
+    if run is not None:
+        for attempt in run.step_attempts:
+            record = attempt.to_record().to_dict()
+            key = (record["step_name"], record["invocation_no"])
+            if key not in existing:
+                absent.append(record)
+    delta = {"outcome": "CANCELLED", "failed": False}
+    if absent:
+        delta["step_attempts"] = absent
+    graph.update_state(config, delta)
+
+
+def _terminal_run(final: dict, live: Run | None = None) -> Run:
     """Rebuild the shared Run from the final checkpoint state and record the
     terminal outcome the graph already decided. The aggregate never chooses
     success: it mirrors the graph's terminal result."""
-    run = Run.from_checkpoint_state(final)
+    run = Run.hydrate_from_state(final, live=live)
     if final.get("outcome") == "success":
         if not run.status.terminal:
             run.succeed()
@@ -195,20 +241,6 @@ def _terminal_run(final: dict) -> Run:
             run.fail(final.get("failed_step"), final.get("failure_class"))
     return run
 
-
-def _graph_sandbox_factory(open_request: BackendOpenRequest) -> object:
-    """Start the engine sandbox for one run-scoped container session.
-
-    Resolves the module-level ``startup_sandbox`` at call time so the test
-    fixture that patches ``fabriek.engine.graph.startup_sandbox`` still injects
-    a fake sandbox through the real provider path.
-    """
-    cfg_path = open_request.metadata.get("pipeline_path")
-    if cfg_path is None:
-        raise ValueError("container provider requires a pipeline_path")
-    cfg = load_config(cfg_path)
-    return startup_sandbox(cfg, workspace=Path(open_request.workspace),
-                           state_dir=Path(open_request.state_dir))
 
 
 def run_pipeline(cfg_path, args, *, viz_bus=None,
@@ -261,7 +293,7 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     emit_legacy_warning(state_dir)
 
     # 076: resolve companions after state_dir and before any container starts,
-    # so a bad companion fails before startup_sandbox. Never at load time -
+    # so a bad companion fails before the container backend starts. Never at load time -
     # run-status and doctor must keep working without a checkout.
     companions = resolve_companions(
         cfg, base, workspace=Path.cwd(),
@@ -275,10 +307,7 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     # the export.
     # 042 D3: startup is close-protected - a post-create provision failure
     # must still reach close() and reap the container it created.
-    backends = compose.build_backend_registry(
-        backend_providers,
-        container=compose.container_provider(
-            sandbox_factory=_graph_sandbox_factory))
+    backends = compose.build_backend_registry(backend_providers)
     provider = compose.select_backend(backends, backend_name)
     session = provider.open(BackendOpenRequest(
         run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
@@ -293,7 +322,10 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
                              tooling_paths, companions)
     finally:
         try:
-            live.export()
+            report = live.export()
+            if report is not None:
+                print(f"[backend] export: exported={report.exported} "
+                      f"{report.detail}", flush=True)
         finally:
             live.close()
 
@@ -340,6 +372,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
         clear_attempt_artifacts(runtime, exempt_run_scoped=False)
         run = Run.start(subject, cfg.name, max_attempts, run_id=thread_id)
         run.attach_session(sandbox)
+        runtime.run = run
         run.state_dir = str(state_dir)
         run.tooling_paths = list(tooling_paths)
         # Only a clean-at-start worktree gets an auto-commit - otherwise the
@@ -366,6 +399,13 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 f"No checkpoint found for thread {thread_id!r} in {db} - "
                 f"nothing to resume.")
         graph = build_graph(runtime, saver)
+
+        if resume:
+            checkpoint_state = graph.get_state(config).values
+            run = Run.hydrate_from_state(checkpoint_state)
+            run.status = RunStatus.RUNNING
+            run.attach_session(sandbox)
+            runtime.run = run
 
         if resume and getattr(args, "max_attempts", None):
             # A resumed run takes its state from the checkpoint, so the CLI
@@ -465,69 +505,76 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                     or os.environ.get(FANOUT_AUTO_OPEN_ENV) == "1"):
                 webbrowser.open(url)
 
-        if bus is not None:
-            start_state = (initial if initial is not None and not resume
-                           else graph.get_state(config).values)
-            run_start = time.monotonic()
-            bus.publish({
-                "type": "run_started",
-                "subject": start_state["subject"],
-                "max_attempts": start_state["max_attempts"],
-                "thread_id": thread_id,
-                "attempt": start_state["attempt"],
-                "started_at": time.time(),
-            })
-            watch = viz.NodeWatch()
-            capture = viz.ConsoleCapture(bus, watch)
-            capture.attach()
-            heartbeat = viz.HeartbeatThread(watch, bus)
-            heartbeat.start()
-            final = None
-            step_starts: dict[str, float] = {}
-            try:
-                for part in graph.stream(initial, config,
-                                         stream_mode=["tasks", "updates"],
-                                         version="v2"):
-                    for event in viz.translate(part):
-                        if event["type"] == "node_started":
-                            watch.start(event["node"])
-                            step_starts[event["node"]] = time.monotonic()
-                        elif event["type"] == "node_finished":
-                            watch.finish(event["node"])
-                            if event["node"] in step_starts:
-                                event["elapsed_seconds"] = max(
-                                    0, int(round(time.monotonic()
-                                                - step_starts[event["node"]])))
-                        bus.publish(event)
-                final = graph.get_state(config).values
-            finally:
-                heartbeat.stop()
-                heartbeat.join()
-                if final is None:
-                    try:
-                        final = graph.get_state(config).values
-                    except Exception:
-                        final = None
-                if final is not None:
-                    terminal = _terminal_run(final)
-                    success = terminal.status is RunStatus.SUCCEEDED
-                    attempts = terminal.attempt
-                else:
-                    success = False
-                    attempts = 0
+        try:
+            if bus is not None:
+                start_state = (initial if initial is not None and not resume
+                               else graph.get_state(config).values)
+                run_start = time.monotonic()
                 bus.publish({
-                    "type": "run_finished",
-                    "success": success,
-                    "attempts": attempts,
-                    "elapsed_seconds": max(
-                        0, int(round(time.monotonic() - run_start))),
+                    "type": "run_started",
+                    "subject": start_state["subject"],
+                    "max_attempts": start_state["max_attempts"],
+                    "thread_id": thread_id,
+                    "attempt": start_state["attempt"],
+                    "started_at": time.time(),
                 })
-                capture.detach()
-        else:
-            final = graph.invoke(initial, config)
-            terminal = _terminal_run(final)
-            success = terminal.status is RunStatus.SUCCEEDED
-            attempts = terminal.attempt
+                watch = viz.NodeWatch()
+                capture = viz.ConsoleCapture(bus, watch)
+                capture.attach()
+                heartbeat = viz.HeartbeatThread(watch, bus)
+                heartbeat.start()
+                final = None
+                step_starts: dict[str, float] = {}
+                try:
+                    for part in graph.stream(initial, config,
+                                             stream_mode=["tasks", "updates"],
+                                             version="v2"):
+                        for event in viz.translate(part):
+                            if event["type"] == "node_started":
+                                watch.start(event["node"])
+                                step_starts[event["node"]] = time.monotonic()
+                            elif event["type"] == "node_finished":
+                                watch.finish(event["node"])
+                                if event["node"] in step_starts:
+                                    event["elapsed_seconds"] = max(
+                                        0, int(round(
+                                            time.monotonic()
+                                            - step_starts[event["node"]])))
+                            bus.publish(event)
+                    final = graph.get_state(config).values
+                finally:
+                    heartbeat.stop()
+                    heartbeat.join()
+                    if final is None:
+                        try:
+                            final = graph.get_state(config).values
+                        except Exception:
+                            final = None
+                    if final is not None:
+                        terminal = _terminal_run(final, runtime.run)
+                        success = terminal.status is RunStatus.SUCCEEDED
+                        attempts = terminal.attempt
+                    else:
+                        success = False
+                        attempts = 0
+                    bus.publish({
+                        "type": "run_finished",
+                        "success": success,
+                        "attempts": attempts,
+                        "elapsed_seconds": max(
+                            0, int(round(time.monotonic() - run_start))),
+                    })
+                    capture.detach()
+            else:
+                final = graph.invoke(initial, config)
+                terminal = _terminal_run(final, runtime.run)
+                success = terminal.status is RunStatus.SUCCEEDED
+                attempts = terminal.attempt
+        except (KeyboardInterrupt, SystemExit) as exc:
+            if isinstance(exc, SystemExit) and exc.code not in (143, None):
+                raise
+            _record_interruption(graph, config, runtime, sandbox)
+            raise
 
     if not success and final is not None:
         if final.get("failed"):

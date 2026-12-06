@@ -165,3 +165,90 @@ def test_resume_from_restores_and_sets_entry_point():
     resumed = Run.resume_from(state, entry_point="test")
     assert resumed.resume_target == "test"
     assert resumed.status is RunStatus.RUNNING
+
+
+def test_begin_step_does_not_change_the_run_retry_attempt():
+    run = Run.start("s", "p", 5, run_id="r1")
+    run.attempt = 3
+    first = run.begin_step("dev")
+    second = run.begin_step("dev")
+    assert (first.attempt_no, second.attempt_no) == (1, 2)
+    assert (first.invocation_no, second.invocation_no) == (1, 2)
+    assert run.attempt == 3
+
+
+def test_step_result_round_trip_preserves_invocation_and_replay():
+    run = Run.start("s", "p", 2, run_id="r1")
+    attempt = run.begin_step("dev", is_replay=True)
+    attempt.complete(
+        BackendResult(exit_code=0, duration_seconds=1.5,
+                      wrote_workspace=True, backend_name="peer"),
+        StepOutcome.PASSED, artifact="summary")
+    run.record_step_result(attempt)
+    restored = Run.from_checkpoint_state(run.to_checkpoint_state())
+    result = restored.step_attempts[0]
+    assert result.invocation_no == 1 and result.is_replay is True
+    assert result.backend_result is not None
+    assert result.backend_result.duration_seconds == 1.5
+    assert result.backend_result.wrote_workspace is True
+    assert restored.snapshot().step_results[0].duration_seconds == 1.5
+
+
+def test_resume_restores_the_invocation_counter():
+    run = Run.start("s", "p", 2, run_id="r1")
+    first = run.begin_step("dev")
+    first.complete(BackendResult(exit_code=0), StepOutcome.PASSED)
+    run.record_step_result(first)
+    restored = Run.from_checkpoint_state(run.to_checkpoint_state())
+    second = restored.begin_step("test")
+    assert second.invocation_no == 2
+
+
+def test_checkpoint_includes_incomplete_attempts():
+    run = Run.start("s", "p", 2, run_id="r1")
+    cancelled = run.begin_step("dev")
+    cancelled.cancel("interrupted")
+    pending = run.begin_step("test")
+    assert pending.outcome is None
+    state = run.to_checkpoint_state()
+    assert state["step_attempts"][0]["outcome"] == "CANCELLED"
+    assert state["step_attempts"][1]["outcome"] is None
+    restored = Run.from_checkpoint_state(state)
+    assert restored.step_attempts[0].outcome is StepOutcome.CANCELLED
+    assert restored.step_attempts[1].outcome is None
+    assert [r.step_name for r in restored.snapshot().step_results] == ["dev"]
+
+
+def test_projection_round_trip_preserves_step_attempts():
+    state = {
+        "thread_id": "r1",
+        "subject": "s",
+        "step_attempts": [
+            {"step_name": "dev", "attempt_no": 1, "invocation_no": 1,
+             "outcome": "PASSED", "backend_name": "peer", "exit_code": 0},
+            {"step_name": "test", "attempt_no": 2, "invocation_no": 2,
+             "outcome": None, "is_replay": True},
+        ],
+        "docs": {"plan": "body"},
+    }
+    snapshot = run_snapshot_from_loop_state(state)
+    assert [r.step_name for r in snapshot.step_attempts] == ["dev", "test"]
+    assert snapshot.step_attempts[1].is_replay is True
+    rebuilt = loop_state_from_run_snapshot(snapshot)
+    assert rebuilt["step_attempts"][1]["outcome"] is None
+    assert rebuilt["docs"] == {"plan": "body"}
+    again = run_snapshot_from_loop_state(rebuilt)
+    assert again == snapshot
+
+
+def test_duplicate_attempt_and_terminal_run_rules_still_hold():
+    run = Run.start("s", "p", 2, run_id="r1")
+    attempt = run.begin_step("dev")
+    attempt.complete(None, StepOutcome.FAILED)
+    run.record_step_result(attempt)
+    run.step_attempts.append(StepAttempt(step_name="dev", attempt_no=2))
+    with pytest.raises(ValueError, match="duplicate step attempt"):
+        run.begin_step("dev")
+    run.fail("dev")
+    with pytest.raises(ValueError, match="terminal"):
+        run.begin_step("dev")

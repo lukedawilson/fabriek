@@ -1,13 +1,13 @@
 """Provider factory for the built-in container backend.
 
-The provider depends on ``fabriek.core`` only. The run-scoped sandbox factory
-is injected by the engine composition root, so this adapter never imports the
-engine (the dependency direction points adapter -> core).
+The provider constructs the peer container backend directly. It depends on
+``fabriek.core`` and its own package only; the engine composition root never
+injects a factory or a payload adapter.
 """
 
 from __future__ import annotations
 
-from typing import Callable
+from pathlib import Path
 
 from fabriek.core.backend import (
     BackendCapabilities,
@@ -16,29 +16,30 @@ from fabriek.core.backend import (
     BackendSession,
 )
 
-from .session import DockerBackendSession, RequestAdapter
-
-SandboxFactory = Callable[[BackendOpenRequest], object]
+from .session import DockerBackendSession
 
 
-def _missing_factory(_request: BackendOpenRequest) -> object:
-    raise BackendError(
-        "container backend session requires a sandbox_factory injection; "
-        "the engine composition root supplies one")
+def build_peer_backend(open_request: BackendOpenRequest) -> object:
+    """Start the peer container sandbox for one run-scoped session."""
+    from fabriek.core.config import load_config
+
+    from .backend import startup_sandbox
+
+    cfg_path = open_request.metadata.get("pipeline_path")
+    if cfg_path is None:
+        raise BackendError(
+            "container provider requires metadata['pipeline_path'] to start")
+    cfg = load_config(cfg_path)
+    return startup_sandbox(
+        cfg, workspace=Path(open_request.workspace),
+        state_dir=open_request.state_dir)
 
 
 class DockerBackendProvider:
     """Named factory for one run-scoped container session."""
 
-    name = "docker"
+    name = 'docker'
     capabilities = BackendCapabilities()
 
-    def __init__(self, sandbox_factory: SandboxFactory | None = None,
-                 request_adapter: RequestAdapter | None = None) -> None:
-        self._factory = sandbox_factory or _missing_factory
-        self._adapter = request_adapter
-
     def open(self, request: BackendOpenRequest) -> BackendSession:
-        return DockerBackendSession(
-            request, sandbox_factory=self._factory,
-            request_adapter=self._adapter)
+        return DockerBackendSession(request, sandbox_factory=build_peer_backend)

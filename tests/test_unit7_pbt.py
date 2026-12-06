@@ -266,3 +266,42 @@ def test_view_payload_is_stable_for_the_same_fanout_snapshot(states):
     second = model.fanout_data()
     assert first == second
     assert first.fanout_id == "f1"
+
+
+@settings(max_examples=25, deadline=None)
+@given(step=st.text(min_size=1, max_size=10),
+       attempt_no=st.integers(min_value=1, max_value=8),
+       exit_code=st.one_of(st.none(), st.integers(min_value=-2, max_value=3)),
+       is_replay=st.booleans())
+def test_step_attempt_round_trip_preserves_identity(step, attempt_no,
+                                                    exit_code, is_replay):
+    from fabriek.core.run import Run, StepOutcome
+
+    run = Run.start("s", "p", 3, run_id="r1")
+    while run._step_counters.get(step, 0) < attempt_no - 1:
+        run.begin_step(step)
+    attempt = run.begin_step(step, is_replay=is_replay)
+    result = BackendResult(exit_code=exit_code, backend_name="peer")
+    attempt.complete(result, StepOutcome.PASSED)
+    run.record_step_result(attempt)
+    restored = Run.from_checkpoint_state(run.to_checkpoint_state())
+    record = restored.step_attempts[-1]
+    assert record.step_name == step
+    assert record.attempt_no == attempt_no
+    assert record.invocation_no == attempt.invocation_no
+    assert record.is_replay is is_replay
+    assert record.backend_result.exit_code == exit_code
+
+
+@settings(max_examples=25, deadline=None)
+@given(step=st.text(min_size=1, max_size=10), outcome=st.sampled_from(
+    ["PASSED", "FAILED", "CANCELLED", "UNVERIFIABLE"]))
+def test_every_completed_attempt_has_a_terminal_outcome(step, outcome):
+    from fabriek.core.run import Run, StepOutcome
+
+    run = Run.start("s", "p", 2, run_id="r1")
+    attempt = run.begin_step(step)
+    attempt.complete(BackendResult(exit_code=0), StepOutcome(outcome))
+    run.record_step_result(attempt)
+    assert attempt.is_terminal()
+    assert attempt.to_record().outcome == outcome

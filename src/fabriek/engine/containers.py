@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .isolation import (CommandRunner, _default_runner, _pid_alive_matches,
+from fabriek.backends.docker.backend import (CommandRunner, _default_runner, _pid_alive_matches,
                         _read_registry)
 
 

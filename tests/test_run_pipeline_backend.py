@@ -110,3 +110,33 @@ def test_run_pipeline_selects_backend_and_drives_one_session(tmp_path,
     assert session.exports == 1
     assert session.closes == 1
     assert any("host-out.txt" in command for command in session.commands)
+
+
+def test_run_pipeline_checkpoint_contains_step_attempts(tmp_path, monkeypatch):
+    from fabriek.engine import graph as graph_module
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    captured = {}
+    original = graph_module._terminal_run
+
+    def spy(final, live=None):
+        captured["final"] = dict(final)
+        captured["live"] = live
+        return original(final, live)
+
+    monkeypatch.setattr(graph_module, "_terminal_run", spy)
+    provider = _RecordingProvider()
+    ok, _ = run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                         backend_providers=[provider])
+    assert ok is True
+    records = captured["final"]["step_attempts"]
+    assert [r["step_name"] for r in records] == ["run"]
+    assert records[0]["outcome"] == "PASSED"
+    assert provider.session.exports == 1
+    assert provider.session.closes == 1
+    assert (repo / ".pr" / "loop-checkpoints-v2.sqlite").exists()

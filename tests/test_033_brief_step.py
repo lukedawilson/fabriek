@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from openhands.sdk import LLM
 
 from fabriek.core.config import PipelineConfig, load_config
+from fabriek.core.run import Run
 from fabriek.engine.agents import BRIEF_AGENT_NAME
 from fabriek.engine.graph import run_pipeline
 from fabriek.engine.registry import default_registry
@@ -231,7 +232,8 @@ def runtime(tmp_path, fake_sandbox):
     return Runtime(cfg=make_cfg(steps), registry=default_registry(),
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=state_dir,
-                   workspace=tmp_path, sandbox=fake_sandbox)
+                   workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3, run_id="r1"))
 
 
 class TestResolveBriefInputs:
@@ -262,7 +264,8 @@ class TestResolveBriefInputs:
         rt = Runtime(cfg=cfg, registry=default_registry(),
                      llm=LLM(model="openai/test-model", api_key="sk-test"),
                      agents_dir=tmp_path / "agents", state_dir=state_dir,
-                     workspace=tmp_path, sandbox=fake_sandbox)
+                     workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3, run_id="r1"))
         included, _ = resolve_brief_inputs(rt, rt.cfg.steps[0])
         assert list(included) == ["a.md", "b.md"]
 
@@ -345,7 +348,7 @@ class TestBriefNode:
         first = node(make_state())
         second = node(make_state(artifacts=first["artifacts"],
                                  brief_hashes=first["brief_hashes"]))
-        assert second == {"step_verdicts": {"brief": "pass"}, "failed": False,
+        assert {k: v for k, v in second.items() if k != "step_attempts"} == {"step_verdicts": {"brief": "pass"}, "failed": False,
                           "verified_state": {"brief": "attempt 1: coverage passed (4 sections)"}}
         assert fake_agents.agents_called() == [BRIEF_AGENT_NAME]
 
@@ -478,7 +481,8 @@ class TestBumpRegenerationGate:
              "on_pass": "success"}]), registry=default_registry(),
             llm=LLM(model="openai/test-model", api_key="sk-test"),
             agents_dir=tmp_path / "agents", state_dir=state_dir,
-            workspace=tmp_path, sandbox=fake_sandbox)
+            workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3, run_id="r1"))
         state = make_state(attempt=1, step_verdicts={"dev": "fail"},
                            retry_target="dev", brief_hashes={})
         update = make_bump_node(rt)(state)

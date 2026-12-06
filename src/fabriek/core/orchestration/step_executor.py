@@ -76,6 +76,10 @@ class StepExecutor:
             verified_facts=dict(attempt.verified_facts),
             artifact=attempt.artifact,
             backend_name=result.backend_name,
+            invocation_no=attempt.invocation_no,
+            is_replay=attempt.is_replay,
+            duration_seconds=result.duration_seconds,
+            wrote_workspace=result.wrote_workspace,
             started_at=attempt.started_at,
             finished_at=attempt.finished_at,
         )

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from fabriek.core.config import PipelineConfig
-from fabriek.engine.companions import (
+from fabriek.backends.docker.companions import (
     Companion, CompanionError, CompanionSet, companion_mount_flags,
     companion_prompt_section, resolve_companions,
 )

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from fabriek.engine.cli import main
-from fabriek.engine.isolation import DEFAULT_DEV_IMAGE_REF
+from fabriek.backends.docker.backend import DEFAULT_DEV_IMAGE_REF
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 

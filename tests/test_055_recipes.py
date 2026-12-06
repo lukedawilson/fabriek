@@ -117,13 +117,13 @@ def test_rust_recipe_gate_set_and_commands():
 
 
 def test_package_registries_preset_covers_cargo_sparse_index():
-    from fabriek.engine.presets import EGRESS_PRESETS
+    from fabriek.backends.docker.presets import EGRESS_PRESETS
     assert "index.crates.io" in EGRESS_PRESETS["package-registries"]
     assert "static.crates.io" in EGRESS_PRESETS["package-registries"]
 
 
 def test_package_registries_preset_covers_nuget_blob_cdn():
-    from fabriek.engine.presets import EGRESS_PRESETS
+    from fabriek.backends.docker.presets import EGRESS_PRESETS
     assert ("nugetregistryv2prod.blob.core.windows.net"
             in EGRESS_PRESETS["package-registries"])
 
@@ -178,7 +178,7 @@ def test_load_recipe_missing_path_lists_bundled_names():
 
 
 def test_package_registries_preset_covers_github_packages():
-    from fabriek.engine.presets import EGRESS_PRESETS
+    from fabriek.backends.docker.presets import EGRESS_PRESETS
     targets = EGRESS_PRESETS["package-registries"]
     assert "nuget.pkg.github.com" in targets
     assert "pkg-containers.githubusercontent.com" in targets

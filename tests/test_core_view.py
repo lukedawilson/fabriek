@@ -94,3 +94,21 @@ def test_view_is_read_only(monkeypatch):
     before = source.snapshots["r1"]
     model.run_page("r1")
     assert source.snapshots["r1"] is before
+
+
+def test_view_payload_carries_new_step_result_fields_without_raw_output():
+    run = Run.start("subj", "pipe", 3, run_id="r1")
+    attempt = run.begin_step("test", is_replay=True)
+    attempt.complete(BackendResult(exit_code=0, stdout="SECRET-STDOUT",
+                                   stderr="SECRET-STDERR", duration_seconds=1.2,
+                                   wrote_workspace=True, backend_name="peer"),
+                     StepOutcome.PASSED)
+    run.record_step_result(attempt)
+    run.succeed()
+    model = ViewReadModel(run_source=_RunSource({"r1": run.snapshot()}))
+    payload = model.run_page("r1")
+    step = payload["run"]["steps"][0]
+    assert step["invocation_no"] == 1 and step["is_replay"] is True
+    assert step["duration_seconds"] == 1.2 and step["wrote_workspace"] is True
+    assert "SECRET-STDOUT" not in repr(payload)
+    assert "SECRET-STDERR" not in repr(payload)

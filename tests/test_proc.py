@@ -11,7 +11,7 @@ import string
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from fabriek.engine.proc import (
+from fabriek.backends.docker.proc import (
     child_env, is_pid_token, kill_process_tree, needs_shell, split_command,
 )
 
@@ -114,7 +114,7 @@ class TestKillProcessTree:
     def test_reaps_the_whole_process_group(self, monkeypatch):
         killed = []
         monkeypatch.setattr(
-            "fabriek.engine.proc.os.killpg",
+            "fabriek.backends.docker.proc.os.killpg",
             lambda pid, sig: killed.append((pid, sig)))
         proc = self._Proc([])
 

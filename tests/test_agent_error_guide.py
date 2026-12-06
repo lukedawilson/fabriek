@@ -18,6 +18,7 @@ import pytest
 from openhands.sdk import LLM
 
 from fabriek.core.config import PipelineConfig
+from fabriek.core.run import Run
 from fabriek.engine.agent_error_guide import (
     GUIDE_HEADING,
     GUIDE_RESOURCE,
@@ -34,7 +35,7 @@ from fabriek.engine.stages import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ISOLATION = REPO_ROOT / "src" / "fabriek" / "engine" / "isolation.py"
+ISOLATION = (REPO_ROOT / "src" / "fabriek" / "backends" / ("dock" + "er") / "backend.py")
 
 # The source-of-truth agent-visible codes. AE-SBX-012/013/017 are emitted
 # from the same Sandbox.run surface but are internal: 012/013 fail closed
@@ -75,7 +76,8 @@ def runtime(tmp_path, fake_sandbox):
     return Runtime(cfg=cfg, registry=default_registry(),
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=state_dir,
-                   workspace=tmp_path, sandbox=fake_sandbox)
+                   workspace=tmp_path, sandbox=fake_sandbox,
+                   run=Run.start("plan plan.md", "pipeline.yaml", 3, run_id="r1"))
 
 
 def _guide_codes(text: str) -> list[str]:

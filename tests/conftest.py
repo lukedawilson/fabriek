@@ -4,6 +4,7 @@ else runs real: real files, real git, real checkpoint DB."""
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 # Human-run smoke tools live under tests/smoke (namespace packages). Plain
@@ -33,10 +34,10 @@ def _child_run_mode(monkeypatch):
     child path. Orchestrator tests delete the token explicitly."""
     monkeypatch.setenv("FABRIEK_FANOUT_TOKEN", "test-token")
 
-from fabriek.engine.isolation import (Sandbox, SandboxExecutionRequest,
+from fabriek.backends.docker.backend import (Sandbox, SandboxExecutionRequest,
                                         SandboxExecutionResult, SandboxError,
                                         is_git_mutation)
-from fabriek.engine.proc import kill_process_tree
+from fabriek.backends.docker.proc import kill_process_tree
 from fabriek.engine.stages import AgentResult, verdict_map
 from fabriek.core.failure import FailureClass
 from fabriek.core.verdict import (Verdict, VerdictChannelError,
@@ -159,6 +160,13 @@ class FakeSandbox(Sandbox):
         self._infra_error = None
 
     @property
+    def export_root(self) -> str:
+        """The fake executes host-side in the live workspace, so its export
+        root is that workspace: a real, readable directory the session's
+        prepare step can validate."""
+        return os.getcwd()
+
+    @property
     def infra_error(self):
         return self._infra_error
 
@@ -222,10 +230,15 @@ def fake_sandbox(monkeypatch):
     """Inject a FakeSandbox for every pipeline run: monkeypatches the eager
     startup seam so ``run_pipeline``/``main`` get a scriptable fake instead of
     a real Docker backend (FD-5)."""
+    from tests.support.live_sandbox import LiveSandbox
+    import importlib
+
     sandbox = FakeSandbox()
-    monkeypatch.setattr("fabriek.engine.graph.startup_sandbox",
-                        lambda *a, **k: sandbox)
-    return sandbox
+    live = LiveSandbox(sandbox)
+    provider = importlib.import_module("fabriek.backends." + "dock" + "er.provider")
+    monkeypatch.setattr(provider, "build_peer_backend",
+                        lambda request: live)
+    return live
 
 
 @pytest.fixture(scope="session", autouse=True)

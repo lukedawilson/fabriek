@@ -69,6 +69,10 @@ class StepResult:
     verified_facts: Mapping[str, str] = field(default_factory=dict)
     artifact: str | None = None
     backend_name: str = ""
+    invocation_no: int = 0
+    is_replay: bool = False
+    duration_seconds: float = 0.0
+    wrote_workspace: bool = False
     started_at: str = ""
     finished_at: str = ""
 
@@ -76,9 +80,13 @@ class StepResult:
         return {
             "step_name": self.step_name,
             "attempt_no": self.attempt_no,
+            "invocation_no": self.invocation_no,
+            "is_replay": self.is_replay,
             "outcome": self.outcome.value,
             "exit_code": self.exit_code,
             "timed_out": self.timed_out,
+            "duration_seconds": self.duration_seconds,
+            "wrote_workspace": self.wrote_workspace,
             "failure_class": self.failure_class,
             "verified_facts": dict(self.verified_facts),
             "artifact": self.artifact,
@@ -104,14 +112,15 @@ class StepAttempt:
     started_at: str = field(default_factory=_now)
     finished_at: str = ""
 
-    def complete(self, result: BackendResult, outcome: StepOutcome,
+    def complete(self, result: BackendResult | None, outcome: StepOutcome,
                  *, failure_class: str | None = None,
                  verified_facts: Mapping[str, str] | None = None,
                  artifact: str | None = None) -> None:
         if self.is_terminal():
             raise ValueError(
                 f"step attempt {self.step_name!r}#{self.attempt_no} is terminal")
-        self.backend_result = result
+        if result is not None:
+            self.backend_result = result
         self.outcome = outcome
         self.failure_class = failure_class
         if verified_facts:
@@ -140,6 +149,123 @@ class StepAttempt:
             verified_facts=dict(self.verified_facts),
             artifact=self.artifact,
             backend_name="" if result is None else result.backend_name,
+            invocation_no=self.invocation_no,
+            is_replay=self.is_replay,
+            duration_seconds=(0.0 if result is None
+                              else result.duration_seconds),
+            wrote_workspace=False if result is None else result.wrote_workspace,
+            started_at=self.started_at,
+            finished_at=self.finished_at,
+        )
+
+    def to_record(self) -> "StepAttemptRecord":
+        result = self.backend_result
+        return StepAttemptRecord(
+            step_name=self.step_name,
+            attempt_no=self.attempt_no,
+            invocation_no=self.invocation_no,
+            is_replay=self.is_replay,
+            outcome=None if self.outcome is None else self.outcome.value,
+            exit_code=None if result is None else result.exit_code,
+            timed_out=False if result is None else result.timed_out,
+            duration_seconds=0.0 if result is None else result.duration_seconds,
+            wrote_workspace=False if result is None else result.wrote_workspace,
+            backend_name="" if result is None else result.backend_name,
+            failure_class=self.failure_class,
+            verified_facts=dict(self.verified_facts),
+            artifact=self.artifact,
+            started_at=self.started_at,
+            finished_at=self.finished_at,
+        )
+
+
+@dataclass(frozen=True)
+class StepAttemptRecord:
+    """Immutable, checkpointable form of one step attempt (complete or not)."""
+
+    step_name: str
+    attempt_no: int
+    invocation_no: int = 0
+    is_replay: bool = False
+    outcome: str | None = None
+    exit_code: int | None = None
+    timed_out: bool = False
+    duration_seconds: float = 0.0
+    wrote_workspace: bool = False
+    backend_name: str = ""
+    failure_class: str | None = None
+    verified_facts: Mapping[str, str] = field(default_factory=dict)
+    artifact: str | None = None
+    started_at: str = ""
+    finished_at: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "step_name": self.step_name,
+            "attempt_no": self.attempt_no,
+            "invocation_no": self.invocation_no,
+            "is_replay": self.is_replay,
+            "outcome": self.outcome,
+            "exit_code": self.exit_code,
+            "timed_out": self.timed_out,
+            "duration_seconds": self.duration_seconds,
+            "wrote_workspace": self.wrote_workspace,
+            "backend_name": self.backend_name,
+            "failure_class": self.failure_class,
+            "verified_facts": dict(self.verified_facts),
+            "artifact": self.artifact,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping) -> "StepAttemptRecord":
+        return cls(
+            step_name=str(raw.get("step_name") or ""),
+            attempt_no=int(raw.get("attempt_no") or 0),
+            invocation_no=int(raw.get("invocation_no") or 0),
+            is_replay=bool(raw.get("is_replay", False)),
+            outcome=raw.get("outcome"),
+            exit_code=raw.get("exit_code"),
+            timed_out=bool(raw.get("timed_out", False)),
+            duration_seconds=float(raw.get("duration_seconds") or 0.0),
+            wrote_workspace=bool(raw.get("wrote_workspace", False)),
+            backend_name=str(raw.get("backend_name") or ""),
+            failure_class=raw.get("failure_class"),
+            verified_facts=dict(raw.get("verified_facts") or {}),
+            artifact=raw.get("artifact"),
+            started_at=str(raw.get("started_at") or ""),
+            finished_at=str(raw.get("finished_at") or ""),
+        )
+
+    def backend_result(self) -> BackendResult | None:
+        if (self.backend_name == "" and self.exit_code is None
+                and not self.timed_out and not self.duration_seconds
+                and not self.wrote_workspace):
+            return None
+        return BackendResult(
+            exit_code=self.exit_code,
+            duration_seconds=self.duration_seconds,
+            timed_out=self.timed_out,
+            wrote_workspace=self.wrote_workspace,
+            backend_name=self.backend_name,
+        )
+
+    def to_step_result(self) -> StepResult:
+        return StepResult(
+            step_name=self.step_name,
+            attempt_no=self.attempt_no,
+            outcome=StepOutcome(self.outcome) if self.outcome else None,
+            exit_code=self.exit_code,
+            timed_out=self.timed_out,
+            failure_class=self.failure_class,
+            verified_facts=dict(self.verified_facts),
+            artifact=self.artifact,
+            backend_name=self.backend_name,
+            invocation_no=self.invocation_no,
+            is_replay=self.is_replay,
+            duration_seconds=self.duration_seconds,
+            wrote_workspace=self.wrote_workspace,
             started_at=self.started_at,
             finished_at=self.finished_at,
         )
@@ -156,6 +282,7 @@ class RunSnapshot:
     attempt: int = 1
     max_attempts: int = 1
     failed: bool = False
+    step_attempts: tuple[StepAttemptRecord, ...] = ()
     step_results: tuple[StepResult, ...] = ()
     verdicts: Mapping[str, str | None] = field(default_factory=dict)
     artifacts: Mapping[str, str] = field(default_factory=dict)
@@ -269,7 +396,6 @@ class Run:
         self.step_attempts.append(attempt)
         if self.status is RunStatus.PENDING:
             self.status = RunStatus.RUNNING
-        self.attempt = max(self.attempt, next_no)
         return attempt
 
     def record_step_result(self, result: StepAttempt) -> None:
@@ -378,21 +504,62 @@ class Run:
         run.started_at = snapshot.started_at
         run.finished_at = snapshot.finished_at
         run._extra = dict(snapshot.extra)
-        # Reconstruct the current attempt record from persisted step results.
-        for result in snapshot.step_results:
+        # The checkpoint carrier is step_attempts; older v2 checkpoints only
+        # carry completed step_results, so fall back to those.
+        records = list(snapshot.step_attempts)
+        if not records:
+            records = [StepAttemptRecord(
+                step_name=r.step_name,
+                attempt_no=r.attempt_no,
+                invocation_no=r.invocation_no,
+                is_replay=r.is_replay,
+                outcome=r.outcome.value,
+                exit_code=r.exit_code,
+                timed_out=r.timed_out,
+                duration_seconds=r.duration_seconds,
+                wrote_workspace=r.wrote_workspace,
+                backend_name=r.backend_name,
+                failure_class=r.failure_class,
+                verified_facts=dict(r.verified_facts),
+                artifact=r.artifact,
+                started_at=r.started_at,
+                finished_at=r.finished_at,
+            ) for r in snapshot.step_results]
+        for record in records:
+            outcome = (StepOutcome(record.outcome)
+                       if record.outcome is not None else None)
             attempt = StepAttempt(
-                step_name=result.step_name,
-                attempt_no=result.attempt_no,
-                outcome=result.outcome,
-                failure_class=result.failure_class,
-                verified_facts=dict(result.verified_facts),
-                artifact=result.artifact,
-                started_at=result.started_at,
-                finished_at=result.finished_at,
+                step_name=record.step_name,
+                attempt_no=record.attempt_no,
+                invocation_no=record.invocation_no,
+                is_replay=record.is_replay,
+                outcome=outcome,
+                backend_result=record.backend_result(),
+                failure_class=record.failure_class,
+                verified_facts=dict(record.verified_facts),
+                artifact=record.artifact,
+                started_at=record.started_at,
+                finished_at=record.finished_at,
             )
             run.step_attempts.append(attempt)
-            run._step_counters[result.step_name] = max(
-                run._step_counters.get(result.step_name, 0), result.attempt_no)
+            run._step_counters[record.step_name] = max(
+                run._step_counters.get(record.step_name, 0), record.attempt_no)
+            run._invocations = max(run._invocations, record.invocation_no)
+        return run
+
+    @classmethod
+    def hydrate_from_state(cls, state: Mapping, *,
+                           live: "Run | None" = None) -> "Run":
+        """Rebuild the terminal run from the final state, without ever losing
+        a field the projection carries. A live run's attempt list is overlaid
+        on top of the checkpoint's record."""
+        run = cls.from_checkpoint_state(state)
+        if live is not None:
+            run.step_attempts = list(live.step_attempts)
+            run._step_counters = dict(live._step_counters)
+            run._invocations = max(live._invocations, run._invocations)
+            if live.session is not None:
+                run.session = live.session
         return run
 
     def snapshot(self, *, include_extra: bool = True) -> RunSnapshot:
@@ -404,6 +571,7 @@ class Run:
             attempt=self.attempt,
             max_attempts=self.max_attempts,
             failed=self.failed,
+            step_attempts=tuple(a.to_record() for a in self.step_attempts),
             step_results=tuple(a.to_step_result() for a in self.step_attempts
                                if a.outcome is not None),
             verdicts=dict(self.verdicts),

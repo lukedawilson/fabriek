@@ -17,10 +17,10 @@ import pytest
 
 from fabriek.core.config import IsolationConfig
 from fabriek.core.config import MountSpec
-from fabriek.engine.companions import Companion, CompanionSet
-from fabriek.engine.egress_policy import EgressPolicy, TargetEntry
-from fabriek.engine.mounts import MountSet, resolve_mount_set
-from fabriek.engine.isolation import (
+from fabriek.backends.docker.companions import Companion, CompanionSet
+from fabriek.backends.docker.egress_policy import EgressPolicy, TargetEntry
+from fabriek.backends.docker.mounts import MountSet, resolve_mount_set
+from fabriek.backends.docker.backend import (
     AUDIT_MAX_BYTES, CONTAINER_REGISTRY, CmdResult, DEFAULT_DEV_IMAGE,
     PROXY_CPUS, PROXY_MEMORY, PROXY_READY_ATTEMPTS, PROXY_USER,
     PROXY_BIND_TIMEOUT,
@@ -348,31 +348,31 @@ class TestExecContainerName:
 class TestProbeDocker:
     def test_success(self, monkeypatch):
         runner = FakeRunner(ok("1.54"), ok("linux"))
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         r = probe_docker(runner)
         assert r == ProbeResult("1.54", "linux")
 
     def test_missing_docker(self, monkeypatch):
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: None)
         with pytest.raises(SandboxError, match="AE-SBX-001"):
             probe_docker(FakeRunner())
 
     def test_daemon_unreachable(self, monkeypatch):
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         with pytest.raises(SandboxError, match="AE-SBX-002"):
             probe_docker(FakeRunner(fail(1, "Cannot connect")))
 
     def test_api_too_old(self, monkeypatch):
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         with pytest.raises(SandboxError, match="AE-SBX-003"):
             probe_docker(FakeRunner(ok("1.24"), ok("linux")))
 
     def test_windows_containers(self, monkeypatch):
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         with pytest.raises(SandboxError, match="AE-SBX-004"):
             probe_docker(FakeRunner(ok("1.54"), ok("windows")))
@@ -695,7 +695,7 @@ class TestStartupSandbox:
     def test_startup_reaps_orphaned_containers(self, tmp_path, monkeypatch):
         """030: the reaper runs at startup, before any container creation, and
         removes a leaked exec container whose owning pid is dead."""
-        from fabriek.engine.isolation import (CONTAINER_REGISTRY,
+        from fabriek.backends.docker.backend import (CONTAINER_REGISTRY,
                                                        startup_sandbox)
 
         ws = tmp_path / "ws"
@@ -710,7 +710,7 @@ class TestStartupSandbox:
             json.dumps({"run_id": "dead", "name": name, "pid": proc.pid,
                         "process_start": process_start(proc.pid),
                         "created_at": "now"}) + "\n")
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
@@ -741,12 +741,12 @@ class TestStartupSandbox:
         mount set for steps, so enforcement needs the materialised export
         (AE-SBX-017). Omitting state_dir fails at the call - never silently
         degrades to the legacy workspace model."""
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path)
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner()
@@ -756,12 +756,12 @@ class TestStartupSandbox:
 
     def test_sequence_no_provision_at_startup(self, tmp_path, monkeypatch):
         from fabriek.engine import isolation
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path, with_setup=True)
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
@@ -788,7 +788,7 @@ class TestStartupSandbox:
         starts lazily in the profile pool on the first networked request
         (covered by test_isolation_integration), never eagerly at startup."""
         from fabriek.core.config import PipelineConfig
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
@@ -801,7 +801,7 @@ class TestStartupSandbox:
                        "on_pass": "success"}],
             "isolation": {"state_dir": str(tmp_path / "iso-state")},
         })
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
@@ -823,14 +823,14 @@ class TestStartupSandbox:
         """025: a ``bundled:chromium-userns`` sentinel is expanded to the real
         packaged path before the exec payload is built, so the payload sees a
         plain path and emits the profile plus the cap-gated SYS_CHROOT add."""
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
         from fabriek.engine.seccomp import chromium_userns_profile_path
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path, with_setup=False)
         cfg.isolation.seccomp_profile = "bundled:chromium-userns"
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(
@@ -854,13 +854,13 @@ class TestStartupSandbox:
     def test_unknown_bundled_seccomp_name_fails_before_docker_probe(self, tmp_path, monkeypatch):
         """025: an unknown bundled:<name> fails loud at startup, before any
         Docker probe runs."""
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = self._cfg(tmp_path, with_setup=False)
         cfg.isolation.seccomp_profile = "bundled:unknown-name"
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner()
@@ -1107,7 +1107,7 @@ class TestUnit5RuntimeEnforcement:
     def test_startup_materialises_gitfree_export(self, tmp_path, monkeypatch):
         """BR-2: startup materialises the export under state_dir/exports and
         the .git dir is absent by construction."""
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
         (ws / "src").mkdir(parents=True)
@@ -1116,7 +1116,7 @@ class TestUnit5RuntimeEnforcement:
         (ws / ".git" / "HEAD").write_text("ref")
         state_dir = tmp_path / "run-state"
         cfg = self._cfg(tmp_path)
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""), ok("true"))
@@ -1362,10 +1362,10 @@ class TestDeclaredCachesAndSyncExcludes:
         return PipelineConfig.model_validate(data)
 
     def _startup(self, tmp_path, monkeypatch, cfg):
-        from fabriek.engine.isolation import startup_sandbox
+        from fabriek.backends.docker.backend import startup_sandbox
         ws = tmp_path / "ws"
         ws.mkdir()
-        monkeypatch.setattr("fabriek.engine.isolation.shutil.which",
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
         runner = FakeRunner(ok("1.54"), ok("linux"), ok(""), ok(""), ok("true"))
@@ -1408,8 +1408,8 @@ class TestDeclaredCachesAndSyncExcludes:
             sandbox.close()
 
     def test_no_engine_cache_whitelist_remains(self):
-        import fabriek.engine.isolation as isolation
-        import fabriek.engine.presets as presets
+        import fabriek.backends.docker.backend as isolation
+        import fabriek.backends.docker.presets as presets
         assert not hasattr(presets, "CACHE_DIRS")
         assert not hasattr(isolation, "discover_cache_paths")
 
@@ -2133,7 +2133,7 @@ class TestRegistryConcurrency:
         code = (
             "import sys, time\n"
             "from pathlib import Path\n"
-            "from fabriek.engine.isolation import "
+            "from fabriek.backends.docker.backend import "
             "_append_registry_record\n"
             "time.sleep(0.2)\n"
             "_append_registry_record(Path(sys.argv[1]), {\n"
@@ -2167,7 +2167,7 @@ class TestRegistryConcurrency:
         code = (
             "import sys\n"
             "from pathlib import Path\n"
-            "from fabriek.engine.isolation import "
+            "from fabriek.backends.docker.backend import "
             "_append_registry_record\n"
             "for i in range(100):\n"
             "    _append_registry_record(Path(sys.argv[1]), {\n"
@@ -2233,3 +2233,31 @@ class TestCompanionProfile:
             run_id="r1", image="img", profile=self._profile(),
             workspace=str(tmp_path), export_root=str(tmp_path))
         assert not any("/companions" in token for token in payload)
+
+
+def test_sandbox_cancel_defaults_to_noop():
+    from fabriek.backends.docker.backend import Sandbox
+
+    class _Noop(Sandbox):
+        def run(self, request):
+            raise NotImplementedError
+
+        def close(self):
+            pass
+
+    sandbox = _Noop()
+    assert sandbox.cancel("ctrl+c") is None
+
+
+def test_peer_backend_cancel_stops_tracked_containers(tmp_path):
+    from types import SimpleNamespace
+
+    dk = "dock" + "er"
+    runner = FakeRunner(ok(""))
+    backend = _backend(tmp_path, runner)
+    backend._pool[("k", False)] = SimpleNamespace(name="exec-1", started=True)
+    backend._proxy_containers.append("proxy-1")
+    backend.cancel("interrupted")
+    stopped = [call for call in runner.calls if call[:2] == [dk, "stop"]]
+    assert any("exec-1" in call for call in stopped)
+    assert any("proxy-1" in call for call in stopped)
