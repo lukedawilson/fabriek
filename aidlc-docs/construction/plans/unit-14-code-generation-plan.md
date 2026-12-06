@@ -91,10 +91,11 @@ Extend `src/fabriek/engine/registry.py`:
   `Registry.add_backend`; the loader does not resolve or register a backend
   again after the callback. Document-only extensions keep working.
 - `Registry.add_backend` applies the public import audit, checks the declared
-  public API major version, checks mandatory streaming logs and the provider's
-  declared capabilities, and registers atomically. A failed check leaves no
-  partial registry entry and fails at load time with the plugin name and both
-  versions or the missing capability.
+  public API major version and the provider's declared capabilities, and
+  registers atomically. A failed check leaves no partial registry entry and
+  fails at load time with the plugin name and both versions or the missing
+  capability. Registration checks provider metadata only; the mandatory log
+  stream belongs to the session and is checked when the session opens.
 - Reuse the existing workspace-resident refusal before import.
 
 Add `src/fabriek/engine/plugin_audit.py` with the static AST scan:
@@ -147,12 +148,21 @@ The Docker provider and `DockerBackendSession` implement the public protocol.
 They may keep internal request translation, but the public types are the only
 provider-facing contract. Optional capabilities are checked before
 `cancel`, workspace import, workspace export and remote durable status; an
-unsupported optional operation fails loudly. A missing log stream fails
-before execution.
+unsupported optional operation fails loudly. Registration does not inspect the
+session log stream. Core checks that the returned session exposes the mandatory
+ordered log stream when the session opens, before prepare or execute. A missing
+stream fails before execution.
 
-Tests: extend `tests/test_docker_backend_package.py` and add
-`tests/test_backend_session_contract.py` for lifecycle ordering, log events,
-capability checks, cancellation, cleanup, idempotent close and error wrapping.
+Remove the obsolete `BackendCapabilities.provision` check from
+`src/fabriek/core/orchestration/step_executor.py`. Provision is gated only on
+whether `setup_cmd` is present; the capability schema no longer has a
+`provision` flag.
+
+Tests: extend `tests/test_docker_backend_package.py`,
+`tests/test_step_executor.py` and add `tests/test_backend_session_contract.py`
+for lifecycle ordering, log events, setup-gated provision after capability
+removal, capability checks, cancellation, cleanup, idempotent close and error
+wrapping.
 
 ## Step 6. Bundled local backend plugin
 
@@ -289,6 +299,7 @@ successful run.
 - `src/fabriek/engine/fanout.py`
 - `src/fabriek/engine/graph.py`
 - `src/fabriek/engine/stages.py`
+- `src/fabriek/core/orchestration/step_executor.py`
 - `src/fabriek/backends/docker/provider.py`
 - `src/fabriek/backends/docker/session.py`
 - `pyproject.toml` only for package data or entry metadata, never for a new
@@ -297,6 +308,7 @@ successful run.
 - `README.md`
 - `tests/test_core_backend_registry.py`
 - `tests/test_core_backend_contract.py`
+- `tests/test_step_executor.py`
 - `tests/test_docker_backend_package.py`
 - `tests/test_engine_composition.py`
 - `tests/test_cli_cluster.py`

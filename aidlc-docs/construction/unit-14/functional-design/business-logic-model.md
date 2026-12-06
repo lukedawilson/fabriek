@@ -14,8 +14,9 @@
 5. For each submitted provider, `add_backend` checks the declared public API
    major version against the Fabriek API version. A mismatch fails at load time
    and names both versions.
-6. `add_backend` checks mandatory streaming logs, the provider's declared
-   capabilities, and applies the public import audit to the provider module.
+6. `add_backend` checks the provider's declared capabilities and applies the
+   public import audit to the provider module. Registration checks provider
+   metadata only.
 7. `add_backend` creates an immutable `PluginDescriptor` and registers it
    atomically. A duplicate name or a failed check leaves no partial descriptor.
 
@@ -40,10 +41,12 @@ is registered through the same loader path when the pipeline lists it.
 3. Core calls `provider.open(open_request)` with the run identity, workspace,
    state directory, and explicit config.
 4. The provider returns a run-scoped `BackendSession`.
-5. Core calls `prepare` with the prepared workspace or input request.
-6. If setup work exists, core calls `provision`. Provision is a lifecycle
+5. Core checks that the session exposes the mandatory ordered log stream. A
+   missing stream fails before prepare or execution.
+6. Core calls `prepare` with the prepared workspace or input request.
+7. If setup work exists, core calls `provision`. Provision is a lifecycle
    method, not an advertised capability.
-7. A missing or invalid credential raises `BackendError` before execution.
+8. A missing or invalid credential raises `BackendError` before execution.
    Core fails the run and does not retry authentication as transient.
 
 ## Step Execution Flow

@@ -44,7 +44,7 @@ class PluginRegistry(Protocol):
 run_conformance(provider: BackendProvider, config: PluginConfig | None = None) -> ConformanceReport
 ```
 
-The seam runs the same provider checks Fabriek CI runs against Docker and the bundled local backend plugin. External authors call it from their own tests with their plugin.
+The seam runs the same provider checks Fabriek CI runs against Docker and the bundled local backend plugin. External authors call it from their own tests with their plugin. Registration checks provider metadata only; the mandatory session log stream is checked when the session opens, before execution.
 
 ## Internal methods
 

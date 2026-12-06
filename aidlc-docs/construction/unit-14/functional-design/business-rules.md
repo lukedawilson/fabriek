@@ -13,9 +13,9 @@
   `register(registry)` submits providers through `add_backend`; document-only
   extensions keep working.
 - **BR-PLUG-3** `add_backend` applies the public import audit to the provider
-  module, checks the declared public API major version, checks mandatory
-  streaming logs and the provider's declared capabilities, and only then
-  registers. An incompatible version is rejected at load time with a
+  module, checks the declared public API major version and the provider's
+  declared capabilities, and only then registers. Registration checks provider
+  metadata only. An incompatible version is rejected at load time with a
   diagnostic naming both versions.
 - **BR-PLUG-4** Registration is atomic: `add_backend` validates before adding.
   A failed plugin does not leave a partial registry entry, and there is no
@@ -53,7 +53,8 @@
   boundary.
 - **BR-SESS-3** Session status is informational. A backend may skip
   `provision` when it has no setup work. Core never gates scheduling on status.
-- **BR-SESS-4** Logs are mandatory and ordered per session. A backend that
+- **BR-SESS-4** Logs are mandatory and ordered per session. Core checks the
+  stream when the session opens, before prepare or execute. A backend that
   cannot emit a log stream fails loudly rather than producing a silent run.
 - **BR-SESS-5** Core checks `BackendCapabilities` before calling an optional
   operation. Capabilities are immutable for the life of a session.
