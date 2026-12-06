@@ -2158,3 +2158,17 @@ A plugin might just be to run on the local system for someone who doesn't want s
 **User input**: "A - PBT would make sense here"
 
 **Decision**: Q-AD10 is A. Add pytest contract-compatibility tests pinning the public import surface, protocol and method signatures, dataclass fields and defaults, capability and error taxonomy, version constants, and serialization round trips, as a release blocker. Also add Hypothesis property-based tests for serialization round trips, mapping and idempotence invariants, signature and field invariants, and generator quality. All Q-AD1 to Q-AD10 are answered; Application Design artifacts are next. No code, commit, push, or merge.
+
+## Unit-14 Application Design artifacts generated
+
+**Timestamp**: 2026-12-06T19:41:53Z
+**User input**: "approve and continue"
+
+**Decision**: Generated the unit-14 application design artifacts under `aidlc-docs/inception/application-design/`: `components.md`, `component-methods.md`, `services.md`, `component-dependency.md`, and `application-design.md`. Added an explicit traceability table covering FR-14.1 through FR-14.26 and NFR-14.1 through NFR-14.13. Updated the application-design plan checklist and status, the AI-DLC state, and this audit. The artifacts are untracked and not committed. No code, commit, push, or merge.
+
+## Unit-14 Application Design approval
+
+**Timestamp**: 2026-12-06T19:55:50Z
+**User input**: "commit the docs, approve and continue"
+
+**Decision**: Application Design is approved. The five application-design artifacts and the 39-ID requirement traceability are accepted. The plan status is APPROVED, the state advances to Functional Design next, and the unit-14 docs are committed on `docs/backend-plugin-api-plan` without code, push, or merge.

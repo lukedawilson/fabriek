@@ -2,7 +2,7 @@
 
 **Stage**: INCEPTION - Application Design
 
-**Status**: IN PROGRESS - Q-AD1 to Q-AD10 answered; generating artifacts (2026-12-06).
+**Status**: APPROVED (2026-12-06). User: "commit the docs, approve and continue".
 
 **Inputs**:
 - `aidlc-docs/inception/requirements/unit-14-requirements.md` (approved 2026-12-06T18:51:56Z)
@@ -39,13 +39,13 @@ Unit-14 artifacts will be generated in
 - [x] Q-AD8 answered: configuration and authentication handoff
 - [x] Q-AD9 answered: documentation deliverable
 - [x] Q-AD10 answered: contract compatibility tests and release gate
-- [ ] Generate `components.md`
-- [ ] Generate `component-methods.md`
-- [ ] Generate `services.md` as a descent audit
-- [ ] Generate `component-dependency.md`
-- [ ] Generate `application-design.md`
-- [ ] Validate every FR-14.x and NFR-14.x
-- [ ] Present the Application Design approval gate
+- [x] Generate `components.md`
+- [x] Generate `component-methods.md`
+- [x] Generate `services.md` as a descent audit
+- [x] Generate `component-dependency.md`
+- [x] Generate `application-design.md`
+- [x] Validate every FR-14.x and NFR-14.x
+- [x] Present the Application Design approval gate
 
 ## Domain Exposition Questions (Phase 1)
 
