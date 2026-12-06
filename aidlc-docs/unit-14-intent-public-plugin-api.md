@@ -18,7 +18,7 @@ distribution. That is an internal extension point: fabriek owns every backend
 it can select, and no code outside the distribution can add one.
 
 A public plugin API is a larger commitment. It lets a separately installed
-package supply a backend, which brings versioning, discovery, compatibility,
+package supply a backend, which brings registration, versioning, compatibility,
 documentation, support, and trust obligations. Those obligations should be
 designed deliberately rather than appearing accidentally in an internal
 refactor.
@@ -33,7 +33,7 @@ designed only against an imagined consumer.
 | Concern | Unit 7 internal registry | Unit 14 public plugin API |
 | --- | --- | --- |
 | Who supplies the backend | Fabriek ships every registered backend | A separately installed package |
-| Discovery | Explicit registration in fabriek code | Package entry points discovered from installed distributions |
+| Registration | Explicit registration in fabriek code | Explicit `module:Class` ref in the pipeline `extensions:` list, registered through the public registry protocol; no auto-discovery |
 | Interface stability | Internal, may change during refactors | Versioned contract with compatibility promises |
 | Documentation | Internal architecture notes | Public author guide, examples, and deprecation policy |
 | Security | Trusted code shipped and reviewed with fabriek | External code receives workspaces, credentials, and execution authority |
@@ -51,9 +51,10 @@ remote download, automatic upgrades, or a hosting service.
    request, result, capability, error, cancellation, and cleanup types. Those
    types carry no pipeline traversal, routing, retry, verdict, fanout, or view
    authority.
-3. **Package discovery.** An installed backend distribution advertises itself
-   through a documented Python packaging entry point. Fabriek lists and selects
-   installed backends by name, with Docker remaining the default.
+3. **Explicit registration.** An installed backend distribution is named in the
+   pipeline `extensions:` list as a `module:Class` ref. The extension calls the
+   public registry protocol to add the backend. There is no entry-point
+   discovery. Docker remains the default backend.
 4. **Explicit version compatibility.** The plugin API has a major version and a
    compatibility policy. Fabriek rejects an incompatible plugin at load time
    with a clear diagnostic instead of failing during a run.
@@ -160,8 +161,8 @@ flowchart TB
 ### Future Kubernetes/AKS plugin fit
 
 The Kubernetes adapter uses the same provider/session boundary as Docker and
-the host test backend. It registers as `kubernetes` through the unit-14 public
-discovery path. Topology B runs the shared graph locally and submits ephemeral
+the host test backend. It registers as `kubernetes` through the unit-14 explicit
+extension registration path. Topology B runs the shared graph locally and submits ephemeral
 AKS jobs. Topology A moves the same orchestration into the cluster without
 changing this contract.
 
@@ -187,7 +188,7 @@ flowchart TB
   end
 
   subgraph Public["Unit 14 public plugin API"]
-    ENTRY["entry-point discovery<br/>installed distributions only"]
+    ENTRY["pipeline extensions: module:Class<br/>explicit registration"]
     K8SP["KubernetesBackendProvider<br/>external package"]
     K8SS["KubernetesBackendSession<br/>external package"]
   end
@@ -209,7 +210,7 @@ flowchart TB
 
   REG --> DOCKER
   REG -. explicit test registration .-> HOST
-  REG -. unit 14 discovery .-> ENTRY
+  REG -. unit 14 explicit extension registration .-> ENTRY
   ENTRY --> K8SP
   K8SP --> K8SS
 
@@ -254,25 +255,27 @@ The public contract must not expose engine-internal modules by import. Shared
 value types need a stable public module, or a dedicated plugin SDK package,
 rather than re-exporting implementation details.
 
-### 2. Discovery and selection
+### 2. Registration and selection
 
-An external package should declare a documented entry point, for example a
-`fabriek.backends` group with a named factory. Fabriek should:
+Backend registration mirrors document-extension registration:
 
-- discover only already-installed distributions, never download or install a
-  backend at runtime;
-- reject duplicate backend names loudly, including a built-in versus plugin
+- a backend package is named in the pipeline `extensions:` list as a
+  `module:Class` ref;
+- `load_extensions` resolves it from `extensions_dir`, refuses workspace-resident
+  modules before import, instantiates it, and calls `register(registry)`;
+- the public registry protocol exposes `add_backend(provider)`; the internal
+  registry implements it and forwards to `BackendRegistry`;
+- there is no Python entry-point discovery and no runtime installation;
+- duplicate backend names fail loudly, including a built-in versus plugin
   collision;
-- list installed plugins with name, distribution, version, API version, and
-  capabilities for operator diagnosis;
-- select a backend by name through the additive backend selection path from
-  unit 7;
-- keep Docker as the default when no backend is named.
+- `fabriek backend list` and `fabriek backend inspect` report the configured
+  backends, API version, and capabilities for operator diagnosis;
+- selection is additive through the backend selection path from unit 7;
+- Docker remains the default when no backend is named.
 
-Entry-point discovery must not give a broken or incompatible plugin the power
-to stop unrelated fabriek commands from starting. Discovery errors should be
-reported when the plugin is listed or selected, not by crashing every command
-before a backend is needed.
+A broken or incompatible plugin is reported when its extension is loaded or
+selected, not by crashing unrelated fabriek commands before a backend is
+needed.
 
 ### 3. Versioning and compatibility
 
@@ -331,11 +334,17 @@ distribution under a stable public module or in a small separate plugin SDK
 package. Either way:
 
 - a backend distribution depends on the public contract, not internal modules;
-- the distribution name and example package layout are documented;
-- the author guide covers discovery, version checks, capabilities, lifecycle,
+- the bundled plugin package layout is documented;
+- the author guide covers registration, version checks, capabilities, lifecycle,
   error handling, cancellation, cleanup, credentials, and testing;
 - a conformance suite is runnable by an external author;
 - the release process documents API version changes.
+
+The public PyPI description must link to the author guide. An external agent
+that receives only https://pypi.org/project/fabriek/ and the instruction to
+build an AKS backend must be able to implement, package, register, test, and
+select it without reading fabriek source. That is a release acceptance
+criterion, not optional prose.
 
 ### 7. Relationship to the Kubernetes plugin
 
@@ -343,13 +352,15 @@ Unit 15 must be able to implement the contract without patching fabriek core.
 If the AKS implementation needs a new public capability, that is a deliberate
 change to unit 14's contract, not a Kubernetes-specific branch inside the
 shared orchestrator. Unit 14 is complete only when an external package can be
-installed, discovered, selected, executed, cancelled, and cleaned up through the
-public contract.
+installed, named in `extensions:`, registered, selected, executed, cancelled,
+and cleaned up through the public contract.
 
 ## Non-goals for this unit
 
 - A plugin marketplace, remote package installation, auto-update service, or
   plugin hosting.
+- Python package entry-point auto-discovery for backends. Registration is the
+  explicit pipeline `extensions:` path.
 - Untrusted plugin isolation, out-of-process plugin sandboxing, or a plugin
   permission model beyond the documented trusted-plugin boundary.
 - Public extension points for document loaders, actions, agents, LLM providers,
@@ -367,8 +378,8 @@ public contract.
    Docker backend without exposing engine internals?
 2. Do public types live in a stable module inside the fabriek distribution or in
    a separate plugin SDK distribution?
-3. What exact entry-point group, factory signature, and naming convention are
-   published?
+3. What exact `module:Class` extension ref, public registry protocol method, and
+   naming convention are published?
 4. What is the plugin API versioning and deprecation policy, and how is it
    enforced at load time?
 5. Which capabilities are negotiated, and how does the shared core behave when a
@@ -379,7 +390,7 @@ public contract.
    least-privilege and redacted?
 8. What diagnostics and `backend list` or `backend inspect` surface is needed to
    debug an installed plugin?
-9. What conformance suite and example plugin ship with the API, and which tests
+9. What conformance suite and bundled local backend plugin ship with the API, and which tests
    run in fabriek CI?
 10. Which requirements from the AKS plugin are API blockers, and which can be
     deferred until a later external backend?
@@ -392,7 +403,7 @@ public contract.
   internal registry. Its host-process backend proves internal factory selection
   but is not a public plugin.
 - Unit 14 is this public plugin API. It makes the backend contract external,
-  versioned, discoverable, documented, and supportable.
+  versioned, registered, documented, and supportable.
 - Unit 15 is the Kubernetes/AKS backend, delivered as the first external plugin
   built against unit 14. It must not add Kubernetes code to fabriek core.
 - A later unit may cover cloud fanout, cloud viz, topology A, or stronger

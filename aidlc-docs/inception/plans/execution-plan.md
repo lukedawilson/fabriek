@@ -1,242 +1,180 @@
-# Execution Plan - Unit 7 (Shared Core with a Local Backend Seam)
+# Execution Plan - Unit 14 (Public Backend Plugin API)
 
-> **Status: APPROVED (2026-12-05T16:44:06Z).** User: "approved, continue to app design".
-> **Amendment 2026-12-05:** Unit 7 now targets a v2 release. The v1
-> zero-breaking-change constraint is withdrawn; the upgrade-compatibility gate
-> is replaced by the v2 release gate in the requirements.
+> **Status: APPROVED (2026-12-06).** User: "approve and continue" at 2026-12-06T19:00:19Z.
+> Unit 14 requirements are approved at `2026-12-06T18:51:56Z`.
 
 ## Detailed Analysis Summary
 
 ### Transformation Scope (Brownfield)
 
-- **Transformation Type**: Architectural refactor within the existing local
-  execution path. This is not an additive feature and not a cloud/backend
-  implementation.
-- **Primary Changes**: Establish one shared orchestration authority, one
-  internal backend contract and registry, one shared run model, one shared
-  fanout model, and one shared view model. Move the existing Docker execution
-  behind the backend contract without rewriting it. Add a test-only
-  host-process backend that proves factory selection through the real shared
-  orchestration.
-- **Related Components**: Engine graph and stage dispatch, run/checkpoint
-  state, Docker sandbox and egress paths, document loaders and agent loading,
-  fanout parent/child launcher, local viz server and view projections, CLI
-  wiring, reporting/history readers, and the test suites that pin current
-  behavior.
-- **Frozen Surfaces**: pipeline format, CLI invocations and exit codes, console
-  output contracts, local fanout UX and protocol, graph/stage/fanout/history
-  UI, SQLite run state and loop checkpoints, environment and secret handling,
-  and all existing safety boundaries.
+- **Transformation Type**: New public developer surface over the existing
+  internal backend seam. It is additive for external plugin authors while
+  preserving the current local Docker default and all unit-7 behavior.
+- **Primary Changes**: Add the separate `fabriek-plugin-api` distribution and
+  versioned `fabriek.plugin` module; publish the backend contract, lifecycle,
+  value types, capability model, error taxonomy, and compatibility policy;
+  register backends through the existing pipeline `extensions:` list using an
+  explicit `module:Class` ref and a public `add_backend` registry method; add
+  `--backend`, `backend list`, and `backend inspect`; make Docker the built-in
+  conforming backend; ship a usable local example plugin; ship a self-service
+  conformance suite; and document the complete public surface so an external
+  agent can build an AKS backend from the PyPI page and linked docs.
+- **Related Components**: Core backend contract and registry, extension
+  loading, engine composition, CLI parsing and diagnostics, Docker backend,
+  tests/support host backend, packaging, documentation, and release metadata.
+- **Frozen Surfaces**: Docker remains the default backend; existing pipeline
+  files and local runs behave unchanged unless `--backend` is supplied; the
+  unit-7 lifecycle and run/view semantics remain authoritative; mixed-backend
+  fanout stays out of scope; Fabriek's own local CLI and submission API
+  authentication remain core-owned; backend authentication remains
+  plugin-owned.
 
 ### Change Impact Assessment
 
-- **User-facing changes**: No. Local behavior, output, and UI are
-  behavior-preserving. Backend selection is internal and additive.
-- **Structural changes**: Yes. Internal ownership moves from ad hoc engine,
-  Docker, fanout, and viz paths into shared contracts and models with an
-  enforceable dependency direction.
-- **Data model changes**: No persistence change. The shared run model must
-  serialize to and from the existing checkpoint and run-history shapes without
-  loss. No schema migration is permitted.
-- **API changes**: No external API. Internal backend and model contracts are
-  introduced or clarified. The pipeline and CLI are unchanged.
-- **NFR impact**: Positive for maintainability and testability. No new network
-  hop, daemon, runtime dependency, credential surface, or performance target.
-  Existing correctness, security, and recovery guarantees must remain
-  equivalent.
+- **User-facing changes**: Yes for plugin authors and operators who select a
+  backend. Existing operators see no change without an explicit selection.
+- **Structural changes**: Yes. The public package becomes a new distribution;
+  the main fabriek package depends on it; the engine registry implements a
+  public registration protocol; plugin discovery remains explicit.
+- **Data model changes**: No persistence or checkpoint schema change.
+- **API changes**: New public Python API, new additive CLI commands and flag,
+  and a published compatibility policy. No change to the pipeline schema.
+- **NFR impact**: Positive for extensibility. The public contract needs version
+  compatibility tests, documentation quality, and conformance coverage. No new
+  runtime service or daemon.
 
 ### Component Relationships
 
-- **Primary Components**: Shared orchestration and lifecycle, shared run model,
-  backend contract and registry, shared fanout model, shared view model.
-- **Shared Components**: Pipeline/config loading, document loaders, agent
-  loading, stage nodes and routing, secret resolution and redaction, verdicts,
-  artifact capture, audit events, and git/worktree mechanics.
-- **Dependent Components**: Docker backend, CLI entry point, local fanout
-  launcher, local viz server, run-history/reporting readers, and the test-only
-  host backend.
-- **Supporting Components**: Existing CI and release gates, dependency/import
-  guard tests, property-based model tests, Docker integration tests, and the
-  real local end-to-end test.
+- **Primary Components**: `fabriek-plugin-api`, public `fabriek.plugin` module,
+  public backend protocol and value types, public registry protocol, extension
+  registration bridge, CLI backend selection and diagnostics, Docker backend,
+  local example plugin, conformance suite.
+- **Shared Components**: Unit-7 core execution boundary, backend registry,
+  run lifecycle, orchestration, fanout, view model, configuration loading, and
+  existing extension loader.
+- **Dependent Components**: Engine composition, CLI, Docker provider, package
+  build/release, documentation site, and an external Kubernetes plugin in
+  unit 15.
+- **Supporting Components**: Contract-compatibility tests, conformance tests,
+  import-direction guards, packaging tests, and documentation checks.
 
 ### Risk Assessment
 
-- **Risk Level**: High. The refactor touches central, heavily tested modules and
-  changes internal ownership across the whole local path, with no v1
-  compatibility requirement.
-- **Rollback Complexity**: Moderate. There is no data migration or deployment,
-  and the existing release/version process is the rollback path; however a broad
-  internal refactor is harder to partially revert than an isolated feature.
-- **Testing Complexity**: Complex. The proof requires the full existing suite,
-  Docker integration, a real Docker plus real LLM end-to-end journey, import-
-  direction guards, property-based model checks, and the v2 release gate.
+- **Risk Level**: High. A public API creates a compatibility obligation and
+  exposes lifecycle and error semantics that were previously internal.
+- **Rollback Complexity**: Moderate. The new distribution and additive CLI
+  surface can be unpublished or reverted before broad adoption; Docker remains
+  the default and no state migration is involved.
+- **Testing Complexity**: Complex. The proof needs public import/API tests,
+  contract-compatibility tests, conformance tests against Docker and the local
+  example, CLI diagnostics tests, packaging tests, and documentation evidence.
 
 ## Workflow Visualization
 
 ```mermaid
 flowchart TD
-    Start(["Unit 7 request"])
+    Start(["Unit 14 request"])
 
     subgraph INCEPTION["INCEPTION PHASE"]
-        WD["Workspace Detection<br/><b>COMPLETED</b>"]
-        RE["Reverse Engineering<br/><b>STALE CONTEXT</b>"]
-        RA["Requirements Analysis<br/><b>COMPLETED</b>"]
+        REQ["Requirements<br/><b>APPROVED</b>"]
         US["User Stories<br/><b>SKIP</b>"]
-        WP["Workflow Planning<br/><b>EXECUTE</b>"]
+        WP["Workflow Planning<br/><b>IN PROGRESS</b>"]
         AD["Application Design<br/><b>EXECUTE</b>"]
         UG["Units Generation<br/><b>SKIP</b>"]
+        FD["Functional Design<br/><b>EXECUTE</b>"]
+        REQ --> US --> WP --> AD --> UG --> FD
     end
 
     subgraph CONSTRUCTION["CONSTRUCTION PHASE"]
-        FD["Functional Design<br/><b>EXECUTE</b>"]
-        NFRA["NFR Requirements<br/><b>EXECUTE</b>"]
+        KID["Keep it DRY<br/><b>EXECUTE</b>"]
+        NFR["NFR Requirements<br/><b>EXECUTE</b>"]
         NFRD["NFR Design<br/><b>SKIP</b>"]
         ID["Infrastructure Design<br/><b>SKIP</b>"]
         CG["Code Generation<br/><b>EXECUTE</b>"]
+        FD --> KID --> NFR --> NFRD --> ID --> CG
+    end
+
+    subgraph BUILD["BUILD AND TEST PHASE"]
         BT["Build and Test<br/><b>EXECUTE</b>"]
     end
 
-    subgraph OPERATIONS["OPERATIONS PHASE"]
-        OPS["Operations<br/><b>PLACEHOLDER</b>"]
-    end
-
-    Start --> WD --> RA --> WP --> AD --> FD --> NFRA --> CG --> BT --> End(["Complete"])
-
-    style WD fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
-    style RA fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
-    style WP fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
-    style CG fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
-    style BT fill:#4CAF50,stroke:#1B5E20,stroke-width:3px,color:#fff
-    style US fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    style UG fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    style NFRD fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    style ID fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    style RE fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    style OPS fill:#BDBDBD,stroke:#424242,stroke-width:2px,stroke-dasharray: 5 5,color:#000
-    style AD fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
-    style FD fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
-    style NFRA fill:#FFA726,stroke:#E65100,stroke-width:3px,stroke-dasharray: 5 5,color:#000
-    style Start fill:#CE93D8,stroke:#6A1B9A,stroke-width:3px,color:#000
-    style End fill:#CE93D8,stroke:#6A1B9A,stroke-width:3px,color:#000
-
-    linkStyle default stroke:#333,stroke-width:2px
+    CG --> BT
+    Start --> REQ
 ```
 
-Text alternative: after requirements, Application Design executes, then
-Functional Design and NFR Requirements, then Code Generation and Build and
-Test. User Stories, Units Generation, NFR Design, and Infrastructure Design are
-skipped. Operations remains a placeholder. Reverse-engineering artifacts exist
-but predate the repository move, so the current repository and requirements are
-the authoritative baseline.
+Text alternative: requirements are approved; user stories, units generation,
+NFR design, and infrastructure design are skipped; Application Design,
+Functional Design, Keep it DRY, NFR Requirements, Code Generation, and Build
+and Test execute.
 
 ## Phases to Execute
 
-### INCEPTION PHASE
+| Phase | Status | Rationale |
+|---|---|---|
+| Requirements Analysis | Complete and approved | All 12 questions answered; public API, registration, lifecycle, capabilities, compatibility, authentication, conformance, documentation, and fanout decisions recorded. |
+| User Stories | Skip | This is a public developer API with technical requirements, not an end-user product increment. |
+| Workflow Planning | In progress | This plan. |
+| Application Design | Execute | Define the public package boundary, module layout, component responsibilities, dependency direction, registry protocol, and CLI surface before detailed design. |
+| Units Generation | Skip | Unit 14 is one defined unit: the public API and its conformance surface. |
+| Functional Design | Execute | Define the public lifecycle, value objects, error taxonomy, capability matrix, registration flow, conformance behavior, and compatibility rules. |
+| Keep it DRY | Execute | Required per-unit reuse analysis. Reuse the unit-7 backend contract and existing extension loader rather than introducing a second registration path. |
+| NFR Requirements | Execute | Version compatibility tests, documentation sufficiency, packaging, security boundaries, and conformance gates need explicit requirements. |
+| NFR Design | Skip | Project precedent: no separate NFR design stage. |
+| Infrastructure Design | Skip | No new deployment target or managed infrastructure. Packaging and release configuration belong to Code Generation. |
+| Code Generation | Execute | Implement the public package, engine bridge, CLI, Docker conformance, local example plugin, conformance suite, tests, and documentation. |
+| Build and Test | Execute | Run the full suite, conformance, packaging, contract tests, docs checks, and release checks. |
+| Operations | Placeholder | No operations work in this unit beyond the normal release process. |
 
-- [x] Workspace Detection (COMPLETED)
-- [x] Reverse Engineering (COMPLETED; artifacts are stale for current paths and
-  omit recent work, so they are supporting context only)
-- [x] Requirements Analysis (COMPLETED; approved 2026-12-05T16:40:20Z)
-- [x] User Stories - SKIP
-  - **Rationale**: Internal architecture refactor with no new user-facing
-    capability, one operator, and no new personas. Requirements carry the
-    observable compatibility contract.
-- [x] Workflow Planning (IN PROGRESS - this document)
-- [ ] Application Design - EXECUTE
-  - **Rationale**: New internal contracts and module boundaries need component,
-    method, dependency, and orchestration definition before construction.
-    Existing Application Design predates the shared-core/backend seam.
-- [ ] Units Generation - SKIP
-  - **Rationale**: Unit 7 is already one user-defined unit of work. The
-    decomposition that matters is the implementation slice order, which belongs
-    in the Functional Design and Code Generation plan. No new deployable
-    services, data models, or packages are introduced.
+## Module Sequence
 
-### CONSTRUCTION PHASE
-
-- [ ] Functional Design - EXECUTE
-  - **Rationale**: The shared run, fanout, and view models, backend contract
-    lifecycle, registry behavior, state transitions, cancellation path, and
-    property-based invariants need exact definition before code.
-- [ ] NFR Requirements - EXECUTE
-  - **Rationale**: Resolve the internal async contract shape and compatibility
-    strategy, dependency/import guard mechanism, property-based test generators,
-    observability compatibility, and v2 release verification details.
-- [ ] NFR Design - SKIP
-  - **Rationale**: Project precedent. There is no new performance, HA, or
-    deployment design. NFR patterns are folded into Functional Design and NFR
-    Requirements.
-- [ ] Infrastructure Design - SKIP
-  - **Rationale**: No new infrastructure, deployment target, credential path,
-    storage, or network surface. The existing Docker runtime and local files are
-    unchanged. Evidence-First Infrastructure therefore has no new artifact.
-- [ ] Code Generation - EXECUTE (ALWAYS)
-  - **Rationale**: Refactor implementation, tests, and docs are required.
-- [ ] Build and Test - EXECUTE (ALWAYS)
-  - **Rationale**: Full regression, Docker integration, end-to-end, upgrade, and
-    property-based gates are required.
-
-### OPERATIONS PHASE
-
-- [ ] Operations - PLACEHOLDER
-  - **Rationale**: No hosted service or new operational surface. Future cloud
-    operations belong to unit 15.
-
-## Module Change Sequence (Brownfield, Single Distribution)
-
-- **Update Approach**: Sequential. Each slice keeps the suite green and leaves a
-  runnable product.
-- **Critical Path**: Value types and contracts -> shared run model -> backend
-  registry and Docker adapter -> orchestration unification -> fanout and view
-  projections -> v2 cleanup and release gate.
-- **Coordination Points**: Pipeline/CLI/UI contracts are frozen; checkpoint and
-  run-history shapes are frozen; safety and egress behavior is frozen; public
-  plugin API and Kubernetes are explicitly out of scope.
-- **Testing Checkpoints**: Every slice runs its focused suites plus the relevant
-  regression suites; the final gate runs the full non-Docker suite, Docker
-  integration suite, real Docker plus real LLM end-to-end test, import-direction
-  guards, property-based tests, and the v2 release gate.
-
-Proposed module sequence:
-
-1. Define shared value types and the internal backend contract without moving
-   existing behavior.
-2. Introduce the shared run model and prove lossless projection to and from the
-   existing checkpoint/history shapes.
-3. Add the backend registry and move Docker behind the contract; add the
-   test-only host backend and factory-selection proof.
-4. Consolidate all local step kinds onto shared stage dispatch and the backend
-   contract.
-5. Move fanout state and row aggregation onto the shared fanout model while
-   retaining the local parent/child launcher and in-memory lifecycle.
-6. Move local viz and history data access onto the shared view model without
-   changing markup or endpoints.
-7. Remove obsolete duplicate paths, add dependency guard tests, update
-   architecture docs, and run the complete release gate.
-
-## Estimated Timeline
-
-- **Total Phases**: Five stages execute after Workflow Planning: Application
-  Design, Functional Design, NFR Requirements, Code Generation, Build and Test.
-- **Complexity**: Medium-high. No calendar estimate is recorded because delivery
-  is agent-assisted and each stage has an explicit approval gate.
+1. Public package and contract: `fabriek-plugin-api` distribution, versioned
+   `fabriek.plugin` module, public value types, lifecycle protocol, capability
+   model, error taxonomy, and registry protocol.
+2. Engine bridge: make the existing internal registry implement the public
+   `add_backend` protocol; expose the minimal engine registry surface through
+   the existing extension loading path.
+3. Registration: support explicit `module:Class` refs through the pipeline
+   `extensions:` list; keep workspace-resident refusal, duplicate-name
+   rejection, and unknown-name failure.
+4. CLI: add `--backend`, `backend list`, and `backend inspect`; preserve Docker
+   as the default and keep one backend per fanout.
+5. Docker conformance: make the built-in Docker provider implement the public
+   contract and pass the conformance suite without changing its production
+   behavior.
+6. Local example plugin: a usable host-process backend selected by name,
+   documented as trusted local execution without sandboxing.
+7. Conformance suite: a self-service pytest suite, not an approval or support
+   gate; Fabriek CI runs it against Docker and the example.
+8. Contract-compatibility tests: pin the public import surface, value types,
+   lifecycle signatures, capability and error taxonomy, version policy, and
+   serialization or round-trip behavior.
+9. Documentation: public import surface, registration example, lifecycle,
+   request/result/error types, capabilities, authentication, cancellation and
+   cleanup, packaging, conformance, and a complete AKS-oriented walkthrough.
+10. Release: publish the new distribution and main fabriek package with normal
+    versioning, changelog, and compatibility checks.
 
 ## Success Criteria
 
-- **Primary Goal**: One shared local core with an enforceable backend seam;
-  Docker remains the only supported production backend; the test-only host
-  backend proves the seam through real orchestration.
-- **Key Deliverables**: Internal backend contract and registry; Docker adapter;
-  shared orchestration authority; shared run, fanout, and view models; retained
-  local fanout/viz; dependency guard tests; property-based model tests; updated
-  architecture and AI-DLC docs.
-- **Quality Gates**: Full suite green without test weakening; Docker-marked tests
-  green; real Docker plus real LLM end-to-end green; v2 release acceptance
-  checks pass; data preservation checks match the Functional Design decision;
-  import-direction guards pass; no new runtime dependency; repository ASCII and
-  em-dash checks pass.
-- **Integration Testing**: Existing local pipeline, fanout, live graph, and
-  history journeys, plus the new host-backend seam proof and the Docker
-  production-backend regression.
-- **Operational Readiness**: N/A. Unit 7 adds no deployed service or new
-  operational surface.
+- A new plugin can depend only on `fabriek-plugin-api` and register through an
+  explicit `module:Class` ref in the pipeline `extensions:` list.
+- Docker remains the default and passes the conformance suite.
+- `--backend`, `backend list`, and `backend inspect` work with clear
+  diagnostics and no change to existing invocations.
+- The local example plugin is usable, documented, and selected through the same
+  real registry path.
+- Contract-compatibility tests fail if the public import surface, value types,
+  lifecycle signatures, capabilities, errors, or version policy break.
+- The PyPI page and linked docs are sufficient for an external agent to build,
+  package, register, test, and select an AKS backend without reading Fabriek
+  source.
+- Plugin-owned authentication is documented; Fabriek passes no cloud
+  credentials or control-plane token.
+- Full tests, conformance, packaging, ASCII, and documentation checks pass.
+
+## Approval
+
+This plan requires explicit Workflow Planning approval before Application
+Design starts. On approval, record the exact user response in
+`aidlc-docs/audit.md`, update `aidlc-docs/aidlc-state.md`, and begin
+Application Design for unit 14.
