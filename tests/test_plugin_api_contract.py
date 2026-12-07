@@ -45,6 +45,12 @@ PUBLIC_NAMES = {
     "BackendCleanupError",
     "check_api_version",
     "run_conformance",
+    "DocumentLoader",
+    "FanoutCapableLoader",
+    "DocumentLoaderRegistry",
+    "FanoutEntry",
+    "PluginUsageError",
+    "default_slug",
 }
 
 
@@ -77,6 +83,7 @@ def test_public_values_are_frozen():
                                 provider_factory=lambda: None),
         plugin.ConformanceCheck(name="c", passed=True),
         plugin.ConformanceResult(plugin="p", api_version=1),
+        plugin.FanoutEntry(slug="a", label="a", invocation=()),
     ):
         assert dataclasses.is_dataclass(value)
         with pytest.raises(dataclasses.FrozenInstanceError):

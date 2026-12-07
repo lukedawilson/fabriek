@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from fabriek.engine.fanout import (
 )
 from fabriek.engine.loaders import PlanDocumentLoader
 from fabriek.engine.registry import Registry
+from fabriek.plugin.loaders import PluginUsageError
 
 MINIMAL_YAML = """\
 name: fanout-test
@@ -178,6 +180,41 @@ class TestCollectEntries:
 
         assert [e.slug for e in entries] == ["a", "unit-8"]
 
+    def test_coerces_duck_typed_entry(self):
+        from types import SimpleNamespace
+
+        class _DuckLoader:
+            name = "duck"
+
+            def fanout_entries(self, args):
+                return [SimpleNamespace(slug="one", label="one",
+                                        invocation=["--x", "1"])]
+
+        registry = Registry()
+        registry.document_loaders.append(_DuckLoader())
+
+        entries = collect_fanout_entries(registry, None)
+
+        assert isinstance(entries[0], FanoutEntry)
+        assert entries[0].invocation == ("--x", "1")
+
+    def test_bad_entry_names_loader_and_slug(self):
+        from types import SimpleNamespace
+
+        class _BadLoader:
+            name = "badloader"
+
+            def fanout_entries(self, args):
+                return [SimpleNamespace(slug="x/../../escape", label="bad",
+                                        invocation=())]
+
+        registry = Registry()
+        registry.document_loaders.append(_BadLoader())
+
+        with pytest.raises(PluginUsageError, match="badloader") as excinfo:
+            collect_fanout_entries(registry, None)
+        assert "x/../../escape" in str(excinfo.value)
+
 
 class TestValidateEntries:
     def test_zero_entries_is_valid(self):
@@ -195,6 +232,33 @@ class TestValidateEntries:
             validate_entries(entries)
         assert "plan one/foo.md" in str(excinfo.value)
         assert "unit same" in str(excinfo.value)
+
+    @pytest.mark.parametrize("slug", [
+        "x/../../escape", "a/b", "a\\b", "a@b", "..", "-a", "a-", "a..b",
+        "one.lock", "", 123,
+    ])
+    def test_bad_slug_is_refused(self, slug):
+        with pytest.raises(PluginUsageError):
+            validate_entries([FanoutEntry(slug, "label", ())])
+
+    @pytest.mark.parametrize("label", ["", "   ", 123])
+    def test_bad_label_is_refused(self, label):
+        with pytest.raises(PluginUsageError):
+            validate_entries([FanoutEntry("ok", label, ())])
+
+    @pytest.mark.parametrize("invocation", ["bare", ("a", 1), 123])
+    def test_bad_invocation_is_refused(self, invocation):
+        with pytest.raises(PluginUsageError):
+            validate_entries([FanoutEntry("ok", "label", invocation)])
+
+    def test_empty_invocation_and_list_normalization(self):
+        entries = validate_entries([
+            FanoutEntry("one", "label", ()),
+            FanoutEntry("two", "label", ["--x", "1"]),
+        ])
+        assert entries[0].invocation == ()
+        assert entries[1].invocation == ("--x", "1")
+        assert isinstance(entries[1], FanoutEntry)
 
 
 class _DefaultableLoader:
@@ -861,6 +925,56 @@ class TestRunFanoutUsage:
         assert str(repo.parent) in out
         assert not (repo.parent / "fanout-plan-a").exists()
         assert not (repo.parent / "fanout-plan-b").exists()
+
+    def test_plugin_usage_error_is_exit_2_without_worktree(
+            self, repo, tmp_path, monkeypatch, capsys):
+        ext_dir = tmp_path / "extensions"
+        ext_dir.mkdir()
+        module = f"fanout_bad_{uuid.uuid4().hex[:8]}"
+        (ext_dir / f"{module}.py").write_text(
+            "from fabriek.plugin.loaders import FanoutEntry\n"
+            "\n"
+            "class Loader:\n"
+            "    name = 'badloader'\n"
+            "    defaultable = False\n"
+            "    def add_cli_args(self, parser, *, multi=False):\n"
+            "        if multi:\n"
+            "            parser.add_argument('--bad', dest='bad',\n"
+            "                                action='append', default=None)\n"
+            "        else:\n"
+            "            parser.add_argument('--bad', dest='bad', default=None)\n"
+            "    def fanout_entries(self, args):\n"
+            "        values = getattr(args, 'bad', None)\n"
+            "        if not values:\n"
+            "            return None\n"
+            "        return [FanoutEntry(slug=value, label='bad', invocation=())\n"
+            "                for value in values]\n"
+            "    def resolve(self, args):\n"
+            "        return {}, 'bad'\n"
+            "\n"
+            "class Extension:\n"
+            "    name = 'badloader'\n"
+            "    def register(self, registry):\n"
+            "        registry.add_document_loader(Loader())\n",
+            encoding="utf-8")
+        pipeline = repo / "fabriek" / "pipeline.yaml"
+        pipeline.write_text(
+            MINIMAL_YAML
+            + f"extensions: [{module}:Extension]\n"
+            + f"extensions_dir: {ext_dir}\n")
+        monkeypatch.chdir(repo)
+
+        code = run_fanout(["fabriek/pipeline.yaml", "--bad",
+                           "x/../../escape", "--dry-run"])
+
+        assert code == 2
+        err = capsys.readouterr().err
+        assert err.startswith("fabriek: ")
+        assert "badloader" in err
+        assert "x/../../escape" in err
+        assert not list(repo.parent.glob("fanout-*"))
+        branches = _git(repo, "branch", "--list", "loop/fanout/*").stdout
+        assert branches.strip() == ""
 
 
 class TestMainEntryPoint:

@@ -80,7 +80,8 @@ class PlanDocumentLoader:
         before any entry is built: a typoed path fails at planning time,
         before any worktree or branch exists, with the same message as the
         single-run path."""
-        from .fanout import FanoutEntry, FanoutUsageError, default_slug
+        from fabriek.plugin.loaders import FanoutEntry, default_slug
+        from .fanout import FanoutUsageError
         values = getattr(args, "plan", None)
         if not values:
             return None

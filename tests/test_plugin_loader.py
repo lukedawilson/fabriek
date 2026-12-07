@@ -11,6 +11,7 @@ import pytest
 from fabriek.core.backend import BackendVersionError
 from fabriek.engine.plugin_audit import PluginImportError, audit_module
 from fabriek.engine.registry import Registry, load_extensions
+from fabriek.plugin import DocumentLoaderRegistry
 
 
 def _module(tmp_path: Path, tag: str, body: str) -> str:
@@ -279,5 +280,86 @@ class Extension:
     try:
         with pytest.raises(PluginImportError, match="fabriek.core"):
             _load(tmp_path, [f"{name}:Extension"])
+    finally:
+        sys.modules.pop(name, None)
+
+
+
+def test_document_only_extension_engine_fanout_import_is_rejected(tmp_path):
+    body = (
+        "from fabriek.engine.fanout import FanoutEntry, default_slug\n"
+        "\n"
+        "class Extension:\n"
+        "    name = 'docfanoutinternal'\n"
+        "    def register(self, registry):\n"
+        "        pass\n"
+    )
+    name = _module(tmp_path, "docfanoutinternal", body)
+    try:
+        with pytest.raises(PluginImportError,
+                           match="fabriek\\.engine\\.fanout") as excinfo:
+            _load(tmp_path, [f"{name}:Extension"])
+        assert "fabriek.plugin" in str(excinfo.value)
+    finally:
+        sys.modules.pop(name, None)
+
+
+def test_document_only_extension_public_loader_import_is_accepted(tmp_path):
+    body = (
+        "from fabriek.plugin import (\n"
+        "    DocumentLoader,\n"
+        "    DocumentLoaderRegistry,\n"
+        "    FanoutCapableLoader,\n"
+        "    FanoutEntry,\n"
+        "    PluginUsageError,\n"
+        "    default_slug,\n"
+        ")\n"
+        "\n"
+        "class Loader:\n"
+        "    name = 'publicdocs'\n"
+        "    defaultable = False\n"
+        "    def add_cli_args(self, parser, *, multi=False):\n"
+        "        parser.add_argument('--publicdocs', default=None)\n"
+        "    def resolve(self, args):\n"
+        "        return {'doc': 'body'}, 'subject'\n"
+        "    def fanout_entries(self, args):\n"
+        "        return [FanoutEntry(slug=default_slug('one'), label='one',\n"
+        "                            invocation=())]\n"
+        "\n"
+        "class Extension:\n"
+        "    name = 'publicdocs'\n"
+        "    def register(self, registry):\n"
+        "        registry.add_document_loader(Loader())\n"
+    )
+    name = _module(tmp_path, "publicdocs", body)
+    try:
+        registry = _load(tmp_path, [f"{name}:Extension"])
+        assert [loader.name for loader in registry.document_loaders] == [
+            "publicdocs"]
+        assert isinstance(registry, DocumentLoaderRegistry)
+    finally:
+        sys.modules.pop(name, None)
+
+
+def test_document_only_extension_public_loaders_submodule_import_is_accepted(
+        tmp_path):
+    body = (
+        "from fabriek.plugin.loaders import (\n"
+        "    DocumentLoader,\n"
+        "    DocumentLoaderRegistry,\n"
+        "    FanoutCapableLoader,\n"
+        "    FanoutEntry,\n"
+        "    PluginUsageError,\n"
+        "    default_slug,\n"
+        ")\n"
+        "\n"
+        "class Extension:\n"
+        "    name = 'publicloaders'\n"
+        "    def register(self, registry):\n"
+        "        pass\n"
+    )
+    name = _module(tmp_path, "publicloaders", body)
+    try:
+        _load(tmp_path, [f"{name}:Extension"])
     finally:
         sys.modules.pop(name, None)

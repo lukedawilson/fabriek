@@ -151,7 +151,7 @@ class AidlcDocumentLoader:
     def fanout_entries(self, args: argparse.Namespace):
         """One entry per repeated --aidlc-unit value (None when absent). The
         child resolves unit docs inside its own worktree."""
-        from fabriek.engine.fanout import FanoutEntry, default_slug
+        from fabriek.plugin.loaders import FanoutEntry, default_slug
         values = getattr(args, "aidlc_unit", None)
         if not values:
             return None
