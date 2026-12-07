@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import PipelineConfig
+from .execution.boundary import SandboxError
 from .execution.command import CommandRunner
 from .execution.gitignore import resolve_ignored_paths
 from .execution.mounts import resolve_mount_set
@@ -87,17 +88,35 @@ def build_workspace_policy(cfg: PipelineConfig, *, workspace: str | Path,
     """Build the backend-neutral workspace policy mapping.
 
     ``state_dir`` is the same value passed to ``BackendOpenRequest.state_dir``,
-    converted to ``str`` and not independently resolved: it is an absolute
-    host path and is exempt from the inside-workspace rule.
+    converted to ``str``. It is resolved only to compare against the workspace;
+    the serialized value is unchanged. A strict descendant is an exclude
+    prefix, an outside path is not an archive member, and equality raises
+    ``SandboxError``.
 
     A non-git workspace yields an empty gitignored set (``strict=False``). A
     git worktree whose ignore scan fails raises ``SandboxError`` - the policy
     is never silently partial.
     """
     workspace_path = Path(workspace)
+    workspace_resolved = workspace_path.resolve()
+    state_path = Path(state_dir)
+    state_prefix: str | None = None
+    if state_path.is_absolute():
+        state_resolved = state_path.resolve()
+        if state_resolved == workspace_resolved:
+            raise SandboxError(
+                "the state directory must not be the workspace root")
+        try:
+            relative = state_resolved.relative_to(workspace_resolved)
+        except ValueError:
+            pass
+        else:
+            state_prefix = relative.as_posix()
+
     ignored = resolve_ignored_paths(workspace_path, runner=runner, strict=False)
     exclude_paths = _dedupe([
         ".git",
+        *([state_prefix] if state_prefix else []),
         *[str(spec) for spec in cfg.sync_excludes],
         *_ignored_excludes(workspace_path, ignored),
     ])

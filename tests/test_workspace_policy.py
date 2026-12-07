@@ -219,3 +219,23 @@ def test_gitignored_glob_metacharacters_keep_literal_and_subtree_semantics(tmp_p
     assert path_excluded("report1.txt", excludes) is False
     assert path_excluded("cache[1]/x.txt", excludes) is True
     assert path_excluded("cache1/x.txt", excludes) is False
+
+
+def test_inside_state_dir_is_excluded_before_sync_excludes_and_equality_fails(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    state = workspace / "state"
+    state.mkdir()
+    cfg = _cfg(sync_excludes=["qa/.artifacts"])
+
+    policy = build_workspace_policy(cfg, workspace=workspace, state_dir=state)
+    assert policy["state_dir"] == str(state)
+    assert policy["exclude_paths"] == [".git", "state", "qa/.artifacts"]
+
+    outside = tmp_path / "outside-state"
+    policy = build_workspace_policy(cfg, workspace=workspace,
+                                    state_dir=outside)
+    assert policy["exclude_paths"] == [".git", "qa/.artifacts"]
+
+    with pytest.raises(SandboxError, match="state"):
+        build_workspace_policy(cfg, workspace=workspace, state_dir=workspace)
