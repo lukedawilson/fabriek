@@ -182,6 +182,17 @@ whatever its origin.
 
 Never write implementation code before a test exists to validate it. Never move on from a passing test without considering whether the code needs refactoring.
 
+## Fanout manifests
+
+**Use `fabriek/.fanout.yaml` as the default fanout manifest.** It is
+gitignored and local-only. When fanning out multiple plans, write or update
+that file and run `fabriek fanout fabriek/.fanout.yaml`. Do not create
+tracked manifest files under `planning-docs/` or elsewhere.
+
+Inside the manifest, `path` is relative to the manifest directory, so `..`
+resolves to the repo root from `fabriek/`. `pipeline` and `runs` entries stay
+repo-relative.
+
 ## Backward compatibility
 
 **When a validation or schema change would reject existing stored data, you MUST give explicit instructions to delete/recreate the old data before deploying.** Never tighten a constraint that existing DB rows would fail without telling the user what to delete first.
