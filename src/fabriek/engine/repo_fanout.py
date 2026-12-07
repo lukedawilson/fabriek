@@ -43,6 +43,7 @@ from .fanout import (
     FAILED,
     PARENT_TOKEN_ENV,
     PASSED,
+    parse_step_line,
     PLANNED_PREFIX,
     REPO_OUTCOME_PREFIX,
     RUNS_ENV,
@@ -359,6 +360,11 @@ def _pump_repo(proc: subprocess.Popen, run: RepoRun, out: TextIO,
                     print(f"[{run.repo.name}] protocol: entry-started for "
                           f"unknown entry {slug!r} ignored", file=out,
                           flush=True)
+                continue
+            step = parse_step_line(line, run.token)
+            if step is not None:
+                if progress is not None:
+                    progress.entry_step(run.repo.name, step)
                 continue
             entry = _parse_entry_line(line, run.token)
             if entry is not None:

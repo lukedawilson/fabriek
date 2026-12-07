@@ -6,6 +6,7 @@ exhaustion/exception. run_agent is stubbed (the SDK network boundary);
 everything else - files, git, checkpoints - is real."""
 
 import argparse
+import json
 import queue
 import sqlite3
 import subprocess
@@ -14,6 +15,12 @@ from pathlib import Path
 import pytest
 
 from fabriek.core.config import load_config
+from fabriek.engine.fanout import (
+    FANOUT_SLUG_ENV,
+    STEP_PREFIX,
+    TOKEN_ENV,
+    parse_step_line,
+)
 from fabriek.engine.graph import _build_profile_llms, build_graph, run_pipeline
 from fabriek.engine.llm import build_llm
 from fabriek.engine.registry import Registry, default_registry, load_extensions
@@ -933,3 +940,54 @@ class TestResumePrelude:
                 {"configurable": {"thread_id": tid}}
             ).checkpoint["channel_values"]
         assert values["attempt"] == 2
+
+
+class TestStepEmission:
+    def _steps(self, out: str, token: str) -> list[str]:
+        steps = []
+        for line in out.splitlines():
+            parsed = parse_step_line(line, token)
+            if parsed is not None:
+                steps.append(parsed["step"])
+        return steps
+
+    def test_stream_emits_configured_steps_in_order(self, repo, fake_agents,
+                                                    monkeypatch, capsys):
+        script_all_pass(fake_agents)
+        monkeypatch.setenv(TOKEN_ENV, "tok")
+        monkeypatch.setenv(FANOUT_SLUG_ENV, "unit")
+        ok, attempts = run_pipeline("pipeline.yaml", args(), viz_bus=VizBus())
+        assert (ok, attempts) == (True, 1)
+        assert self._steps(capsys.readouterr().out, "tok") == [
+            "dev", "check", "review", "qa", "commit"]
+
+    def test_retry_emits_no_internal_bump_or_success_step(
+            self, repo, fake_agents, monkeypatch, capsys):
+        script_all_pass(fake_agents)
+        fake_agents.set("check", [
+            ("write", "ci-fix.md", "VERDICT: FAIL"),
+            ("write", "ci-fix.md", "VERDICT: PASS"),
+        ])
+        monkeypatch.setenv(TOKEN_ENV, "tok")
+        monkeypatch.setenv(FANOUT_SLUG_ENV, "unit")
+        bus = VizBus()
+        ok, attempts = run_pipeline("pipeline.yaml", args(), viz_bus=bus)
+        assert (ok, attempts) == (True, 2)
+        started = [event["node"] for event in drain_events(bus)
+                   if event["type"] == "node_started"]
+        assert "bump" in started
+        steps = self._steps(capsys.readouterr().out, "tok")
+        assert steps == ["dev", "check", "dev", "check", "review", "qa",
+                         "commit"]
+        assert "bump" not in steps and "success" not in steps
+
+    def test_no_slug_emits_no_step_lines(self, repo, fake_agents,
+                                         monkeypatch, capsys):
+        script_all_pass(fake_agents)
+        monkeypatch.setenv(TOKEN_ENV, "tok")
+        monkeypatch.delenv(FANOUT_SLUG_ENV, raising=False)
+        ok, attempts = run_pipeline("pipeline.yaml", args(), viz_bus=VizBus())
+        assert (ok, attempts) == (True, 1)
+        emitted = [line for line in capsys.readouterr().out.splitlines()
+                   if line.startswith(STEP_PREFIX)]
+        assert emitted == []

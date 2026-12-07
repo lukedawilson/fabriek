@@ -143,11 +143,15 @@
     return row;
   }
 
-  function setStateCell(cell, state) {
+  function setStateCell(cell, state, step) {
     cell.textContent = "";
     var span = document.createElement("span");
     span.setAttribute("class", stateClass(state));
-    span.textContent = asText(state);
+    var text = asText(state);
+    if (text === "running" && asText(step)) {
+      text = asText(step);
+    }
+    span.textContent = text;
     cell.appendChild(span);
   }
 
@@ -175,7 +179,7 @@
     cells[0].textContent = asText(row.repo);
     cells[1].textContent = asText(row.source);
     cells[2].textContent = asText(row.branch);
-    setStateCell(cells[3], row.state);
+    setStateCell(cells[3], row.state, row.step);
     cells[4].textContent = asText(row.age);
     setLinkCell(cells[5], row.live, "graph");
     if (row.source === "(resolving)") {

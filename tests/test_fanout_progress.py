@@ -297,3 +297,57 @@ class TestHistoryHelpers:
             release.set()
             thread.join(timeout=5)
         assert not thread.is_alive()
+
+
+class TestProgressEntryStep:
+    def _running(self) -> FanoutProgress:
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        progress.entry_started("api", {"slug": "a", "viz_url": "http://x"})
+        return progress
+
+    def test_step_reaches_the_running_row(self):
+        progress = self._running()
+        assert progress.entry_step("api", {"slug": "a",
+                                           "step": "check"}) is True
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == "running"
+        assert row["step"] == "check"
+
+    def test_step_before_entry_started_is_refused(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {
+            "slug": "a", "label": "a", "branch": "b"})
+        assert progress.entry_step("api", {"slug": "a",
+                                           "step": "check"}) is False
+        assert progress.snapshot()["rows"][0]["step"] == ""
+
+    def test_unknown_slug_is_refused_without_creating_a_row(self):
+        progress = self._running()
+        assert progress.entry_step("api", {"slug": "ghost",
+                                           "step": "check"}) is False
+        rows = progress.snapshot()["rows"]
+        assert [row["source"] for row in rows] == ["a"]
+        assert rows[0]["step"] == ""
+
+    def test_later_step_replaces_the_previous_one(self):
+        progress = self._running()
+        progress.entry_step("api", {"slug": "a", "step": "check"})
+        progress.entry_step("api", {"slug": "a", "step": "review"})
+        assert progress.snapshot()["rows"][0]["step"] == "review"
+
+    @pytest.mark.parametrize("outcome", [PASSED, FAILED, ABORTED, SKIPPED])
+    def test_terminal_outcome_hides_a_recorded_step(self, outcome):
+        progress = self._running()
+        progress.entry_step("api", {"slug": "a", "step": "check"})
+        progress.entry_final("api", {
+            "slug": "a", "branch": "b", "viz_url": "http://x",
+            "outcome": outcome, "started_at": "", "finished_at": ""})
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == outcome.lower()
+        assert row["step"] == ""
+
+    def test_snapshot_row_exposes_the_step_key(self):
+        row = self._running().snapshot()["rows"][0]
+        assert "step" in row and row["step"] == ""

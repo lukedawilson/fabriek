@@ -52,6 +52,7 @@ class FanoutEntry:
     label: str = ""
     branch: str = ""
     state: FanoutEntryState = FanoutEntryState.STARTING
+    step: str = ""
     viz_url: str = ""
     started_at: str = field(default_factory=_now)
     finished_at: str = ""
@@ -65,12 +66,19 @@ class FanoutEntry:
         if viz_url:
             self.viz_url = viz_url
 
+    def mark_step(self, step: str) -> bool:
+        if self.state is not FanoutEntryState.RUNNING or not step:
+            return False
+        self.step = step
+        return True
+
     def finish(self, outcome: FanoutEntryState, *, branch: str = "",
                viz_url: str = "") -> None:
         if not outcome in (FanoutEntryState.PASSED, FanoutEntryState.FAILED,
                            FanoutEntryState.SKIPPED):
             raise ValueError(f"not a terminal entry state: {outcome.value}")
         self.state = outcome
+        self.step = ""
         if branch:
             self.branch = branch
         if viz_url:
@@ -81,6 +89,7 @@ class FanoutEntry:
         if not self.state.active:
             return
         self.state = FanoutEntryState.ABORTED
+        self.step = ""
         self.finished_at = _now()
 
     def to_view_row(self) -> dict:
@@ -90,6 +99,7 @@ class FanoutEntry:
             "label": self.label,
             "branch": self.branch,
             "state": self.state.value,
+            "step": self.step,
             "live": self.viz_url,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -179,6 +189,7 @@ class Fanout:
     def entry_final(self, entry: FanoutEntry) -> None:
         target = self._find(entry)
         target.state = entry.state
+        target.step = ""
         target.branch = entry.branch
         target.viz_url = entry.viz_url
         target.finished_at = entry.finished_at or _now()

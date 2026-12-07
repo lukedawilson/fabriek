@@ -152,6 +152,13 @@ class FanoutProgress:
                 entry.started_at = _utc_now()
             return True
 
+    def entry_step(self, repo: str, payload: dict[str, str]) -> bool:
+        with self._lock:
+            entry = self._find(repo, str(payload.get("slug", "")))
+            if entry is None:
+                return False
+            return entry.mark_step(str(payload.get("step", "")))
+
     def entry_final(self, repo: str, payload: dict[str, str]) -> None:
         with self._lock:
             slug = str(payload.get("slug", ""))
@@ -174,6 +181,7 @@ class FanoutProgress:
                     self._aggregate.entries.append(entry)
                 return
             entry.state = outcome
+            entry.step = ""
             entry.branch = str(payload.get("branch", "")) or entry.branch
             entry.viz_url = str(payload.get("viz_url", "")) or entry.viz_url
             entry.finished_at = (str(payload.get("finished_at", ""))
@@ -236,6 +244,9 @@ class FanoutProgress:
                         "source": entry.slug,
                         "branch": entry.branch,
                         "state": entry.state.value.lower(),
+                        "step": (entry.step
+                                 if entry.state is FanoutEntryState.RUNNING
+                                 else ""),
                         "age": _format_age(entry.started_at, entry.finished_at),
                         "live": entry.viz_url,
                     })

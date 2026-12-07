@@ -17,8 +17,9 @@ import pytest
 from fabriek.engine import fanout as fanout_module
 from fabriek.engine.extensions.aidlc import AidlcDocumentLoader
 from fabriek.engine.fanout import (
-    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_LANDING_ENV, OUTCOME_PREFIX,
-    PARENT_TOKEN_ENV, PLANNED_PREFIX, REPO_OUTCOME_PREFIX, TOKEN_ENV,
+    ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_LANDING_ENV, FANOUT_SLUG_ENV,
+    OUTCOME_PREFIX, PARENT_TOKEN_ENV, PLANNED_PREFIX, REPO_OUTCOME_PREFIX,
+    STEP_PREFIX, TOKEN_ENV, emit_step, parse_step_line,
     FanoutEntry, FanoutPlan, FanoutPlanEntry,
     FanoutStatus, FanoutUsageError, _ChildState, _child_env, _execute, _pump,
     _emit_planned_protocol, _emit_repo_protocol, _shared_flags,
@@ -2211,3 +2212,142 @@ class TestInRepoChildPort:
                 ["pipeline.yaml", "--viz-port", "8123"])
         flags = _child_shared_flags(args, page_active=False)
         assert flags[flags.index("--viz-port") + 1] == "8123"
+
+
+class _PumpProc:
+    """Minimal child stand-in: a line iterator and an exited process."""
+
+    def __init__(self, lines):
+        self.stdout = iter(lines)
+
+    def wait(self, timeout=None):
+        return 0
+
+
+class TestStepProtocol:
+    def test_emit_step_prints_compact_token_bound_json(self, monkeypatch,
+                                                       capsys):
+        monkeypatch.setenv(TOKEN_ENV, "tok")
+        monkeypatch.setenv(FANOUT_SLUG_ENV, "unit")
+        emit_step("check")
+        assert capsys.readouterr().out.strip() == (
+            f'{STEP_PREFIX}tok:{{"slug":"unit","step":"check"}}')
+
+    def test_emit_step_without_token_or_slug_is_silent(self, monkeypatch,
+                                                       capsys):
+        monkeypatch.delenv(TOKEN_ENV, raising=False)
+        monkeypatch.setenv(FANOUT_SLUG_ENV, "unit")
+        emit_step("check")
+        assert capsys.readouterr().out == ""
+        monkeypatch.setenv(TOKEN_ENV, "tok")
+        monkeypatch.delenv(FANOUT_SLUG_ENV, raising=False)
+        emit_step("check")
+        assert capsys.readouterr().out == ""
+
+    def test_emit_step_rejects_an_empty_step(self, monkeypatch, capsys):
+        monkeypatch.setenv(TOKEN_ENV, "tok")
+        monkeypatch.setenv(FANOUT_SLUG_ENV, "unit")
+        emit_step("")
+        assert capsys.readouterr().out == ""
+
+    def test_parse_step_line_accepts_a_valid_payload(self):
+        payload = {"slug": "a", "step": "check"}
+        line = f"{STEP_PREFIX}tok:" + json.dumps(payload)
+        assert parse_step_line(line, "tok") == payload
+
+    def test_parse_step_line_rejects_malformed_lines(self):
+        token = "tok"
+        valid = {"slug": "a", "step": "check"}
+        assert parse_step_line(
+            STEP_PREFIX + json.dumps(valid), token) is None
+        assert parse_step_line(
+            f"{STEP_PREFIX}other:" + json.dumps(valid), token) is None
+        assert parse_step_line(
+            f"{STEP_PREFIX}{token}:" + json.dumps(valid), "") is None
+        assert parse_step_line(f"{STEP_PREFIX}{token}:[1, 2]", token) is None
+        assert parse_step_line(f"{STEP_PREFIX}{token}:not json", token) is None
+        for payload in ({"step": "check"}, {"slug": "a"},
+                        {"slug": "", "step": "check"},
+                        {"slug": "a", "step": ""},
+                        {"slug": 1, "step": "check"},
+                        {"slug": "a", "step": 2}):
+            assert parse_step_line(
+                f"{STEP_PREFIX}{token}:" + json.dumps(payload), token) is None
+
+    def test_consume_stream_reports_steps_in_order(self):
+        token = "tok"
+        lines = [
+            f"{STEP_PREFIX}{token}:" + json.dumps(
+                {"slug": "a", "step": "dev"}) + "\n",
+            f"{STEP_PREFIX}{token}:" + json.dumps(
+                {"slug": "a", "step": "check"}) + "\n",
+            STEP_PREFIX + json.dumps({"slug": "a", "step": "ignored"}) + "\n",
+            f"{OUTCOME_PREFIX}{token}:SUCCESS\n",
+            "sentinel\n",
+        ]
+
+        def stream():
+            for line in lines:
+                yield line
+
+        seen: list[str] = []
+        out = io.StringIO()
+        result = consume_stream(stream(), "slug", out, token,
+                                on_step=seen.append)
+        assert seen == ["dev", "check"]
+        assert result.finished is True
+        # The raw protocol line still reaches the human log, prefixed.
+        assert f"[slug] {STEP_PREFIX}{token}:" in out.getvalue()
+
+    def test_pump_records_step_on_the_running_row(self, monkeypatch):
+        from fabriek.engine.fanout_progress import FanoutProgress, ProgressRepo
+        progress = FanoutProgress("fid", [ProgressRepo("api", "/api")])
+        progress.entry_planned("api", {
+            "slug": "unit", "label": "l", "branch": "b"})
+        progress.entry_started("api", {"slug": "unit", "viz_url": "http://x"})
+        token = "tok"
+        proc = _PumpProc([
+            f"{STEP_PREFIX}{token}:" + json.dumps(
+                {"slug": "unit", "step": "check"}) + "\n",
+            f"{OUTCOME_PREFIX}{token}:SUCCESS\n",
+        ])
+        monkeypatch.delenv(PARENT_TOKEN_ENV, raising=False)
+        state = _ChildState(proc=proc)
+        _pump(proc, "unit", io.StringIO(), state, token, progress, "api")
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == "running"
+        assert row["step"] == "check"
+
+    def test_pump_forwards_step_to_a_parent_without_local_progress(
+            self, monkeypatch, capsys):
+        monkeypatch.setenv(PARENT_TOKEN_ENV, "ptok")
+        token = "tok"
+        out = io.StringIO()
+        proc = _PumpProc([
+            f"{STEP_PREFIX}{token}:" + json.dumps(
+                {"slug": "unit", "step": "check"}) + "\n",
+            f"{OUTCOME_PREFIX}{token}:SUCCESS\n",
+        ])
+        state = _ChildState(proc=proc)
+        _pump(proc, "unit", out, state, token, None, "")
+        forwarded = [line for line in capsys.readouterr().out.splitlines()
+                     if line.startswith(STEP_PREFIX)]
+        assert forwarded == [
+            f'{STEP_PREFIX}ptok:{{"slug":"unit","step":"check"}}']
+        assert f"[unit] {STEP_PREFIX}{token}:" in out.getvalue()
+
+    def test_pump_without_parent_token_forwards_nothing(self, monkeypatch,
+                                                       capsys):
+        monkeypatch.delenv(PARENT_TOKEN_ENV, raising=False)
+        token = "tok"
+        out = io.StringIO()
+        proc = _PumpProc([
+            f"{STEP_PREFIX}{token}:" + json.dumps(
+                {"slug": "unit", "step": "check"}) + "\n",
+            f"{OUTCOME_PREFIX}{token}:SUCCESS\n",
+        ])
+        state = _ChildState(proc=proc)
+        _pump(proc, "unit", out, state, token, None, "")
+        forwarded = [line for line in capsys.readouterr().out.splitlines()
+                     if line.startswith(STEP_PREFIX)]
+        assert forwarded == []

@@ -184,6 +184,12 @@ function row(repo, source, state, live) {
   };
 }
 
+function rowWithStep(repo, source, state, step) {
+  const r = row(repo, source, state);
+  r.step = step;
+  return r;
+}
+
 function flush() {
   return new Promise(function (resolve) { setImmediate(resolve); })
     .then(function () {
@@ -427,6 +433,17 @@ function headerLinks() {
     await flush();
     body = els["fanout-body"];
     out.rows = body.childNodes.map(rowSummary);
+  } else if (scenario === "steps") {
+    responses.push({ ok: true, payload: snapshot("running", [
+      rowWithStep("a", "s", "running", "check"),
+      row("b", "s", "running"),
+      rowWithStep("c", "s", "starting", "dev"),
+      rowWithStep("d", "s", "passed", "dev")
+    ]) });
+    boot();
+    await flush();
+    body = els["fanout-body"];
+    out.rows = body.childNodes.map(rowSummary);
   } else if (scenario === "badges") {
     responses.push({ ok: true, payload: snapshot("running", [
       row("a", "s", "starting"),
@@ -579,3 +596,13 @@ def test_synthetic_rows_have_no_source_query(boot):
     assert orchestrator["historyText"] == "analytics"
     assert orchestrator["historyHref"] == "/history?fanout=fid"
     assert real["historyHref"] == "/history?fanout=fid&q=demo"
+
+
+def test_running_state_shows_step_and_ignores_it_otherwise(boot):
+    rows = boot("steps")["rows"]
+    assert rows[0]["state"] == "check"
+    assert rows[0]["stateClass"] == "badge status-running"
+    assert rows[1]["state"] == "running"
+    assert rows[2]["state"] == "starting"
+    assert rows[3]["state"] == "passed"
+    assert rows[3]["stateClass"] == "badge status-success"
