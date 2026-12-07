@@ -30,13 +30,14 @@ def _cfg(steps):
         "agents_dir": "agents", "lockfiles": ["uv.lock"], "steps": steps})
 
 
-def _runtime(tmp_path, sandbox, cfg):
+def _runtime(tmp_path, sandbox, cfg, hook=None):
     state_dir = tmp_path / ".state"
     state_dir.mkdir(exist_ok=True)
     return Runtime(cfg=cfg, registry=default_registry(),
                    llm=LLM(model="openai/test-model", api_key="sk-test"),
                    agents_dir=tmp_path / "agents", state_dir=state_dir,
                    workspace=tmp_path, sandbox=sandbox,
+                   before_host_action=hook,
                    run=Run.start("plan plan.md", "pipeline.yaml", 3,
                                  run_id="r1"))
 
@@ -204,7 +205,9 @@ def test_commit_action_never_uses_shared_executor(tmp_path, fake_sandbox,
     it never enters StepExecutor and never runs in the sandbox."""
     cfg = _cfg([{"name": "commit", "action": "commit",
                  "params": {"message": "m"}, "on_pass": "success"}])
-    runtime = _runtime(tmp_path, fake_sandbox, cfg)
+    hook_calls = []
+    runtime = _runtime(tmp_path, fake_sandbox, cfg,
+                       hook=lambda: hook_calls.append("hook"))
     calls = []
 
     class _ExplodingExecutor:
@@ -222,6 +225,7 @@ def test_commit_action_never_uses_shared_executor(tmp_path, fake_sandbox,
     monkeypatch.setattr(compose, "StepExecutor", _ExplodingExecutor)
     node = make_action_node(runtime, cfg.steps[0])
     node(_state(commit_allowed=False))
+    assert hook_calls == ["hook"]
     assert calls == []
     assert fake_sandbox.requests == []
 

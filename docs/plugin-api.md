@@ -149,8 +149,8 @@ exists, it calls `provision`. Every execution carries an `ExecutionRequest`
 and returns a `BackendResult` with exit code, output, duration, timeout flag,
 workspace-write flag, and backend name.
 
-Export is not per step. Fabriek calls `export` once at run finalization, and
-it may also call `export` before a host-side built-in action that reads the
+Export is not per step. Fabriek calls `export` at run finalization, and it may
+also call `export` before a host-side built-in action that reads the
 workspace, such as `commit`, so that action sees the backend's current
 workspace. Export may be called more than once per run and must be idempotent. `close` is called exactly once, after the final export.
 
@@ -169,12 +169,18 @@ The export contract carries these obligations:
   write: stage the local destination and swap it after a successful export,
   or fail before writing any local file.
 - Export is idempotent, because a retried workspace action calls it again.
-- A backend must not delete its only workspace copy when export fails, and
-  `close` after a failed export must not delete it either. Preserve that copy
-  until the workspace is kept elsewhere or the operator explicitly abandons
-  it.
-- `ExportReport(exported=False)` is not an error. It means there were no
-  workspace changes to export; the action decides whether there is work to do.
+- A backend must not delete its only workspace copy when no export has
+  completed successfully. This includes when the capability is absent, when
+  `prepare` fails, and when export is never called. It must not delete that
+  copy when export fails or when `close` runs after a failed export either.
+  Preserve the copy until the workspace is kept elsewhere or the operator
+  explicitly abandons it.
+- `ExportReport(exported=False)` is not an error. It means export completed
+  with no changes; there were no workspace changes to export. The action
+  decides whether there is work to do.
+- A failed export raises `BackendExecutionError`. Fabriek does not treat that
+  as an empty report: the run fails before the host-side action, and the error
+  is reported.
 
 ## Log stream
 
@@ -224,8 +230,10 @@ Errors derive from `BackendError` and carry a stable code:
 | `BackendCleanupError` | `backend-cleanup` |
 
 Fabriek wraps a plugin exception in `BackendError`, marks the run failed, and
-attempts cleanup through cancel and close. No plugin failure is reported as a
-successful run. A cancelled run is never reported as successful.
+attempts cleanup through `cancel` and `close`. Cleanup must not delete the
+backend's only workspace copy; preservation follows the export contract above.
+No plugin failure is reported as a successful run. A cancelled run is never
+reported as successful.
 
 ## Configuration and authentication
 
@@ -464,7 +472,9 @@ The scaffold does **not** implement:
 
 To make it a real AKS backend, replace `_run` with Kubernetes API calls that
 create a Job or Pod, stream its logs, wait for completion, copy the workspace
-back, and delete the resources in `close`. The conformance seam below proves
+back, and delete the remote resources in `close` only after a successful
+export has preserved the workspace elsewhere or the operator explicitly
+abandons it. The conformance seam below proves
 the plugin contract; it does not prove cluster execution.
 
 **3. Test it with the conformance seam.**

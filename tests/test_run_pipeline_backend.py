@@ -116,9 +116,9 @@ class _RecordingProvider:
         return self.session
 
 
-def _args() -> argparse.Namespace:
-    return argparse.Namespace(plan=None, resume=None, max_attempts=None,
-                              no_viz=True)
+def _args(max_attempts=None) -> argparse.Namespace:
+    return argparse.Namespace(plan=None, resume=None,
+                              max_attempts=max_attempts, no_viz=True)
 
 
 def test_run_pipeline_selects_backend_and_drives_one_session(tmp_path,
@@ -172,6 +172,44 @@ def test_run_pipeline_wires_the_pre_action_export_before_the_final_export(
     session = provider.session
     assert session is not None
     assert session.exports == 2
+
+
+class _FailingPreActionExportSession(_RecordingSession):
+    async def export(self, request):
+        self.exports += 1
+        if self.exports == 1:
+            raise RuntimeError("pre-action export failed")
+        return await self._inner.export(request)
+
+
+class _FailingPreActionExportProvider(_RecordingProvider):
+    def open(self, request):
+        self.session = _FailingPreActionExportSession(
+            HostProcessBackendProvider().open(request))
+        return self.session
+
+
+def test_run_pipeline_fails_when_the_pre_action_export_raises(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(MARKED_ACTION_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    events: list[str] = []
+    provider = _FailingPreActionExportProvider()
+    ok, _attempts = run_pipeline(
+        "pipeline.yaml", _args(max_attempts=1), backend_name="host",
+        backend_providers=[provider],
+        registry=_marked_registry(events))
+
+    assert ok is False
+    assert events == []
+    session = provider.session
+    assert session is not None
+    assert session.exports == 2
+    assert session.closes == 1
 
 
 def test_run_pipeline_bare_sandbox_leaves_the_hook_unset_and_fails_loudly(

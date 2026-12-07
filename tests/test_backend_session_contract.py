@@ -100,12 +100,13 @@ def test_export_and_cancel_run_when_supported(tmp_path):
     assert (session.exports, session.cancels) == (1, 1)
 
 
-def test_before_host_action_exports_once(tmp_path):
+def test_before_host_action_exports_on_every_call(tmp_path):
     session = _Session()
     live = LiveBackendSession(session, capabilities=session.backend_capabilities)
     live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
     live.before_host_action()
-    assert session.exports == 1
+    live.before_host_action()
+    assert session.exports == 2
 
 
 def test_before_host_action_requires_the_export_capability(tmp_path):

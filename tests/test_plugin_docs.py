@@ -79,13 +79,23 @@ def test_doc_links_the_bundled_local_plugin_as_the_example():
 def test_doc_describes_the_pre_host_action_export_lifecycle():
     text = DOC.read_text(encoding="utf-8")
     lower = text.lower()
+    flat = " ".join(lower.split())
     assert "export and close happen once at run finalization" not in lower
+    assert "calls `export` once at run finalization" not in lower
+    assert "delete the resources in `close`" not in lower
+    assert "cleanup through cancel and close" not in lower
     assert "not per step" in lower
     assert "before a host-side built-in" in lower
     assert "may be called more than once" in lower
     assert "idempotent" in lower
     assert "close` is called exactly once" in lower
     assert "must not delete its only workspace copy" in lower
+    assert "no export has completed successfully" in flat
+    assert "capability is absent" in flat
+    assert "`prepare` fails" in flat
+    assert "export is never called" in flat
+    assert "failed export raises `backendexecutionerror`" in flat
+    assert "completed with no changes" in flat
     assert "partial local mirror" in lower
     assert "exportreport(exported=false)" in lower
     assert "compatibility note" in lower
