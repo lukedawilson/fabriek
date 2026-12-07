@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0rc1] - 2026-12-07
+
+### Added
+
+- A public backend plugin API under `fabriek.plugin`: provider and session protocols, public request/result/capability/log/config value types, explicit `extensions:` registration with a static import audit, and an in-repo `run_conformance` seam.
+- Backend selection from the CLI: `--backend NAME` for runs and fanout, plus `fabriek backend list` and `fabriek backend inspect NAME`. Docker remains the default.
+- A bundled local host-process backend plugin for trusted local execution, selected by name. It is not a production default.
+
+### Changed
+
+- Backend plugins are configured through a top-level `backend_config` mapping in `pipeline.yaml`; the plugin owns validation and authentication, and no environment or Fabriek control-plane credentials are inherited.
+
 ## [2.0.0a1] - 2026-12-06
 
 ### Breaking
