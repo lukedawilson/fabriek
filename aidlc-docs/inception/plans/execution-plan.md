@@ -1,9 +1,9 @@
 # Execution Plan - Unit 15 (Kubernetes/AKS External Plugin)
 
-> **Status: DRAFT - WORKFLOW PLANNING PAUSED PENDING PREREQUISITE PLAN 091 (2026-12-07).**
+> **Status: APPROVED (2026-12-07T17:37:58Z).** User: "approved".
 > Unit 15 requirements are approved at `2026-12-07T15:29:59Z`.
-> This plan assumes the generic pre-host-action export hook from option B is
-> already implemented in `fabriek` core.
+> The generic pre-host-action export hook from plan 091 is implemented and
+> merged as `ddb4a30`.
 
 ## Detailed Analysis Summary
 
@@ -24,7 +24,7 @@
   boundaries.
 - **Related Components**: Unit-14 public plugin contract, engine backend
   composition and selection, the shared run and fanout lifecycle, local CLI,
-  local fanout parent, local viz, and the assumed pre-host-action export hook.
+  local fanout parent, local viz, and the merged pre-host-action export hook.
 - **Frozen Surfaces**: Docker remains the default backend and the local Docker
   journey remains unchanged. `fabriek` core gains no Kubernetes client,
   manifest, backend branch, or command. Pipeline format, shared retries,
@@ -38,12 +38,12 @@
   Kubernetes backend. Existing local runs are unchanged without an explicit
   backend and `backend_config`.
 - **Structural changes**: Yes. A separately versioned plugin distribution is
-  added. Core changes are limited to the already-assumed generic export hook
+  added. Core changes are limited to the already-merged generic export hook
   and any public-contract clarification proven during design.
 - **Data model changes**: No local run-store or checkpoint schema change.
   Kubernetes resources are execution mechanics; the local SQLite store remains
   authoritative.
-- **API changes**: No new core API beyond the assumed export hook. The plugin
+- **API changes**: No new core API beyond the merged export hook. The plugin
   implements the existing `fabriek.plugin` provider/session contract and adds
   its own `backend_config` schema.
 - **NFR impact**: Positive for portability. New obligations are cluster
@@ -53,7 +53,7 @@
 ### Prerequisites
 
 - Unit 14 is complete and released. The plugin imports only `fabriek.plugin`.
-- The generic pre-host-action export hook is assumed implemented. Before a
+- The generic pre-host-action export hook is implemented and merged as ddb4a30. Before a
   host-side built-in that reads the workspace runs, the engine calls the live
   backend session's public `export` method. Docker remains effectively a no-op
   because it already syncs declared write paths after each execution. AKS uses
@@ -137,7 +137,7 @@ and Build and Test execute.
 | Application Design | Execute | Define the plugin package boundary, components, provider/session responsibilities, config schema, Kubernetes resource model, and dependency direction. |
 | Units Generation | Skip | Unit 15 is one external plugin unit. Implementation slices belong in its code-generation plan. |
 | Functional Design | Execute | Define the Kubernetes domain objects, configuration and credential invariants, workspace lifecycle, Job lifecycle, egress model, cancellation, cleanup, and export rules. |
-| Keep it DRY | Execute | Required per-unit reuse analysis. Reuse the public contract and shared orchestration; do not recreate core lifecycle or a second registry. |
+| Keep it DRY | Complete - awaiting approval | Reuse analysis at `aidlc-docs/construction/unit-15/reuse-analysis.md` is reviewed. H11 and H12 are recorded as prerequisites; the plan reuses the public contract, shared orchestration, fanout, view, and run store, and adds no second registry. |
 | NFR Requirements | Execute | Pin security, RBAC, storage, performance, logging, cancellation, orphan recovery, and test requirements before infrastructure design. |
 | NFR Design | Skip | Project precedent: no separate NFR design stage. |
 | Infrastructure Design | Execute | The plugin introduces real Kubernetes namespaces, storage classes, Jobs, PVCs, NetworkPolicies, proxy Deployments or pods, image pulls, and AKS evidence. Evidence-First Infrastructure applies. |
@@ -157,7 +157,9 @@ and Build and Test execute.
 3. Session and workspace: implement the run-scoped `BackendSession`; create a
    per-run ReadWriteOnce PVC; seed it from a filtered local workspace with an
    optional commit archive when the local tree is clean and the exact commit
-   is reachable; enforce requested size and expansion rules.
+   is reachable; enforce requested size and expansion rules. Use the H11 core
+   workspace policy supplier and the H12 shared gitignore helper; do not
+   reimplement `git check-ignore` in the plugin.
 4. Job execution: create one Kubernetes Job per prepared step; mount the run
    PVC sequentially; apply security context, resource limits, image policy,
    and command environment; return one immutable result with exit code,
@@ -173,7 +175,7 @@ and Build and Test execute.
    re-adopt or clean up labelled orphans with a bounded timeout; no second Job
    for the same work.
 8. Export and cleanup: export the full run workspace at run end and before
-   host-side commit via the assumed export hook; mirror changed files through
+   host-side commit via the merged export hook; mirror changed files through
    the shared declared-path and exclude policy; delete labelled Jobs, pods,
    PVCs, policies, ConfigMaps, Secrets, and transfer resources on close.
 9. Security and manifests: package namespaced RBAC, restricted pod security,
@@ -182,6 +184,27 @@ and Build and Test execute.
 10. Verification and release: fake-client unit tests, kind integration, real
     AKS smoke with a real LLM step, two-child private-repo fanout, packaging,
     wheel-install, version compatibility, docs, and the QA regression command.
+
+### Reuse points
+
+1. Distribution and registration: reuse S1-S8; the package P1 is new.
+2. Configuration and identity: reuse S2 and S3; P5, P6, and P8 are new.
+3. Session and workspace: reuse H11, H12, and S11; P4, P7, and P10-P12 are new.
+4. Job execution: reuse H2 and H3; P14 and P15 are new; keep Job retries at zero.
+5. Logs: reuse S2, S11, and H8; P16 is new.
+6. Egress: reuse the operator-profile and trusted-proxy design; P17-P19 are new; no core egress import.
+7. Cancellation and recovery: reuse S11 and the plan-091 hook H9; P21 is new.
+8. Export and cleanup: reuse H9 and H10; P13 and P22 are new.
+9. Security and manifests: P20 is new; no Kubernetes manifest or client in core.
+10. Verification: reuse S14, S15, and E7; E1-E6 and E8 are new or extended.
+
+### Prerequisites
+
+- H11 workspace policy supplier: small additive core change at
+  `BackendOpenRequest.metadata["workspace_policy"]`.
+- H12 shared gitignore helper: move `CommandRunner` and
+  `resolve_ignored_paths` into core so the policy supplier and Docker use one
+  implementation. This is a prerequisite refactor, not a new public capability.
 
 ## Success Criteria
 
@@ -204,6 +227,11 @@ and Build and Test execute.
 - Real AKS evidence includes a real LLM step and a two-child private-repo
   fanout. Kind covers local integration. Minikube is not required.
 - Docker remains the default and the local Docker and viz journey is unchanged.
+- The plugin tree imports only `fabriek.plugin`; core has no Kubernetes import
+  or dependency, no second registry, orchestration path, fanout model, view
+  model, exclusion list, or run store.
+- H11 and H12 provide one workspace policy source and one gitignore helper;
+  the plugin does not reimplement either.
 - No code is copied from the `fanout-unit-6` PoC.
 
 ## Approval

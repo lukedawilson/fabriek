@@ -147,7 +147,7 @@ C) Export only declared artifacts. Step edits to ordinary files are not returned
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Export the full run workspace as one archive at run end, not between steps. Each step Job mounts the same per-run PVC, so step changes persist in the workspace. The final export runs after the pipeline and before close, including failure and cancellation paths when the local process survives. The archive may be streamed internally and export progress may be emitted on the log stream, but there is no separate streaming export API. Apply the local mirror using the existing shared sync-back declared-rw paths and excludes; do not delete untracked local files outside that policy, and never touch .git.
+[Answer]: A. Export the full run workspace as one archive at run end and before a host-side built-in action that reads the workspace, currently commit. It is not called after every step. Each step Job mounts the same per-run PVC, so step changes persist in the workspace. Multiple export calls are idempotent. The final export runs after the pipeline and before close, including failure and cancellation paths when the local process survives. A failed export, missing workspace_export capability, or export that was never attempted must not lead to close deleting the only copy; close preserves the workspace until a successful export or explicit abandonment. The archive may be streamed internally and export progress may be emitted on the log stream, but there is no separate streaming export API. Apply the local mirror using the existing shared sync-back declared-rw paths and excludes; do not delete untracked local files outside that policy, and never touch .git.
 
 ## Q8. Logs and progress
 
