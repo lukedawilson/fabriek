@@ -130,6 +130,54 @@ def test_failed_cleanup_is_reported():
     assert any(failure.startswith("close:") for failure in result.failures)
 
 
+def test_a_live_log_stream_may_wait_for_close():
+    class _CloseWaitedLogs(_Session):
+        def __init__(self):
+            super().__init__()
+            self._closed = asyncio.Event()
+
+        async def logs(self):
+            for event in list(self._events):
+                yield event
+            await self._closed.wait()
+            self._emit("closed log")
+
+        async def close(self):
+            self._closed.set()
+            await super().close()
+
+    class _ProviderCloseWaited(_Provider):
+        def open(self, request):
+            return _CloseWaitedLogs()
+
+    result = run_conformance(_ProviderCloseWaited(), op_timeout=2.0)
+    assert result.passed, result.failures
+
+
+def test_stalled_close_is_bounded():
+    class _StalledClose(_Session):
+        async def close(self):
+            await asyncio.sleep(10)
+
+    class _ProviderStalledClose(_Provider):
+        def open(self, request):
+            return _StalledClose()
+
+    result = run_conformance(_ProviderStalledClose(), op_timeout=0.2)
+    assert not result.passed
+    assert any(failure.startswith("close:") for failure in result.failures)
+
+
+def test_a_nonnumeric_api_version_returns_a_failed_result():
+    class _BadVersion(_Provider):
+        api_version = "one"
+
+    result = run_conformance(_BadVersion())
+    assert not result.passed
+    assert result.api_version == 0
+    assert any(failure.startswith("version:") for failure in result.failures)
+
+
 def test_missing_credential_hook_is_honoured():
     class _ProviderCreds(_Provider):
         def conformance_missing_credential(self):

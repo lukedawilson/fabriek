@@ -281,8 +281,11 @@ the execution it provides. Only install plugins you trust.
 
 ## AKS walkthrough
 
-This walkthrough builds a minimal AKS backend. It runs real commands with the
-operator's kube credentials; it does not implement a production sandbox.
+**This walkthrough is a host-only scaffold, not an AKS execution backend.**
+The sample checks only that the configured kubeconfig path exists, then runs
+the command as a local host process. It does not call the Kubernetes API, use
+the kubeconfig for authentication, or execute anything on a cluster. It shows
+the shape of the public contract, not a working AKS backend.
 
 **1. Package the plugin.** Create a distribution that depends on `fabriek` and
 exposes one module:
@@ -424,6 +427,19 @@ class MyExtension:
 
 The session deliberately reads only `PluginConfig` and documented execution
 inputs. It never receives the ambient Fabriek control-plane token.
+
+The scaffold does **not** implement:
+
+- Kubernetes API client creation or kubeconfig authentication;
+- pod or Job creation, log streaming from a cluster, or remote cancellation;
+- PVC creation, workspace upload, workspace download, or artifact export;
+- remote durable status, reconnection, or crash recovery;
+- cluster resource cleanup, quotas, network policy, or sandboxing.
+
+To make it a real AKS backend, replace `_run` with Kubernetes API calls that
+create a Job or Pod, stream its logs, wait for completion, copy the workspace
+back, and delete the resources in `close`. The conformance seam below proves
+the plugin contract; it does not prove cluster execution.
 
 **3. Test it with the conformance seam.**
 

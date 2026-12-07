@@ -74,8 +74,19 @@ def _offending_imports(path: Path) -> list[tuple[str, int]]:
                     found.append((alias.name, node.lineno))
         elif isinstance(node, ast.ImportFrom):
             # Relative imports stay inside the plugin's own package.
-            if node.level == 0 and node.module and _is_forbidden(node.module):
+            if node.level != 0 or not node.module:
+                continue
+            if _is_forbidden(node.module):
                 found.append((node.module, node.lineno))
+                continue
+            # ``from fabriek import core`` imports the ``fabriek.core``
+            # submodule through an alias; checking only ``node.module`` would
+            # let that spelling through the audit.
+            if node.module == "fabriek":
+                for alias in node.names:
+                    candidate = f"fabriek.{alias.name}"
+                    if _is_forbidden(candidate):
+                        found.append((candidate, node.lineno))
         else:
             target = _literal_dynamic_target(node)
             if target is not None and _is_forbidden(target):

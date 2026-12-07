@@ -160,3 +160,53 @@ def test_local_backend_run_writes_into_the_workspace(tmp_path, monkeypatch):
 
     assert (ok, attempts) == (True, 1)
     assert (repo / "local-out.txt").read_text().strip() == "local-output"
+
+
+def test_execution_honors_a_relative_cwd(tmp_path):
+    subdir = tmp_path / "sub"
+    subdir.mkdir()
+    provider = LocalBackendProvider()
+    session = provider.open(_request(tmp_path))
+    asyncio.run(session.prepare(PrepareRequest(str(tmp_path), str(tmp_path))))
+    try:
+        result = asyncio.run(session.execute(ExecutionRequest(
+            command="pwd", cwd="sub")))
+        assert result.exit_code == 0
+        assert Path(result.stdout.strip()).resolve() == subdir.resolve()
+    finally:
+        asyncio.run(session.close())
+
+
+def test_cancel_kills_a_sigterm_resistant_process(tmp_path):
+    provider = LocalBackendProvider()
+    session = provider.open(_request(tmp_path))
+    asyncio.run(session.prepare(PrepareRequest(str(tmp_path), str(tmp_path))))
+
+    async def scenario():
+        task = asyncio.create_task(session.execute(ExecutionRequest(
+            command="trap '' TERM; sleep 30", timeout=25.0)))
+        await asyncio.sleep(0.2)
+        await session.cancel("test")
+        return await asyncio.wait_for(task, timeout=8)
+
+    try:
+        result = asyncio.run(scenario())
+        assert result.exit_code != 0 or result.timed_out
+    finally:
+        asyncio.run(session.close())
+
+
+def test_close_stops_an_active_process(tmp_path):
+    provider = LocalBackendProvider()
+    session = provider.open(_request(tmp_path))
+    asyncio.run(session.prepare(PrepareRequest(str(tmp_path), str(tmp_path))))
+
+    async def scenario():
+        task = asyncio.create_task(session.execute(ExecutionRequest(
+            command="sleep 30", timeout=25.0)))
+        await asyncio.sleep(0.1)
+        await session.close()
+        return await asyncio.wait_for(task, timeout=8)
+
+    result = asyncio.run(scenario())
+    assert result.exit_code != 0 or result.timed_out

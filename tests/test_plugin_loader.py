@@ -211,3 +211,73 @@ def test_document_only_extension_internal_import_is_rejected(tmp_path):
             _load(tmp_path, [f"{name}:Extension"])
     finally:
         sys.modules.pop(name, None)
+
+
+def test_package_init_is_not_executed_before_the_audit_rejects_a_sibling(
+        tmp_path):
+    """A dotted ref must not import its package to resolve the origin.
+
+    ``find_spec("pkg.extension")`` imports ``pkg/__init__.py``. The audit
+    must reject the package first, so that side effect never happens.
+    """
+    pkg = tmp_path / f"plugin_pkg_{uuid.uuid4().hex[:8]}"
+    pkg.mkdir()
+    sentinel = tmp_path / "package_init_ran"
+    (pkg / "__init__.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(sentinel)!r}).write_text('ran')\n",
+        encoding="utf-8")
+    (pkg / "session.py").write_text(
+        "from fabriek.core.backend import BackendResult\n", encoding="utf-8")
+    (pkg / "extension.py").write_text(
+        "from fabriek.plugin import API_VERSION, BackendCapabilities\n"
+        "\n"
+        "class Provider:\n"
+        "    name = 'initguard'\n"
+        "    api_version = API_VERSION\n"
+        "    capabilities = BackendCapabilities()\n"
+        "    def open(self, request):\n"
+        "        return object()\n"
+        "\n"
+        "class Extension:\n"
+        "    name = 'initguard'\n"
+        "    def register(self, registry):\n"
+        "        registry.add_backend(Provider())\n",
+        encoding="utf-8")
+    try:
+        with pytest.raises(PluginImportError, match="fabriek.core"):
+            _load(tmp_path, [f"{pkg.name}.extension:Extension"])
+        assert not sentinel.exists(), (
+            "package __init__ ran before the audit rejected the extension")
+    finally:
+        sys.modules.pop(f"{pkg.name}.extension", None)
+        sys.modules.pop(pkg.name, None)
+
+
+def test_aliased_internal_import_is_rejected(tmp_path):
+    body = '''\
+from fabriek import core
+from fabriek.plugin import API_VERSION, BackendCapabilities
+
+
+class Provider:
+    name = "aliasback"
+    api_version = API_VERSION
+    capabilities = BackendCapabilities()
+
+    def open(self, request):
+        return object()
+
+
+class Extension:
+    name = "aliasback"
+
+    def register(self, registry):
+        registry.add_backend(Provider())
+'''
+    name = _module(tmp_path, "alias", body)
+    try:
+        with pytest.raises(PluginImportError, match="fabriek.core"):
+            _load(tmp_path, [f"{name}:Extension"])
+    finally:
+        sys.modules.pop(name, None)

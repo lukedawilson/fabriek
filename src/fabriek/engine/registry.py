@@ -313,16 +313,16 @@ def load_extensions(refs: list[str], registry: Registry, *,
             # Engine-bundled modules are trusted built-ins (guarded by
             # check_orchestrator_install) and skip this refusal.
             if not _is_engine_bundled(module_name):
-                _refuse_workspace_resident_file(
-                    "extension", ref, _module_origin(module_name),
-                    registry.workspace)
-                # Public import audit runs BEFORE import: an offending module
-                # tree is rejected without ever executing its body, and this
-                # covers document-only extensions and the extension module
-                # itself, not just registered backend providers.
+                # Public import audit runs BEFORE the origin lookup: a dotted
+                # ``find_spec`` imports the parent package first, so auditing
+                # only after it would execute ``pkg/__init__.py`` before an
+                # offending sibling module could be rejected.
                 from .plugin_audit import audit_ref
 
                 audit_ref(module_name)
+                _refuse_workspace_resident_file(
+                    "extension", ref, _module_origin(module_name),
+                    registry.workspace)
             try:
                 module = importlib.import_module(module_name)
                 cls = getattr(module, class_name)

@@ -90,6 +90,24 @@ class BackendCapabilities:
         return bool(getattr(self, operation, False))
 
 
+def _freeze_json(value: JsonValue) -> JsonValue:
+    if isinstance(value, Mapping):
+        return MappingProxyType({
+            key: _freeze_json(item) for key, item in value.items()
+        })
+    if isinstance(value, list):
+        return tuple(_freeze_json(item) for item in value)
+    return value
+
+
+def _thaw_json(value: JsonValue) -> JsonValue:
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw_json(item) for item in value]
+    return value
+
+
 @dataclass(frozen=True)
 class PluginConfig(Mapping[str, JsonValue]):
     """Immutable string-keyed mapping supplied by the operator or pipeline.
@@ -102,7 +120,10 @@ class PluginConfig(Mapping[str, JsonValue]):
     _data: Mapping[str, JsonValue] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_data", MappingProxyType(dict(self._data)))
+        frozen = {
+            key: _freeze_json(value) for key, value in self._data.items()
+        }
+        object.__setattr__(self, "_data", MappingProxyType(frozen))
 
     def __getitem__(self, key: str) -> JsonValue:
         return self._data[key]
@@ -114,7 +135,9 @@ class PluginConfig(Mapping[str, JsonValue]):
         return len(self._data)
 
     def as_dict(self) -> dict[str, JsonValue]:
-        return dict(self._data)
+        return {
+            key: _thaw_json(value) for key, value in self._data.items()
+        }
 
 
 @dataclass(frozen=True)

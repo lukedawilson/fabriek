@@ -13,6 +13,7 @@ uses (version check and duplicate rejection, atomically).
 from __future__ import annotations
 
 from fabriek.plugin.contract import (
+    BackendCapabilities,
     BackendOpenRequest,
     BackendProvider,
     BackendSession,
@@ -59,7 +60,7 @@ class BackendRegistry:
                 f"backend provider name {name!r} is not a valid identifier")
         check_api_version(getattr(provider, "api_version", None), name=name)
         capabilities = getattr(provider, "capabilities", None)
-        if capabilities is None:
+        if not isinstance(capabilities, BackendCapabilities):
             raise ValueError(
                 f"backend {name!r} must declare BackendCapabilities")
         self.register(provider, source=source or "plugin")

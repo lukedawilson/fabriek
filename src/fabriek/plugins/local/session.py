@@ -139,7 +139,7 @@ class LocalBackendSession:
         timeout = (DEFAULT_TIMEOUT if request.timeout is None
                    else request.timeout)
         result = await self._run(request.command, request.env, timeout,
-                                 step=request.step)
+                                 step=request.step, cwd=request.cwd)
         self._executions += 1
         self._status = "executed"
         self._emit(
@@ -149,9 +149,19 @@ class LocalBackendSession:
             step=request.step)
         return result
 
+    def _resolve_cwd(self, cwd: str | None) -> str:
+        if not cwd:
+            return self.root
+        candidate = cwd if os.path.isabs(cwd) else os.path.join(self.root, cwd)
+        path = os.path.abspath(candidate)
+        if not os.path.isdir(path):
+            raise BackendError(f"local backend cwd {path!r} does not exist")
+        return path
+
     async def _run(self, command: str, env: Mapping[str, str],
-                   timeout: float, *, step: str | None = None) -> BackendResult:
-        cwd = self.root
+                   timeout: float, *, step: str | None = None,
+                   cwd: str | None = None) -> BackendResult:
+        cwd = self._resolve_cwd(cwd)
         child_env = dict(os.environ)
         child_env.update(env)
         start = time.monotonic()
@@ -206,13 +216,20 @@ class LocalBackendSession:
             exported=self._executions > 0,
             detail=f"local execution ran in place at {self._root}")
 
+    def _active_process(self) -> subprocess.Popen | None:
+        with self._process_lock:
+            process = self._process
+        if process is None or process.poll() is not None:
+            return None
+        return process
+
     async def cancel(self, reason: str) -> None:
         self._cancelled = True
         self._emit(f"cancel requested: {reason}", level="warning")
-        with self._process_lock:
-            process = self._process
-        if process is not None and process.poll() is None:
-            _signal_process_group(process, signal.SIGTERM)
+        process = self._active_process()
+        if process is not None:
+            await asyncio.to_thread(_stop_process, process)
+            self._emit("cancel finished", level="warning")
 
     async def close(self) -> None:
         if self._closed:
@@ -220,5 +237,8 @@ class LocalBackendSession:
         self._closed = True
         self._status = "closed"
         self._emit("closed")
+        process = self._active_process()
+        if process is not None:
+            await asyncio.to_thread(_stop_process, process)
         # The workspace is operator-owned; close releases only session state.
         self._root = None

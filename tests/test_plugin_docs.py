@@ -58,6 +58,18 @@ def test_docs_site_navigation_and_readme_link_the_page():
     assert "plugin-api" in readme
 
 
+def test_aks_walkthrough_is_labelled_a_host_only_scaffold():
+    text = DOC.read_text(encoding="utf-8")
+    assert "host-only scaffold" in text
+    for missing in (
+        "Kubernetes API client",
+        "pod or Job creation",
+        "workspace upload",
+        "remote durable status",
+    ):
+        assert missing in text
+
+
 def test_doc_links_the_bundled_local_plugin_as_the_example():
     text = DOC.read_text(encoding="utf-8")
     assert "src/fabriek/plugins/local/" in text

@@ -161,3 +161,141 @@ def test_cleanup_failure_is_recorded_and_does_not_raise(tmp_path, capsys):
     live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
     live.close()  # must not raise or mask an earlier failure
     assert "cleanup failed" in capsys.readouterr().out
+
+
+def test_prepare_and_execute_share_one_event_loop(tmp_path):
+    class _LoopBound(_Session):
+        def __init__(self):
+            super().__init__()
+            self.prepare_loop = None
+            self.execute_loop = None
+
+        async def prepare(self, request):
+            self.prepare_loop = asyncio.get_running_loop()
+            return await super().prepare(request)
+
+        async def execute(self, request):
+            self.execute_loop = asyncio.get_running_loop()
+            return await super().execute(request)
+
+    session = _LoopBound()
+    live = LiveBackendSession(session)
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    live.run(_prepared(tmp_path))
+    try:
+        assert session.prepare_loop is session.execute_loop
+    finally:
+        live.close()
+
+
+def test_exact_sandbox_error_identity_survives_the_live_session(tmp_path):
+    from fabriek.core.execution import SandboxError
+
+    error = SandboxError("sticky infrastructure failure")
+
+    class _Sticky(_Session):
+        async def execute(self, request):
+            raise error
+
+    live = LiveBackendSession(_Sticky())
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    try:
+        with pytest.raises(SandboxError) as exc:
+            live.run(_prepared(tmp_path))
+        assert exc.value is error
+    finally:
+        live.close()
+
+
+def test_keyboard_interrupt_from_a_backend_relays_without_hanging(tmp_path):
+    """A signal-style BaseException from the session must reach the caller.
+
+    Raising it inside the session loop thread would otherwise stop that loop
+    before the concurrent future resolves, hanging every later lifecycle call.
+    """
+
+    class _Interrupting(_Session):
+        async def execute(self, request):
+            raise KeyboardInterrupt("interrupt")
+
+    session = _Interrupting()
+    live = LiveBackendSession(session)
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            live.run(_prepared(tmp_path))
+    finally:
+        live.close()
+    assert session.closed == 1
+
+
+def test_log_stream_is_consumed_and_validated(tmp_path):
+    class _Eventful(_Session):
+        async def logs(self):
+            yield LogEvent(sequence=1, message="one")
+            yield LogEvent(sequence=2, message="two")
+
+    live = LiveBackendSession(_Eventful())
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    try:
+        live._log_future.result(timeout=1)
+        assert [event.message for event in live._log_events] == ["one", "two"]
+    finally:
+        live.close()
+
+
+def test_broken_log_stream_fails_the_run(tmp_path):
+    class _Broken(_Session):
+        async def logs(self):
+            yield object()
+
+    live = LiveBackendSession(_Broken())
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    try:
+        with pytest.raises(BackendExecutionError, match="log stream"):
+            live.run(_prepared(tmp_path))
+    finally:
+        live.close()
+
+
+def test_public_execution_request_carries_policy_fields(tmp_path):
+    from fabriek.core.execution import (
+        Companion,
+        CompanionSet,
+        EgressPolicy,
+        Mount,
+        MountSet,
+        TargetEntry,
+    )
+
+    class _Recording(_Session):
+        def __init__(self):
+            super().__init__()
+            self.request = None
+
+        async def execute(self, request):
+            self.request = request
+            return await super().execute(request)
+
+    session = _Recording()
+    live = LiveBackendSession(session)
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    prepared = SimpleNamespace(
+        command="true", cwd=str(tmp_path), env={}, timeout=None,
+        pipeline=None, step="run", network=False,
+        mount_set=MountSet((Mount("src", "ro"),)),
+        egress_policy=EgressPolicy(
+            targets=(TargetEntry("api.example.com", 443),)),
+        companions=CompanionSet((
+            Companion("sibling", tmp_path, "/companions/sibling"),)),
+        allowlist=("printf", "true"),
+    )
+    try:
+        live.run(prepared)
+        request = session.request
+        assert request.mounts == ("src",)
+        assert request.egress == "api.example.com:443"
+        assert request.companions == ("sibling",)
+        assert request.allowlist == ("printf", "true")
+    finally:
+        live.close()

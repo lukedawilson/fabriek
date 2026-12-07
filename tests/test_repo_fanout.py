@@ -8,6 +8,7 @@ require a pipeline execution.
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
@@ -391,6 +392,104 @@ class TestPresentation:
         entry = RepoEntry("api", "a", "l", "b", "w", "", ABORTED, "s", "f")
         runs = [self._repo_run("api", [entry])]
         assert repo_fanout._aggregate_repo_exit(runs) == 1
+
+
+BACKEND_PIPELINE = """\
+name: backend-test
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+max_attempts: 1
+deps_policy: open
+agents_dir: sdk_agents
+steps:
+  - name: dev
+    agent: dev
+    on_pass: success
+"""
+
+
+class TestBackendSelection:
+    def test_conflicting_repo_pipeline_backends_are_rejected(self, siblings):
+        root, api, web = siblings
+        (api / "fabriek" / "pipeline.yaml").write_text(
+            BACKEND_PIPELINE + "backend: local\n")
+        (web / "fabriek" / "pipeline.yaml").write_text(
+            BACKEND_PIPELINE + "backend: docker\n")
+        manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+  web:
+    path: web
+""")
+        repos = load_manifest(manifest)
+        with pytest.raises(RepoFanoutUsageError, match="different backends"):
+            repo_fanout._resolve_repo_backend(repos, None)
+
+    def test_one_pipeline_default_is_recorded_on_the_aggregate(
+            self, siblings, monkeypatch, capsys):
+        root, api, web = siblings
+        (api / "fabriek" / "pipeline.yaml").write_text(
+            BACKEND_PIPELINE + "backend: local\n")
+        (web / "fabriek" / "pipeline.yaml").write_text(
+            BACKEND_PIPELINE + "backend: local\n")
+        manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+  web:
+    path: web
+""")
+        captured = {}
+        original_plan = repo_fanout.Fanout.plan
+
+        def fake_plan(cls, entries, **kwargs):
+            captured["backend_name"] = kwargs.get("backend_name")
+            return original_plan(entries, **kwargs)
+
+        class _Launcher:
+            def __init__(self):
+                self.procs = []
+
+            def run(self, *args, **kwargs):
+                return [], 0, False
+
+            def cancel(self, reason):
+                return None
+
+        monkeypatch.setattr(repo_fanout.Fanout, "plan",
+                            classmethod(fake_plan))
+        monkeypatch.setattr(repo_fanout, "LocalFanoutLauncher", _Launcher)
+
+        code = repo_fanout._run_repo_fanout(
+            [str(manifest), "--no-viz"])
+
+        assert code == 0
+        assert captured["backend_name"] == "local"
+
+    def test_one_pipeline_default_is_forwarded_to_children(self, siblings):
+        root, api, web = siblings
+        (api / "fabriek" / "pipeline.yaml").write_text(
+            BACKEND_PIPELINE + "backend: local\n")
+        (web / "fabriek" / "pipeline.yaml").write_text(
+            BACKEND_PIPELINE + "backend: local\n")
+        manifest = _write_manifest(root, """\
+repos:
+  api:
+    path: api
+  web:
+    path: web
+""")
+        repos = load_manifest(manifest)
+        backend = repo_fanout._resolve_repo_backend(repos, None)
+        assert backend == "local"
+        flags = repo_fanout._child_shared_flags(
+            argparse.Namespace(max_attempts=None, env=None, no_viz=True,
+                               viz_port=None, backend=None),
+            page_active=False, backend=backend)
+        assert flags[flags.index("--backend") + 1] == "local"
 
 
 class TestDryRun:

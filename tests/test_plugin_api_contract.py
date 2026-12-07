@@ -93,6 +93,19 @@ def test_plugin_config_is_an_immutable_mapping():
         config._data["region"] = "us"  # type: ignore[index]
 
 
+def test_plugin_config_deep_freezes_and_detaches_nested_values():
+    source = {"nested": {"n": 1}, "items": [1, {"m": 2}]}
+    config = plugin.PluginConfig(source)
+    source["nested"]["n"] = 9
+    source["items"].append(3)
+    assert config["nested"]["n"] == 1
+    assert config.as_dict() == {"nested": {"n": 1}, "items": [1, {"m": 2}]}
+    detached = config.as_dict()
+    detached["nested"]["n"] = 8
+    detached["items"].append(4)
+    assert config.as_dict() == {"nested": {"n": 1}, "items": [1, {"m": 2}]}
+
+
 def test_backend_session_protocol_signatures_are_async_lifecycle():
     for name in ("prepare", "provision", "execute", "export", "cancel",
                  "close"):

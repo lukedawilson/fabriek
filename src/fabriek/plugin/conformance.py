@@ -36,6 +36,14 @@ _OK_COMMAND = "printf conformance-ok"
 _FAIL_COMMAND = "false"
 
 
+def _safe_api_version(provider) -> int:
+    value = getattr(provider, "api_version", 0)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _resolve_provider(provider):
     if isinstance(provider, type):
         provider = provider()
@@ -50,19 +58,50 @@ async def _bounded(awaitable, timeout: float, label: str):
     return await asyncio.wait_for(awaitable, timeout=timeout)
 
 
-async def _collect_logs(session, timeout: float) -> list[LogEvent]:
-    events: list[LogEvent] = []
-
-    async def drain() -> None:
+async def _drain_logs(session, events: list[LogEvent],
+                      errors: list[str]) -> None:
+    try:
         async for event in session.logs():
             if not isinstance(event, LogEvent):
-                raise AssertionError(
+                errors.append(
                     "log stream yielded a non-LogEvent value: "
                     f"{type(event).__name__}")
+                return
             events.append(event)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        errors.append(repr(exc))
 
-    await asyncio.wait_for(drain(), timeout=timeout)
-    return events
+
+async def _finish_logs(task, events: list[LogEvent], errors: list[str],
+                       timeout: float, checks: list[ConformanceCheck],
+                       failures: list[str]) -> None:
+    if task is not None:
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+        except asyncio.TimeoutError:
+            task.cancel()
+            try:
+                await asyncio.wait_for(task, timeout=1.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                pass
+            errors.append(
+                f"log stream did not finish within the bounded {timeout}s")
+        except Exception as exc:
+            errors.append(repr(exc))
+    if errors:
+        detail = "; ".join(errors)
+        failures.append(f"log_stream: {detail}")
+        checks.append(ConformanceCheck("log_stream", False, detail))
+        return
+    try:
+        detail = _check_logs(events)
+    except AssertionError as exc:
+        failures.append(f"log_stream: {exc}")
+        checks.append(ConformanceCheck("log_stream", False, str(exc)))
+    else:
+        checks.append(ConformanceCheck("log_stream", True, detail))
 
 
 async def _run_checks(provider: object, config: PluginConfig,
@@ -105,9 +144,12 @@ async def _run_checks(provider: object, config: PluginConfig,
         return
     record("open", lambda: _check_session(session))
     if failures:
-        await _safe_close(session)
+        await _safe_close(session, timeout)
         return
 
+    events: list[LogEvent] = []
+    log_errors: list[str] = []
+    log_task: asyncio.Task | None = None
     try:
         prepared = await _bounded(
             session.prepare(PrepareRequest(workspace=str(root),
@@ -116,6 +158,8 @@ async def _run_checks(provider: object, config: PluginConfig,
         record("prepare", lambda: _check_prepared(prepared))
         record("provision", lambda: True)
         await _bounded(session.provision("", {}), timeout, "provision")
+        log_task = asyncio.create_task(
+            _drain_logs(session, events, log_errors))
 
         result = await _bounded(
             session.execute(ExecutionRequest(command=_OK_COMMAND,
@@ -147,9 +191,6 @@ async def _run_checks(provider: object, config: PluginConfig,
                 "cancel", True,
                 "provider does not advertise cancellation"))
 
-        events = await _collect_logs(session, timeout)
-        record("log_stream", lambda: _check_logs(events))
-
         record("missing_credential",
                lambda: _check_credential_case(provider))
     except asyncio.TimeoutError:
@@ -162,14 +203,20 @@ async def _run_checks(provider: object, config: PluginConfig,
         checks.append(ConformanceCheck("lifecycle", False, repr(exc)))
     finally:
         try:
-            await session.close()
-            await session.close()
+            await _bounded(session.close(), timeout, "close")
+            await _bounded(session.close(), timeout, "close")
+        except asyncio.TimeoutError:
+            failures.append(
+                f"close: exceeded the bounded {timeout}s operation timeout")
+            checks.append(ConformanceCheck("close", False,
+                                           "operation timed out"))
         except Exception as exc:
             failures.append(f"close: {exc!r}")
             checks.append(ConformanceCheck("close", False, repr(exc)))
         else:
             checks.append(ConformanceCheck("close", True, ""))
-
+        await _finish_logs(log_task, events, log_errors, timeout,
+                           checks, failures)
 
 async def _cancel_probe(session, root: Path, timeout: float) -> None:
     task = asyncio.create_task(session.execute(ExecutionRequest(
@@ -281,9 +328,9 @@ def _check_credential_case(provider) -> str:
 
 
 
-async def _safe_close(session) -> None:
+async def _safe_close(session, timeout: float) -> None:
     try:
-        await session.close()
+        await _bounded(session.close(), timeout, "close")
     except Exception:
         pass
 
@@ -320,7 +367,7 @@ def run_conformance(provider, config: PluginConfig | None = None, *,
                                 failures))
     return ConformanceResult(
         plugin=str(getattr(resolved, "name", "") or ""),
-        api_version=int(getattr(resolved, "api_version", 0) or 0),
+        api_version=_safe_api_version(resolved),
         checks=tuple(checks),
         failures=tuple(failures),
     )

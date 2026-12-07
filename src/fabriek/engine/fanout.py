@@ -1044,7 +1044,13 @@ def _run_fanout(argv: list[str]) -> int:
         argv = [*argv, *translate_manifest_runs(registry, runs_json)]
     parser = build_fanout_parser(registry, argv)
     args = parser.parse_args(argv)
-    validate_backend_selection(registry, getattr(args, "backend", None))
+    selected_backend = (getattr(args, "backend", None)
+                        or getattr(cfg, "backend", None)
+                        or "docker")
+    try:
+        validate_backend_selection(registry, selected_backend)
+    except ValueError as exc:
+        raise FanoutUsageError(str(exc)) from exc
     if args.worktree_prefix is not None:
         validate_worktree_prefix(args.worktree_prefix)
     if explicit is None and args.pipeline is not None:
@@ -1095,9 +1101,6 @@ def _run_fanout(argv: list[str]) -> int:
     # backend; the progress store is its writer and page projection.
     # Record the backend the invocation will actually use: the CLI flag
     # wins, then the pipeline default, then the built-in default.
-    selected_backend = (getattr(args, "backend", None)
-                        or getattr(cfg, "backend", None)
-                        or "docker")
     aggregate = Fanout.plan(
         [FanoutEntry(repo=repo_root.name, slug=item.entry.slug,
                      label=item.entry.label, branch=item.branch)

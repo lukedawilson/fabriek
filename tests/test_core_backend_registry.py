@@ -69,3 +69,13 @@ def test_open_delegates_to_selected_provider():
     assert session is not None
     assert len(provider.opened) == 1
     assert isinstance(_Provider("x"), BackendProvider)
+
+
+def test_add_backend_rejects_wrong_capabilities_type_without_partial_entry():
+    class _BadProvider(_Provider):
+        capabilities = {"workspace_export": True}
+
+    registry = BackendRegistry()
+    with pytest.raises(ValueError, match="BackendCapabilities"):
+        registry.add_backend(_BadProvider("badcaps"))
+    assert registry.names() == ()
