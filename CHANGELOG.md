@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0rc2] - 2026-12-07
+
+### Changed
+- `fabriek upgrade [VERSION]` installs the latest release, or exactly the version you name, and fails when the installed version does not match the requested one.
+- The `fabriek/.engine-version` pin is retired: `init` no longer writes it, `upgrade` no longer updates it, and `doctor` no longer checks it. Delete any existing `fabriek/.engine-version` when you upgrade.
+- `fabriek doctor` prints one informational line when a newer release is available; it never affects the exit code.
+
 ## [2.0.0rc1] - 2026-12-07
 
 ### Added
