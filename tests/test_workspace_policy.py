@@ -13,6 +13,7 @@ from fabriek.core.execution.boundary import SandboxError
 from fabriek.core.execution.command import CmdResult
 from fabriek.core.paths import path_excluded
 from fabriek.core.workspace_policy import (
+    _collapse_ignored,
     build_workspace_policy,
     workspace_policy_json,
 )
@@ -239,3 +240,8 @@ def test_inside_state_dir_is_excluded_before_sync_excludes_and_equality_fails(tm
 
     with pytest.raises(SandboxError, match="state"):
         build_workspace_policy(cfg, workspace=workspace, state_dir=workspace)
+
+
+def test_collapse_ignored_scales_to_independent_paths():
+    paths = frozenset(f"logs/file-{index}.log" for index in range(5000))
+    assert _collapse_ignored(paths) == sorted(paths)

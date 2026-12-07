@@ -34,9 +34,13 @@ def _collapse_ignored(paths: frozenset[str]) -> list[str]:
     the serialized policy (stored in the plugin ledger) bounded.
     """
     kept: list[str] = []
+    roots: set[str] = set()
     for path in sorted(set(paths)):
-        if any(path == root or path.startswith(root + "/") for root in kept):
+        parts = path.split("/")
+        if any("/".join(parts[:index]) in roots
+               for index in range(1, len(parts) + 1)):
             continue
+        roots.add(path)
         kept.append(path)
     return kept
 
