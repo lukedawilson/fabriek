@@ -60,6 +60,7 @@ OUTCOME_PREFIX = "FABRIEK_FANOUT_OUTCOME:"
 ENTRY_PREFIX = "FABRIEK_FANOUT_ENTRY:"
 PLANNED_PREFIX = "FABRIEK_FANOUT_PLANNED:"
 ENTRY_STARTED_PREFIX = "FABRIEK_FANOUT_ENTRY_STARTED:"
+STEP_PREFIX = "FABRIEK_FANOUT_STEP:"
 REPO_OUTCOME_PREFIX = "FABRIEK_FANOUT_REPO_OUTCOME:"
 FANOUT_ID_ENV = "FABRIEK_FANOUT_ID"
 FANOUT_LANDING_ENV = "FABRIEK_FANOUT_LANDING_URL"
@@ -584,6 +585,41 @@ def match_outcome_line(line: str, token: str) -> str | None:
     return None
 
 
+def emit_step(step: str) -> None:
+    """Emit a running step to the parent as a token-bound machine line.
+
+    The child reads its own token and slug from the environment; a run with
+    no fanout token (an ordinary single run) emits nothing.
+    """
+    token = os.environ.get(TOKEN_ENV, "")
+    slug = os.environ.get(FANOUT_SLUG_ENV, "")
+    if not token or not slug or not step:
+        return
+    print(f"{STEP_PREFIX}{token}:" + json.dumps(
+        {"slug": slug, "step": step},
+        separators=(",", ":"), ensure_ascii=True), flush=True)
+
+
+def parse_step_line(line: str, token: str) -> dict | None:
+    """Parse a token-bound step line; anything malformed is ignored."""
+    prefix = f"{STEP_PREFIX}{token}:"
+    if not token or not line.startswith(prefix):
+        return None
+    try:
+        payload = json.loads(line[len(prefix):])
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    slug = payload.get("slug")
+    step = payload.get("step")
+    if not isinstance(slug, str) or not slug:
+        return None
+    if not isinstance(step, str) or not step:
+        return None
+    return payload
+
+
 def _child_env(token: str, *, branch: str | None = None,
                slug: str | None = None,
                fanout_id: str | None = None,
@@ -646,6 +682,7 @@ class StreamResult:
 def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
                    token: str,
                    on_viz_url: Callable[[str], None] | None = None,
+                   on_step: Callable[[str], None] | None = None,
                    ) -> StreamResult:
     """Prefix each child line into the parent's stdout and capture the URL and
     token-protocol outcome. A SUCCESS line for this run's token stops the read:
@@ -661,6 +698,9 @@ def consume_stream(stream: Iterable[str], slug: str, out: TextIO,
             result.viz_url = url
             if first and on_viz_url is not None:
                 on_viz_url(url)
+        step = parse_step_line(line, token)
+        if step is not None and on_step is not None:
+            on_step(step["step"])
         status = match_outcome_line(line, token)
         if status == "FAILURE":
             result.failed = True
@@ -680,6 +720,16 @@ class _ChildState:
     outcome: str | None = None
     finished_at: str = ""
     done: threading.Event = field(default_factory=threading.Event)
+
+
+def _emit_entry_step(slug: str, step: str, token: str) -> None:
+    """Forward a running step to the cross-repo parent; no-ops without a
+    parent token."""
+    if not token:
+        return
+    print(f"{STEP_PREFIX}{token}:" + json.dumps(
+        {"slug": slug, "step": step},
+        separators=(",", ":"), ensure_ascii=True), flush=True)
 
 
 def _emit_entry_started(slug: str, viz_url: str, token: str) -> None:
@@ -707,9 +757,16 @@ def _pump(proc: subprocess.Popen, slug: str, out: TextIO,
             progress.entry_started(
                 progress_repo, {"slug": slug, "viz_url": url})
 
+    def on_step(step: str) -> None:
+        if progress is not None:
+            progress.entry_step(
+                progress_repo, {"slug": slug, "step": step})
+        _emit_entry_step(slug, step, parent_token)
+
     try:
         result = consume_stream(
-            proc.stdout, slug, out, token, on_viz_url=on_viz_url)
+            proc.stdout, slug, out, token, on_viz_url=on_viz_url,
+            on_step=on_step)
         state.viz_url = result.viz_url
         state.finished = result.finished
         state.failed = result.failed

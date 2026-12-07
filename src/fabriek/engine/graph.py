@@ -37,6 +37,7 @@ from .fanout import (
     FANOUT_AUTO_OPEN_ENV,
     FANOUT_ID_ENV,
     FANOUT_LANDING_ENV,
+    emit_step,
 )
 from .hostboundary import (check_orchestrator_install,
                            check_tooling_integrity, tooling_rel_paths)
@@ -536,6 +537,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
             if bus is not None:
                 start_state = (initial if initial is not None and not resume
                                else graph.get_state(config).values)
+                configured_steps = {step.name for step in cfg.steps}
                 run_start = time.monotonic()
                 bus.publish({
                     "type": "run_started",
@@ -559,6 +561,8 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                         for event in viz.translate(part):
                             if event["type"] == "node_started":
                                 watch.start(event["node"])
+                                if event["node"] in configured_steps:
+                                    emit_step(event["node"])
                                 step_starts[event["node"]] = time.monotonic()
                             elif event["type"] == "node_finished":
                                 watch.finish(event["node"])

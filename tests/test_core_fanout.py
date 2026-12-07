@@ -134,3 +134,60 @@ def test_progress_store_records_rows():
     assert snap.rows[0]["live"] == "http://live"
     assert snap.outcome is FanoutOutcome.SUCCEEDED
     assert snap.exit_code == 0
+
+
+class TestEntryStep:
+    def test_new_entry_has_no_step(self):
+        entry = _entry("r", "a")
+        assert entry.step == ""
+        assert entry.to_view_row()["step"] == ""
+
+    def test_mark_step_records_while_running(self):
+        entry = _entry("r", "a")
+        entry.start()
+        assert entry.mark_step("check") is True
+        assert entry.step == "check"
+        assert entry.to_view_row()["step"] == "check"
+
+    def test_mark_step_ignored_before_running(self):
+        entry = _entry("r", "a")
+        assert entry.mark_step("check") is False
+        assert entry.step == ""
+
+    @pytest.mark.parametrize("state", [FanoutEntryState.PASSED,
+                                       FanoutEntryState.FAILED,
+                                       FanoutEntryState.SKIPPED])
+    def test_mark_step_ignored_after_terminal(self, state):
+        entry = _entry("r", "a")
+        entry.start()
+        entry.mark_step("check")
+        entry.finish(state)
+        assert entry.mark_step("review") is False
+        assert entry.step == ""
+
+    def test_finish_clears_a_recorded_step(self):
+        entry = _entry("r", "a")
+        entry.start()
+        entry.mark_step("check")
+        entry.finish(FanoutEntryState.PASSED)
+        assert entry.step == ""
+        assert entry.to_view_row()["step"] == ""
+
+    def test_abort_clears_a_recorded_step(self):
+        entry = _entry("r", "a")
+        entry.start()
+        entry.mark_step("check")
+        entry.abort("interrupted")
+        assert entry.state is FanoutEntryState.ABORTED
+        assert entry.step == ""
+
+    def test_aggregate_entry_final_clears_a_recorded_step(self):
+        a = _entry("r", "a")
+        fanout = Fanout.plan([a], "container", fanout_id="f")
+        fanout.entry_started(a)
+        fanout.entries[0].mark_step("check")
+        assert fanout.snapshot().rows[0]["step"] == "check"
+        fanout.entry_final(FanoutEntry(repo="r", slug="a",
+                                       state=FanoutEntryState.PASSED))
+        assert fanout.entries[0].step == ""
+        assert fanout.snapshot().rows[0]["step"] == ""

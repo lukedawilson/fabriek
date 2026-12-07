@@ -51,7 +51,8 @@ from fabriek.engine.repo_fanout import (
 from fabriek.engine.fanout import (
     ENTRY_PREFIX, ENTRY_STARTED_PREFIX, FANOUT_AUTO_OPEN_ENV,
     FANOUT_LANDING_ENV, PARENT_TOKEN_ENV, PLANNED_PREFIX,
-    REPO_OUTCOME_PREFIX, RUNS_ENV, SKIPPED, TOKEN_ENV, PASSED, FAILED, ABORTED,
+    REPO_OUTCOME_PREFIX, RUNS_ENV, SKIPPED, STEP_PREFIX, TOKEN_ENV,
+    PASSED, FAILED, ABORTED,
 )
 
 
@@ -1034,6 +1035,38 @@ class TestPumpProgress:
         snapshot = progress.snapshot()
         assert snapshot["rows"][0]["source"] == "(resolving)"
         assert snapshot["summary"]["failed"] == 0
+
+    def test_pump_repo_records_a_bound_step_line(self):
+        run = self._run()
+        progress = _progress("api")
+        proc = _FakeProc([
+            f"{PLANNED_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "label": "plan a", "branch": "b"}),
+            f"{ENTRY_STARTED_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "viz_url": "http://x"}),
+            f"{STEP_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "step": "check"}),
+        ])
+        _pump_repo(proc, run, io.StringIO(), progress)
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == "running"
+        assert row["step"] == "check"
+
+    def test_pump_repo_ignores_unbound_and_wrong_token_step_lines(self):
+        run = self._run()
+        progress = _progress("api")
+        proc = _FakeProc([
+            f"{PLANNED_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "label": "plan a", "branch": "b"}),
+            f"{ENTRY_STARTED_PREFIX}tok:" + json.dumps(
+                {"slug": "a", "viz_url": "http://x"}),
+            STEP_PREFIX + json.dumps({"slug": "a", "step": "evil"}),
+            f"{STEP_PREFIX}other:" + json.dumps(
+                {"slug": "a", "step": "evil2"}),
+            f"{STEP_PREFIX}tok:" + json.dumps({"slug": "a", "step": ""}),
+        ])
+        _pump_repo(proc, run, io.StringIO(), progress)
+        assert progress.snapshot()["rows"][0]["step"] == ""
 
     def test_pump_final_without_planned_appends_cli_entry(self):
         run = self._run()
