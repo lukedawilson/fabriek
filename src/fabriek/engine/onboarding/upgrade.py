@@ -1,8 +1,7 @@
-"""``fabriek upgrade``: install an engine release and sync the pin.
+"""``fabriek upgrade``: install an engine release.
 
 Installs the latest release with pipx, or an exact version when one is
-named, then rewrites ``fabriek/.engine-version`` to the installed version,
-so the host install and the committed pin converge in one action.
+named. The pin file is no longer written or read by this command.
 """
 
 from __future__ import annotations
@@ -11,7 +10,6 @@ import argparse
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from fabriek.core.profiles import ProfileError, parse_version
 
@@ -27,16 +25,14 @@ def _resolve(name: str, env: dict | None) -> str | None:
 def _upgrade_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fabriek upgrade",
-        description="Install the latest release or a named version; "
-                    "rewrite the pin.")
+        description="Install the latest release or a named version.")
     parser.add_argument(
         "version", nargs="?", metavar="VERSION",
         help="engine version to install (default: latest release)")
     return parser
 
 
-def run_upgrade(argv: list[str], *, workspace: Path | None = None,
-                env: dict | None = None) -> int:
+def run_upgrade(argv: list[str], *, env: dict | None = None) -> int:
     args = _upgrade_parser().parse_args(argv)
 
     requested = None
@@ -48,7 +44,6 @@ def run_upgrade(argv: list[str], *, workspace: Path | None = None,
                   "X.Y.Z or X.Y.Z[a|b|rcN]", file=sys.stderr)
             return 1
 
-    root = Path(workspace or Path.cwd()).resolve()
     pipx = _resolve("pipx", env)
     if pipx is None:
         print("error: pipx is not on PATH; the engine install must be "
@@ -93,13 +88,8 @@ def run_upgrade(argv: list[str], *, workspace: Path | None = None,
 
     if requested is not None and installed != requested:
         print(f"error: requested fabriek {args.version} but pipx installed "
-              f"{installed_version}; .engine-version not written",
-              file=sys.stderr)
+              f"{installed_version}", file=sys.stderr)
         return 1
 
-    out = root / "fabriek"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / ".engine-version").write_text(installed_version + "\n",
-                                        encoding="utf-8")
-    print(f"upgraded fabriek to {installed_version}; .engine-version updated")
+    print(f"installed fabriek {installed_version}")
     return 0

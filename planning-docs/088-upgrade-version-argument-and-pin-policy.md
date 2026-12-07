@@ -1,178 +1,182 @@
-# Upgrade version argument and pin policy - Plan
+# Upgrade version argument and pin removal - Plan
 
 > **Status: APPROVED**
 
-**Goal:** Let `fabriek upgrade` install a named exact engine version, and stop treating an older pinned version as a doctor failure while keeping one informational line when a newer release exists.
+**Goal:** Let `fabriek upgrade` install a named exact engine version, and remove the engine pin (`.engine-version`) everywhere because it was a declaration that doctor compared against the installed version, never something that selected which engine ran.
 
-**Size:** Small. One optional positional argument and one post-install comparison in `upgrade.py`, one deleted check block in `checks.py`, one informational print in `doctor.py`, three new upgrade tests, four new doctor tests, and four doc or help edits. No new module, no migration, no new external interface beyond the optional argument.
+**Size:** Medium. One optional positional argument in `upgrade.py`, removal of the pin write from `init.py` and `upgrade.py`, removal of the doctor pin check, removal of the pin from the host-boundary tooling set and the release guard, deletion of the repo's pin file, six test files updated, four docs and the README updated. No new module and no migration.
 
 **Tech stack:** Python 3.12 (`argparse`, `subprocess` driving pipx, `fabriek.core.profiles.parse_version`), pytest with real stub executables on PATH, Markdown docs.
 
 ## Evidence
 
-- `src/fabriek/engine/onboarding/upgrade.py:27-32` defines `_upgrade_parser()` with only `prog` and `description`; it accepts no arguments. `run_upgrade` at `:35-84` parses argv at `:37`, requires pipx on PATH at `:40-44`, and runs exactly `[pipx, "install", "--force", "--pip-args=--pre", "fabriek"]` at `:50-52`. It reads the installed version from `fabriek --version` at `:58-69`, parses the last whitespace token at `:71-78`, then writes `fabriek/.engine-version` verbatim at `:80-82`.
-- `tests/test_055_upgrade.py:41-56` asserts the pipx argv is exactly `install --force --pip-args=--pre fabriek` and that an empty argv installs latest. All upgrade tests use real stub executables on PATH (`_make_stub`, `_env_with`, `_stub_env` at `:18-38`); no network and no mock of the upgrade logic. The existing suite already covers pipx failure, version-read failure, unparseable `--version` output, and missing pipx at `:92-143`.
-- `src/fabriek/engine/onboarding/checks.py:284-310` is the pin block. A missing pin file is hard at `:290-292`; `pin == installed` is hard at `:294-297`; `probes.latest_release()` runs at `:298`; an unreachable index passes at `:299-301`; and `pin < latest` is hard at `:302-310` with the message `pin {pin} is behind latest release {latest}`. The `fast` flag does not skip this block; `fast` is read only at `:349` and `:391`.
-- Live probe on 2026-12-07: this repo has `fabriek/.engine-version` = `2.0.0a1`, the pipx install is `2.0.0a1`, and `pipx list --short` agrees, so the equality check passes. PyPI's JSON index advertises `2.0.0a1` and `2.0.0rc1` among other releases, and `latest_release()` returns `2.0.0rc1`. `fabriek doctor --fast` exits 1 with exactly:
-  ```
-  HARD: pin-latest: pin 2.0.0a1 is behind latest release 2.0.0rc1
-    fix: run fabriek upgrade
-  ```
-  A deliberate pin to any older release therefore fails every doctor run today.
-- `src/fabriek/engine/onboarding/doctor.py:34-42` prints only non-pass checks in severity order hard, warn, action. `run_doctor` at `:68-107` calls `collect_checks` at `:97`, prints JSON at `:100-101`, otherwise prints failures and optional fixes at `:102-105`, and returns 1 only when a hard check fails at `:106-107`. The module docstring at `:1-5` states the hard-only exit contract.
-- `src/fabriek/core/profiles/__init__.py:33` defines the only accepted version grammar: `^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?$`. `parse_version` at `:70-82` returns a five-tuple `(major, minor, patch, rank, num)` with rank a=0, b=1, rc=2, final=3, and raises `ProfileError` otherwise. Dev releases, local versions, and a `v` prefix are not accepted.
-- pipx 1.17.2 on this host documents `package_spec [package_spec ...]` and says "Package specs are passed to the selected backend"; `--force` and `--pip-args` are supported flags. An exact requirement such as `fabriek==2.0.0a1` is therefore passed through to the installer unchanged.
-- The original reason for the check is gone. Plan 055 designed `pin-latest` for a generated trigger script that ran `doctor --fast` and auto-upgraded once. `ls src/fabriek/engine/onboarding/templates/` shows only `dev.agent.md`, `qa.agent.md`, `review.agent.md`, and `env.example`; no trigger script ships. A `build/lib/agentic_dev_loop/` copy is stale build output, not source.
-- No test references `pin-latest` by name. `grep` across `src/`, `tests/`, `tools/`, `docs/`, and the workflows finds `latest_release` only in `checks.py` and in `FakeProbes` in `tests/test_055_doctor.py:47-48`; no script, QA fixture, or CI job calls it.
-- Current docs that state the old policy: `docs/setup.md:134-140` lists "the pin is not behind the latest release" as a hard check and says the pin-vs-latest check stays in `--fast`; `docs/setup.md:142-145`, `docs/cli.md:265-269`, `docs/authoring.md:28-33`, and the top help line at `src/fabriek/engine/cli.py:55` all describe `upgrade` as installing only the latest release. `README.md:37-38` says only that `upgrade` converges the install and the pin, so it needs no edit.
-- `docs/specs/2026-11-03-consumer-onboarding-design.md:200,215,223` records the old hard-check and auto-upgrade design. It is a historical design record, not current user documentation, and is left untouched.
+- `src/fabriek/engine/onboarding/upgrade.py` defines `_upgrade_parser()` with the optional positional `VERSION` and `run_upgrade(argv, *, env=None)`. It validates a supplied version with `parse_version` before resolving pipx, builds `fabriek==VERSION` when one is named, keeps `--force` and `--pip-args=--pre`, reads the installed version from `fabriek --version`, and rejects a requested-versus-installed mismatch. It no longer writes a pin.
+- `src/fabriek/engine/onboarding/init.py` wrote `fabriek/.engine-version` in `_write` and passed `installed` down from `run_init`. `_installed_version()` remains because `load_profile` needs the installed version for profile `engine_min` substitution.
+- `src/fabriek/engine/onboarding/checks.py` had a pin block: a missing pin file was hard, and `pin == installed` was hard. The pin-latest check had already been removed. `FIX_UPGRADE` had no readers after both pin checks were deleted.
+- `src/fabriek/engine/hostboundary.py` listed `fabriek/.engine-version` in `TOOLING_FILE_NAMES`, so it was covered by the tooling-integrity check and excluded from the loop commit pathspec. It was the only entry in that tuple.
+- `tools/release_guard.py` had `REPAIR_FILES = RELEASE_FILES | {"fabriek/.engine-version"}` and a repair-PR validation that the pin matched the restored version.
+- The repo carried `fabriek/.engine-version` at `2.0.0a1` (with an uncommitted local change to `0.10.2` at removal time). Nothing in the run path selects an engine by the pin; the binary on PATH runs.
+- Plan 055 designed the pin for a generated trigger script that ran `doctor --fast` and auto-upgraded once. `ls src/fabriek/engine/onboarding/templates/` shows only `dev.agent.md`, `qa.agent.md`, `review.agent.md`, and `env.example`; no trigger script ships.
+- Live probe on 2026-12-07: `pipx run --spec "fabriek==1.2.1" fabriek --version` printed `fabriek 1.2.1` while the global install stayed at `2.0.0a1`. The first run downloads about 49 MB; pipx caches the environment for up to 14 days. This is the documented route for running a version different from the global install.
+- `docs/specs/2026-11-03-consumer-onboarding-design.md` records the old pin design. It is a historical design record, not current user documentation, and is left untouched.
 
 ## Files
 
-**Create:**
-
-- `planning-docs/088-upgrade-version-argument-and-pin-policy.md` - this plan.
+**Create:** none.
 
 **Modify:**
 
-- `src/fabriek/engine/onboarding/upgrade.py` - add the optional positional `VERSION`, validate it before resolving pipx, build `fabriek==VERSION` when supplied, keep `--pip-args=--pre` unconditionally, and fail loudly without writing the pin when the installed version differs from the requested one. Update the module docstring.
-- `src/fabriek/engine/onboarding/checks.py` - delete the `pin-latest` check block at `:298-310`. The pin equality check at `:294-297` and the rest of the function are unchanged. `HostProbes.latest_release`, `_parseable`, `PYPI_URL`, and the `urllib` and `json` imports stay because `doctor.py` still uses the probe.
-- `src/fabriek/engine/onboarding/doctor.py` - import `parse_version`, add `_print_release_notice(installed, probes)`, and call it in the human-output branch after `_print_failures` and before `_run_fixes`. Update the module docstring to mention the informational line and that it never affects the exit code.
-- `src/fabriek/engine/cli.py` - update the top-level help line for `upgrade` at `:55` to name both forms.
-- `tests/test_055_upgrade.py` - add three tests: exact version installs that version, an unparseable version fails before pipx runs, and a requested-versus-installed mismatch fails without writing the pin. Existing tests stay unchanged.
-- `tests/test_055_doctor.py` - add four tests: a pin behind the latest release exits 0 and prints one `info:` line with both versions and no `HARD` or `WARN`; `--json` omits the release notice; an unreachable index prints no notice; and `_print_release_notice(None, ...)` completes without output. Existing tests stay unchanged.
-- `docs/setup.md` - remove the pin-latest hard item at `:135`, rewrite the `--fast` sentence at `:139-140`, and document the version form and the informational notice at `:142-145`.
-- `docs/cli.md` - show `fabriek upgrade VERSION` in the upgrade block at `:265-269` and state that an older pin is not a failure.
-- `docs/authoring.md` - update the upgrade sentence at `:28-33` to mention the optional version and the informational notice.
+- `src/fabriek/engine/onboarding/upgrade.py` - optional positional `VERSION`, pre-pipx validation, exact requirement, requested-versus-installed comparison, no pin write, output `installed fabriek {version}`.
+- `src/fabriek/engine/onboarding/init.py` - remove the `.engine-version` write and `_write`'s `installed` parameter.
+- `src/fabriek/engine/onboarding/checks.py` - remove the pin check block and `FIX_UPGRADE`.
+- `src/fabriek/engine/hostboundary.py` - remove `TOOLING_FILE_NAMES` and its use.
+- `tools/release_guard.py` - `REPAIR_FILES = RELEASE_FILES`, remove the pin validation block, and narrow the subset error message.
+- `src/fabriek/engine/cli.py` - top-level help line matches the parser description exactly.
+- `tests/test_055_upgrade.py` - no pin assertions; exact version, rejection before pipx, mismatch.
+- `tests/test_055_doctor.py` - no pin helper or pin tests; a no-pin-check assertion.
+- `tests/test_055_init.py` - init leaves no `.engine-version`.
+- `tests/test_hostboundary.py` - the pin is not a tooling path.
+- `tests/test_release_guard.py` - repair fixtures no longer write a pin; a repair PR that changes one fails.
+- `docs/setup.md`, `docs/cli.md`, `docs/authoring.md`, `README.md` - remove pin wording, keep both upgrade forms, add the `pipx run --spec` route to the README.
+- `planning-docs/088-upgrade-version-argument-and-pin-policy.md` - this plan, rewritten to the removal scope.
 
-**Delete:** none.
+**Delete:**
+
+- `fabriek/.engine-version` - the repo pin file.
 
 **Read (context only):**
 
 - `src/fabriek/core/profiles/__init__.py` - `parse_version` grammar and tuple comparison.
-- `tests/test_cli.py` - `TOP_HELP_COMMANDS` at `:495` and `SUBCOMMAND_PARSERS` at `:506`; both check command names and parser importability, not help wording.
-- `planning-docs/087-release-guard.md` - plan section and sequencing conventions.
-- `docs/specs/2026-11-03-consumer-onboarding-design.md` - historical design record, not edited.
-
-This unit touches only `src/`, `tests/`, `docs/`, and `planning-docs/`, so it contains no tooling-path changes and needs no separate human commit.
+- `planning-docs/087-release-guard.md` - plan and sequencing conventions.
+- `docs/specs/2026-11-03-consumer-onboarding-design.md` - historical record, not edited.
 
 ## Design
 
-1. **Argument shape.** Add one optional positional argument to `_upgrade_parser`: `parser.add_argument("version", nargs="?", metavar="VERSION", help="engine version to install (default: latest release)")`. `fabriek upgrade` behaves exactly as today and installs the latest release. `fabriek upgrade 2.0.0a1` installs exactly `2.0.0a1`. Rejected `--version`: the top-level CLI already uses `fabriek --version` to print its own version, and reusing the name inside a subcommand invites confusion. Rejected pip specifiers such as `>=` or `~=`: the pin model stores one exact engine version and `parse_version` validates that grammar, so accepting a range would create pins the rest of the engine cannot interpret.
+1. **Argument shape.** `fabriek upgrade` keeps one optional positional `VERSION`. With no argument it installs the latest release; with an argument it installs exactly that version. `--version` is not reused because it already prints the CLI version. Pip specifiers (`>=`, `~=`) are rejected because `parse_version` defines the engine's exact version grammar.
 
-2. **Validate before touching pipx.** If a version is supplied, call `parse_version` before resolving pipx or spawning any subprocess. On `ProfileError`, print `error: unparseable version "X"; expected X.Y.Z or X.Y.Z[a|b|rcN]` to stderr and return 1. Bad input must fail before an install attempt, so a typo cannot start a network install or leave the host and pin in different states. Rejected relying on pipx or pip to reject the requirement: that costs a network round trip and produces an installer-specific error instead of the engine's own grammar. Validation also runs before the pipx-presence check, so a malformed argument is reported even on a host without pipx.
+2. **Validate before touching pipx.** A supplied version is parsed before resolving pipx or spawning a subprocess. A malformed value exits 1 with `error: unparseable version "X"; expected X.Y.Z or X.Y.Z[a|b|rcN]`. This runs before the pipx-presence check, so a typo is reported even on a host without pipx.
 
-3. **Exact requirement, unchanged `--pre`.** Build `requirement = "fabriek" if args.version is None else f"fabriek=={args.version}"` and pass it in the existing pipx argv, keeping `--force` and `--pip-args=--pre` unconditionally. `--pre` is inert for an exact final version and still required for the latest path because the release process yanks superseded releases and the newest release can be a pre-release. Rejected making `--pre` conditional: two command shapes to test for no behavioural gain, and the existing comment at `upgrade.py:46-49` already explains why it must stay.
+3. **Exact requirement, unconditional `--pre`.** The requirement is `fabriek` or `fabriek==VERSION`. `--force` and `--pip-args=--pre` stay unconditional; `--pre` is inert for an exact final version and required for the latest path because the release process yanks superseded releases.
 
-4. **Verify the installed version matches the request.** Keep the existing `fabriek --version` read and `parse_version` call. When a version was requested, compare `parse_version(installed)` with `parse_version(requested)` as tuples, not raw strings, so `rc01` and `rc1` compare equal. On mismatch, print an error naming both versions, do not create or write `fabriek/.engine-version`, and return 1. Rationale: `_resolve("fabriek", env)` finds the first `fabriek` on PATH, which can be a pip-installed or shadowed copy rather than the executable pipx just installed. Writing the pin from a different binary would silently pin the wrong engine, which the repository's no-silent-fallback rule forbids. Rejected trusting pipx's exit code alone: it proves an install succeeded, not that the version the user asked for is the one that will run.
+4. **Verify the installed version matches the request.** After install, the command reads `fabriek --version` and compares parsed tuples with the request. On mismatch it exits 1, names both versions, and writes nothing. This catches a shadowed `fabriek` earlier on PATH instead of silently accepting a different engine.
 
-5. **Remove the pin-latest check.** Delete `checks.py:298-310` entirely. Keep the `pin == installed` hard check at `:294-297`. Any published version is a legitimate pin: freshness is not correctness, and a deliberate pin must not fail a gate. The user explicitly rejected a warning, so no `_warn` is added and the notice is not modelled as a non-ok `Check` (it is not a failure). The unreachable-index branch at `:299-301` goes with the block; a network failure now produces no output rather than a passing placeholder check. Rejected keeping a warn-severity check: warnings are still noise on every run for a legitimate choice.
+5. **Remove the pin write from upgrade.** `run_upgrade` takes no `workspace` parameter, creates no directory, writes no file, and prints `installed fabriek {version}`. Rejected keeping the pin and only stopping the doctor gate: then `init` and `upgrade` would keep writing a file with no consumer, and the release guard would keep enforcing it.
 
-6. **One informational release line in doctor.** In the human-output branch of `run_doctor`, after `_print_failures` and before `_run_fixes`, call `_print_release_notice(installed, probes)`. The helper returns silently when `installed` is falsy or when `probes.latest_release()` is `None`, and otherwise compares `parse_version(installed) < parse_version(latest)` inside a `ProfileError` guard. When the installed version is older, print exactly one line: `info: a newer fabriek release is available: {latest} (installed {installed}); run fabriek upgrade`. The notice compares the installed version; whenever the pin check passes, `pin == installed`, so this is the pinned version too. The exit code stays 0. `--json` output remains the bare list of `Check` dictionaries and omits the notice, preserving the existing machine contract; the notice is human-facing. The network probe stays in `HostProbes`, so no probe code or imports become dead. Rejected printing from `collect_checks`: that function returns checks, and an advisory message is not a check result. Rejected a `latest` field in the JSON payload: it changes the documented shape for an advisory line.
+6. **Remove the pin write from init.** `init` no longer writes `.engine-version`, and `_write` loses its `installed` parameter. `_render` and `run_init` keep the installed version for profile substitution and `engine_min`.
 
-7. **Docs and help describe the policy.** The top-level help and all three docs gain the `fabriek upgrade [VERSION]` form. `docs/setup.md` drops the pin-latest hard item, says any version is a valid pin, and describes the `info:` line as non-failing. `docs/cli.md` and `docs/authoring.md` state that an older pinned version is not a failure and that doctor only notes a newer release. The historical spec under `docs/specs/` is not rewritten.
+7. **Remove the doctor pin check.** Delete the missing-pin and equality checks and the now-unused `FIX_UPGRADE` constant. `doctor` keeps the informational line when a newer release exists; that line is advisory and never affects the exit code. `HostProbes.latest_release` and its helpers stay because the notice uses them.
+
+8. **Remove the pin from the tooling boundary.** `TOOLING_FILE_NAMES` existed only for the pin, so it goes, along with its candidate entry in `tooling_rel_paths`. The pin is no longer treated as a tooling path because it no longer exists.
+
+9. **Remove the pin from the release guard.** `REPAIR_FILES` becomes `RELEASE_FILES`, the repair validator no longer reads the pin, and a repair PR that changes `fabriek/.engine-version` fails as an unexpected changed file.
+
+10. **Delete the repo pin file.** `git rm fabriek/.engine-version`. The local uncommitted value is irrelevant because the file is removed.
+
+11. **Document the per-version route.** README gains a "Running a specific version" section using `pipx run --spec "fabriek==<version>" fabriek ...`, with `<version>` rather than a concrete release so the docs never pin an obsolete version. `docs/cli.md` mentions the same route in the upgrade section.
 
 ## Dead code to remove
 
-The only removed machinery is the `pin-latest` check block. Before deleting it, run the sibling sweep again against the implementation worktree: `grep -rn "pin-latest\|latest_release\|PYPI_URL\|_parseable" src tests tools docs .github fabriek` and `grep -rn "release=" tests`. Confirm that no source, test, script, QA fixture, workflow, or doc reads the check or its passing placeholder. Then remove:
+The removal surface was swept before deletion. `grep -rn "engine-version\|engine_version\|TOOLING_FILE_NAMES\|FIX_UPGRADE\|_pin(" src tests tools docs README.md` found only the locations below, plus the historical spec (left untouched). Removed:
 
-- `src/fabriek/engine/onboarding/checks.py:298-310` - the `latest = probes.latest_release()` block, including the unreachable-index placeholder at `:299-301` and the `pin < latest` hard check at `:302-310`.
-- `docs/setup.md:135` - the words "the pin is not behind the latest release" from the hard-check list.
-- `docs/setup.md:139-140` - the clause "the pin-vs-latest check stays in"; replace it with the informational-notice sentence.
-
-Do not remove `HostProbes.latest_release` (`checks.py:78-91`), `_parseable` (`:169-174`), `PYPI_URL` (`:31`), or the `json` and `urllib.request` imports: `doctor.py` uses the probe for the new notice. Do not remove `FakeProbes.release` (`tests/test_055_doctor.py:25`; its `latest_release` method at `:47-48` reads it): the new notice test uses it. Do not edit `docs/specs/2026-11-03-consumer-onboarding-design.md`; it is a historical record. The stale `build/lib/agentic_dev_loop/` tree is not source and is not part of this unit.
+- `src/fabriek/engine/onboarding/checks.py` - the pin block (missing file and equality check) and `FIX_UPGRADE`.
+- `src/fabriek/engine/hostboundary.py` - `TOOLING_FILE_NAMES` and its entry in `tooling_rel_paths`.
+- `tools/release_guard.py` - the pin entry in `REPAIR_FILES`, the pin validation block, and the pin name in the subset error message.
+- `fabriek/.engine-version` - the file.
+- `tests/test_055_doctor.py` - the `_pin` helper, every `_pin(...)` call, and the pin-mismatch test.
+- `tests/test_055_init.py` - the pin assertion and the now-unused `importlib.metadata` import.
+- `tests/test_hostboundary.py` - the pin from the expected rel list; the pin-is-tooling test inverted.
+- `tests/test_release_guard.py` - the pin writes in the repair fixtures and tests; the pin-mismatch test replaced by a pin-change-fails test.
 
 ## Assumptions
 
 **Verified:**
 
-- `parse_version` accepts exactly `X.Y.Z` and `X.Y.Z[a|b|rcN]` and returns a comparable five-tuple (`src/fabriek/core/profiles/__init__.py:33,70-82`).
+- `parse_version` accepts exactly `X.Y.Z` and `X.Y.Z[a|b|rcN]` (`src/fabriek/core/profiles/__init__.py`).
 - pipx 1.17.2 accepts a package spec and passes it to the backend; `--force` and `--pip-args` are supported (`pipx install --help` on this host).
-- `latest_release()` returns the maximum parseable release key, falls back to `info.version`, and returns `None` on any exception (`checks.py:78-91`).
-- Doctor exits 1 only for a non-ok hard check (`doctor.py:106-107`), and `--json` prints only the check list (`:100-101`).
-- No test, script, workflow, or QA fixture references `pin-latest` or calls `latest_release` outside `checks.py` and `FakeProbes` (grep across the tree).
-- The upgrade tests drive the real function with stub executables on PATH, so the new tests need no mocks (`tests/test_055_upgrade.py:18-38`).
+- Nothing in the run path selects an engine by the pin; the binary on PATH runs.
+- `pipx run --spec "fabriek==1.2.1" fabriek --version` runs that exact version in a temporary cached environment (live probe).
+- No test, script, workflow, or QA fixture reads the pin outside the locations listed under Dead code.
 
 **Unverified:**
 
-- An end-to-end `pipx install --force fabriek==<version>` resolves and installs that exact release from PyPI. Only the argv construction is proved by the stub tests. Verification plan step 5 covers this with one real run at the version already installed.
+- An end-to-end `pipx install --force "fabriek==<version>"` for an arbitrary old version was not run; the stub tests prove argv construction, and the pipx `run --spec` probe proves exact-version resolution. A final upgrade run against the already-installed version is safe but side-effecting.
 
 ## Tests
 
 `tests/test_055_upgrade.py`:
 
-- `test_upgrade_with_version_installs_that_version` - stub pipx logs `$*`, stub `fabriek` prints `fabriek 0.10.2`; call `run_upgrade(["0.10.2"], ...)`. Assert exit 0, the log equals `install --force --pip-args=--pre fabriek==0.10.2`, the pin equals `0.10.2\n`, and stdout contains `upgraded fabriek to 0.10.2`.
-- `test_upgrade_rejects_unparseable_version_before_pipx` - call `run_upgrade(["not-a-version"], workspace=tmp_path, env=_env_with())` with no pipx on PATH. Assert exit 1, stderr names the bad value and the expected grammar and does not contain `pipx is not on PATH`, and the pin file does not exist. This proves validation runs before both the pipx presence check and any subprocess.
-- `test_upgrade_requested_version_mismatch_is_loud` - request `0.10.2` while the stub CLI reports `fabriek 0.10.4`. Assert exit 1, stderr names both versions, and the pin file does not exist.
-- Existing tests remain unchanged and continue to assert the latest-install argv, pre-release pins, failure paths, and missing pipx.
+- Existing latest-install, pre-release, failure, and missing-pipx tests, with no pin assertions.
+- `test_upgrade_installs_latest_without_pin` - asserts the pipx argv and no `.engine-version`.
+- `test_upgrade_leaves_existing_pin_untouched` - a pre-existing pin keeps its bytes.
+- `test_upgrade_with_version_installs_that_version` - argv ends `fabriek==0.10.2`, output `installed fabriek 0.10.2`.
+- `test_upgrade_rejects_unparseable_version_before_pipx` - no pipx on PATH; the parse error wins and no install is attempted.
+- `test_upgrade_requested_version_mismatch_is_loud` - names both versions, writes nothing.
 
 `tests/test_055_doctor.py`:
 
-- `test_pin_behind_latest_prints_info_and_exits_zero` - pin and installed `0.10.0`, `FakeProbes(release="0.11.0")`; assert exit 0, stdout contains `info:`, `0.11.0`, and `0.10.0`, and contains neither `HARD` nor `WARN`.
-- `test_json_omits_release_notice` - same versions with `--json`; parse stdout as JSON, assert it is a list and no entry is named `pin-latest`.
-- `test_unreachable_latest_release_prints_no_notice` - pin and installed `0.10.0`, `FakeProbes(release=None)`; assert exit 0 and no `info:` line.
-- `test_release_notice_skips_missing_installed_version` - import `_print_release_notice` and call `_print_release_notice(None, FakeProbes(release="0.11.0"))` directly, because `run_doctor` passes `None` to the helper when `_installed_version()` finds no distribution. Assert it returns without raising and prints nothing to stdout or stderr. This is the only path that exercises `parse_version(None)`, which the `ProfileError` guard would not catch.
-- Existing tests remain unchanged. `test_happy_path_exits_zero_with_no_output` still asserts empty output because its fake release equals the installed version; `test_installed_pin_mismatch_is_hard_with_fix_text` still asserts the hard pin failure.
+- `test_collect_checks_emits_no_pin_check` - no check is named `pin`.
+- The release-notice tests (behind-latest info, JSON omission, unreachable index, missing installed version) keep passing without a pin file.
 
-`tests/test_cli.py` needs no edit: it imports `_upgrade_parser` and checks command names, not argument or help text.
+`tests/test_055_init.py`:
+
+- `test_python_init_renders_loadable_pipeline` asserts `.engine-version` is absent.
+
+`tests/test_hostboundary.py`:
+
+- The expected rel list has no pin, and `test_engine_pin_is_not_tooling` asserts the pin is absent.
+
+`tests/test_release_guard.py`:
+
+- `test_repair_engine_pin_change_fails` - a repair PR that adds the pin fails as an unexpected changed file.
+
+`tests/test_cli.py` needs no edit; the top-help drift test compares the parser description with the help line.
 
 ## Verification plan
 
-1. Run the focused tests: `pytest tests/test_055_upgrade.py tests/test_055_doctor.py tests/test_cli.py -q`.
-2. Run the non-Docker suite: `pytest tests/ -m "not docker" -q`.
-3. Run the ASCII guard: `pytest tests/test_repo_ascii.py -q`.
-4. Run `python -m fabriek upgrade --help` from the worktree and confirm the usage line shows `[VERSION]` and the description names both the latest and exact-version forms.
-5. Optional real-path check for the exact requirement: from the repo root, run `python -m fabriek upgrade 2.0.0a1`. This reinstalls the version already installed and pinned, so the pin stays `2.0.0a1\n` and the output reports that version. It proves pipx resolves the `==` spec against the real index. Do not use a different version for this check.
-6. Do not use `.venv/bin/python -m fabriek doctor` for a live doctor check. Verified on 2026-12-07: that interpreter's distribution metadata reports `1.0.0rc1`, so the pin equality check fails for a reason unrelated to this unit. The deterministic proof of the notice and the exit code is the doctor test; a live `fabriek doctor --fast` check applies only to an environment whose installed metadata matches the pin.
+1. `python -m pytest tests/test_055_upgrade.py tests/test_055_doctor.py tests/test_055_init.py tests/test_hostboundary.py tests/test_release_guard.py tests/test_cli.py -q`
+2. `python -m pytest tests/ -m "not docker" -q`
+3. `python -m pytest tests/test_repo_ascii.py -q`
+4. `python -m fabriek upgrade --help` shows `[VERSION]` and the latest-or-named description.
+5. `grep -rn "engine-version\|TOOLING_FILE_NAMES\|FIX_UPGRADE" src tests tools` returns no live references.
 
 ## Out of scope
 
-- Pip requirement specifiers (`>=`, `~=`, `!=`, extras, environment markers) and any non-exact version request.
-- Dev releases (`2.0.0.dev1`), local versions (`2.0.0+local`), and `v`-prefixed tags; `parse_version` does not accept them and this unit does not widen the grammar.
-- Filtering yanked releases inside `latest_release`. The notice names the maximum parseable release even if all of its files are yanked; it is advisory only and never gates a run. Changing that probe is a separate unit.
-- Automatic upgrades, generated trigger scripts, or rewriting the pin outside the explicit `fabriek upgrade` command.
-- Editing `CHANGELOG.md`. The release tooling generates release sections.
-- Changing the `pin` check's fix text, the `pin` equality rule, or any other doctor check.
-- Adding the release notice to `--json` output or to the `Check` model.
+- A launcher or dispatcher that selects an engine per branch or per PR. `pipx run --spec` is documented as the interim route.
+- Migrating or deleting consumer pins outside this repo. Consumers delete their own `fabriek/.engine-version` when they upgrade.
+- A stable/beta channel switch, yanked-release filtering, or any other change to `latest_release`.
+- Profile `engine_min` enforcement. It stays.
+- Editing `CHANGELOG.md`; release sections are generated by the release tooling.
 - Rewriting the historical design record under `docs/specs/`.
 
 ## Sequencing
 
-1. Start from a clean worktree at `origin/main` in a new branch. Copy this plan file into the worktree and commit it with the code PR.
-2. Write the three upgrade tests and the four doctor tests first. Run them: the upgrade tests fail red because the parser rejects the positional argument; the behind-latest notice test fails red because doctor still exits 1 with a hard check; the JSON-omission test fails red because `--json` still emits a `pin-latest` entry. The unreachable-index test passes before and after the change. The missing-installed test fails at import until `_print_release_notice` exists, then passes and proves the `None` guard.
-3. Implement `upgrade.py` until the upgrade tests are green: parser argument, pre-install validation, exact requirement, and the requested-versus-installed comparison.
-4. Remove the `pin-latest` block from `checks.py` and add `_print_release_notice` to `doctor.py` until the doctor tests are green.
-5. Update `src/fabriek/engine/cli.py`, `docs/setup.md`, `docs/cli.md`, and `docs/authoring.md` with the version form and the pin policy.
-6. Run the focused tests, the non-Docker suite, and the ASCII guard. Run the manual help check from the verification plan.
-7. Open one PR containing the plan document, the source changes, the tests, and the docs. Do not merge it without an explicit instruction from the user.
+1. Work on `feat/upgrate-specific-version` from the existing PR branch; the version-argument commit is already on it.
+2. Rewrite the upgrade tests first (no pin, new output), then remove the pin write from `upgrade.py` until green.
+3. Update the init test, then remove the pin write and `_write`'s `installed` parameter until green.
+4. Add the no-pin-check doctor test, remove the `_pin` helper and calls, then delete the pin block and `FIX_UPGRADE` until green.
+5. Invert the host-boundary test, then remove `TOOLING_FILE_NAMES` until green.
+6. Add the repair-pin-change test, then update `REPAIR_FILES` and remove the validation until green.
+7. Update the help line, docs, README, and this plan. Delete `fabriek/.engine-version`.
+8. Run the focused tests, the non-Docker suite, and the ASCII guard. Commit, push, and update PR #31. Do not merge without an explicit instruction from the user.
 
 ## Decisions (recorded ready)
 
-1. `fabriek upgrade` takes one optional positional `VERSION`. With no argument it installs the latest release; with an argument it installs exactly that version. `--version` is not used for this because it already means print the CLI version.
-2. A supplied version must pass `parse_version` before any pipx lookup or subprocess. A malformed value exits 1 with the accepted grammar and writes nothing.
-3. A supplied version becomes the exact pipx requirement `fabriek==VERSION`. `--force` and `--pip-args=--pre` stay unconditional; `--pre` is inert for an exact final version and required for the latest path.
-4. After install, the command reads `fabriek --version` as today. If a version was requested and the parsed installed tuple differs from the parsed requested tuple, the command exits 1, names both versions, and does not write the pin.
-5. The `pin-latest` hard check is deleted. Any version may be pinned; being older than the newest release is not a failure and is not a warning.
-6. `doctor` prints one `info:` line when the installed version is older than `latest_release()`, and still exits 0. It compares the installed version, which equals the pin whenever the pin check passes. The line is human output only and is omitted from `--json`; an unreadable installed version or an unreachable index produces no line.
-7. The `pin == installed` hard check, the `HostProbes.latest_release` probe, and its helpers stay. The probe now serves only the informational line.
-8. The top-level help and `docs/setup.md`, `docs/cli.md`, and `docs/authoring.md` describe both upgrade forms and state that an older pin is valid. `README.md` needs no edit.
-9. `CHANGELOG.md` is not edited by this unit; release sections are generated by the release tooling.
+1. `fabriek upgrade` takes one optional positional `VERSION`; no argument means latest.
+2. A supplied version must pass `parse_version` before any pipx lookup or subprocess.
+3. A supplied version becomes the exact requirement `fabriek==VERSION`; `--force` and `--pip-args=--pre` stay unconditional.
+4. A requested-versus-installed mismatch exits 1, names both versions, and writes nothing.
+5. The engine pin is removed entirely: no write in `init`, no write in `upgrade`, no doctor check, no tooling-boundary entry, no release-guard enforcement, and the repo file is deleted.
+6. Any version may be installed; `doctor` only prints an informational line when a newer release exists.
+7. `pipx run --spec "fabriek==<version>" fabriek ...` is the documented way to run a version different from the global install.
+8. Consumer pins are not migrated by this unit; consumers delete their own pin file.
+9. `CHANGELOG.md` is not edited by this unit.
 
 ## Review findings (recorded ready)
 
-Round 1 used two reviewers: structure and coverage, and assumptions and blind spots. No Critical findings. Each finding below was verified against the tree before the fix.
+The original scope (keep the pin, drop only the pin-latest gate, add the version argument) passed a three-round review: two Important findings were fixed (a `None` installed version crashing the notice helper; missing tests for an unreachable index and for the `None` guard), one Minor was fixed inline in round 3, and the assumptions reviewer reported clean. That record is in the PR history.
 
-1. **Minor, structure:** the version grammar and `parse_version` references were stale. `_VERSION_RE` is at `src/fabriek/core/profiles/__init__.py:33` (line 38 is `ProfileError`) and `parse_version` spans `:70-82`. Corrected in Evidence and Assumptions.
-2. **Minor, structure:** the pin-block edge references were off by one line. The missing-pin check spans `checks.py:290-292` and the equality check spans `:294-297`; the deletion range `:298-310` was already correct. Corrected in Evidence, Files, and Design 5.
-3. **Minor, structure:** `FakeProbes.release` was cited at `tests/test_055_doctor.py:47-48`, which is the `latest_release` method. The attribute is at `:25`. Corrected, with a note that the method reads it.
-4. **Minor, structure:** Design 2 claims a malformed version is reported even on a host without pipx, but the test used a pipx stub and proved only that pipx was not spawned. The unparseable-version test now runs with no pipx on PATH and asserts the parse error, which proves the ordering.
-5. **Important, assumptions (also raised as Minor by the structure reviewer):** the notice helper could receive `installed=None`, and `parse_version(None)` raises `AttributeError`, which the `ProfileError` guard does not catch. Design 6 now requires an early return when `installed` is falsy, and a guard test covers it (corrected in round 2 to call the helper with `None` directly).
-6. **Important, assumptions:** no test covered an unreachable index, so the no-notice behavior could regress. Added `test_unreachable_latest_release_prints_no_notice` with `FakeProbes(release=None)`.
-7. **Minor, assumptions:** `_parseable` was cited as `:169-173`; the function ends at `:174`. Corrected in Dead code to remove.
-8. **Minor, assumptions:** the plan did not say whether the notice keys on the pin or the installed version. Design 6 and Decision 6 now state that it compares the installed version and that this equals the pin whenever the pin check passes.
+After that review the user changed the scope: remove the pin entirely because it does not select a version, and document `pipx run --spec` instead. The removal scope above was not re-reviewed; it was directed by the user and implemented directly. No finding from the original review is open against the current scope except the pin-retention decisions, which the user overrode.
 
-No finding was rejected. Round 2 is required because round 1 contained Important findings.
+## Superseded scope note
 
-Round 2: the structure reviewer confirmed all five round-1 findings resolved and raised one new Minor: `Size`, `Files`, and `Sequencing` still said two doctor tests and two red tests. The assumptions reviewer confirmed the line-reference, unreachable-index, and installed-versus-pin fixes, but found one Important: `test_missing_installed_version_does_not_crash` used `installed=""`, which raises the caught `ProfileError`, so it would pass without the guard and would not catch the `None` crash. Fixed by calling `_print_release_notice(None, ...)` directly; the plan now lists four doctor tests, distinguishes the red tests from the two guards, and the round-1 test name is corrected above. No finding was rejected. Round 3 is required because round 2 contained an Important finding.
-
-Round 3: the assumptions reviewer reported clean. The structure reviewer confirmed all round-2 fixes and raised one Minor: the `Sequencing` red/guard wording did not explain the JSON-omission red reason and described both guards as green. Corrected in place: the JSON-omission test now has its own red reason, and the text separates the unreachable-index test (green before and after) from the missing-installed test (red until the helper exists, then green). No finding was rejected. The loop stopped at the three-round cap with no Critical or Important findings outstanding.
+The plan title and path still say "pin policy" because the plan number is already referenced by the PR. The body above is the current scope: the pin is removed, not kept.

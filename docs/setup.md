@@ -64,10 +64,9 @@ fabriek init --profile ./my-profile.yaml --recipe ./my-recipe.yaml
 
 `init` detects solution files, `package.json` directories, lockfiles, README,
 AGENTS.md, and a conformance script; asks only what it cannot detect; and
-writes `fabriek/pipeline.yaml`, the agent files,
-`fabriek/.engine-version`, missing premise files, gitignore
-additions, and an env-file template. It refuses to overwrite an existing
-`fabriek/` directory. See [Authoring a loop](authoring.md) for what
+writes `fabriek/pipeline.yaml`, the agent files, missing premise files,
+gitignore additions, and an env-file template. It refuses to overwrite an
+existing `fabriek/` directory. See [Authoring a loop](authoring.md) for what
 the generated layout looks like.
 
 ### Custom images and unsupported toolchains
@@ -131,19 +130,17 @@ fabriek doctor --fast      # per-run gate: hard failures abort
 fabriek doctor --json      # machine-readable results
 ```
 
-Hard checks: engine import/version, installed version equals the
-`.engine-version` pin, the engine runtime is available with API >= 1.43 and
-a Linux OSType, the workspace is a git repo, and no `.env*` files exist.
-Warnings: profile-contributed probes, premise files, the LLM key env var,
-declared secret env vars, and compose-service reachability. `--fast` skips
-checks needing more than one quick network round trip. Any version is a
-valid pin: doctor prints one informational line when a newer release exists,
-and that line never affects the exit code.
+Hard checks: engine import/version, the engine runtime is available with API
+>= 1.43 and a Linux OSType, the workspace is a git repo, and no `.env*`
+files exist. Warnings: profile-contributed probes, premise files, the LLM
+key env var, declared secret env vars, and compose-service reachability.
+`--fast` skips checks needing more than one quick network round trip.
+Doctor prints one informational line when a newer release exists, and that
+line never affects the exit code.
 
 `fabriek upgrade [VERSION]` installs the latest release with pipx, or
-exactly VERSION when one is named, and rewrites `.engine-version` to the
-installed version, so the host install and the committed pin converge in
-one explicit action. Run it when doctor reports a pin mismatch.
+exactly VERSION when one is named. Run it when you want a newer engine or a
+specific version; it does not touch the repo.
 
 Secrets live in the host environment. A run reads the process environment by
 default; pass `--env FILE` to load a host env file outside the workspace. A

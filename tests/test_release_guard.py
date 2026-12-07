@@ -172,7 +172,6 @@ def make_repair_repo(tmp_path: Path) -> tuple[Path, str, str]:
         publish.bump_pyproject_text(read(repo, "pyproject.toml"), "1.2.1"),
     )
     write(repo, "CHANGELOG.md", remove_first_section(read(repo, "CHANGELOG.md")))
-    write(repo, "fabriek/.engine-version", "1.2.1\n")
     repair = commit_all(repo, "chore: restore 1.2.1 release metadata")
     switch(repo, "main")
     return repo, base, repair
@@ -633,7 +632,6 @@ class TestPrMode:
         repo, base, repair = make_repair_repo(tmp_path)
         git(repo, "switch", "chore/restore-release-metadata")
         write(repo, "pyproject.toml", publish.bump_pyproject_text(read(repo, "pyproject.toml"), "1.1.0"))
-        write(repo, "fabriek/.engine-version", "1.1.0\n")
         repair = commit_all(repo, "chore: restore 1.1.0 release metadata")
         guard_fail(
             repo,
@@ -667,10 +665,10 @@ class TestPrMode:
             "chore: restore 1.2.1 release metadata",
         )
 
-    def test_repair_engine_version_mismatch_fails(self, tmp_path: Path) -> None:
+    def test_repair_engine_pin_change_fails(self, tmp_path: Path) -> None:
         repo, base, repair = make_repair_repo(tmp_path)
         git(repo, "switch", "chore/restore-release-metadata")
-        write(repo, "fabriek/.engine-version", "9.9.9\n")
+        write(repo, "fabriek/.engine-version", "1.2.1\n")
         repair = commit_all(repo, "chore: restore release metadata")
         guard_fail(
             repo,
@@ -683,7 +681,7 @@ class TestPrMode:
             "chore/restore-release-metadata",
             "--title",
             "chore: restore 1.2.1 release metadata",
-            match="engine",
+            match="changed files",
         )
 
     def test_repair_base_version_tagged_fails(self, tmp_path: Path) -> None:
@@ -707,7 +705,6 @@ class TestPrMode:
         repo, base, repair = make_repair_repo(tmp_path)
         git(repo, "switch", "chore/restore-release-metadata")
         write(repo, "pyproject.toml", publish.bump_pyproject_text(read(repo, "pyproject.toml"), "2.0.0"))
-        write(repo, "fabriek/.engine-version", "2.0.0\n")
         repair = commit_all(repo, "chore: restore release metadata")
         guard_fail(
             repo,

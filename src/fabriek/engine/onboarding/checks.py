@@ -29,7 +29,6 @@ __all__ = ["Check", "HostProbes", "collect_checks"]
 ENV_WHITELIST = frozenset({".env.example", ".env.template", ".env.sample"})
 MIN_API = (1, 43)
 PYPI_URL = "https://pypi.org/pypi/fabriek/json"
-FIX_UPGRADE = "run fabriek upgrade"
 
 
 @dataclass(frozen=True)
@@ -282,19 +281,6 @@ def collect_checks(profile: Profile | None, pipeline, installed: str,
         bool(installed) and importlib_util.find_spec("fabriek")
         is not None,
         "engine package importable" if installed else "engine version unreadable"))
-
-    pin_path = workspace / "fabriek" / ".engine-version"
-    pin = (pin_path.read_text(encoding="utf-8").strip()
-           if pin_path.is_file() else None)
-    if pin is None:
-        checks.append(_hard(
-            "pin", False, f"no engine pin file at {pin_path}",
-            FIX_UPGRADE))
-    else:
-        checks.append(_hard(
-            "pin", pin == installed,
-            f"installed {installed}, pin {pin}",
-            FIX_UPGRADE))
 
     present = probes.docker_present()
     checks.append(_hard(

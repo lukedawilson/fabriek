@@ -17,23 +17,20 @@ fabriek init --profile python        # or: --profile dotnet-node
 ```
 
 `init` writes the onboarding surface from a bundled toolchain profile:
-`fabriek/pipeline.yaml`, the three agent files,
-`fabriek/.engine-version` (the exact installed engine version), any
-missing premise files, gitignore additions, and an env-file template. It
-detects solution files, `package.json` directories, lockfiles, README, and
-AGENTS.md, asks only what detection cannot answer, and refuses to overwrite
-an existing `fabriek/` directory. A consumer-authored profile file
-can be passed by path instead of a bundled name.
+`fabriek/pipeline.yaml`, the three agent files, any missing premise files,
+gitignore additions, and an env-file template. It detects solution files,
+`package.json` directories, lockfiles, README, and AGENTS.md, asks only what
+detection cannot answer, and refuses to overwrite an existing `fabriek/`
+directory. A consumer-authored profile file can be passed by path instead
+of a bundled name.
 
 `fabriek doctor --fast` probes the host and repo before you run:
-hard failures stop you here (engine pin mismatch, engine runtime
-availability, API version, git repo, `.env*` files); warnings print and
-continue. Any version is a valid pin: doctor prints one informational line
-when a newer release exists, and that line never fails the run.
-`fabriek upgrade [VERSION]` installs the latest engine release, or exactly
-the version you name, and rewrites the pin, so the host install and the
-committed pin converge in one explicit action. Run both yourself; the CLI
-never runs them for you.
+hard failures stop you here (engine runtime availability, API version, git
+repo, `.env*` files); warnings print and continue. Doctor prints one
+informational line when a newer release exists, and that line never fails
+the run. `fabriek upgrade [VERSION]` installs the latest engine release, or
+exactly the version you name. Run both yourself; the CLI never runs them for
+you.
 
 ## The agent files
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.metadata
 from pathlib import Path
 
 import yaml
@@ -80,8 +79,7 @@ def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     assert steps["test"].command == (
         '.venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"')
     assert cfg.profile == "python"
-    installed = importlib.metadata.version("fabriek")
-    assert (tmp_path / "fabriek" / ".engine-version").read_text().strip() == installed
+    assert not (tmp_path / "fabriek" / ".engine-version").exists()
     assert not (tmp_path / "trigger-fabriek.sh").exists()
     assert (tmp_path / "fabriek" / "sdk_agents" / "dev.agent.md").is_file()
 

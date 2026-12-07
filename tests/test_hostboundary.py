@@ -78,19 +78,18 @@ class TestToolingRelPaths:
         rels = tooling_rel_paths(cfg, pipeline, base, ws)
         assert rels == [
             "aidlc-docs",
-            "fabriek/.engine-version",
             "fabriek/agents",
             "fabriek/pipeline.yaml",
             "fabriek/shared/spec.yaml",
             "tools",
         ]
 
-    def test_engine_pin_is_tooling(self, tmp_path):
+    def test_engine_pin_is_not_tooling(self, tmp_path):
         ws = tmp_path / "ws"
         ws.mkdir()
         cfg = _cfg()
         rels = tooling_rel_paths(cfg, ws / "pipeline.yaml", ws, ws)
-        assert "fabriek/.engine-version" in rels
+        assert "fabriek/.engine-version" not in rels
         assert "trigger-fabriek.sh" not in rels
 
     def test_outside_workspace_paths_are_excluded(self, tmp_path):
