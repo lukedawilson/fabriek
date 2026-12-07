@@ -146,7 +146,9 @@ Text alternative:
 6. Otherwise the session plans the filtered archive:
    - Always exclude `.git`, gitignored paths, declared caches, the state
      directory, and the sync-excludes carried in the policy's `exclude_paths`.
-   - Resolve gitignored paths with `git check-ignore` against the workspace.
+   - Do not run a gitignore resolver: the gitignored paths, caches, and state
+     directory arrive in the core-supplied policy, and the plugin never seeds
+     caches or the state directory.
    - Use the optional exact-commit archive only when `commit_archive` is true,
      the worktree is clean, HEAD is a full commit, the remote is a public GitHub
      HTTPS remote, and the exact commit is reachable. Private, SSH, and unknown

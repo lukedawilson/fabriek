@@ -1,6 +1,6 @@
 # Workspace policy core prerequisites - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Add the core workspace-policy metadata that a remote backend needs, and move the shared command-runner and gitignore helpers into core so the policy and Docker use one implementation.
 

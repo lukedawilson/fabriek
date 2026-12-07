@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A public document loader contract under `fabriek.plugin.loaders`: `DocumentLoader`, `FanoutCapableLoader`, `DocumentLoaderRegistry`, `FanoutEntry`, `default_slug`, and `PluginUsageError`. Plugin-supplied fanout entries are validated before any worktree is created.
+- Backend open requests now carry a `workspace_policy` JSON string in `metadata`, resolved from the pipeline caches, sync excludes, declared read-write mounts, and the workspace gitignore rules. It is an additive metadata field; no public plugin class or capability changes.
 
 ### Changed
 

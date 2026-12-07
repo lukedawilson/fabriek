@@ -434,7 +434,9 @@ a second ignore resolver.
 Fields:
 
 - `format`: supported policy format, currently `1`.
-- `state_dir`: the local run state directory to exclude from the seed.
+- `state_dir`: the local run state directory to exclude from the seed. It is
+  an absolute host path, exempt from the inside-workspace rule, and never an
+  archive member.
 - `exclude_paths`: resolved sync-excludes, gitignored paths, and other exclusions.
 - `cache_paths`: declared caches from `PipelineConfig.caches`.
 - `write_paths`: the only local paths an export may apply.
@@ -459,14 +461,15 @@ Example:
 Invariants:
 
 - `format` must be supported. An unknown format fails loudly.
-- Every path is workspace-relative or an absolute host path that resolves inside
-  the workspace.
+- Every archive member path is workspace-relative; the absolute host
+  `state_dir` is exempt from the inside-workspace rule and is never an archive
+  member.
 - An archive member that is absolute, contains `..`, or resolves outside the
   workspace is rejected.
 - Mount modes are exactly `rw` or `ro`.
-- A step with no declaration mounts the workspace root read-write. Declared
-  read-only subpaths remain read-only and are rendered as read-only `subPath`
-  mounts.
+- A step with no mount declaration mounts nothing and contributes no write
+  path. A declared read-only subpath remains read-only and is rendered as a
+  read-only `subPath` mount.
 - A missing or malformed policy for a non-empty workspace is a loud
   `BackendConfigurationError`. Only the empty conformance workspace may resolve
   to an empty policy.
