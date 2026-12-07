@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -145,6 +146,9 @@ class Runtime:
     # unit-7: the one live run aggregate owned by _run_pipeline. Stage nodes
     # record their attempts here at the same boundary as backend execution.
     run: Run | None = None
+    # plan 091: the live backend's pre-action workspace export. Called before
+    # a host-side built-in marked workspace-reading; None = no live backend.
+    before_host_action: Callable[[], None] | None = None
     _attempt_backend_result: object | None = field(default=None, repr=False)
 
     def run_agent(self, agent_name: str, message: str,
@@ -1229,9 +1233,19 @@ def make_action_node(runtime: Runtime, step: StepConfig):
     exception fails the run (same as an agent's)."""
     if step.action in runtime.registry.actions:
         fn = runtime.registry.actions[step.action]
+        reads_workspace = step.action in runtime.registry.workspace_actions
 
         def node(state: dict) -> dict:
             try:
+                if reads_workspace:
+                    hook = runtime.before_host_action
+                    if hook is None:
+                        raise RuntimeError(
+                            f"host-side action {step.action!r} reads the "
+                            "workspace but no backend export hook is "
+                            "configured - the action cannot run on a stale "
+                            "workspace")
+                    hook()
                 return fn(state, step.params) or {}
             except Exception:
                 print(redact_values(traceback.format_exc(),

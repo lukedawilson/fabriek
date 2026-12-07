@@ -7,6 +7,7 @@ and router closures built from the pipeline config; the fixed policies
 import dataclasses
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -896,12 +897,63 @@ class TestSandboxedCommandNode:
         assert "notes" not in update
 
     def test_commit_action_never_routed(self, runtime, fake_sandbox):
+        hook_calls: list[str] = []
         cfg = make_cfg([{"name": "commit", "action": "commit",
                          "params": {"message": "m"}, "on_pass": "success"}])
-        rt = dataclasses.replace(runtime, cfg=cfg)
+        rt = dataclasses.replace(runtime, cfg=cfg,
+                                 before_host_action=lambda: hook_calls.append("hook"))
         node = make_action_node(rt, cfg.steps[0])
-        node(make_state(commit_allowed=False))
+        update = node(make_state(commit_allowed=False))
+        assert hook_calls == ["hook"]
+        assert update["verified_state"]["commit"] == (
+            "skipped: worktree dirty at run start")
         assert fake_sandbox.requests == []
+
+    def test_marked_action_hook_export_lands_in_the_commit(
+            self, runtime, tmp_path, monkeypatch):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init"], cwd=repo, check=True,
+                       capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"],
+                       cwd=repo, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=repo,
+                       check=True)
+        subprocess.run(["git", "config", "commit.gpgsign", "false"],
+                       cwd=repo, check=True)
+        (repo / "seed.txt").write_text("seed\n")
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-m", "seed"], cwd=repo, check=True,
+                       capture_output=True)
+        monkeypatch.chdir(repo)
+
+        registry = Registry()
+        registry.add_action("mark", lambda state, params: {},
+                            requires_workspace=True)
+        registry.add_action("commit", default_registry().actions["commit"],
+                            requires_workspace=True)
+        cfg = make_cfg([
+            {"name": "mark", "action": "mark", "on_pass": "commit"},
+            {"name": "commit", "action": "commit",
+             "params": {"message": "feat: {subject}"}, "on_pass": "success"},
+        ])
+
+        def export_hook() -> None:
+            (repo / "from-remote.txt").write_text("exported\n")
+
+        rt = dataclasses.replace(runtime, registry=registry, cfg=cfg,
+                                 before_host_action=export_hook)
+        make_action_node(rt, cfg.steps[0])(make_state())
+        commit_update = make_action_node(rt, cfg.steps[1])(
+            make_state(commit_allowed=True))
+
+        assert commit_update["verified_state"]["commit"].startswith("committed ")
+        tracked = subprocess.run(["git", "ls-files"], cwd=repo, check=True,
+                                 capture_output=True, text=True).stdout
+        assert "from-remote.txt" in tracked
+        log = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=repo,
+                             check=True, capture_output=True, text=True).stdout
+        assert "feat: plan plan.md" in log
 
 
 class TestProvisionStep:

@@ -108,7 +108,7 @@ None. This plan adds one call point and one capability check; it removes no prod
 4. Run `python tools/check_no_em_dash.py`, `tests/test_repo_ascii.py`, `compileall`, and `git diff --check`.
 5. Inspect the final diff for accidental import of `fabriek.backends` into core or engine outside the existing composition boundary.
 6. Verify `docs/plugin-api.md` no longer contradicts itself: export is not per step, close is called once, export may be called more than once including before a host-side action, the capability is required for host-action pipelines, failure raises while `exported=False` means completed no changes, close and orphan cleanup do not delete the only copy without a successful export or explicit abandonment, and no close/delete instructions remain at `:224` or `:441`. Verify the unit-14 business-logic-model note and its human-commit instruction. The unit-15 amendment is an entry condition, not just a note: before unit-15 construction starts, FR-15.20, FR-15.22, FR-15.12, FR-15.32, and the Q7 answer must be amended in the named requirement, question, state and draft plan files; the orphan reaper must re-adopt or export a preserved PVC before deletion; and unit 15 must include failed-export and export-twice tests.
-7. Before merge, the release owner records in the plan or release notes whether the changed export call count is a documentation clarification or a release-versioning event. This plan does not decide that disposition.
+7. Recorded on 2026-12-07: documentation clarification. The changed export call count clarifies the existing lifecycle, is not a release-versioning event, and requires no version bump. See Decision 11.
 
 ## Out of scope
 
@@ -135,6 +135,7 @@ This plan is preliminary work for unit 15. It must land before the Kubernetes pl
 8. `docs/plugin-api.md` documents the export-before-host-action obligation, that export may be called more than once, and that `ExportReport(exported=False)` is not an error.
 9. This plan amends the unit-15 requirement wording for FR-15.12, FR-15.20, FR-15.22, and FR-15.32 and the Q7 answer when unit 15 resumes, in `unit-15-requirements.md`, the question file, `aidlc-state.md`, and the draft unit-15 execution plan. It changes no public type, signature, or capability; the call-count change needs a compatibility note for existing plugins, and the release owner records the versioning disposition before merge.
 10. A backend must make export idempotent, raise on failure, treat `exported=False` as completed no changes, and not delete its only workspace copy unless a successful export has completed or the operator explicitly abandons it. Core does not add an atomic staging tree or a preserve-resources flag; a backend must not report success after a partial local write, and the operator owns cleanup of a partial local tree after a reported failure. The same preservation rule applies to close and orphan cleanup.
+11. Release disposition: documentation clarification. The public contract still requires export before a host-side action and at run end; the call-count change is recorded as a clarification, not a release-versioning event, and no version bump is required.
 
 ## Review findings (recorded ready)
 

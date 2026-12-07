@@ -114,6 +114,9 @@ def _refuse_workspace_resident(kind: str, ref: str, obj: object,
 class Registry:
     def __init__(self) -> None:
         self.actions: dict[str, Callable] = {}       # host-side built-ins only
+        # Host-side built-ins that read the workspace; the stage node asks the
+        # live backend to export before running them (plan 091).
+        self.workspace_actions: set[str] = set()
         self.sandbox_actions: dict[str, str] = {}    # sandbox-executed (script)
         self.document_loaders: list[DocumentLoader] = []
         self.cli_option_owners: dict[str, str] = {}  # option string -> loader name
@@ -125,12 +128,15 @@ class Registry:
         self._host_actions_open: bool = True
         self.workspace: Path | None = None
 
-    def add_action(self, name: str, fn: Callable) -> None:
+    def add_action(self, name: str, fn: Callable, *,
+                   requires_workspace: bool = False) -> None:
         """Register a host-side action ``(state, params) -> state update``.
 
         Trusted built-ins only: ``default_registry`` seals this path after
         registering ``commit``, so a consumer extension calling it is refused
-        - non-built-in actions must use ``add_sandbox_action``."""
+        - non-built-in actions must use ``add_sandbox_action``. A
+        workspace-reading action is marked so the stage node exports the
+        live backend's workspace before it runs."""
         if not self._host_actions_open:
             raise ValueError(
                 f"action {name!r} cannot register a host-side function - only "
@@ -140,6 +146,8 @@ class Registry:
         if name in self.actions or name in self.sandbox_actions:
             raise ValueError(f"Duplicate action name {name!r}")
         self.actions[name] = fn
+        if requires_workspace:
+            self.workspace_actions.add(name)
 
     def add_sandbox_action(self, name: str, script: str) -> None:
         """Register a sandbox-executed consumer action (020): a command-shaped
@@ -248,7 +256,7 @@ def default_registry() -> Registry:
     from .loaders import PlanDocumentLoader
 
     reg = Registry()
-    reg.add_action("commit", _actions.commit)
+    reg.add_action("commit", _actions.commit, requires_workspace=True)
     reg.add_document_loader(PlanDocumentLoader())
     reg.seal_host_actions()
     return reg

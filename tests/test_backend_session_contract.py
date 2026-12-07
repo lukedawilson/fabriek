@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from fabriek.core.backend import (
     BackendCancelledError,
     BackendCapabilities,
+    BackendCapabilityError,
     BackendCleanupError,
     BackendError,
     BackendExecutionError,
@@ -97,6 +98,45 @@ def test_export_and_cancel_run_when_supported(tmp_path):
     assert live.export().exported is True
     live.cancel("test")
     assert (session.exports, session.cancels) == (1, 1)
+
+
+def test_before_host_action_exports_on_every_call(tmp_path):
+    session = _Session()
+    live = LiveBackendSession(session, capabilities=session.backend_capabilities)
+    live.prepare(PrepareRequest(str(tmp_path), str(tmp_path)))
+    live.before_host_action()
+    live.before_host_action()
+    assert session.exports == 2
+
+
+def test_before_host_action_requires_the_export_capability(tmp_path):
+    session = _Session(BackendCapabilities(workspace_export=False))
+    live = LiveBackendSession(session, capabilities=session.backend_capabilities)
+    with pytest.raises(BackendCapabilityError, match="workspace_export"):
+        live.before_host_action()
+    assert session.exports == 0
+
+
+def test_before_host_action_surfaces_an_export_exception(tmp_path):
+    class _ExplodingExport(_Session):
+        async def export(self, request):
+            raise RuntimeError("remote export failed")
+
+    live = LiveBackendSession(_ExplodingExport())
+    with pytest.raises(BackendExecutionError, match="remote export failed"):
+        live.before_host_action()
+
+
+def test_before_host_action_accepts_a_false_export_report(tmp_path):
+    class _NoChanges(_Session):
+        async def export(self, request):
+            self.exports += 1
+            return ExportReport(exported=False, detail="no workspace changes")
+
+    session = _NoChanges()
+    live = LiveBackendSession(session, capabilities=session.backend_capabilities)
+    live.before_host_action()
+    assert session.exports == 1
 
 
 def test_provision_is_gated_only_on_setup_work():

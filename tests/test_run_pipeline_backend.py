@@ -9,6 +9,8 @@ command through it.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +19,9 @@ from fabriek.core.backend import (
     BackendCapabilities,
     BackendExecutionError,
 )
-from fabriek.engine.graph import run_pipeline
+from fabriek.core.config import load_config
+from fabriek.engine.graph import _run_pipeline, run_pipeline
+from fabriek.engine.registry import Registry
 from tests.support.host_backend import HostProcessBackendProvider
 
 HOST_YAML = """\
@@ -33,6 +37,23 @@ deps_policy: open
 steps:
   - name: run
     command: printf ok > host-out.txt
+    on_pass: success
+"""
+
+
+MARKED_ACTION_YAML = """\
+name: pre-host-action
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: TEST_LLM_KEY
+state_dir: .pr
+max_attempts: 2
+agents_dir: sdk_agents
+deps_policy: open
+steps:
+  - name: mark
+    action: mark
     on_pass: success
 """
 
@@ -95,9 +116,9 @@ class _RecordingProvider:
         return self.session
 
 
-def _args() -> argparse.Namespace:
-    return argparse.Namespace(plan=None, resume=None, max_attempts=None,
-                              no_viz=True)
+def _args(max_attempts=None) -> argparse.Namespace:
+    return argparse.Namespace(plan=None, resume=None,
+                              max_attempts=max_attempts, no_viz=True)
 
 
 def test_run_pipeline_selects_backend_and_drives_one_session(tmp_path,
@@ -120,6 +141,94 @@ def test_run_pipeline_selects_backend_and_drives_one_session(tmp_path,
     assert session.exports == 1
     assert session.closes == 1
     assert any("host-out.txt" in command for command in session.commands)
+
+
+def _marked_registry(action_events: list[str]) -> Registry:
+    registry = Registry()
+    registry.add_action("mark",
+                        lambda state, params: action_events.append("action") or {},
+                        requires_workspace=True)
+    registry.seal_host_actions()
+    return registry
+
+
+def test_run_pipeline_wires_the_pre_action_export_before_the_final_export(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(MARKED_ACTION_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    events: list[str] = []
+    provider = _RecordingProvider()
+    ok, attempts = run_pipeline(
+        "pipeline.yaml", _args(), backend_name="host",
+        backend_providers=[provider],
+        registry=_marked_registry(events))
+
+    assert (ok, attempts) == (True, 1)
+    assert events == ["action"]
+    session = provider.session
+    assert session is not None
+    assert session.exports == 2
+
+
+class _FailingPreActionExportSession(_RecordingSession):
+    async def export(self, request):
+        self.exports += 1
+        if self.exports == 1:
+            raise RuntimeError("pre-action export failed")
+        return await self._inner.export(request)
+
+
+class _FailingPreActionExportProvider(_RecordingProvider):
+    def open(self, request):
+        self.session = _FailingPreActionExportSession(
+            HostProcessBackendProvider().open(request))
+        return self.session
+
+
+def test_run_pipeline_fails_when_the_pre_action_export_raises(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(MARKED_ACTION_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    events: list[str] = []
+    provider = _FailingPreActionExportProvider()
+    ok, _attempts = run_pipeline(
+        "pipeline.yaml", _args(max_attempts=1), backend_name="host",
+        backend_providers=[provider],
+        registry=_marked_registry(events))
+
+    assert ok is False
+    assert events == []
+    session = provider.session
+    assert session is not None
+    assert session.exports == 2
+    assert session.closes == 1
+
+
+def test_run_pipeline_bare_sandbox_leaves_the_hook_unset_and_fails_loudly(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(MARKED_ACTION_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+    cfg = load_config("pipeline.yaml")
+    state_dir = repo / ".pr"
+    events: list[str] = []
+
+    ok, _attempts = _run_pipeline(
+        cfg, repo, _marked_registry(events), state_dir, 2, _args(), None,
+        SimpleNamespace(export_root=None), {}, [], None)
+
+    assert ok is False
+    assert events == []
 
 
 def test_run_pipeline_checkpoint_contains_step_attempts(tmp_path, monkeypatch):
