@@ -25,6 +25,7 @@ from .fanout import OUTCOME_PREFIX, PARENT_TOKEN_ENV, TOKEN_ENV
 from fabriek.backends.docker.backend import reap_orphaned_containers
 from fabriek.core.execution.boundary import isolation_state_dir
 from .cli_errors import report_error
+from fabriek.plugin.loaders import PluginUsageError
 from .loaders import mark_plan_completed
 from .registry import Registry, default_registry, load_extensions
 
@@ -567,6 +568,9 @@ def main(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
         return _dispatch(argv, keep_alive=keep_alive)
     except (SystemExit, KeyboardInterrupt):
         raise
+    except PluginUsageError as exc:
+        print(f"fabriek: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:
         return report_error(exc)
 

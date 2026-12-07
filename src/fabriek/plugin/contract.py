@@ -345,10 +345,12 @@ class BackendProvider(Protocol):
 
 @runtime_checkable
 class PluginRegistry(Protocol):
-    """The public registration surface an extension receives.
+    """The public registration surface a backend extension receives.
 
-    Document-only extensions may ignore the argument entirely; a backend
-    extension submits providers through ``add_backend``.
+    A backend extension submits providers through ``add_backend``. A document
+    loader uses ``DocumentLoaderRegistry`` from ``fabriek.plugin.loaders``
+    instead, because it registers loaders with ``add_document_loader`` rather
+    than providers with ``add_backend``.
     """
 
     def add_backend(self, provider: BackendProvider, *,
