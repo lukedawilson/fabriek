@@ -47,6 +47,7 @@ commands:
   copilot-login    Run the GitHub device flow and store the Copilot OAuth token.
   copilot-models   List the Copilot models available to this token's tier.
   fanout           Fan out across local sibling repos from a manifest.
+  backend          List or inspect registered backend plugins.
   report           Serve the run-history browser view (--markdown for text).
   run-status       Report the latest fabriek run.
   init             Write fabriek pipeline and agent files.
@@ -145,6 +146,10 @@ def _core_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="load secrets from a host env file outside the "
                              "workspace (default: the process environment)")
+    parser.add_argument("--backend", metavar="NAME", default=None,
+                        help="select a registered backend plugin by name "
+                             "(default: the pipeline's backend, then "
+                             "docker)")
     _add_version_flag(parser)
     return parser
 
@@ -160,6 +165,84 @@ def _registry_for(cfg_path: Path) -> tuple[Registry, PipelineConfig]:
     load_extensions(cfg.extensions, registry,
                     extensions_dir=cfg.extensions_dir, workspace=Path.cwd())
     return registry, cfg
+
+
+def _backend_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="fabriek backend",
+        description="List or inspect registered backend plugins.")
+    parser.add_argument("action", choices=("list", "inspect"),
+                        help="list every registered backend or inspect one")
+    parser.add_argument("name", nargs="?", default=None,
+                        help="backend name for inspect")
+    parser.add_argument("--pipeline", type=Path, default=None,
+                        help="pipeline whose extensions register backends "
+                             "(default: fabriek/pipeline.yaml when present)")
+    parser.add_argument("--json", action="store_true",
+                        help="emit machine-readable JSON")
+    return parser
+
+
+def _backend_descriptor_rows(pipeline: Path | None):
+    from .compose import build_backend_registry
+
+    registry = default_registry()
+    target = pipeline
+    if target is None and _DEFAULT_PIPELINE.is_file():
+        target = _DEFAULT_PIPELINE
+    if target is not None and target.is_file():
+        cfg = load_config(target)
+        load_extensions(cfg.extensions, registry,
+                        extensions_dir=cfg.extensions_dir, workspace=Path.cwd())
+    built = build_backend_registry(
+        registry.backend_providers,
+        descriptors=registry.backend_descriptors)
+    return built, built.descriptors()
+
+
+def _capability_names(descriptor) -> str:
+    names = ["cancellation", "workspace_import", "workspace_export",
+             "remote_durable_status"]
+    return ",".join(name for name in names
+                    if getattr(descriptor.capabilities, name, False))
+
+
+def _run_backend(argv: list[str]) -> int:
+    args = _backend_parser().parse_args(argv)
+    registry, descriptors = _backend_descriptor_rows(args.pipeline)
+    if args.action == "list":
+        if args.json:
+            print(json.dumps({"backends": [
+                {"name": d.name, "api_version": d.api_version,
+                 "capabilities": _capability_names(d), "source": d.source}
+                for d in descriptors]}, sort_keys=True))
+        else:
+            for d in descriptors:
+                print(f"{d.name} api={d.api_version} "
+                      f"capabilities={_capability_names(d) or '-'} "
+                      f"source={d.source or '-'}")
+        return 0
+    if not args.name:
+        print("backend inspect requires a backend NAME", file=sys.stderr)
+        return 2
+    try:
+        descriptor = registry.descriptor(args.name)
+    except ValueError as exc:
+        print(f"fabriek: {exc}", file=sys.stderr)
+        return 1
+    payload = {
+        "name": descriptor.name,
+        "api_version": descriptor.api_version,
+        "capabilities": _capability_names(descriptor),
+        "module_ref": descriptor.module_ref,
+        "source": descriptor.source,
+    }
+    if args.json:
+        print(json.dumps(payload, sort_keys=True))
+    else:
+        for key, value in payload.items():
+            print(f"{key}: {value}")
+    return 0
 
 
 def _containers_parser() -> argparse.ArgumentParser:
@@ -406,6 +489,7 @@ def _probe_parser() -> argparse.ArgumentParser:
     probe.add_argument("--max-attempts", default=None)
     probe.add_argument("--viz-port", default=None)
     probe.add_argument("--env", default=None)
+    probe.add_argument("--backend", default=None)
     probe.add_argument("--no-viz", action="store_true")
     probe.add_argument("--dry-run", action="store_true")
     _add_version_flag(probe)
@@ -500,6 +584,8 @@ def _dispatch(argv: list[str] | None = None, *, keep_alive: bool = True) -> int:
         return 0
     if argv and argv[0] == "claude-login":
         return _run_claude_login(argv[1:])
+    if argv and argv[0] == "backend":
+        return _run_backend(argv[1:])
     if argv and argv[0] == "containers":
         return _run_containers(argv[1:])
     if argv and argv[0] == "copilot-login":

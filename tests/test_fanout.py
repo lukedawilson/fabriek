@@ -750,6 +750,17 @@ class TestRunFanoutUsage:
         assert run_fanout(["--plan", "a.md", "--plan", "b.md"]) == 2
         assert "no pipeline" in capsys.readouterr().err
 
+    def test_pipeline_default_backend_is_validated_before_planning(
+            self, repo, monkeypatch, capsys):
+        pipeline = repo / "fabriek" / "pipeline.yaml"
+        pipeline.write_text(MINIMAL_YAML + "backend: missing\n")
+        monkeypatch.chdir(repo)
+        code = run_fanout(["fabriek/pipeline.yaml", "--dry-run"])
+        assert code == 2
+        assert "unknown backend 'missing'" in capsys.readouterr().err
+        assert not list(repo.parent.glob("fanout-*"))
+        assert _git(repo, "branch", "--list", "loop/fanout/*").stdout.strip() == ""
+
     def test_single_entry_is_valid(self, repo, monkeypatch, capsys):
         monkeypatch.chdir(repo)
         code = run_fanout(["fabriek/pipeline.yaml",

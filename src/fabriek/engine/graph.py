@@ -25,7 +25,13 @@ from .agents import validate_agent_contracts
 from fabriek.core.execution.companions import CompanionSet, resolve_companions
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
-from fabriek.core.backend import BackendOpenRequest, PrepareRequest
+from fabriek.core.backend import (
+    BackendError,
+    BackendExecutionError,
+    BackendOpenRequest,
+    PluginConfig,
+    PrepareRequest,
+)
 from . import compose
 from .fanout import (
     FANOUT_AUTO_OPEN_ENV,
@@ -248,7 +254,7 @@ def _terminal_run(final: dict, live: Run | None = None) -> Run:
 
 def run_pipeline(cfg_path, args, *, viz_bus=None,
                  registry: Registry | None = None,
-                 backend_name: str = "docker",
+                 backend_name: str | None = None,
                  backend_providers=None) -> tuple[bool, int]:
     """Load a pipeline YAML, resolve docs via the selected document loader,
     and run the graph to completion. Returns (success, attempts) - the
@@ -310,13 +316,29 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
     # the export.
     # 042 D3: startup is close-protected - a post-create provision failure
     # must still reach close() and reap the container it created.
-    backends = compose.build_backend_registry(backend_providers)
-    provider = compose.select_backend(backends, backend_name)
-    session = provider.open(BackendOpenRequest(
-        run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
-        state_dir=str(state_dir),
-        metadata={"pipeline_path": str(cfg_path)}))
-    live = compose.LiveBackendSession(session)
+    providers = [*registry.backend_providers, *(backend_providers or ())]
+    backends = compose.build_backend_registry(
+        providers, descriptors=registry.backend_descriptors)
+    if backend_name is not None:
+        selection = compose.BackendSelection.resolve(cli=backend_name)
+    else:
+        selection = compose.resolve_backend_selection(
+            cli=getattr(args, "backend", None),
+            pipeline=getattr(cfg, "backend", None))
+    provider = compose.select_backend(backends, selection.name)
+    try:
+        session = provider.open(BackendOpenRequest(
+            run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
+            state_dir=str(state_dir),
+            config=PluginConfig(dict(getattr(cfg, "backend_config", {}) or {})),
+            metadata={"pipeline_path": str(cfg_path)}))
+    except BackendError:
+        raise
+    except Exception as exc:
+        raise BackendExecutionError(
+            f"backend {selection.name!r} open failed: {exc}") from exc
+    live = compose.LiveBackendSession(
+        session, capabilities=getattr(provider, "capabilities", None))
     try:
         live.prepare(PrepareRequest(workspace=str(Path.cwd()),
                                     state_dir=str(state_dir)))

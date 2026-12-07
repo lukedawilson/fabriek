@@ -20,6 +20,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
+from fabriek.plugin.contract import (
+    BackendCapabilities,
+    BackendProvider,
+    PluginDescriptor,
+    check_api_version,
+)
+
 
 class DocumentLoader(Protocol):
     """Supplies the pipeline's doc bundle + subject. Selected by its CLI
@@ -141,6 +148,9 @@ class Registry:
         self.document_loaders: list[DocumentLoader] = []
         self.cli_option_owners: dict[str, str] = {}  # option string -> loader name
         self.cli_dests: dict[str, str] = {}  # argparse dest -> loader name
+        self.backend_providers: list[BackendProvider] = []
+        self.backend_descriptors: list[PluginDescriptor] = []
+        self._backend_names: set[str] = set()
         self._loading_extension: str | None = None
         self._host_actions_open: bool = True
         self.workspace: Path | None = None
@@ -181,6 +191,38 @@ class Registry:
         """Close the host-side action path - call after the built-ins are
         registered, before any consumer extension loads."""
         self._host_actions_open = False
+
+    def add_backend(self, provider: BackendProvider, *,
+                    source: str | None = None) -> None:
+        """Register one backend provider through the public plugin path.
+
+        The provider module is audited, the declared public API major version
+        and capabilities are checked, and only then is the provider recorded.
+        Registration is atomic: a failed check leaves no partial entry. The
+        mandatory log stream belongs to the session and is checked when the
+        session opens.
+        """
+        from .plugin_audit import audit_provider
+
+        name = getattr(provider, "name", "")
+        if not name or name != name.strip():
+            raise ValueError(
+                f"backend provider name {name!r} is not a valid identifier")
+        if name in self._backend_names:
+            raise ValueError(
+                f"duplicate backend name {name!r} "
+                f"(registered: {sorted(self._backend_names)})")
+        audit_provider(provider, source=source)
+        check_api_version(getattr(provider, "api_version", None), name=name)
+        capabilities = getattr(provider, "capabilities", None)
+        if not isinstance(capabilities, BackendCapabilities):
+            raise ValueError(
+                f"backend {name!r} must declare BackendCapabilities")
+        owner = source or self._loading_extension or "plugin"
+        descriptor = PluginDescriptor.from_provider(provider, source=owner)
+        self._backend_names.add(name)
+        self.backend_providers.append(provider)
+        self.backend_descriptors.append(descriptor)
 
     def add_document_loader(self, loader: DocumentLoader) -> None:
         pairs = _contributed_options(loader)
@@ -271,6 +313,13 @@ def load_extensions(refs: list[str], registry: Registry, *,
             # Engine-bundled modules are trusted built-ins (guarded by
             # check_orchestrator_install) and skip this refusal.
             if not _is_engine_bundled(module_name):
+                # Public import audit runs BEFORE the origin lookup: a dotted
+                # ``find_spec`` imports the parent package first, so auditing
+                # only after it would execute ``pkg/__init__.py`` before an
+                # offending sibling module could be rejected.
+                from .plugin_audit import audit_ref
+
+                audit_ref(module_name)
                 _refuse_workspace_resident_file(
                     "extension", ref, _module_origin(module_name),
                     registry.workspace)

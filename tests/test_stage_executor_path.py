@@ -113,9 +113,10 @@ class _HostSandboxBridge:
         self._session = session
         self.export_root = None
 
-    def prepare(self):
+    def prepare(self, workspace):
         asyncio.run(self._session.prepare(
-            PrepareRequest(workspace=os.getcwd(), state_dir=os.getcwd())))
+            PrepareRequest(workspace=str(workspace),
+                           state_dir=str(workspace))))
         self.export_root = self._session.root
 
     def execute_prepared(self, request):
@@ -143,10 +144,10 @@ def test_host_backend_runs_a_real_stage_through_composition(tmp_path):
     registry = build_backend_registry([HostProcessBackendProvider()])
     provider = select_backend(registry, "host")
     session = registry.open(
-        "host", BackendOpenRequest(run_id="r1", workspace=os.getcwd(),
+        "host", BackendOpenRequest(run_id="r1", workspace=str(tmp_path),
                                    state_dir=str(tmp_path)))
     bridge = _HostSandboxBridge(session)
-    bridge.prepare()
+    bridge.prepare(tmp_path)
 
     cfg = _cfg([{"name": "test", "command": "printf ok > out.txt",
                  "on_pass": "success"}])
@@ -159,7 +160,7 @@ def test_host_backend_runs_a_real_stage_through_composition(tmp_path):
 
     try:
         assert update["step_verdicts"]["test"] == "pass"
-        assert os.path.exists(os.path.join(session.root, "out.txt"))
+        assert (tmp_path / "out.txt").exists()
         assert run.snapshot().status.value == "SUCCEEDED"
     finally:
         bridge.close()

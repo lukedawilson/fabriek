@@ -19,6 +19,9 @@ FORBIDDEN_INTERNAL = (
     "fabriek_kubernetes",
 )
 
+# Unit 14: core may depend on the self-contained public plugin contract.
+ALLOWED_PUBLIC = ("fabriek.plugin",)
+
 EXEMPT_EXTERNAL = {
     "config.py",  # established PyYAML/Pydantic dependency
 }
@@ -70,7 +73,9 @@ def test_core_never_imports_an_adapter_engine_viz_or_reporting():
             if module.startswith(FORBIDDEN_INTERNAL):
                 offenders.append((path.name, module))
             elif module.startswith("fabriek.") and not module.startswith(
-                    "fabriek.core"):
+                    "fabriek.core") and not any(
+                        module == allowed or module.startswith(allowed + ".")
+                        for allowed in ALLOWED_PUBLIC):
                 offenders.append((path.name, module))
     assert offenders == [], offenders
 

@@ -37,10 +37,13 @@ def test_execution_request_carries_no_verdict_or_retry():
 
 def test_capabilities_defaults_and_supports():
     caps = BackendCapabilities()
-    assert caps.supports("execute") and caps.supports("provision")
+    assert caps.supports("cancellation") and caps.supports("workspace_export")
+    assert caps.supports("workspace_import") is False
     assert caps.supports("remote_durable_status") is False
     assert BackendCapabilities(remote_durable_status=True).supports(
         "remote_durable_status") is True
+    assert BackendCapabilities(workspace_export=False).supports(
+        "workspace_export") is False
 
 
 def test_typed_errors_are_backend_errors_with_distinct_codes():

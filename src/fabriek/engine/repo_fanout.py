@@ -638,6 +638,9 @@ def _parser() -> argparse.ArgumentParser:
                              "ephemeral port of their own")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every repo child")
+    parser.add_argument("--backend", metavar="NAME", default=None,
+                        help="select one registered backend for the whole "
+                             "fanout invocation")
     return parser
 
 
@@ -647,7 +650,8 @@ def _shared_flags(args: argparse.Namespace) -> tuple[str, ...]:
 
 
 def _child_shared_flags(args: argparse.Namespace, *,
-                        page_active: bool) -> tuple[str, ...]:
+                        page_active: bool,
+                        backend: str | None = None) -> tuple[str, ...]:
     """The flags forwarded to every repo child.
 
     A page-active parent hands each child ``--viz-port 0`` so the child graph
@@ -655,6 +659,8 @@ def _child_shared_flags(args: argparse.Namespace, *,
     history server or falling back through the listener sweep.
     """
     flags = list(_shared_flags(args))
+    if backend and backend != "docker" and "--backend" not in flags:
+        flags.extend(["--backend", backend])
     if not page_active:
         return tuple(flags)
     stripped: list[str] = []
@@ -667,6 +673,54 @@ def _child_shared_flags(args: argparse.Namespace, *,
         index += 1
     stripped.extend(["--viz-port", "0"])
     return tuple(stripped)
+
+
+def _pipeline_default_backend(path: Path) -> str:
+    """Read only the pipeline's backend default.
+
+    The child process validates the full pipeline. The parent only needs the
+    declared backend before it records the fanout aggregate, so a partial
+    fixture pipeline must not fail here for unrelated missing fields.
+    """
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("pipeline config must be a mapping")
+    name = data.get("backend")
+    if name is None:
+        return "docker"
+    if not isinstance(name, str) or not name:
+        raise ValueError("pipeline backend must be a non-empty string")
+    return name
+
+
+def _resolve_repo_backend(repos: list[ResolvedRepo],
+                           cli_backend: str | None) -> str:
+    """One backend for the whole invocation, from the CLI or every pipeline.
+
+    A child inherits its own pipeline's ``backend`` default when the parent
+    forwards no flag, so the parent must resolve the same default before it
+    records the fanout aggregate. Mixed defaults are rejected instead of
+    silently producing a fanout that spans backends.
+    """
+    if cli_backend:
+        return cli_backend
+    selected: dict[str, list[str]] = {}
+    for repo in repos:
+        try:
+            name = _pipeline_default_backend(repo.path / repo.pipeline)
+        except (OSError, yaml.YAMLError, ValueError) as exc:
+            raise RepoFanoutUsageError(
+                f"repo {repo.name!r}: cannot load pipeline "
+                f"{repo.pipeline!r}: {exc}") from exc
+        selected.setdefault(name, []).append(repo.name)
+    if len(selected) > 1:
+        detail = "; ".join(
+            f"{name}: {', '.join(names)}"
+            for name, names in sorted(selected.items()))
+        raise RepoFanoutUsageError(
+            "repos select different backends (" + detail + "); pass "
+            "--backend NAME to choose one")
+    return next(iter(selected), "docker")
 
 
 def _manifest_entry_count(repos: list[ResolvedRepo]) -> int:
@@ -721,7 +775,9 @@ def _run_repo_fanout(argv: list[str]) -> int:
     worktree_root = (Path(args.worktree_root).expanduser().resolve()
                      if args.worktree_root is not None else None)
     page_active = not args.dry_run and not args.no_viz
-    shared = _child_shared_flags(args, page_active=page_active)
+    backend = _resolve_repo_backend(repos, args.backend)
+    shared = _child_shared_flags(args, page_active=page_active,
+                                 backend=backend)
 
     if args.dry_run:
         return _dry_run(repos, base_ref=args.base_ref,
@@ -730,7 +786,8 @@ def _run_repo_fanout(argv: list[str]) -> int:
 
     auto_open = _manifest_entry_count(repos) == 1
     fanout_id = new_fanout_id()
-    aggregate = Fanout.plan([], backend_name="container", fanout_id=fanout_id)
+    aggregate = Fanout.plan(
+        [], backend_name=backend, fanout_id=fanout_id)
     progress = FanoutProgress(
         fanout_id, [ProgressRepo(repo.name, repo.path) for repo in repos],
         aggregate=aggregate)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
+from pathlib import Path
 
 import pytest
 
@@ -21,29 +21,30 @@ from tests.support.host_backend import (
 )
 
 
-def _request() -> BackendOpenRequest:
-    return BackendOpenRequest(run_id="r1", workspace=os.getcwd(),
-                              state_dir=os.getcwd())
+def _request(workspace: Path) -> BackendOpenRequest:
+    return BackendOpenRequest(run_id="r1", workspace=str(workspace),
+                              state_dir=str(workspace))
 
 
-def _session() -> HostProcessBackendSession:
-    session = HostProcessBackendProvider().open(_request())
-    asyncio.run(session.prepare(PrepareRequest(os.getcwd(), os.getcwd())))
+def _session(workspace: Path) -> HostProcessBackendSession:
+    session = HostProcessBackendProvider().open(_request(workspace))
+    asyncio.run(session.prepare(
+        PrepareRequest(str(workspace), str(workspace))))
     return session
 
 
-def test_registration_and_selection_through_real_registry():
+def test_registration_and_selection_through_real_registry(tmp_path):
     registry = build_backend_registry([HostProcessBackendProvider()])
     assert "host" in registry.names()
-    session = registry.open("host", _request())
+    session = registry.open("host", _request(tmp_path))
     assert isinstance(session, HostProcessBackendSession)
 
 
-def test_session_lifecycle_prepare_provision_execute_export_close():
-    session = _session()
+def test_session_lifecycle_prepare_provision_execute_export_close(tmp_path):
+    session = _session(tmp_path)
     try:
         asyncio.run(session.provision("printf setup > setup.txt", {}))
-        assert os.path.exists(os.path.join(session.root, "setup.txt"))
+        assert (tmp_path / "setup.txt").exists()
         result = asyncio.run(session.execute(
             ExecutionRequest(command="printf hello")))
         assert result.exit_code == 0 and result.stdout == "hello"
@@ -55,8 +56,8 @@ def test_session_lifecycle_prepare_provision_execute_export_close():
         assert session._root is None
 
 
-def test_nonzero_exit_is_reported_not_raised():
-    session = _session()
+def test_nonzero_exit_is_reported_not_raised(tmp_path):
+    session = _session(tmp_path)
     try:
         result = asyncio.run(session.execute(
             ExecutionRequest(command="exit 3")))
@@ -65,10 +66,10 @@ def test_nonzero_exit_is_reported_not_raised():
         asyncio.run(session.close())
 
 
-def test_provision_failure_is_a_typed_backend_error():
+def test_provision_failure_is_a_typed_backend_error(tmp_path):
     from fabriek.core.backend import BackendError
 
-    session = _session()
+    session = _session(tmp_path)
     try:
         with pytest.raises(BackendError, match="host provision failed"):
             asyncio.run(session.provision("exit 2", {}))
@@ -76,8 +77,8 @@ def test_provision_failure_is_a_typed_backend_error():
         asyncio.run(session.close())
 
 
-def test_timeout_is_bounded_and_reported():
-    session = _session()
+def test_timeout_is_bounded_and_reported(tmp_path):
+    session = _session(tmp_path)
     try:
         result = asyncio.run(session.execute(
             ExecutionRequest(command="sleep 5", timeout=0.2)))
@@ -87,8 +88,8 @@ def test_timeout_is_bounded_and_reported():
         asyncio.run(session.close())
 
 
-def test_timeout_kills_a_process_that_ignores_sigterm():
-    session = _session()
+def test_timeout_kills_a_process_that_ignores_sigterm(tmp_path):
+    session = _session(tmp_path)
 
     async def bounded_execute():
         return await asyncio.wait_for(
@@ -104,8 +105,8 @@ def test_timeout_kills_a_process_that_ignores_sigterm():
         asyncio.run(session.close())
 
 
-def test_close_is_idempotent_and_cancel_cleanup():
-    session = _session()
+def test_close_is_idempotent_and_cancel_cleanup(tmp_path):
+    session = _session(tmp_path)
     asyncio.run(session.cancel("ctrl+c"))
     asyncio.run(session.close())
     asyncio.run(session.close())

@@ -28,8 +28,8 @@ from fabriek.engine.compose import build_backend_registry, select_backend
 from tests.support.host_backend import HostProcessBackendProvider
 
 
-def _open_request(state_dir: str) -> BackendOpenRequest:
-    return BackendOpenRequest(run_id="r1", workspace=os.getcwd(),
+def _open_request(state_dir: str, workspace) -> BackendOpenRequest:
+    return BackendOpenRequest(run_id="r1", workspace=str(workspace),
                               state_dir=state_dir)
 
 
@@ -44,13 +44,13 @@ def test_run_start_records_identity_subject_pipeline_and_budget():
 def test_minimal_real_pipeline_through_registry_run_and_executor(tmp_path):
     registry = build_backend_registry([HostProcessBackendProvider()])
     provider = select_backend(registry, "host")
-    session = registry.open("host", _open_request(str(tmp_path)))
+    session = registry.open("host", _open_request(str(tmp_path), tmp_path))
     executor = StepExecutor()
     run = Run.start("subject", "pipeline.yaml", 2, run_id="r1")
 
-    asyncio.run(session.prepare(_prepare(tmp_path)))
+    asyncio.run(session.prepare(_prepare(tmp_path, tmp_path)))
     asyncio.run(executor.provision(session, "printf ready > ready.txt"))
-    assert os.path.exists(os.path.join(session.root, "ready.txt"))
+    assert (tmp_path / "ready.txt").exists()
 
     attempt = run.begin_step("test")
     result = asyncio.run(executor.execute(
@@ -69,16 +69,17 @@ def test_minimal_real_pipeline_through_registry_run_and_executor(tmp_path):
     assert snapshot.step_results[0].backend_name == "host"
 
 
-def _prepare(state_dir):
+def _prepare(state_dir, workspace):
     from fabriek.core.backend import PrepareRequest
-    return PrepareRequest(workspace=os.getcwd(), state_dir=str(state_dir))
+    return PrepareRequest(workspace=str(workspace),
+                          state_dir=str(state_dir))
 
 
-def test_nonzero_step_never_reports_passed():
+def test_nonzero_step_never_reports_passed(tmp_path):
     run = Run.start("s", "p", 2, run_id="r1")
     registry = build_backend_registry([HostProcessBackendProvider()])
-    session = registry.open("host", _open_request("/tmp"))
-    asyncio.run(session.prepare(_prepare("/tmp")))
+    session = registry.open("host", _open_request(str(tmp_path), tmp_path))
+    asyncio.run(session.prepare(_prepare(tmp_path, tmp_path)))
     attempt = run.begin_step("test")
     result = asyncio.run(StepExecutor().execute(
         session, ExecutionRequest(command="exit 7")))
@@ -308,15 +309,16 @@ def test_interruption_checkpoint_update_does_not_duplicate_an_attempt():
         second.to_record().to_dict()]
 
 
-def test_minimal_real_pipeline_through_registry_run_and_executor_records_attempt():
+def test_minimal_real_pipeline_through_registry_run_and_executor_records_attempt(
+        tmp_path):
     from fabriek.engine.compose import build_backend_registry, select_backend
     from tests.support.host_backend import HostProcessBackendProvider
 
     registry = build_backend_registry([HostProcessBackendProvider()])
     provider = select_backend(registry, "host")
     session = registry.open("host", BackendOpenRequest(
-        run_id="r1", workspace=os.getcwd(), state_dir="/tmp"))
-    asyncio.run(session.prepare(_prepare("/tmp")))
+        run_id="r1", workspace=str(tmp_path), state_dir=str(tmp_path)))
+    asyncio.run(session.prepare(_prepare(tmp_path, tmp_path)))
     run = Run.start("s", "p", 2, run_id="r1")
     attempt = run.begin_step("test")
     result = asyncio.run(session.execute(ExecutionRequest(command="printf ok")))
@@ -342,8 +344,13 @@ def test_terminal_hydration_from_checkpoint_carries_finished_at():
 def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
     """Construction must not touch the backend's lazy sandbox property: the
     startup factory runs for the first time inside prepare, so its errors are
-    neither raised before the close-protected block nor swallowed."""
-    from fabriek.core.backend import PrepareRequest, PreparedWorkspace
+    neither raised before the close-protected block nor swallowed. The
+    boundary wraps the plugin exception in the public backend taxonomy."""
+    from fabriek.core.backend import (
+        BackendExecutionError,
+        PrepareRequest,
+        PreparedWorkspace,
+    )
     from fabriek.engine.compose import LiveBackendSession
 
     class _LazySandboxSession:
@@ -351,6 +358,10 @@ def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
 
         def __init__(self):
             self.sandbox_reads = 0
+
+        async def logs(self):
+            for _event in ():
+                yield _event
 
         @property
         def sandbox(self):
@@ -365,7 +376,7 @@ def test_live_session_defers_the_sandbox_until_prepare(tmp_path):
     live = LiveBackendSession(session)
     assert session.sandbox_reads == 0
     assert live.infra_error is None
-    with pytest.raises(RuntimeError, match="before prepare"):
+    with pytest.raises(BackendExecutionError, match="before prepare"):
         live.prepare(PrepareRequest(workspace=str(tmp_path),
                                     state_dir=str(tmp_path)))
     assert session.sandbox_reads == 1

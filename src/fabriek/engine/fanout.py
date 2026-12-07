@@ -1044,6 +1044,13 @@ def _run_fanout(argv: list[str]) -> int:
         argv = [*argv, *translate_manifest_runs(registry, runs_json)]
     parser = build_fanout_parser(registry, argv)
     args = parser.parse_args(argv)
+    selected_backend = (getattr(args, "backend", None)
+                        or getattr(cfg, "backend", None)
+                        or "docker")
+    try:
+        validate_backend_selection(registry, selected_backend)
+    except ValueError as exc:
+        raise FanoutUsageError(str(exc)) from exc
     if args.worktree_prefix is not None:
         validate_worktree_prefix(args.worktree_prefix)
     if explicit is None and args.pipeline is not None:
@@ -1092,11 +1099,14 @@ def _run_fanout(argv: list[str]) -> int:
     fanout_id = new_fanout_id()
     # One aggregate owns the fanout's entries after `plan` selects the single
     # backend; the progress store is its writer and page projection.
+    # Record the backend the invocation will actually use: the CLI flag
+    # wins, then the pipeline default, then the built-in default.
     aggregate = Fanout.plan(
         [FanoutEntry(repo=repo_root.name, slug=item.entry.slug,
                      label=item.entry.label, branch=item.branch)
          for item in plan.entries],
-        backend_name="container", fanout_id=fanout_id)
+        backend_name=selected_backend,
+        fanout_id=fanout_id)
     progress = FanoutProgress(
         fanout_id, [ProgressRepo(repo_root.name, repo_root)],
         aggregate=aggregate)
@@ -1118,6 +1128,19 @@ def _run_fanout(argv: list[str]) -> int:
             repo_id=str(repo_root))
     finally:
         history[0].shutdown()
+
+
+def validate_backend_selection(registry: Registry,
+                               name: str | None) -> None:
+    """Fail loudly on an unknown backend before any run is created."""
+    if name is None:
+        return
+    from .compose import build_backend_registry, select_backend
+
+    built = build_backend_registry(
+        registry.backend_providers,
+        descriptors=registry.backend_descriptors)
+    select_backend(built, name)
 
 
 def _fanout_parser() -> argparse.ArgumentParser:
@@ -1152,6 +1175,9 @@ def _fanout_parser() -> argparse.ArgumentParser:
                              "port of their own")
     parser.add_argument("--env", metavar="FILE", default=None,
                         help="host env file forwarded to every child run")
+    parser.add_argument("--backend", metavar="NAME", default=None,
+                        help="select one registered backend for the whole "
+                             "fanout invocation")
     return parser
 
 
@@ -1165,6 +1191,8 @@ def _shared_flags(args: argparse.Namespace) -> tuple[str, ...]:
         flags.append("--no-viz")
     if getattr(args, "viz_port", None) is not None:
         flags.extend(["--viz-port", str(args.viz_port)])
+    if getattr(args, "backend", None) is not None:
+        flags.extend(["--backend", str(args.backend)])
     return tuple(flags)
 
 

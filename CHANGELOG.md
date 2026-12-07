@@ -10,10 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - Run state moves to `loop-checkpoints-v2.sqlite` under `state_dir`. V2 never opens the legacy `loop-checkpoints.sqlite`; v1 run history and checkpoints are ignored, not migrated, rewritten, or deleted. A single warning at run start names the legacy path, and history reads only v2-created runs.
-- The shared run, step, fanout, and view models move behind `fabriek.core` contracts. The backend boundary is an internal async contract with a run-scoped session; the container backend is the only supported production backend. There is no public plugin API, no backend CLI flag, and no environment selector in this release.
+- The shared run, step, fanout, and view models move behind `fabriek.core` contracts. The backend boundary is an async contract with a run-scoped session. The container backend remains the built-in production default; a public backend plugin API (`fabriek.plugin`), `--backend` selection, and `backend list`/`backend inspect` diagnostics are additive, and the bundled local host-process plugin is trusted local execution rather than a production default.
 
 ### Added
 
+- A public backend plugin API under `fabriek.plugin`: provider and session protocols, immutable request/result/capability/log/config value types, an error taxonomy, explicit `extensions:` registration with a static import audit, `--backend` selection plus `backend list`/`backend inspect`, the in-repo `run_conformance` seam, and a bundled trusted local host-process plugin that runs through the same path.
 - A test-only host-process backend under `tests/support/` selects through the real registry and factory and runs a minimal pipeline through the shared orchestration and step executor.
 - Property-based tests cover run projection round trips, step outcome invariants, attempt identity, fanout aggregation, registry uniqueness, snapshot consistency, execution request/result facts, step-result stability, and view payload stability.
 

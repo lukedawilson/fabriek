@@ -14,7 +14,8 @@ from fabriek.engine.compose import build_backend_registry, select_backend
 
 class _HostProvider:
     name = "host"
-    capabilities = BackendCapabilities(export=False)
+    api_version = 1
+    capabilities = BackendCapabilities(workspace_export=False)
 
     def open(self, request: BackendOpenRequest):
         return object()
@@ -29,7 +30,7 @@ def test_default_registry_registers_container_backend():
 def test_extra_provider_is_registered_through_the_same_path():
     registry = build_backend_registry([_HostProvider()])
     assert set(registry.names()) == {"docker", "host"}
-    assert select_backend(registry, "host").capabilities.export is False
+    assert select_backend(registry, "host").capabilities.workspace_export is False
 
 
 def test_unknown_backend_fails_loudly():

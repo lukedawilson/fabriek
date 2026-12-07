@@ -58,6 +58,7 @@ nav:
   - Architecture: architecture.md
   - CLI: cli.md
   - pipeline.yaml: pipeline.md
+  - Backend plugins: plugin-api.md
   - LLM providers: llm-providers.md
   - Authoring a loop: authoring.md
   - Setup and troubleshooting: setup.md

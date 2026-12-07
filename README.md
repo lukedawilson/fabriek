@@ -138,6 +138,7 @@ policy, named LLM profiles - is in the
 | [Architecture](https://fabriek.io/architecture/) | The five layers, one full run end to end, and the host-boundary security model |
 | [CLI](https://fabriek.io/cli/) | Run flags, resuming, the live view, reports, container management, and onboarding commands |
 | [pipeline.yaml](https://fabriek.io/pipeline/) | The complete configuration reference: steps, isolation, secrets, networking, dependency policy |
+| [Backend plugins](https://fabriek.io/plugin-api/) | The public backend plugin API: contract, registration, lifecycle, conformance, and an AKS walkthrough |
 | [LLM providers](https://fabriek.io/llm-providers/) | OpenAI-compatible endpoints (OpenAI, DeepSeek, and others), the GitHub Copilot subscription, and the Claude subscription |
 | [LLM credentials for installers](https://fabriek.io/install-for-agents/) | The credential decision tree: API key, Copilot subscription, or Claude subscription, with the exact `llm:` block for each |
 | [Authoring a loop](https://fabriek.io/authoring/) | From `init` to a committed pipeline: agent files, stage lineup, adaptation checklist |

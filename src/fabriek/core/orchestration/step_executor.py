@@ -55,9 +55,8 @@ class StepExecutor:
                         env: Mapping[str, str] | None = None) -> None:
         if not setup_cmd:
             return
-        caps = getattr(session, "backend_capabilities", None)
-        if caps is not None and not caps.provision:
-            raise ValueError("backend does not support provisioning")
+        # Provision is a lifecycle method gated only on whether setup work
+        # exists; it is not an advertised capability.
         await session.provision(setup_cmd, env or {})
 
     async def execute(self, session: BackendSession,
