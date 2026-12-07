@@ -2423,3 +2423,38 @@ A plugin might just be to run on the local system for someone who doesn't want s
 **User input**: "kind is fine, no need for minikube" / "Q12) A"
 
 **Decision**: Q11 local QA uses kind; minikube is not needed. Q12 is A. The Kubernetes/AKS plugin is a separate Python distribution that depends on `fabriek` for `fabriek.plugin`, carries its own `kubernetes` client dependency and manifests, registers through explicit `module:Class` in `extensions:`, and declares its supported Fabriek and plugin API versions. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Q13 first-release scope answered
+
+**Timestamp**: 2026-12-07T15:24:02Z
+**User input**: "A"
+
+**Decision**: Q13 is A. The first release is topology B only: local operator, local fanout parent, local viz, local run store authoritative, single operator. No cloud fanout, cloud viz, hosted service, multi-tenancy, or topology A. All unit-15 questions are answered. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 requirements document created
+
+**Timestamp**: 2026-12-07T15:25:03Z
+**User input**: "A" for Q13 first-release scope
+
+**Decision**: Created `aidlc-docs/inception/requirements/unit-15-requirements.md` as REQUIREMENTS DRAFT - AWAITING USER APPROVAL (2026-12-07). It records FR-15.1 through FR-15.45 and NFR-15.1 through NFR-15.16 for the separate Kubernetes/AKS plugin: topology B only, local operator and local run store, one Kubernetes Job per step, per-run ReadWriteOnce PVC from a filtered local workspace, end-of-run export through shared sync-back, kubeconfig through `backend_config`, native NetworkPolicy plus trusted proxy egress, engine-owned retries, cancellation and orphan recovery, per-entry fanout isolation, ordered log streaming, labelled cleanup, fake-client and kind verification, real AKS smoke and two-child fanout evidence, explicit `module:Class` registration, and a separate distribution. Docker remains the default. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Requirements Analysis approval
+
+**Timestamp**: 2026-12-07T15:29:59Z
+**User input**: "3"
+
+**Decision**: Approved Requirements Analysis and selected Approve & Continue. `aidlc-docs/inception/requirements/unit-15-requirements.md` is approved. The next stage is Workflow Planning. No code, commit, push, or merge.
+
+## Unit-15 Workflow Planning plan created
+
+**Timestamp**: 2026-12-07T15:38:00Z
+**User input**: "Then continue workflow planning assuming it's been implemented"
+
+**Decision**: Created the unit-15 execution plan at `aidlc-docs/inception/plans/execution-plan.md` and archived the unit-14 execution plan as `execution-plan-unit-14-archived.md`. The 214-line plan assumes the generic pre-host-action export hook is implemented, sets topology B as the only first-release topology, and schedules Application Design, Functional Design, Keep it DRY, NFR Requirements, Infrastructure Design, Code Generation, and Build and Test. User Stories, Units Generation, and NFR Design are skipped. Risk is High, rollback Moderate, testing Complex. The plan is awaiting Workflow Planning approval. No code, commit, push, or merge.
+
+## Unit-15 workflow planning paused for prerequisite core export plan
+
+**Timestamp**: 2026-12-07T15:48:25Z
+**User input**: "Wait, I asked for B as a planning doc I could run independently / It changes fabriek, not the plugin, so becomes preliminary work before we implement the k8s plugin unit"
+
+**Decision**: Corrected the premature unit-15 Workflow Planning state. Option B, the pre-host-action backend export hook, changes Fabriek core and is preliminary work before the Kubernetes plugin. It is planned independently at `planning-docs/091-pre-host-action-backend-export.md`. The unit-15 execution plan draft is retained but not approved, and unit-15 Workflow Planning is paused until plan 091 is implemented. No code, commit, push, or merge.
