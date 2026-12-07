@@ -23,6 +23,7 @@ from fabriek import viz
 from .actions import git_worktree_clean, kill_listeners_on_port
 from .agents import validate_agent_contracts
 from fabriek.core.execution.companions import CompanionSet, resolve_companions
+from fabriek.core.workspace_policy import workspace_policy_json
 from .allowlist import resolve_engine_allowlist
 from fabriek.core.config import load_config
 from fabriek.core.backend import (
@@ -328,11 +329,14 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
             pipeline=getattr(cfg, "backend", None))
     provider = compose.select_backend(backends, selection.name)
     try:
+        workspace_policy = workspace_policy_json(
+            cfg, workspace=Path.cwd(), state_dir=state_dir)
         session = provider.open(BackendOpenRequest(
             run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
             state_dir=str(state_dir),
             config=PluginConfig(dict(getattr(cfg, "backend_config", {}) or {})),
-            metadata={"pipeline_path": str(cfg_path)}))
+            metadata={"pipeline_path": str(cfg_path),
+                      "workspace_policy": workspace_policy}))
     except BackendError:
         raise
     except Exception as exc:

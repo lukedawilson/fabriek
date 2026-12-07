@@ -160,11 +160,14 @@ Where rules interact, the following precedence applies:
   referenced with `envFrom`. The Secret is deleted with its Job. The command is
   passed as container args, never as a label or annotation.
   (FR-15.26, NFR-15.3)
-- **BR-JOB-05** The Job mounts the run PVC at the configured workspace mount
-  path. Declared read-only mounts are rendered as read-only `subPath` mounts so
-  the step cannot write them through the root mount. The result reports
-  `wrote_workspace=True` when at least one read-write mount was present, and
-  `False` when every declared mount was read-only. (NFR-15.7, NFR-15.5)
+- **BR-JOB-05** A step with no `mounts` declaration mounts nothing, so it has
+  no workspace access and contributes no write path. When a step declares a
+  `.` mount, the Job mounts the run PVC at the configured workspace mount path
+  with that declared mode; other declared mounts are rendered as `subPath`
+  mounts. Declared read-only mounts are rendered read-only so the step cannot
+  write them through the root mount. The result reports `wrote_workspace=True`
+  when at least one read-write mount was present, and `False` when every
+  declared mount was read-only or the step declared none. (NFR-15.7, NFR-15.5)
 - **BR-JOB-06** A Job never retries itself. When Fabriek decides to retry, a
   new step attempt creates a new Job with a new execution label. The plugin
   does not count attempts or choose retries. (FR-15.13)

@@ -11,9 +11,10 @@ import pytest
 from openhands.sdk import LLM
 
 from fabriek.core.config import IsolationConfig, PipelineConfig
+from fabriek.core.execution.command import SubprocessRunner
 from fabriek.core.run import Run
 from fabriek.backends.docker.backend import (
-    DockerBackend, SandboxError, SubprocessRunner, probe_docker,
+    DockerBackend, SandboxError, probe_docker,
     resolve_effective_profile,
 )
 from fabriek.engine.registry import Registry

@@ -198,9 +198,12 @@ class WorkspacePolicyDecoder:
 
 `decode` reads `metadata["workspace_policy"]`. It raises
 `BackendConfigurationError` when the key is absent and the workspace contains
-files, when `format` is unsupported, when a path escapes the workspace, or when
-a mount mode is not `rw` or `ro`. It returns `empty(state_dir)` only for an
-empty workspace, which is the public conformance case.
+files, when `format` is unsupported, when an archive member path escapes the
+workspace, or when a mount mode is not `rw` or `ro`. The absolute host
+`state_dir` is exempt from the inside-workspace rule and is never an archive
+member; `exclude_paths` may contain `fnmatch` patterns from `sync_excludes`
+alongside literal paths. It returns `empty(state_dir)` only for an empty
+workspace, which is the public conformance case.
 
 ## Identity types
 

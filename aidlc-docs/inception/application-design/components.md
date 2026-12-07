@@ -150,8 +150,10 @@ authoritative.
   object.
 - Policy fields: `format`, `state_dir`, `exclude_paths`, `cache_paths`,
   `write_paths`, and `steps` (per-step mount paths and `rw`/`ro` modes).
-- `state_dir` and every path are validated as workspace-relative or absolute
-  host paths. Archive paths may not escape the workspace root.
+- Archive member paths are workspace-relative and may not escape the
+  workspace root. `state_dir` is an absolute host path, exempt from the
+  inside-workspace rule and never an archive member. `exclude_paths` may
+  carry `fnmatch` patterns from `sync_excludes` alongside literal paths.
 - A missing or malformed policy fails with `BackendConfigurationError` when the
   workspace contains files to seed. An empty workspace, as used by the public
   conformance seam, resolves to an empty policy with no declared exclusions.
@@ -357,11 +359,11 @@ authoritative.
   it, and no host paths, host network, host PID, or host IPC.
 - Pods set `automountServiceAccountToken: false` and use the configured
   namespace-scoped service account with no permissions.
-- The PVC root is mounted at the configured mount path with the mode declared
-  for path `.` when the step declares it, otherwise read-write. Other declared
-  mounts are rendered as `subPath` mounts with their declared `rw` or `ro`
-  mode, so the step cannot write a declared read-only path through the root
-  mount.
+- When a step declares a `.` mount, the PVC root is mounted at the configured
+  mount path with that declared mode. A step with no `.` mount gets no root
+  mount. Other declared mounts are rendered as `subPath` mounts with their
+  declared `rw` or `ro` mode, so the step cannot write a declared read-only
+  path through the root mount.
 - Job and pod names, labels, and selectors come only from `ResourceIdentity`.
 
 ### C19 OrphanReaper

@@ -101,3 +101,17 @@ def test_doc_describes_the_pre_host_action_export_lifecycle():
     assert "compatibility note" in lower
     assert "host-side workspace action requires `workspace_export`" in lower
     assert "backendcapabilityerror" in lower
+
+
+def test_doc_documents_the_workspace_policy_metadata():
+    text = DOC.read_text(encoding="utf-8").lower()
+    flat = " ".join(text.split())
+    assert "workspace_policy" in text
+    assert "schema" in text
+    assert "format `1`" in text
+    assert "literal component-prefix" in text
+    assert "fnmatch" in text
+    assert "exempt from the inside-workspace rule" in flat
+    assert "never seeded" in flat
+    assert "created during the run" in flat
+    assert "run_conformance` does not send" in flat

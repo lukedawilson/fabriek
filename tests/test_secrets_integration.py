@@ -9,8 +9,9 @@ import shutil
 import pytest
 
 from fabriek.core.config import IsolationConfig
+from fabriek.core.execution.command import SubprocessRunner
 from fabriek.backends.docker.backend import (
-    DockerBackend, SandboxExecutionRequest, SandboxError, SubprocessRunner,
+    DockerBackend, SandboxExecutionRequest, SandboxError,
     probe_docker, resolve_effective_profile, resolve_sandbox_env,
 )
 

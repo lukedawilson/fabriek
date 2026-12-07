@@ -20,9 +20,10 @@ from fabriek.core.config import IsolationConfig
 from fabriek.core.config import MountSpec
 from fabriek.core.execution.companions import Companion, CompanionSet
 from fabriek.core.execution.egress_policy import EgressPolicy, TargetEntry
+from fabriek.core.execution.command import CmdResult
 from fabriek.core.execution.mounts import MountSet, resolve_mount_set
 from fabriek.backends.docker.backend import (
-    AUDIT_MAX_BYTES, CONTAINER_REGISTRY, CmdResult, DEFAULT_DEV_IMAGE,
+    AUDIT_MAX_BYTES, CONTAINER_REGISTRY, DEFAULT_DEV_IMAGE,
     PROXY_CPUS, PROXY_MEMORY, PROXY_READY_ATTEMPTS, PROXY_USER,
     PROXY_BIND_TIMEOUT,
     DEFAULT_DEV_IMAGE_REF, DockerBackend, EffectiveProfile, ProbeResult,
@@ -33,8 +34,7 @@ from fabriek.backends.docker.backend import (
     is_git_mutation, merge_egress_events, mount_set_docker_flags,
     proxy_container_name, proxy_url, run_network_name,
     probe_docker, process_start, reap_orphaned_containers,
-    resolve_effective_profile, resolve_ignored_paths,
-    resolve_image_ref,
+    resolve_effective_profile, resolve_image_ref,
     resolve_sandbox_env,
     translate_mount_path,
     )
@@ -1283,6 +1283,7 @@ class TestUnit5RuntimeEnforcement:
         import hashlib
 
         ws = tmp_path / "ws"
+        (ws / ".git").mkdir(parents=True)
         (ws / "src").mkdir(parents=True)
         (ws / "src" / "a.py").write_text("orig")
         export = tmp_path / "export"
@@ -1356,6 +1357,7 @@ class TestUnit5RuntimeEnforcement:
         import hashlib
 
         ws = tmp_path / "ws"
+        (ws / ".git").mkdir(parents=True)
         (ws / "src").mkdir(parents=True)
         (ws / "src" / "a.py").write_text("orig")
         (ws / "node_modules").mkdir()
@@ -2005,94 +2007,6 @@ class TestCloseVerification:
         calls_after_first = len(runner.calls)
         backend.close()
         assert len(runner.calls) == calls_after_first
-
-
-class TestResolveIgnoredPaths:
-    """052: git check-ignore drives the ignored-path set. The pure plan
-    functions receive it as input; the host resolves it once per
-    materialisation and once per sync-back (``walk_root`` = the export, so a
-    gitignored dir created mid-run is still caught)."""
-
-    @staticmethod
-    def _git(cwd, *argv):
-        return subprocess.run(["git", *argv], cwd=str(cwd), check=True,
-                              capture_output=True, text=True)
-
-    def _init_repo(self, tmp_path):
-        repo = tmp_path / "repo"
-        repo.mkdir()
-        self._git(repo, "init", "-q")
-        self._git(repo, "config", "user.email", "t@t")
-        self._git(repo, "config", "user.name", "t")
-        return repo
-
-    def test_reports_gitignored_paths(self, tmp_path):
-        repo = self._init_repo(tmp_path)
-        (repo / ".gitignore").write_text("__pycache__/\n.hypothesis/\n")
-        (repo / "src" / "__pycache__").mkdir(parents=True)
-        (repo / "src" / "__pycache__" / "mod.cpython-312.pyc").write_text("x")
-        (repo / "src" / "mod.py").write_text("x")
-        (repo / ".hypothesis").mkdir()
-        (repo / ".hypothesis" / "x.json").write_text("x")
-        ignored = resolve_ignored_paths(repo)
-        assert "src/__pycache__/mod.cpython-312.pyc" in ignored
-        assert ".hypothesis/x.json" in ignored
-        assert "src/mod.py" not in ignored
-
-    def test_walk_root_checks_export_not_repo(self, tmp_path):
-        repo = self._init_repo(tmp_path)
-        (repo / ".gitignore").write_text("__pycache__/\n")
-        (repo / "tracked.py").write_text("x")
-        self._git(repo, "add", "-A")
-        self._git(repo, "commit", "-qm", "init")
-        walk = tmp_path / "export"
-        (walk / "src" / "__pycache__").mkdir(parents=True)
-        (walk / "src" / "__pycache__" / "mod.cpython-312.pyc").write_text("x")
-        (walk / "src" / "mod.py").write_text("x")
-        ignored = resolve_ignored_paths(repo, walk_root=walk)
-        assert "src/__pycache__/mod.cpython-312.pyc" in ignored
-        assert "src/mod.py" not in ignored
-
-    def test_tracked_file_matching_pattern_not_ignored(self, tmp_path):
-        repo = self._init_repo(tmp_path)
-        (repo / ".gitignore").write_text("*.pyc\n")
-        (repo / "mod.pyc").write_text("x")
-        self._git(repo, "add", "-f", "mod.pyc")
-        self._git(repo, "commit", "-qm", "init")
-        ignored = resolve_ignored_paths(repo)
-        assert "mod.pyc" not in ignored
-
-    def test_non_repo_fails_loud(self, tmp_path):
-        repo = tmp_path / "not-a-repo"
-        repo.mkdir()
-        (repo / "f.py").write_text("x")
-        runner = FakeRunner(fail(128, "not a git repository"))
-        with pytest.raises(SandboxError, match="git check-ignore failed"):
-            resolve_ignored_paths(repo, runner=runner)
-
-    def test_single_batched_git_subprocess(self, tmp_path):
-        repo = self._init_repo(tmp_path)
-        (repo / ".gitignore").write_text("__pycache__/\n*.pyc\n")
-        (repo / "a.pyc").write_text("x")
-        (repo / "b").mkdir()
-        (repo / "b" / "c.pyc").write_text("x")
-        (repo / "mod.py").write_text("x")
-
-        class RecordingRunner:
-            def __init__(self):
-                self.calls = []
-
-            def run(self, argv, *, timeout=None, check=False, input=None):
-                self.calls.append((argv, input))
-                return ok("a.pyc\0b/c.pyc\0")
-
-        runner = RecordingRunner()
-        resolve_ignored_paths(repo, runner=runner)
-        assert len(runner.calls) == 1
-        argv, payload = runner.calls[0]
-        assert argv == ["git", "-C", str(repo), "check-ignore", "--stdin", "-z"]
-        # one subprocess, all candidates batched over a single stdin payload
-        assert "a.pyc" in payload and "mod.py" in payload
 
 
 
