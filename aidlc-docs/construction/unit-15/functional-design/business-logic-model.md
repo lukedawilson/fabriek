@@ -144,11 +144,10 @@ Text alternative:
    selector within the orphan bound, then proceeds with a fresh archive. A
    reaping failure fails loudly and preserves the resource set.
 6. Otherwise the session plans the filtered archive:
-   - Always exclude `.git`, gitignored paths, declared caches, the state
-     directory, and the sync-excludes carried in the policy's `exclude_paths`.
-   - Do not run a gitignore resolver: the gitignored paths, caches, and state
-     directory arrive in the core-supplied policy, and the plugin never seeds
-     caches or the state directory.
+   - Use the policy's `exclude_paths` and `cache_paths` directly: `.git`,
+     gitignored paths, declared caches, the state-dir prefix, and sync-excludes
+     are resolved by core H11/H12.
+   - Never run `git check-ignore` in the plugin.
    - Use the optional exact-commit archive only when `commit_archive` is true,
      the worktree is clean, HEAD is a full commit, the remote is a public GitHub
      HTTPS remote, and the exact commit is reachable. Private, SSH, and unknown
@@ -190,15 +189,18 @@ Text alternative:
 4. A successful setup Job returns `None`.
 5. A failed setup Job raises `BackendExecutionError` naming the Job and pod.
    It does not create a step verdict and does not consume a step attempt.
-6. Because the setup Job mounts the claim read-write, its start marks the
-   workspace as possibly unique and resets the successful-export flag. This is
-   the safe interpretation of a changed workspace for the preservation rule.
+6. A setup Job that declares a read-write mount marks the workspace as possibly
+   unique and resets the successful-export flag. A setup Job with no read-write
+   mount does not. This is the safe interpretation of a changed workspace for
+   the preservation rule.
 
 ## Execute One Job Flow
 
 One prepared `execute` maps to one Job. A command or action step produces one
 Job. An agent step drives the sandbox terminal, so it produces one Job per
-terminal invocation. Every Job mounts the same claim sequentially.
+terminal invocation. Each Job mounts only the workspace paths its step
+declares; a no-declaration step mounts no claim path. All Jobs for the run use
+the same claim sequentially.
 
 ```mermaid
 flowchart TD
@@ -259,7 +261,8 @@ Text alternative:
 9. The terminal mapping is explicit:
    - Exit code 0 is success. `BackendResult` reports the exit code, combined
      output as stdout, empty stderr, duration, `timed_out=False`, and
-     `wrote_workspace=True` when at least one read-write mount was present.
+     `wrote_workspace=True` when at least one read-write mount was present and
+     `False` when there were none.
    - A nonzero exit or pod failure returns a failed `BackendResult`. The plugin
      does not raise for the command failure and does not retry. The
      `wrote_workspace` flag is still the mount-based fact, because a failed Job
@@ -706,9 +709,10 @@ starts a second UI.
    Job; an agent step is one Job per terminal invocation, all on the same PVC.
    The phrase "one Job per step" in the requirements is read this way and does
    not mean one Job per configured step.
-2. **Provision writes count as workspace changes.** Any Job that mounts the
-   claim read-write, including the `provision` setup Job, marks the workspace as
-   possibly unique and resets the successful-export flag. The component design's
+2. **Provision writes count as workspace changes.** Any Job that declares and
+   mounts a read-write path, including the `provision` setup Job, marks the
+   workspace as possibly unique and resets the successful-export flag. A
+   no-mount Job does not. The component design's
    "step Job" phrasing is read this way to satisfy "changed workspace" in
    FR-15.12 and FR-15.32. It prevents a failed provision from discarding writes
    that a later export has not seen.

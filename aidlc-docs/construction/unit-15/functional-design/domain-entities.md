@@ -182,8 +182,9 @@ Invariants:
 
 `StepJob` is the execution entity. One `StepJob` is created per prepared
 `execute` call. An agent step drives the sandbox terminal, so one agent step
-produces one Job per terminal invocation; every Job mounts the same claim
-sequentially and carries the step label. A `provision` call creates one setup
+produces one Job per terminal invocation. Each Job mounts only the workspace
+paths its step declares; a no-declaration Job mounts no claim path. All Jobs
+for the run use the same claim sequentially and carry the step label. A `provision` call creates one setup
 Job with `role=provision`, which is not a step attempt and has no verdict.
 
 Fields:
@@ -218,8 +219,10 @@ Invariants:
 - A cancelled Job is never reported as success.
 - The Job never retries itself. A retry is a new step attempt created by the
   shared engine, which becomes a new Job with a new execution label.
-- The Job mounts the run PVC at the configured workspace mount path and renders
-  declared read-only paths as read-only `subPath` mounts.
+- The Job mounts only the workspace paths declared by the step and renders
+  declared read-only paths as read-only `subPath` mounts. A step with no
+  declaration mounts no workspace path, so it cannot write through an implicit
+  root mount.
 
 ### TransferPod
 
@@ -434,10 +437,11 @@ a second ignore resolver.
 Fields:
 
 - `format`: supported policy format, currently `1`.
-- `state_dir`: the local run state directory to exclude from the seed. It is
-  an absolute host path, exempt from the inside-workspace rule, and never an
-  archive member.
-- `exclude_paths`: resolved sync-excludes, gitignored paths, and other exclusions.
+- `state_dir`: the local run state directory. A strict descendant is excluded
+  from the seed; an outside path is not an archive member; equality with the
+  workspace is rejected by core and never appears in a valid policy.
+- `exclude_paths`: `.git`, a strict-descendant state-dir prefix, resolved
+  sync-excludes, gitignored paths, and other exclusions.
 - `cache_paths`: declared caches from `PipelineConfig.caches`.
 - `write_paths`: the only local paths an export may apply.
 - `steps`: per-step mount declarations with `path` and `mode` (`rw` or `ro`).
@@ -448,9 +452,9 @@ Example:
 {
   "format": 1,
   "state_dir": "/home/operator/.fabriek/state",
-  "exclude_paths": ["dist", "coverage"],
+  "exclude_paths": [".git", "dist"],
   "cache_paths": ["node_modules"],
-  "write_paths": [".", "docs"],
+  "write_paths": ["."],
   "steps": {
     "dev": {"mounts": [{"path": ".", "mode": "rw"}]},
     "review": {"mounts": [{"path": ".", "mode": "ro"}]}
@@ -467,9 +471,10 @@ Invariants:
 - An archive member that is absolute, contains `..`, or resolves outside the
   workspace is rejected.
 - Mount modes are exactly `rw` or `ro`.
-- A step with no mount declaration mounts nothing and contributes no write
-  path. A declared read-only subpath remains read-only and is rendered as a
-  read-only `subPath` mount.
+- A step with no declaration mounts no workspace path and exports nothing.
+  Declared read-write subpaths are mounted read-write; declared read-only
+  subpaths remain read-only and are rendered as read-only `subPath` mounts.
+  There is no implicit PVC root mount.
 - A missing or malformed policy for a non-empty workspace is a loud
   `BackendConfigurationError`. Only the empty conformance workspace may resolve
   to an empty policy.
@@ -547,7 +552,8 @@ Invariants:
 - A timeout has `exit_code=None` and `timed_out=True`.
 - The workspace-write flag reports whether the Job started with at least one
   read-write mount, not whether the command succeeded. A failed Job may still
-  have written.
+  have written. A no-declaration Job has no read-write mount and reports
+  `wrote_workspace=False`.
 - A pod log stream is a combined stream, so captured output is reported as
   stdout with empty stderr.
 - The outcome is immutable once returned.

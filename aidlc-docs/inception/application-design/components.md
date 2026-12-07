@@ -32,7 +32,7 @@ authoritative.
 | C3 | `KubernetesBackendSession` | Owns the run-scoped lifecycle: `prepare`, `provision`, `execute`, `export`, `cancel`, `close`, and the mandatory log stream. Owns the run identity, PVC, active Job, transfer handle, and export state. | `fabriek_kubernetes/session.py` | Public session |
 | C4 | `SettingsResolver` | Parses and validates the closed `backend_config` schema into an immutable `KubernetesSettings`. Rejects unknown keys, malformed names, unpinned images, and unsafe sizes. | `fabriek_kubernetes/settings.py` | Configuration |
 | C5 | `CredentialResolver` | Validates a kubeconfig path or inline content plus context and hands a redacted credential value to the gateway factory. Owns authentication and never falls back to an inherited environment or a Fabriek token. | `fabriek_kubernetes/credentials.py` | Configuration |
-| C6 | `WorkspacePolicy` | Decodes the core-supplied workspace policy: state dir, exclusion patterns, cache paths, writable export paths, and per-step mount modes. Rejects a missing policy for a non-empty workspace. | `fabriek_kubernetes/workspace/policy.py` | Workspace contract |
+| C6 | `WorkspacePolicy` | Decodes the core-supplied workspace policy: state dir, exclusion patterns, cache paths, writable export paths, and per-step mount modes. Rejects a missing policy for a non-empty workspace. The empty conformance workspace with `workspace == state_dir` decodes to an empty policy without treating `state_dir` as an exclusion. | `fabriek_kubernetes/workspace/policy.py` | Workspace contract |
 | C7 | `ResourceIdentity` | Computes deterministic names, labels, and label selectors for the scope, run, session, entry, role, step, and execution. Keeps every name inside Kubernetes length and character limits. | `fabriek_kubernetes/identity.py` | Identity |
 | C8 | `ClusterGateway` | The only module that imports the `kubernetes` client. Exposes the narrow typed operations the plugin needs: namespace facts, PVCs, Jobs, pods, logs, exec streams, NetworkPolicies, Services, Deployments, ConfigMaps, Secrets, and list/delete by label. | `fabriek_kubernetes/cluster/gateway.py` | Infrastructure port |
 | C9 | `WorkspaceArchive` | Plans and streams the filtered workspace archive. Applies the core-supplied exclusions, optionally selects a clean exact-commit archive, computes the size estimate, and validates archive paths. | `fabriek_kubernetes/workspace/archive.py` | Workspace |
@@ -197,10 +197,9 @@ authoritative.
 ### C9 WorkspaceArchive
 
 - Builds the seed archive from the local workspace using the core-supplied
-  exclusion list: `.git`, declared caches, the state dir, and sync-excludes.
-  Gitignored paths are resolved by the plugin with `git check-ignore` against
-  the workspace, so the workspace's own ignore rules are honored without a
-  second declared list.
+  policy. It never runs `git check-ignore`: `.git`, gitignored paths, declared
+  caches, the state-dir prefix, and sync-excludes are already resolved by core
+  H11/H12 and carried in `exclude_paths` or `cache_paths`.
 - The optional exact-commit archive is used only when `commit_archive` is true,
   the worktree is clean, HEAD is a full commit, the remote is a public GitHub
   HTTPS remote, and the exact commit is reachable. Otherwise the local filtered
@@ -272,8 +271,9 @@ authoritative.
 
 - One Job per `execute` call. A command or action step produces one Job. An
   agent step drives the sandbox terminal, so it produces one Job per terminal
-  invocation; every Job mounts the same run PVC sequentially and carries the
-  step label.
+  invocation. Jobs mount only the workspace paths their step declares; a
+  no-declaration Job mounts no PVC path. All Jobs for the run use the same PVC
+  sequentially and carry the step label.
 - Job spec: `backoffLimit: 0`, `restartPolicy: Never`, `completions: 1`,
   `parallelism: 1`, an `activeDeadlineSeconds` derived from the request timeout
   or the configured bound, and no TTL that could remove the Job before logs are
@@ -359,11 +359,10 @@ authoritative.
   it, and no host paths, host network, host PID, or host IPC.
 - Pods set `automountServiceAccountToken: false` and use the configured
   namespace-scoped service account with no permissions.
-- When a step declares a `.` mount, the PVC root is mounted at the configured
-  mount path with that declared mode. A step with no `.` mount gets no root
-  mount. Other declared mounts are rendered as `subPath` mounts with their
-  declared `rw` or `ro` mode, so the step cannot write a declared read-only
-  path through the root mount.
+- Only declared mounts are rendered. There is no implicit PVC root mount and
+  no-declaration Job mounts no workspace path. Declared mounts use `subPath`
+  with their declared `rw` or `ro` mode, so a step cannot write a declared
+  read-only path through a broader root mount.
 - Job and pod names, labels, and selectors come only from `ResourceIdentity`.
 
 ### C19 OrphanReaper

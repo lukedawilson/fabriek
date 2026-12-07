@@ -67,6 +67,12 @@ is registered through the same loader path when the pipeline lists it.
    cancellation, core calls `export` once if the provider supports it, then
    calls `close` once. Close is idempotent.
 
+> Historical note: this design record predates the pre-host-action export.
+> `docs/plugin-api.md` is the normative contract. Core may also call `export`
+> before a host-side built-in action that reads the workspace (such as
+> `commit`), so export may be called more than once per run, and a backend
+> without `workspace_export` fails that action with `BackendCapabilityError`.
+
 ## Failure and Cancellation Flow
 
 1. A plugin exception is wrapped in `BackendError`.

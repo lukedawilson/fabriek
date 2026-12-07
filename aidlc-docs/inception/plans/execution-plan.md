@@ -137,8 +137,8 @@ and Build and Test execute.
 | Application Design | Execute | Define the plugin package boundary, components, provider/session responsibilities, config schema, Kubernetes resource model, and dependency direction. |
 | Units Generation | Skip | Unit 15 is one external plugin unit. Implementation slices belong in its code-generation plan. |
 | Functional Design | Execute | Define the Kubernetes domain objects, configuration and credential invariants, workspace lifecycle, Job lifecycle, egress model, cancellation, cleanup, and export rules. |
-| Keep it DRY | Complete - awaiting approval | Reuse analysis at `aidlc-docs/construction/unit-15/reuse-analysis.md` is reviewed. H11 and H12 are recorded as prerequisites; the plan reuses the public contract, shared orchestration, fanout, view, and run store, and adds no second registry. |
-| NFR Requirements | Execute | Pin security, RBAC, storage, performance, logging, cancellation, orphan recovery, and test requirements before infrastructure design. |
+| Keep it DRY | Complete - APPROVED (2026-12-07T21:05:35Z). User: "Merged sync local branch, delete old worktrees, Then continue the unit" | Reuse analysis at `aidlc-docs/construction/unit-15/reuse-analysis.md` is approved. H11 and H12 are merged at `ca2c914`; the plan reuses the public contract, shared orchestration, fanout, view, and run store, and adds no second registry. |
+| NFR Requirements | Complete - APPROVED (2026-12-07T21:19:41Z). User: "approve and continue" | Pin security, RBAC, storage, performance, logging, cancellation, orphan recovery, and test requirements before infrastructure design. |
 | NFR Design | Skip | Project precedent: no separate NFR design stage. |
 | Infrastructure Design | Execute | The plugin introduces real Kubernetes namespaces, storage classes, Jobs, PVCs, NetworkPolicies, proxy Deployments or pods, image pulls, and AKS evidence. Evidence-First Infrastructure applies. |
 | Code Generation | Execute | Build the separate plugin distribution, manifests, runtime implementation, and tests under TDD. |
@@ -157,7 +157,7 @@ and Build and Test execute.
 3. Session and workspace: implement the run-scoped `BackendSession`; create a
    per-run ReadWriteOnce PVC; seed it from a filtered local workspace with an
    optional commit archive when the local tree is clean and the exact commit
-   is reachable; enforce requested size and expansion rules. Use the H11 core
+   is reachable; enforce requested size and expansion rules. Use the merged H11 core
    workspace policy supplier and the H12 shared gitignore helper; do not
    reimplement `git check-ignore` in the plugin.
 4. Job execution: create one Kubernetes Job per prepared step; mount the run
@@ -200,11 +200,13 @@ and Build and Test execute.
 
 ### Prerequisites
 
-- H11 workspace policy supplier: small additive core change at
-  `BackendOpenRequest.metadata["workspace_policy"]`.
-- H12 shared gitignore helper: move `CommandRunner` and
-  `resolve_ignored_paths` into core so the policy supplier and Docker use one
-  implementation. This is a prerequisite refactor, not a new public capability.
+- H11 workspace policy supplier: implemented and merged at `ca2c914` in
+  `src/fabriek/core/workspace_policy.py` and `src/fabriek/engine/graph.py`;
+  no further core change is required.
+- H12 shared gitignore helper: implemented and merged at `ca2c914` in
+  `src/fabriek/core/execution/command.py` and
+  `src/fabriek/core/execution/gitignore.py`; one implementation is shared by
+  the policy and Docker.
 
 ## Success Criteria
 
