@@ -147,8 +147,34 @@ gates scheduling on the status.
 Fabriek calls `prepare` with the workspace before execution. If setup work
 exists, it calls `provision`. Every execution carries an `ExecutionRequest`
 and returns a `BackendResult` with exit code, output, duration, timeout flag,
-workspace-write flag, and backend name. Export and close happen once at run
-finalization, not per step.
+workspace-write flag, and backend name.
+
+Export is not per step. Fabriek calls `export` once at run finalization, and
+it may also call `export` before a host-side built-in action that reads the
+workspace, such as `commit`, so that action sees the backend's current
+workspace. Export may be called more than once per run and must be idempotent. `close` is called exactly once, after the final export.
+
+> **Compatibility note for existing plugins.** Earlier plugin documentation
+> described export as one-shot finalization. Treat export as a repeatable
+> read/copy operation: do not consume one-shot resources, mutate run state, or
+> delete remote state when export runs.
+
+The export contract carries these obligations:
+
+- A pipeline with a host-side workspace action requires `workspace_export`.
+  A backend without it fails the run with `BackendCapabilityError` before the
+  action runs, because the action would otherwise read a stale workspace.
+- When `export` resolves successfully, the local destination must already be
+  updated. The backend must not report success after a partial local mirror
+  write: stage the local destination and swap it after a successful export,
+  or fail before writing any local file.
+- Export is idempotent, because a retried workspace action calls it again.
+- A backend must not delete its only workspace copy when export fails, and
+  `close` after a failed export must not delete it either. Preserve that copy
+  until the workspace is kept elsewhere or the operator explicitly abandons
+  it.
+- `ExportReport(exported=False)` is not an error. It means there were no
+  workspace changes to export; the action decides whether there is work to do.
 
 ## Log stream
 
@@ -171,7 +197,7 @@ structured mapping.
 | --- | --- |
 | `cancellation` | The session can stop an in-flight operation. |
 | `workspace_import` | The provider can import an existing workspace. |
-| `workspace_export` | The provider can export workspace changes or artifacts. |
+| `workspace_export` | The provider can export workspace changes or artifacts. A pipeline with a host-side workspace action requires it. |
 | `remote_durable_status` | The provider exposes durable remote status. |
 
 Streaming logs are mandatory and are not a capability flag. Fabriek checks a

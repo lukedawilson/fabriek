@@ -38,6 +38,32 @@ class TestBuiltinRegistration:
 
 
 class TestActionRegistration:
+    def test_default_registry_marks_commit_workspace_reading(self):
+        assert default_registry().workspace_actions == {"commit"}
+
+    def test_add_action_defaults_to_not_workspace_reading(self):
+        reg = Registry()
+        reg.add_action("x", lambda s, p: {})
+        assert reg.workspace_actions == set()
+
+    def test_add_action_records_the_workspace_marker(self):
+        reg = Registry()
+        reg.add_action("x", lambda s, p: {}, requires_workspace=True)
+        assert reg.workspace_actions == {"x"}
+
+    def test_duplicate_marked_action_does_not_record_a_marker(self):
+        reg = Registry()
+        reg.add_action("x", lambda s, p: {})
+        with pytest.raises(ValueError, match="'x'"):
+            reg.add_action("x", lambda s, p: {}, requires_workspace=True)
+        assert reg.workspace_actions == set()
+
+    def test_workspace_marker_does_not_open_the_sealed_host_path(self):
+        reg = default_registry()
+        with pytest.raises(ValueError, match="add_sandbox_action"):
+            reg.add_action("evil", lambda s, p: {}, requires_workspace=True)
+        assert "evil" not in reg.workspace_actions
+
     def test_duplicate_action_name_raises(self):
         reg = Registry()
         reg.add_action("x", lambda s, p: {})

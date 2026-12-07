@@ -21,6 +21,7 @@ from collections.abc import Iterable, Mapping
 
 from fabriek.core.backend import (
     BackendCancelledError,
+    BackendCapabilityError,
     BackendCleanupError,
     BackendError,
     BackendExecutionError,
@@ -333,6 +334,23 @@ class LiveBackendSession:
         return self._run_async(
             lambda: self._session.export(ExportRequest()),
             action="export", wrap=BackendExecutionError)
+
+    def before_host_action(self) -> None:
+        """Export the backend's workspace before a workspace-reading
+        host-side built-in runs (plan 091).
+
+        The capability is the hard gate: the backend must advertise
+        ``workspace_export`` or the action boundary fails loudly. A truthful
+        ``ExportReport(exported=False)`` is not an error - the action decides
+        whether it has work to do.
+        """
+        if not self._supports("workspace_export"):
+            raise BackendCapabilityError(
+                f"backend {self._backend_name()!r} does not advertise "
+                "workspace_export; a host-side action that reads the "
+                "workspace cannot run because the backend's changes would "
+                "not be visible")
+        self.export()
 
     def cancel(self, reason: str = "interrupted") -> None:
         if not self._supports("cancellation"):

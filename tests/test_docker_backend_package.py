@@ -21,6 +21,7 @@ from fabriek.core.backend import (
     PrepareRequest,
 )
 from fabriek.core.execution import SandboxExecutionRequest
+from fabriek.engine.compose import LiveBackendSession
 
 
 class _FakeSandbox:
@@ -157,6 +158,21 @@ def test_export_reports_written_read_only_and_zero_execution_runs(monkeypatch, t
     session = _session(monkeypatch, zero, tmp_path)
     report = asyncio.run(session.export(ExportRequest()))
     assert report.exported is False and "no executions" in report.detail
+
+
+def test_live_session_before_host_action_uses_the_docker_export_report(
+        monkeypatch, tmp_path):
+    sandbox = _FakeSandbox(str(tmp_path), wrote=False)
+    session = _session(monkeypatch, sandbox, tmp_path)
+    asyncio.run(session.prepare(PrepareRequest(str(tmp_path), "/s")))
+    asyncio.run(session.execute(ExecutionRequest(command="pytest")))
+    runs_before = len(sandbox.runs)
+
+    live = LiveBackendSession(session)
+
+    assert live.before_host_action() is None
+    assert session.status == "exported"
+    assert len(sandbox.runs) == runs_before
 
 
 def test_cancel_delegates_to_the_peer_backend(monkeypatch, tmp_path):

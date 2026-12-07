@@ -380,7 +380,9 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                       sandbox_cwd=Path(export_root) if export_root else None,
                       secrets=resolved_secrets,
                       engine_allowlist=engine_allowlist,
-                      companions=companions or CompanionSet())
+                      companions=companions or CompanionSet(),
+                      before_host_action=getattr(
+                          sandbox, "before_host_action", None))
     state_dir.mkdir(parents=True, exist_ok=True)
 
     resume = getattr(args, "resume", None)
