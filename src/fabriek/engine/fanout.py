@@ -197,6 +197,10 @@ def normalize_entry(value: object, *, loader_name: str,
         raise FanoutUsageError(
             f"{loader_name!r} entry {index} has an unsafe slug {slug!r} - "
             f"expected {safe!r}")
+    if safe.endswith(".lock"):
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid slug {slug!r} - "
+            "git ref components must not end in '.lock'")
     if not isinstance(label, str) or not label.strip():
         raise FanoutUsageError(
             f"{loader_name!r} entry {index} has an invalid label {label!r} - "

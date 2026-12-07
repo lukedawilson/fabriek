@@ -235,7 +235,7 @@ class TestValidateEntries:
 
     @pytest.mark.parametrize("slug", [
         "x/../../escape", "a/b", "a\\b", "a@b", "..", "-a", "a-", "a..b",
-        "", 123,
+        "one.lock", "", 123,
     ])
     def test_bad_slug_is_refused(self, slug):
         with pytest.raises(PluginUsageError):
