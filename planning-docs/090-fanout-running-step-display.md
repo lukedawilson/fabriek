@@ -2,7 +2,7 @@
 
 > **Status: APPROVED**
 
-**Goal:** When a fanout entry is `running`, its State cell shows the pipeline step that is running instead of the word `running`. Every other state (`starting`, `passed`, `failed`, `aborted`, `skipped`) keeps its current text and badge class, and the column stays headed `State`.
+**Goal:** When a fanout entry is `running`, its step cell shows the pipeline step that is running instead of the word `running`. Every other state (`starting`, `passed`, `failed`, `aborted`, `skipped`) keeps its current text and badge class, and the column is headed `Step`.
 
 **Size:** Small to medium. About 80 production lines across six source files plus the regenerated page module, and about 180 test lines. Effort is roughly half a day including tests. The visible change is small; the work is carrying the step from the running pipeline child to the landing page. No new module, dependency, service, migration, secret, or probe.
 
@@ -10,7 +10,7 @@
 
 ## Evidence
 
-- The only `State` table header is `src/fabriek/viz/assets/fanout.html:62`; `tests/test_fanout_layout.py:47` pins the seven labels including `State`, so the header must not change.
+- The only step table header is `src/fabriek/viz/assets/fanout.html:62`; `tests/test_fanout_layout.py:47` pins the seven labels, now including `Step`.
 - `src/fabriek/viz/assets/fanout.js:146-152` renders the State cell from `row.state` alone: one `span`, class from `stateClass`, text from `asText(state)`. `updateRow` passes only `row.state` at `fanout.js:173-186`. `stateClass` maps `passed` to success, `failed` and `aborted` to failed, `skipped` to interrupted, and every other value (including `running`) to `badge status-running` (`fanout.js:72-80`).
 - The live payload is exactly `engine.fanout_progress.FanoutProgress.snapshot()`: `src/fabriek/viz/server.py:525` calls `ViewReadModel.fanout_data()`, which is a passthrough at `src/fabriek/core/view/read_model.py:124-133`. The rows are built at `fanout_progress.py:234-241` with keys `repo`, `source`, `branch`, `state`, `age`, `live`; there is no step.
 - The shared entry entity is `src/fabriek/core/fanout/model.py:49-57`; it has no step field. `start` sets `RUNNING`, `finish` (`:68-78`) and `abort` (`:80-84`) set terminal state, and `to_view_row` (`:86-96`) is the entity's row contract. This is a different class from the document-source `FanoutEntry` in `src/fabriek/engine/fanout.py`; do not confuse them. `to_view_row` also supplies the core `Fanout.snapshot` rows (`model.py:236-252`) that the test-only `ViewReadModel.fanout_page()` path reads; production wires the live route to the engine `FanoutProgress` dict snapshot. Adding `step` there changes that second, non-live row payload additively.
@@ -50,8 +50,8 @@
 
 **Read (context only):**
 
-- `src/fabriek/viz/assets/fanout.html` - the header and badge stay unchanged.
-- `tests/test_fanout_layout.py` - pins the seven headers, including `State`.
+- `src/fabriek/viz/assets/fanout.html` - the header text changed from `State` to `Step`; the badge stays unchanged.
+- `tests/test_fanout_layout.py` - pins the seven headers, including `Step`.
 - `tests/test_build_viz_page.py` - the generated-page check and ASCII gate.
 - `tests/test_unit13_runs_viz.py` - `_FakeProgress.snapshot` (`:575-586`) models a subset of the live row shape and asserts nothing about exact keys; it needs no change.
 - `frontend/viz-register.md` - no new class is introduced, so no registration change.
@@ -71,9 +71,9 @@
 
 6. **The progress store records and exposes the step.** Add `entry_step(repo: str, payload: dict[str, str]) -> bool`, mirroring `entry_started`: lock, find by repo and slug, return `False` for an unknown entry or an entry that is not yet `RUNNING`, otherwise call `entry.mark_step(str(payload.get("step", "")))` and return whether it recorded. `entry_final` clears `entry.step` on the existing-entry path; the synthesized entry is created fresh with an empty step, so there is nothing to clear. `snapshot` adds `"step": entry.step if entry.state is FanoutEntryState.RUNNING else ""` to every row. The conditional is the view contract: a step is never shown for a non-running row even if a future writer forgets to clear it. Rejected: exposing the step unconditionally; the UI contract would then depend on every writer clearing it correctly. Rejected: enriching the snapshot from `runs_view._current_step` or the reporting `RunRecord`; that scans the runs root on every one-second poll, lags behind checkpoint writes, and breaks the store's stdlib-only boundary.
 
-7. **The State cell substitutes the step only while running.** Change `setStateCell(cell, state, step)` to compute `var text = asText(state); if (text === "running" && asText(step)) { text = asText(step); }` and use `text` for `span.textContent`; keep `stateClass(state)` unchanged so the running badge styling is preserved. `updateRow` passes `row.step`. A missing, null, or empty step falls back to `running`, so older payloads and a step that has not arrived yet render exactly as today. Non-running rows ignore any stale step. Rejected: prefix `running: <step>`; the user confirmed the cell should show just the step name. Rejected: renaming the column to `Step`; `tests/test_fanout_layout.py:47` pins `State`, and the column still reports entry state for every other row.
+7. **The step cell substitutes the step only while running.** Change `setStateCell(cell, state, step)` to compute `var text = asText(state); if (text === "running" && asText(step)) { text = asText(step); }` and use `text` for `span.textContent`; keep `stateClass(state)` unchanged so the running badge styling is preserved. `updateRow` passes `row.step`. A missing, null, or empty step falls back to `running`, so older payloads and a step that has not arrived yet render exactly as today. Non-running rows ignore any stale step. Rejected: prefix `running: <step>`; the user confirmed the cell should show just the step name. The column header was renamed to `Step` after the first merge; the cell still reports entry state for every other row.
 
-8. **No CSS, no new classes, no header change.** The cell keeps the existing badge element and `status-running` class, so the Carbon and vendored styles are untouched and the frontend register needs no entry. The `title` attribute is not added; configured step names are short in this repo, and a tooltip is separate scope. If a step name is long, the existing badge wraps or expands as it does for any long state text; changing that is out of scope.
+8. **No CSS, no new classes, header text renamed.** The cell keeps the existing badge element and `status-running` class, so the Carbon and vendored styles are untouched and the frontend register needs no entry. The `title` attribute is not added; configured step names are short in this repo, and a tooltip is separate scope. If a step name is long, the existing badge wraps or expands as it does for any long state text; changing that is out of scope.
 
 9. **Generated page.** After editing `fanout.js`, run `python tools/build_viz_page.py` to regenerate `src/fabriek/viz/page.py`, then `python tools/build_viz_page.py --check`. The generated file is never edited by hand, matching `tests/test_build_viz_page.py`.
 
@@ -125,8 +125,8 @@ None. This change adds a field, a method, a protocol line, and one branch; no ex
   - with no slug set, the same run prints no step line, so the existing stdout assertions are unaffected.
 - `tests/test_fanout_js.py`:
   - a new `steps` scenario returns four rows: running with `step: "check"`, running with no step, starting with `step: "dev"`, and passed with `step: "dev"`;
-  - the running row with a step has State text `check` and class `badge status-running`;
-  - the running row without a step has State text `running`;
+  - the running row with a step has step cell text `check` and class `badge status-running`;
+  - the running row without a step has step cell text `running`;
   - the starting and passed rows keep `starting` and `passed`, proving the step is ignored outside `running`;
   - the existing render, patch, badge, and error scenarios keep passing with the extra optional payload key.
 
@@ -145,7 +145,7 @@ None. This change adds a field, a method, a protocol line, and one branch; no ex
 - Step history, a progress bar, per-step elapsed time, or showing the next step.
 - Agent or tool level detail inside a step.
 - Changes to the Analytics or runs pages and their `runs_view` step display.
-- Renaming the `State` header, redesigning the badge, or adding CSS or utility classes.
+- Redesigning the badge or adding CSS or utility classes.
 - Step updates for `--no-viz` runs; they have no landing page.
 - Editing historical plans or adding protocol documentation outside this plan.
 
@@ -163,8 +163,8 @@ None. This change adds a field, a method, a protocol line, and one branch; no ex
 4. Consume the line in `consume_stream` through an `on_step` callback; `_pump` updates local progress and forwards to a parent when `FABRIEK_FANOUT_PARENT_TOKEN` is set.
 5. Reuse `parse_step_line` in `_pump_repo` rather than duplicating the parser.
 6. Add `FanoutProgress.entry_step`; clear the step in `entry_final`; expose it in the snapshot only while the entry is `RUNNING`.
-7. Render the step as the State cell text only when the state is exactly `running`; fall back to `running` when the step is empty; leave every other state unchanged.
-8. Keep the `State` header, the badge element, and all CSS unchanged.
+7. Render the step as the step cell text only when the state is exactly `running`; fall back to `running` when the step is empty; leave every other state unchanged.
+8. Rename the header to `Step`; keep the badge element and all CSS unchanged.
 9. Regenerate `src/fabriek/viz/page.py`; never hand-edit it.
 
 ## Review findings (recorded ready)
@@ -187,3 +187,5 @@ Applied:
 Rejected: flipping the status line after review. `planning-docs/README.md` requires plans to be authored as `> **Status: APPROVED**` and to stay APPROVED while changes are applied.
 
 Round 2 used the same two reviewers. Both returned APPROVE with no Critical or Important findings. Applied the remaining precision nits: the core `Fanout.snapshot` range is now `model.py:236-252`, `fanout_page()` is described as test-only rather than a production consumer, and the cross-repo step branch states its `progress is not None` guard.
+
+Post-merge follow-up: the header was renamed from `State` to `Step` at the user's request after the first live run. The asset, the regenerated page, the layout pin, and this plan record the new contract.

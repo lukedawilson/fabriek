@@ -44,7 +44,7 @@ def test_summary_metrics():
 
 def test_table_columns_and_footer():
     page = _page()
-    for column in ("Repo", "Source", "Branch", "State", "Age", "Live",
+    for column in ("Repo", "Source", "Branch", "Step", "Age", "Live",
                    "Analytics"):
         assert f">{column}</cds-table-header-cell>" in page
     assert 'class="runs-table"' in page
