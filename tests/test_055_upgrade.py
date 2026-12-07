@@ -14,6 +14,13 @@ import pytest
 from fabriek.engine.onboarding.upgrade import run_upgrade
 
 
+@pytest.fixture(autouse=True)
+def _run_in_tmp_path(tmp_path, monkeypatch):
+    """upgrade resolves its working directory from cwd; pin assertions must
+    observe that same directory."""
+    monkeypatch.chdir(tmp_path)
+
+
 def _make_stub(bin_dir: Path, name: str, body: str) -> None:
     path = bin_dir / name
     path.write_text(f"#!/bin/bash\n{body}\n")
@@ -176,4 +183,5 @@ def test_upgrade_requested_version_mismatch_is_loud(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "0.10.2" in err
     assert "0.10.4" in err
+    assert str(bin_dir / "fabriek") in err
     assert not (tmp_path / "fabriek" / ".engine-version").exists()

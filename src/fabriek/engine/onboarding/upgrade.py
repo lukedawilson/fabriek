@@ -87,7 +87,7 @@ def run_upgrade(argv: list[str], *, env: dict | None = None) -> int:
         return 1
 
     if requested is not None and installed != requested:
-        print(f"error: requested fabriek {args.version} but pipx installed "
+        print(f"error: requested fabriek {args.version} but {cli} reports "
               f"{installed_version}", file=sys.stderr)
         return 1
 
