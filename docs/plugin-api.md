@@ -137,22 +137,22 @@ class PlanLoader:
     defaultable = False
 
     def add_cli_args(self, parser, *, multi=False):
-        parser.add_argument("--plan", dest="plan",
+        parser.add_argument("--plans", dest="plans",
                             action="append" if multi else "store",
                             default=None)
 
     def resolve(self, args):
-        path = Path(args.plan)
+        path = Path(args.plans)
         return ({path.name: path.read_text(encoding="utf-8")},
                 f"plan {path.stem}")
 
     def fanout_entries(self, args):
-        if not args.plan:
+        if not args.plans:
             return None
         return [FanoutEntry(slug=default_slug(Path(value).stem),
                             label=f"plan {Path(value).name}",
-                            invocation=("--plan", value))
-                for value in args.plan]
+                            invocation=("--plans", value))
+                for value in args.plans]
 
 
 class MyExtension:
