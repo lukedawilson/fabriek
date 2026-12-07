@@ -166,14 +166,12 @@ class TestVersionResolution:
         assert read_version(repo) == "0.2.0"
         assert tags(repo) == []
 
-    def test_same_version_allowed_only_while_untagged(self, tmp_path):
+    def test_same_version_refused_by_release_guard(self, tmp_path):
         repo, _ = make_repo(tmp_path)
         proc = run_publish(repo, "0.2.0")
-        assert proc.returncode == 0, proc.stderr
-        assert tags(repo) == ["v0.2.0"]
-        proc = run_publish(repo, "0.2.0")
         assert proc.returncode != 0
-        assert "already tagged" in proc.stderr
+        assert "greater" in proc.stderr
+        assert tags(repo) == []
 
     def test_v_prefix_accepted(self, tmp_path):
         repo, _ = make_repo(tmp_path)
@@ -251,15 +249,14 @@ class TestChangelog:
         assert "feat: alpha" in section
         assert "fix: beta" in section
 
-    def test_dirty_tree_reported_but_not_in_changelog(self, tmp_path):
+    def test_dirty_tree_without_no_add_refused(self, tmp_path):
         repo, _ = make_repo(tmp_path)
         (repo / "extra.txt").write_text("uncommitted")
         proc = run_publish(repo, "--patch")
-        assert proc.returncode == 0, proc.stderr
-        text = read_changelog(repo)
-        assert "extra.txt" not in text[text.index("## [0.2.1]"):]
-        assert "extra.txt" in proc.stdout  # reported in the cut report only
-        assert _git(repo, "status", "--porcelain").stdout == ""
+        assert proc.returncode != 0
+        assert "release commit changes files other than" in proc.stderr
+        assert tags(repo) == []
+        assert "extra.txt" not in read_changelog(repo)
         assert "extra.txt" in _git(repo, "show", "--stat", "--oneline",
                                    "HEAD").stdout
 
@@ -268,6 +265,7 @@ class TestChangelog:
         (repo / "CHANGELOG.md").write_text("# Changelog\n\nIntro.\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-m", "intro only")
+        _git(repo, "push", "origin", "main")
         proc = run_publish(repo, "--patch", "-m", "First release")
         assert proc.returncode == 0, proc.stderr
         text = read_changelog(repo)
@@ -437,6 +435,33 @@ class TestConsumerAdoption:
         assert proc.returncode == 0, proc.stderr
         assert read_version(repo) == "0.2.0"
 
+    def test_dry_run_refuses_same_version_cut(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(repo, "0.2.0", "--dry-run")
+        assert proc.returncode != 0
+        assert "version change" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+        assert last_subject(repo) == "chore: initial"
+
+    def test_dry_run_refuses_pending_non_release_file(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "pending.txt").write_text("work in flight")
+        proc = run_publish(repo, "--patch", "--dry-run")
+        assert proc.returncode != 0
+        assert "release commit changes files other than" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+        assert last_subject(repo) == "chore: initial"
+
+    def test_dry_run_no_add_allows_pending_non_release_file(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "pending.txt").write_text("work in flight")
+        proc = run_publish(repo, "--patch", "--dry-run", "--no-add")
+        assert proc.returncode == 0, proc.stderr
+        assert "pending.txt" in proc.stdout
+        assert read_version(repo) == "0.2.0"
+
 class TestGitOps:
     def test_commit_tag_and_push(self, tmp_path):
         repo, bare = make_repo(tmp_path)
@@ -448,12 +473,13 @@ class TestGitOps:
         assert "refs/tags/v0.3.0" in refs
         assert "refs/heads/main" in refs
 
-    def test_commit_includes_all_pending_changes(self, tmp_path):
+    def test_commit_refuses_pending_changes(self, tmp_path):
         repo, _ = make_repo(tmp_path)
         (repo / "pending.txt").write_text("work in flight")
         proc = run_publish(repo, "--patch")
-        assert proc.returncode == 0, proc.stderr
-        assert _git(repo, "status", "--porcelain").stdout == ""
+        assert proc.returncode != 0
+        assert "release commit changes files other than" in proc.stderr
+        assert tags(repo) == []
         assert "pending.txt" in _git(repo, "show", "--stat", "--oneline",
                                      "HEAD").stdout
 

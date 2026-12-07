@@ -245,15 +245,20 @@ def git_bullets(root: Path) -> list[str]:
     ]
 
 
-def dirty_note(root: Path) -> str:
-    """The uncommitted files the release commit will sweep in, for the cut
-    report only (the release commit includes them, so release notes must not
-    describe them as uncommitted)."""
-    dirty = sorted({
+def dirty_paths(root: Path) -> list[str]:
+    """The uncommitted paths the release commit would sweep in."""
+    return sorted({
         line[3:].strip().split(" -> ")[-1]
         for line in git(root, "status", "--porcelain").splitlines()
         if line
     })
+
+
+def dirty_note(root: Path) -> str:
+    """The uncommitted files the release commit will sweep in, for the cut
+    report only (the release commit includes them, so release notes must not
+    describe them as uncommitted)."""
+    dirty = dirty_paths(root)
     shown = ", ".join(dirty[:10])
     if len(dirty) > 10:
         shown += ", ..."
@@ -465,6 +470,25 @@ def main(argv: list[str] | None = None) -> int:
             # the plan and the rendered section, so a violating entry fails
             # and the caller can review the notes before anything is
             # written, committed, or tagged.
+            if not args.prepare:
+                if str(target) == str(current):
+                    raise PublishError(
+                        "a direct release requires a version change; the "
+                        "release guard validates the release commit that "
+                        "changes the version line"
+                    )
+                if not args.no_add:
+                    release_files = {pyproject.name, changelog_path.name}
+                    pending = [
+                        path for path in dirty_paths(root)
+                        if path not in release_files
+                    ]
+                    if pending:
+                        raise PublishError(
+                            "release commit changes files other than "
+                            f"{pyproject.name} and {changelog_path.name}: "
+                            + ", ".join(pending)
+                        )
             new_changelog = render_changelog(old_changelog, str(target), date,
                                              args.description, bullets)
             print(f"Current version: {current}")
@@ -546,6 +570,28 @@ def main(argv: list[str] | None = None) -> int:
         else:
             git(root, "add", "-A")
             git(root, "commit", "-m", f"release: {tag}")
+        git(root, "fetch", "--tags", "origin")
+        before = git(root, "rev-parse", f"origin/{args.base}").strip()
+        guard = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("release_guard.py")),
+                "commit",
+                "--rev",
+                "HEAD",
+                "--before",
+                before,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        if guard.returncode != 0:
+            raise PublishError(
+                guard.stderr.strip()
+                or guard.stdout.strip()
+                or "release guard rejected the release commit"
+            )
         git(root, "tag", "-a", tag, "-m", f"release {tag}")
         git(root, "push", "origin", branch)
         git(root, "push", "origin", tag)
