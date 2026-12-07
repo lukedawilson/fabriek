@@ -335,3 +335,52 @@ def test_default_block_copilot_emits_copilot_check(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "ACTION: copilot-token" in out
+
+
+def test_pin_behind_latest_prints_info_and_exits_zero(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    _pin(tmp_path, "0.10.0")
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=FakeProbes(release="0.11.0"),
+                      installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "info:" in out
+    assert "0.11.0" in out
+    assert "0.10.0" in out
+    assert "HARD" not in out
+    assert "WARN" not in out
+
+
+def test_json_omits_release_notice(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    _pin(tmp_path, "0.10.0")
+    code = run_doctor(["--fast", "--json"], workspace=tmp_path,
+                      probes=FakeProbes(release="0.11.0"),
+                      installed="0.10.0")
+    raw = capsys.readouterr().out
+    payload = json.loads(raw)
+    assert code == 0
+    assert isinstance(payload, list)
+    assert not [entry for entry in payload if entry["name"] == "pin-latest"]
+    assert "info:" not in raw
+
+
+def test_unreachable_latest_release_prints_no_notice(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    _pin(tmp_path, "0.10.0")
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=FakeProbes(release=None), installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "info:" not in out
+
+
+def test_release_notice_skips_missing_installed_version(capsys):
+    from fabriek.engine.onboarding.doctor import _print_release_notice
+
+    _print_release_notice(None, FakeProbes(release="0.11.0"))
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""

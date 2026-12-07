@@ -263,10 +263,14 @@ repo, `.env*` files); warnings print and continue.
 
 ```bash
 fabriek upgrade
+fabriek upgrade 2.0.0a1
 ```
 
-`upgrade` installs the latest engine release and rewrites the pin, so the
-host install and the committed pin converge in one explicit action.
+`upgrade` installs the latest engine release, or exactly the version you
+name, and rewrites the pin, so the host install and the committed pin
+converge in one explicit action. Any version is a valid pin; `doctor`
+prints an informational line when a newer release exists and never fails
+for it.
 
 See [Authoring a loop](authoring.md) for what `init` writes and how to adapt
 it.

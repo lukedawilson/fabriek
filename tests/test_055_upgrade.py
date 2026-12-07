@@ -141,3 +141,49 @@ def test_upgrade_missing_pipx_is_loud(tmp_path, capsys):
 
     assert code == 1
     assert "pipx is not on PATH" in capsys.readouterr().err
+
+
+def test_upgrade_with_version_installs_that_version(tmp_path, capsys):
+    pipx_log = tmp_path / "pipx.log"
+    bin_dir = _stub_env(
+        tmp_path,
+        pipx_body=f'echo "$*" >> "{pipx_log}"',
+        cli_body='echo "fabriek 0.10.2"',
+    )
+
+    code = run_upgrade(["0.10.2"], workspace=tmp_path, env=_env_with(bin_dir))
+
+    assert code == 0
+    assert pipx_log.read_text().strip() == \
+        "install --force --pip-args=--pre fabriek==0.10.2"
+    pin = tmp_path / "fabriek" / ".engine-version"
+    assert pin.read_text(encoding="utf-8") == "0.10.2\n"
+    assert "upgraded fabriek to 0.10.2" in capsys.readouterr().out
+
+
+def test_upgrade_rejects_unparseable_version_before_pipx(tmp_path, capsys):
+    code = run_upgrade(["not-a-version"], workspace=tmp_path,
+                       env=_env_with())
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "not-a-version" in err
+    assert "expected X.Y.Z" in err
+    assert "pipx is not on PATH" not in err
+    assert not (tmp_path / "fabriek" / ".engine-version").exists()
+
+
+def test_upgrade_requested_version_mismatch_is_loud(tmp_path, capsys):
+    bin_dir = _stub_env(
+        tmp_path,
+        pipx_body="exit 0",
+        cli_body='echo "fabriek 0.10.4"',
+    )
+
+    code = run_upgrade(["0.10.2"], workspace=tmp_path, env=_env_with(bin_dir))
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "0.10.2" in err
+    assert "0.10.4" in err
+    assert not (tmp_path / "fabriek" / ".engine-version").exists()

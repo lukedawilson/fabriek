@@ -295,19 +295,6 @@ def collect_checks(profile: Profile | None, pipeline, installed: str,
             "pin", pin == installed,
             f"installed {installed}, pin {pin}",
             FIX_UPGRADE))
-        latest = probes.latest_release()
-        if latest is None:
-            checks.append(_hard("pin-latest", True,
-                                "latest release not reachable; skipped"))
-        else:
-            try:
-                behind = parse_version(pin) < parse_version(latest)
-            except ProfileError:
-                behind = False
-            checks.append(_hard(
-                "pin-latest", not behind,
-                f"pin {pin} is behind latest release {latest}",
-                FIX_UPGRADE))
 
     present = probes.docker_present()
     checks.append(_hard(
