@@ -435,6 +435,33 @@ class TestConsumerAdoption:
         assert proc.returncode == 0, proc.stderr
         assert read_version(repo) == "0.2.0"
 
+    def test_dry_run_refuses_same_version_cut(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        proc = run_publish(repo, "0.2.0", "--dry-run")
+        assert proc.returncode != 0
+        assert "version change" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+        assert last_subject(repo) == "chore: initial"
+
+    def test_dry_run_refuses_pending_non_release_file(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "pending.txt").write_text("work in flight")
+        proc = run_publish(repo, "--patch", "--dry-run")
+        assert proc.returncode != 0
+        assert "release commit changes files other than" in proc.stderr
+        assert read_version(repo) == "0.2.0"
+        assert tags(repo) == []
+        assert last_subject(repo) == "chore: initial"
+
+    def test_dry_run_no_add_allows_pending_non_release_file(self, tmp_path):
+        repo, _ = make_repo(tmp_path)
+        (repo / "pending.txt").write_text("work in flight")
+        proc = run_publish(repo, "--patch", "--dry-run", "--no-add")
+        assert proc.returncode == 0, proc.stderr
+        assert "pending.txt" in proc.stdout
+        assert read_version(repo) == "0.2.0"
+
 class TestGitOps:
     def test_commit_tag_and_push(self, tmp_path):
         repo, bare = make_repo(tmp_path)

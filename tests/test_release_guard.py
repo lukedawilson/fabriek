@@ -972,6 +972,10 @@ class TestDirectFlow:
 class TestWorkflowWiring:
     def test_ci_has_release_guard_job(self) -> None:
         data = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+        triggers = data["on"] if "on" in data else data[True]
+        assert triggers["pull_request"]["types"] == [
+            "opened", "synchronize", "reopened", "edited"
+        ]
         assert data["permissions"] == {"contents": "read"}
         job = data["jobs"]["release-guard"]
         assert "pull_request" in job["if"]
