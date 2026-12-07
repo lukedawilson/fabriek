@@ -1,7 +1,9 @@
-"""The public Fabriek backend plugin API.
+"""The public Fabriek plugin API.
 
-External plugins import only this package. It is versioned with the main
-``fabriek`` distribution and uses the Python standard library only.
+External plugins import only this package. It exposes two surfaces: backend
+providers (execution mechanics) and document loaders (task context). It is
+versioned with the main ``fabriek`` distribution and uses the Python standard
+library only.
 
 Plugins are trusted in-process code with the operator's privileges. They own
 their sandboxing, authentication, and support; Fabriek does not sandbox a
@@ -44,6 +46,14 @@ from .contract import (
     check_api_version,
 )
 from .conformance import run_conformance
+from .loaders import (
+    DocumentLoader,
+    DocumentLoaderRegistry,
+    FanoutCapableLoader,
+    FanoutEntry,
+    PluginUsageError,
+    default_slug,
+)
 
 __all__ = [
     "API_VERSION",
@@ -78,4 +88,10 @@ __all__ = [
     "BackendCleanupError",
     "check_api_version",
     "run_conformance",
+    "DocumentLoader",
+    "FanoutCapableLoader",
+    "DocumentLoaderRegistry",
+    "FanoutEntry",
+    "PluginUsageError",
+    "default_slug",
 ]

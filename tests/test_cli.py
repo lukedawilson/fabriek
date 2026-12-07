@@ -789,3 +789,53 @@ class TestFanoutIdAutoOpen:
         assert opened == ["http://127.0.0.1:8321"]
         assert "Live graph viz: http://127.0.0.1:8321" in (
             capsys.readouterr().out)
+
+
+class TestPluginUsageExit:
+    def test_single_run_plugin_usage_error_is_exit_2(
+            self, repo, tmp_path, monkeypatch, capsys):
+        ext_dir = tmp_path / "extensions"
+        ext_dir.mkdir()
+        module = "cli_plugin_usage_probe"
+        (ext_dir / f"{module}.py").write_text(
+            "from fabriek.plugin.loaders import PluginUsageError\n"
+            "\n"
+            "class Loader:\n"
+            "    name = 'badresolve'\n"
+            "    defaultable = False\n"
+            "    def add_cli_args(self, parser, *, multi=False):\n"
+            "        parser.add_argument('--bad', dest='bad',\n"
+            "                            action='store_true', default=None)\n"
+            "    def resolve(self, args):\n"
+            "        raise PluginUsageError('bad resolve from the loader')\n"
+            "\n"
+            "class Extension:\n"
+            "    name = 'badresolve'\n"
+            "    def register(self, registry):\n"
+            "        registry.add_document_loader(Loader())\n",
+            encoding="utf-8")
+        text = (
+            "name: plugin-usage\n"
+            "llm:\n"
+            "  model: openai/deepseek-flash\n"
+            "  base_url: https://api.deepseek.com\n"
+            "  api_key_env: TEST_LLM_KEY\n"
+            "state_dir: .pr\n"
+            "agents_dir: sdk_agents\n"
+            "deps_policy: open\n"
+            f"extensions: [{module}:Extension]\n"
+            f"extensions_dir: {ext_dir}\n"
+            "steps:\n"
+            "  - name: noop\n"
+            "    command: 'true'\n"
+            "    on_pass: success\n"
+        )
+        write_pipeline(repo, "plugin-usage.yaml", text)
+        monkeypatch.delenv("FABRIEK_FANOUT_PARENT_TOKEN", raising=False)
+
+        code = main(["plugin-usage.yaml", "--bad", "--dry-run"])
+
+        err = capsys.readouterr().err
+        assert code == 2
+        assert "bad resolve from the loader" in err
+        assert TRACEBACK_HINT not in err

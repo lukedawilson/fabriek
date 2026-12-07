@@ -1,6 +1,6 @@
 # Public document loader contract - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Publish the document-loader path through `fabriek.plugin`, move the engine's `FanoutEntry` and `default_slug` behind that public path, and validate plugin-supplied fanout entries before any worktree is created.
 

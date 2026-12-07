@@ -1,4 +1,4 @@
-# Backend plugin API
+# Plugin API
 
 Fabriek can run its pipeline execution through a backend plugin. A plugin
 supplies execution mechanics and execution facts; Fabriek keeps pipeline
@@ -39,6 +39,12 @@ from fabriek.plugin import (
     BackendOpenRequest,
     BackendResult,
     BackendSession,
+    DocumentLoader,
+    DocumentLoaderRegistry,
+    FanoutCapableLoader,
+    FanoutEntry,
+    PluginUsageError,
+    default_slug,
     ExecutionRequest,
     ExportReport,
     ExportRequest,
@@ -106,8 +112,72 @@ incompatible version, or a failed import audit leaves no partial entry. The
 import audit is a best-effort accidental-coupling guard, not a security
 boundary.
 
-Document-only extensions keep working unchanged: an extension that does not
-call `add_backend` registers no backend.
+Document-only extensions are audited too: a loader imports from
+`fabriek.plugin` (including `fabriek.plugin.loaders`), never
+`fabriek.engine.*`.
+
+## Document loaders
+
+A document loader injects task context (a doc map plus a subject) into a run.
+A document-only extension type-checks its argument as `DocumentLoaderRegistry`
+and registers with `add_document_loader`:
+
+```python
+from pathlib import Path
+
+from fabriek.plugin import (
+    DocumentLoaderRegistry,
+    FanoutEntry,
+    default_slug,
+)
+
+
+class PlanLoader:
+    name = "plans"
+    defaultable = False
+
+    def add_cli_args(self, parser, *, multi=False):
+        parser.add_argument("--plans", dest="plans",
+                            action="append" if multi else "store",
+                            default=None)
+
+    def resolve(self, args):
+        path = Path(args.plans)
+        return ({path.name: path.read_text(encoding="utf-8")},
+                f"plan {path.stem}")
+
+    def fanout_entries(self, args):
+        if not args.plans:
+            return None
+        return [FanoutEntry(slug=default_slug(Path(value).stem),
+                            label=f"plan {Path(value).name}",
+                            invocation=("--plans", value))
+                for value in args.plans]
+
+
+class MyExtension:
+    name = "plans"
+
+    def register(self, registry: DocumentLoaderRegistry):
+        registry.add_document_loader(PlanLoader())
+```
+
+`DocumentLoader` (`name`, `defaultable`, `add_cli_args(parser, *, multi=False)`,
+`resolve(args)`) is the base protocol. `FanoutCapableLoader` adds
+`fanout_entries(args)`; implement it only when the loader can launch one run
+per document source. A loader may also provide the optional hooks
+`default_source_slug()` (the source slug for a zero-source run) and
+`sources(args)` (a source path per doc key).
+
+Each `FanoutEntry` carries a git-safe `slug`, a `label`, and the `invocation`
+argv fragment that selects the source on a stock single-run call. Derive the
+slug with `default_slug`; a plugin-supplied slug that is not already
+git-safe (a path separator, `..`, a leading `-`, and so on) is rejected
+before any worktree is created.
+
+A loader raises `PluginUsageError` for a usage error (for example an
+unreadable document path). `fabriek` maps it to exit code 2 with one
+`fabriek: ...` line, like every other CLI usage error.
 
 ## Lifecycle
 

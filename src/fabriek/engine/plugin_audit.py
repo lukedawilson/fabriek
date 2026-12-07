@@ -1,4 +1,4 @@
-"""Static import audit for backend plugin modules.
+"""Static import audit for plugin modules.
 
 A plugin imports ``fabriek.plugin`` only. This module parses the plugin's
 source tree and rejects imports of Fabriek internals, including literal
@@ -110,7 +110,8 @@ def audit_module(module_name: str) -> tuple[tuple[str, str, int], ...]:
         raise PluginImportError(
             f"plugin module {module!r} imports Fabriek internal module "
             f"{import_name!r} (line {lineno}); plugins may import only "
-            "'fabriek.plugin' and their own package")
+            "'fabriek.plugin' (including its submodules) and their own "
+            "package")
     return tuple(offenders)
 
 

@@ -49,6 +49,7 @@ from .fanout_progress import (
     _utc_now,
 )
 from .registry import DocumentLoader, Registry
+from fabriek.plugin.loaders import FanoutEntry, PluginUsageError, default_slug
 
 DEFAULT_SOURCE_SLUG = "run"
 
@@ -68,24 +69,13 @@ FANOUT_REPO_ID_ENV = "FABRIEK_FANOUT_REPO_ID"
 FANOUT_BRANCH_ENV = "FABRIEK_FANOUT_BRANCH"
 FANOUT_SLUG_ENV = "FABRIEK_FANOUT_SLUG"
 _VIZ_URL = re.compile(r"Live graph viz: (http://\S+)")
-_SLUG_INVALID = re.compile(r"[^A-Za-z0-9._-]+")
 
 _SIGTERM_GRACE_SECONDS = 10.0
 _CHILD_EOF_WAIT_SECONDS = 30
 
 
-class FanoutUsageError(Exception):
+class FanoutUsageError(PluginUsageError):
     """A loud usage error - the caller maps it to exit code 2."""
-
-
-@dataclass(frozen=True)
-class FanoutEntry:
-    """One document source: a git-safe slug, a table label, and the argv
-    fragment that selects this source on a stock single-run invocation."""
-
-    slug: str
-    label: str
-    invocation: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -115,19 +105,6 @@ class FanoutStatus:
     outcome: str
     started_at: str = ""
     finished_at: str = ""
-
-
-def default_slug(value: str) -> str:
-    """Sanitize any string into a git-safe worktree/branch name segment."""
-    slug = _SLUG_INVALID.sub("-", str(value))
-    while ".." in slug:
-        slug = slug.replace("..", ".")
-    slug = slug.strip(".-")
-    if not slug:
-        raise ValueError(
-            f"cannot derive a git-safe slug from {value!r} - it has no "
-            "usable characters")
-    return slug
 
 
 def validate_worktree_prefix(prefix: str) -> str:
@@ -194,31 +171,88 @@ def build_fanout_parser(registry: Registry,
     return parser
 
 
+def normalize_entry(value: object, *, loader_name: str,
+                    index: int) -> FanoutEntry:
+    """Validate one loader-supplied entry by attribute and return the public
+    ``FanoutEntry``.
+
+    Attribute reads, not an ``isinstance`` check: a vendored or copied entry
+    of the same shape is accepted. A bad slug is refused, never normalized,
+    so a plugin bug fails loudly before any worktree exists.
+    """
+    slug = getattr(value, "slug", None)
+    label = getattr(value, "label", None)
+    invocation = getattr(value, "invocation", None)
+    if not isinstance(slug, str) or not slug:
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid slug {slug!r} - "
+            "expected a non-empty string")
+    try:
+        safe = default_slug(slug)
+    except ValueError as exc:
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid slug {slug!r} - "
+            f"{exc}") from exc
+    if safe != slug:
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an unsafe slug {slug!r} - "
+            f"expected {safe!r}")
+    if safe.endswith(".lock"):
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid slug {slug!r} - "
+            "git ref components must not end in '.lock'")
+    if not isinstance(label, str) or not label.strip():
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid label {label!r} - "
+            "expected a non-empty string")
+    if isinstance(invocation, str) or not isinstance(invocation,
+                                                    (tuple, list)):
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid invocation "
+            f"{invocation!r} - expected a tuple or list of strings")
+    parts = tuple(invocation)
+    if not all(isinstance(part, str) for part in parts):
+        raise FanoutUsageError(
+            f"{loader_name!r} entry {index} has an invalid invocation "
+            f"{invocation!r} - every element must be a string")
+    return FanoutEntry(slug=slug, label=label, invocation=parts)
+
+
 def collect_fanout_entries(registry: Registry,
                            args: argparse.Namespace) -> list[FanoutEntry]:
     """Entry order: loaders in registry order, values in argv order within a
     loader. Deterministic and semantically irrelevant - every entry launches
-    independently."""
+    independently. Each loader-supplied entry is validated immediately, so a
+    bad entry names its loader and index."""
     entries: list[FanoutEntry] = []
     for loader in registry.document_loaders:
         factory = getattr(loader, "fanout_entries", None)
         if not callable(factory):
             continue
         found = factory(args)
-        if found:
-            entries.extend(found)
+        if not found:
+            continue
+        for index, value in enumerate(found):
+            entries.append(normalize_entry(
+                value, loader_name=loader.name, index=index))
     return entries
 
 
-def validate_entries(entries: Sequence[FanoutEntry]) -> None:
+def validate_entries(entries: Sequence[object]) -> list[FanoutEntry]:
+    """Normalize every entry again (idempotent) and reject duplicate slugs.
+    Returns the normalized list so the caller plans only validated entries."""
+    normalized: list[FanoutEntry] = []
     seen: dict[str, str] = {}
-    for entry in entries:
+    for index, value in enumerate(entries):
+        entry = normalize_entry(value, loader_name="fanout entry", index=index)
         other = seen.get(entry.slug)
         if other is not None:
             raise FanoutUsageError(
                 f"duplicate fanout slug {entry.slug!r} from {other!r} and "
                 f"{entry.label!r}")
         seen[entry.slug] = entry.label
+        normalized.append(entry)
+    return normalized
 
 
 def resolve_default_entries(registry: Registry) -> list[FanoutEntry]:
@@ -1017,7 +1051,7 @@ def run_fanout(argv: list[str]) -> int:
     """The unified run entry point. Usage errors exit 2."""
     try:
         return _run_fanout(list(argv))
-    except FanoutUsageError as exc:
+    except PluginUsageError as exc:
         print(f"fabriek: {exc}", file=sys.stderr)
         return 2
     except CompanionError as exc:
@@ -1067,7 +1101,7 @@ def _run_fanout(argv: list[str]) -> int:
     entries = collect_fanout_entries(registry, args)
     if not entries:
         entries = resolve_default_entries(registry)
-    validate_entries(entries)
+    entries = validate_entries(entries)
 
     repo_root = resolve_repo_root(Path.cwd())
     if PARENT_TOKEN_ENV in os.environ:
