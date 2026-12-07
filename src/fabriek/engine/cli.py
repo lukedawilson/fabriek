@@ -52,7 +52,7 @@ commands:
   run-status       Report the latest fabriek run.
   init             Write fabriek pipeline and agent files.
   doctor           Probe this host and repo for onboarding prerequisites.
-  upgrade          Install the latest engine release and rewrite the project pin.
+  upgrade          Install the latest release or a named version.
   help             Show this list.
 
 Run `fabriek <command> --help` for per-command options.

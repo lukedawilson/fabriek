@@ -230,8 +230,8 @@ repos:
 ## Onboarding commands
 
 `fabriek init` scaffolds the onboarding surface for a repo, and
-`doctor` + `upgrade` keep the host and the committed pin honest. They are
-your commands to run: the CLI never runs them for you.
+`doctor` + `upgrade` keep the host and repo honest. They are your commands
+to run: the CLI never runs them for you.
 
 ```bash
 fabriek init --profile python        # or: --profile dotnet-node, rust
@@ -240,12 +240,11 @@ fabriek init --profile ./my-profile.yaml --recipe ./my-recipe.yaml
 ```
 
 `init` writes the onboarding surface from a bundled toolchain profile:
-`fabriek/pipeline.yaml`, the three agent files,
-`fabriek/.engine-version` (the exact installed engine version), any
-missing premise files, gitignore additions, and an env-file template. It
-detects solution files, `package.json` directories, lockfiles, README, and
-AGENTS.md, asks only what detection cannot answer, and refuses to overwrite
-an existing `fabriek/` directory. A consumer-authored profile file
+`fabriek/pipeline.yaml`, the three agent files, any missing premise files,
+gitignore additions, and an env-file template. It detects solution files,
+`package.json` directories, lockfiles, README, and AGENTS.md, asks only what
+detection cannot answer, and refuses to overwrite an existing `fabriek/`
+directory. A consumer-authored profile file
 can be passed by path instead of a bundled name, and `--recipe` accepts a
 consumer recipe file path the same way, so a toolchain this engine does not
 ship can onboard with its own image and its own steps. A path profile is
@@ -258,15 +257,21 @@ fabriek doctor --json     # machine-readable results
 ```
 
 `doctor --fast` probes the host and repo before you run: hard failures stop
-you here (engine pin mismatch, engine runtime availability, API version, git
-repo, `.env*` files); warnings print and continue.
+you here (engine runtime availability, API version, git repo, `.env*`
+files); warnings print and continue.
 
 ```bash
 fabriek upgrade
+fabriek upgrade 2.0.0a1
 ```
 
-`upgrade` installs the latest engine release and rewrites the pin, so the
-host install and the committed pin converge in one explicit action.
+`upgrade` installs the latest engine release, or exactly the version you
+name. It does not write a pin. `doctor` prints an informational line when a
+newer release exists and never fails for it.
+
+To run a version different from the global install, use
+`pipx run --spec "fabriek==<version>" fabriek ...`; pipx caches that
+temporary environment and leaves the installed engine untouched.
 
 See [Authoring a loop](authoring.md) for what `init` writes and how to adapt
 it.

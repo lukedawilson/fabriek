@@ -11,7 +11,7 @@ from pathlib import Path
 from packaging.version import InvalidVersion, Version
 
 RELEASE_FILES = {"pyproject.toml", "CHANGELOG.md"}
-REPAIR_FILES = RELEASE_FILES | {"fabriek/.engine-version"}
+REPAIR_FILES = RELEASE_FILES
 VERSION_LINE = re.compile(r'(?m)^version\s*=\s*"[^"]*"\s*$')
 RELEASE_HEADING = re.compile(r"(?m)^## \[")
 HEADING_VERSION = re.compile(r"(?m)^## \[([^\]]+)\]")
@@ -303,9 +303,8 @@ def validate_repair(
     changed = changed_files(args.base, args.head)
     if not changed <= REPAIR_FILES:
         raise GuardError(
-            "repair PR changed files must be a subset of pyproject.toml, "
-            "CHANGELOG.md, and fabriek/.engine-version, got "
-            f"{sorted(changed)}"
+            "repair PR changed files must be a subset of pyproject.toml and "
+            f"CHANGELOG.md, got {sorted(changed)}"
         )
     if not RELEASE_FILES <= changed:
         raise GuardError(
@@ -319,13 +318,6 @@ def validate_repair(
     validate_removal(
         base_changelog, head_changelog, str(base_version), "repair PR CHANGELOG.md"
     )
-    if "fabriek/.engine-version" in changed:
-        engine = read_at(args.head, "fabriek/.engine-version").strip()
-        if engine != str(head_version):
-            raise GuardError(
-                f"repair PR fabriek/.engine-version is {engine!r}, "
-                f"expected {head_version}"
-            )
     print(f"release guard: release-only repair PR {head_version}")
 
 

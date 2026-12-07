@@ -355,7 +355,7 @@ def _sandbox_notes(recipe: dict, values: dict[str, str],
 
 
 def _write(root: Path, profile: Profile, pipeline: dict, texts: dict,
-           detection: Detection, installed: str) -> Path:
+           detection: Detection) -> Path:
     out = root / "fabriek"
     out.mkdir(parents=True, exist_ok=True)
     pipeline_path = out / "pipeline.yaml"
@@ -370,8 +370,6 @@ def _write(root: Path, profile: Profile, pipeline: dict, texts: dict,
     for name in ("qa", "review"):
         (agents / f"{name}.agent.md").write_text(
             load_template(f"{name}.agent.md"), encoding="utf-8")
-
-    (out / ".engine-version").write_text(installed + "\n", encoding="utf-8")
 
     for premise in profile.premise_files:
         path = root / premise.path
@@ -492,7 +490,7 @@ def run_init(argv: list[str]) -> int:
         answers = _answers(root, profile_ref, args.yes, token_values)
         pipeline, texts = _render(profile, recipe, detection, root, answers,
                                   installed)
-        written = _write(root, profile, pipeline, texts, detection, installed)
+        written = _write(root, profile, pipeline, texts, detection)
     except (InitError, ProfileError, RecipeError, TemplateError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

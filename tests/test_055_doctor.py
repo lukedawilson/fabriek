@@ -84,11 +84,6 @@ def _pipeline(workspace: Path, api_key_env: str = "PATH") -> Path:
     return path
 
 
-def _pin(workspace: Path, version: str) -> None:
-    out = workspace / "fabriek"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / ".engine-version").write_text(version + "\n", encoding="utf-8")
-
 
 def _profile(**kwargs) -> Profile:
     return Profile(
@@ -100,7 +95,6 @@ def _profile(**kwargs) -> Profile:
 
 def test_happy_path_exits_zero_with_no_output(tmp_path: Path, capsys):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     assert run_doctor(["--fast"], workspace=tmp_path,
                       probes=FakeProbes(), installed="0.10.0") == 0
     captured = capsys.readouterr()
@@ -108,20 +102,14 @@ def test_happy_path_exits_zero_with_no_output(tmp_path: Path, capsys):
     assert captured.err == ""
 
 
-def test_installed_pin_mismatch_is_hard_with_fix_text(tmp_path: Path, capsys):
-    _pipeline(tmp_path)
-    _pin(tmp_path, "0.9.2")
-    code = run_doctor(["--fast"], workspace=tmp_path,
-                      probes=FakeProbes(release="0.9.2"), installed="0.10.0")
-    out = capsys.readouterr().out
-    assert code == 1
-    assert "HARD" in out
-    assert "run fabriek upgrade" in out
+def test_collect_checks_emits_no_pin_check(tmp_path: Path):
+    checks = collect_checks(None, None, "0.10.0", True,
+                            workspace=tmp_path, probes=FakeProbes())
+    assert [c for c in checks if c.name == "pin"] == []
 
 
 def test_missing_placeholder_on_path_is_hard(tmp_path: Path, capsys):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     code = run_doctor(["--fast"], workspace=tmp_path,
                       probes=FakeProbes(docker=False), installed="0.10.0")
     assert code == 1
@@ -130,7 +118,6 @@ def test_missing_placeholder_on_path_is_hard(tmp_path: Path, capsys):
 
 def test_env_file_is_hard(tmp_path: Path, capsys):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     (tmp_path / ".env").write_text("X=1\n", encoding="utf-8")
     code = run_doctor(["--fast"], workspace=tmp_path,
                       probes=FakeProbes(), installed="0.10.0")
@@ -140,7 +127,6 @@ def test_env_file_is_hard(tmp_path: Path, capsys):
 
 def test_env_example_is_whitelisted(tmp_path: Path):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     (tmp_path / ".env.example").write_text("X=\n", encoding="utf-8")
     assert run_doctor(["--fast"], workspace=tmp_path,
                       probes=FakeProbes(), installed="0.10.0") == 0
@@ -158,7 +144,6 @@ def test_missing_premise_file_is_warning(tmp_path: Path):
 
 def test_missing_llm_key_is_warning(tmp_path: Path, monkeypatch):
     _pipeline(tmp_path, api_key_env="ABSENT_KEY_055")
-    _pin(tmp_path, "0.10.0")
     monkeypatch.delenv("ABSENT_KEY_055", raising=False)
     code = run_doctor(["--fast"], workspace=tmp_path,
                       probes=FakeProbes(), installed="0.10.0")
@@ -167,7 +152,6 @@ def test_missing_llm_key_is_warning(tmp_path: Path, monkeypatch):
 
 def test_only_hard_failures_exit_one(tmp_path: Path):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     assert run_doctor(["--fast"], workspace=tmp_path,
                       probes=FakeProbes(docker=False), installed="0.10.0") == 1
     assert run_doctor(["--fast"], workspace=tmp_path,
@@ -176,7 +160,6 @@ def test_only_hard_failures_exit_one(tmp_path: Path):
 
 def test_json_shape(tmp_path: Path, capsys):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     assert run_doctor(["--fast", "--json"], workspace=tmp_path,
                       probes=FakeProbes(), installed="0.10.0") == 0
     payload = json.loads(capsys.readouterr().out)
@@ -204,7 +187,6 @@ def _pipeline_with(workspace: Path, extra: str) -> Path:
 
 def test_action_check_prints_but_exits_zero(tmp_path: Path, capsys):
     _pipeline(tmp_path)
-    _pin(tmp_path, "0.10.0")
     probes = FakeProbes(git_iden=(False, "git identity not configured"))
     code = run_doctor(["--fast"], workspace=tmp_path,
                       probes=probes, installed="0.10.0")
@@ -221,7 +203,6 @@ def test_extension_missing_emits_pipx_fix_and_file_drop_alternative(
     ext_dir.mkdir()
     _pipeline_with(tmp_path, "extensions: [missing_mod:Ext]\n"
                              f"extensions_dir: {ext_dir}\n")
-    _pin(tmp_path, "0.10.0")
     probes = FakeProbes(ext_failures=[
         ("missing_mod:Ext", "ModuleNotFoundError: no module named "
                             "'missing_mod'")])
@@ -239,7 +220,6 @@ def test_fix_flag_runs_only_safe_fixes(tmp_path: Path, capsys):
     ext_dir.mkdir()
     _pipeline_with(tmp_path, "extensions: [missing_mod:Ext]\n"
                              f"extensions_dir: {ext_dir}\n")
-    _pin(tmp_path, "0.10.0")
     probes = FakeProbes(
         git_iden=(False, "git identity not configured"),
         ext_failures=[("missing_mod:Ext", "ModuleNotFoundError")])
@@ -287,7 +267,6 @@ def test_copilot_profile_failure_names_login_fix(tmp_path: Path, capsys):
         "      from: file\n"
         "      key: ~/.fabriek/auth/copilot.json\n"
         "      json_key: access_token\n")
-    _pin(tmp_path, "0.10.0")
     probes = FakeProbes(
         copilot=CopilotAuthError(
             "Copilot token not found - run `fabriek copilot-login`"))
@@ -321,7 +300,6 @@ def _pipeline_copilot(workspace: Path) -> Path:
 
 def test_default_block_copilot_emits_copilot_check(tmp_path: Path, capsys):
     path = _pipeline_copilot(tmp_path)
-    _pin(tmp_path, "0.10.0")
     probes = FakeProbes(
         copilot=CopilotAuthError(
             "Copilot token not found - run `fabriek copilot-login`"))
@@ -335,3 +313,49 @@ def test_default_block_copilot_emits_copilot_check(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "ACTION: copilot-token" in out
+
+
+def test_pin_behind_latest_prints_info_and_exits_zero(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=FakeProbes(release="0.11.0"),
+                      installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "info:" in out
+    assert "0.11.0" in out
+    assert "0.10.0" in out
+    assert "HARD" not in out
+    assert "WARN" not in out
+
+
+def test_json_omits_release_notice(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    code = run_doctor(["--fast", "--json"], workspace=tmp_path,
+                      probes=FakeProbes(release="0.11.0"),
+                      installed="0.10.0")
+    raw = capsys.readouterr().out
+    payload = json.loads(raw)
+    assert code == 0
+    assert isinstance(payload, list)
+    assert not [entry for entry in payload if entry["name"] == "pin-latest"]
+    assert "info:" not in raw
+
+
+def test_unreachable_latest_release_prints_no_notice(tmp_path: Path, capsys):
+    _pipeline(tmp_path)
+    code = run_doctor(["--fast"], workspace=tmp_path,
+                      probes=FakeProbes(release=None), installed="0.10.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "info:" not in out
+
+
+def test_release_notice_skips_missing_installed_version(capsys):
+    from fabriek.engine.onboarding.doctor import _print_release_notice
+
+    _print_release_notice(None, FakeProbes(release="0.11.0"))
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""

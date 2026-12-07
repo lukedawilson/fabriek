@@ -35,8 +35,8 @@ checkpointed, and nothing gets committed until every gate passes.
   opted in per step, and scrubbed from every engine-written output; the
   workspace may not contain `.env*` files.
 - **Onboarding that stays honest.** `init` scaffolds a working loop for your
-  repo, `doctor` probes the host before every run, `upgrade` converges the
-  install and the pinned version.
+  repo, `doctor` probes the host before every run, `upgrade` installs the
+  latest release or a version you name.
 - **Extensible.** Plugins add your own actions, tools, and document loaders,
   loaded from outside the workspace only.
 
@@ -72,6 +72,18 @@ Install with **pipx**: the engine's venv lives outside the workspace, so it
 is unmounted from the sandbox and never agent-writable. On the first run the
 engine pulls the digest-pinned dev image and verifies its digest. Setup
 details and troubleshooting live in the [setup guide](https://fabriek.io/setup/).
+
+### Running a specific version
+
+`pipx run` executes a named release in a cached temporary environment
+without changing the global install:
+
+```bash
+pipx run --spec "fabriek==<version>" fabriek doctor
+```
+
+The first run downloads that release; later runs reuse pipx's cache. Use it
+when a branch needs an engine version different from the one on your PATH.
 
 ### Your first loop
 

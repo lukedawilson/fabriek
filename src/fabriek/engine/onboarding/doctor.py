@@ -1,7 +1,9 @@
 """``fabriek doctor``: host-side onboarding gate.
 
 Prints one actionable line per non-pass check, hard failures first. Exit 1
-iff at least one hard check fails; warnings never fail the run.
+iff at least one hard check fails; warnings never fail the run. When a newer
+release exists, prints one informational line that never affects the exit
+code.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from fabriek.core.config import load_config
 from fabriek.core.profiles import (
     ProfileError,
     load_profile,
+    parse_version,
     resolve_profile_ref,
 )
 
@@ -29,6 +32,22 @@ def _installed_version() -> str | None:
         return importlib.metadata.version("fabriek")
     except importlib.metadata.PackageNotFoundError:
         return None
+
+
+def _print_release_notice(installed: str | None,
+                          probes: HostProbes) -> None:
+    if not installed:
+        return
+    latest = probes.latest_release()
+    if latest is None:
+        return
+    try:
+        behind = parse_version(installed) < parse_version(latest)
+    except ProfileError:
+        return
+    if behind:
+        print(f"info: a newer fabriek release is available: {latest} "
+              f"(installed {installed}); run fabriek upgrade")
 
 
 def _print_failures(checks: list[Check]) -> None:
@@ -101,6 +120,7 @@ def run_doctor(argv: list[str], *, workspace: Path | None = None,
         print(json.dumps([asdict(check) for check in checks]))
     else:
         _print_failures(checks)
+        _print_release_notice(installed, probes)
         if args.fix:
             _run_fixes(checks, probes)
     return 1 if any(
