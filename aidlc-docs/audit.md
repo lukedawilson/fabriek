@@ -2458,3 +2458,288 @@ A plugin might just be to run on the local system for someone who doesn't want s
 **User input**: "Wait, I asked for B as a planning doc I could run independently / It changes fabriek, not the plugin, so becomes preliminary work before we implement the k8s plugin unit"
 
 **Decision**: Corrected the premature unit-15 Workflow Planning state. Option B, the pre-host-action backend export hook, changes Fabriek core and is preliminary work before the Kubernetes plugin. It is planned independently at `planning-docs/091-pre-host-action-backend-export.md`. The unit-15 execution plan draft is retained but not approved, and unit-15 Workflow Planning is paused until plan 091 is implemented. No code, commit, push, or merge.
+
+## Unit-16 Requirements Analysis started
+
+**Timestamp**: 2026-12-07T17:14:05Z
+**User input**: "continue to functional requirements"
+
+**Decision**: Started the AI-DLC Requirements Analysis stage for unit 16 (meta-loop for in-repo and cross-repo fanout). The unit-16 intent document `aidlc-docs/unit-16-intent-meta-loop.md` is the input. Loaded the AI-DLC core workflow and the common process, session-continuity, content-validation, and question-format rules, plus `inception/requirements-analysis.md`. The question file will be `aidlc-docs/inception/requirements/unit-16-requirement-verification-questions.md`, following the unit-15 format. The project-level extension configuration already applies and is not re-asked. No code, commit, push, or merge.
+
+## Unit-16 requirement verification questions created
+
+**Timestamp**: 2026-12-07T17:18:00Z
+**User input**: (no new user input; continuing from "continue to functional requirements")
+
+**Decision**: Created `aidlc-docs/inception/requirements/unit-16-requirement-verification-questions.md` with Q1-Q10. The questions cover the entry point and root contract, the report contract and discovery, the verdict mapping, the aggregate page, backend selection, the step syntax reading, child pipeline selection, input shape, v1 scope boundaries, and remote backend behavior. The recommended options are A unless the user chooses otherwise. The project-level extension configuration already applies and is not re-asked. No code, commit, push, or merge.
+
+## Unit-16 fanout extension direction
+
+**Timestamp**: 2026-12-07T17:35:00Z
+**User input**:
+"Instead of a new mode, I'd extend fanout (or rather rename/repurpose it)
+So the current fanout behaviour (with no meta-loop) becomes
+
+     /-- Alpha --\
+Start            End
+     \-- Beta ---/
+
+So you could do stuff like
+
+                     /--> Alpha --\                   /--> Gamma --\
+Start -> Foo -> Fanout            |--> Bar --> Fanout2             |--> End
+                     \--> Beta    /                   \--> Delta --/"
+
+**Decision**: Recorded the direction in `aidlc-docs/unit-16-intent-meta-loop.md` under "User direction (2026-12-07): extend fanout, not a new mode". There is no new meta-loop mode or command. The fanout feature is extended or repurposed so a fanout is a node in the parent pipeline graph. The parent pipeline runs once and can have ordinary steps before, between, and after fanout nodes. The current fanout behavior is the degenerate case of one fanout node. Multiple fanout nodes execute sequentially by graph order. Q1 in `aidlc-docs/inception/requirements/unit-16-requirement-verification-questions.md` is answered with this direction. Q2-Q10 remain open. No code, commit, push, or merge.
+
+## 091 verified and unit-15 requirements amended
+
+**Timestamp**: 2026-12-07T17:23:26Z
+**User input**: "091 is merged, verify it does what you need, then continue the k8s plugin work"
+
+**Decision**: Verified merged commit ddb4a30. The pre-host-action export hook is present in `registry.py`, `stages.py`, `compose.py`, and `graph.py`; focused tests passed 189. Amended unit-15 FR-15.12, FR-15.20, FR-15.22, FR-15.32, NFR-15.9, and Q7 to permit export before marked host actions, require idempotent export, and preserve the only workspace copy until successful export or explicit abandonment. Updated the unit-15 state and draft execution plan to remove the 091 pause. Unit-16 work in the working tree was preserved. No code, commit, push, or merge.
+
+## Unit-16 v3.0 one-workflow direction
+
+**Timestamp**: 2026-12-07T17:50:00Z
+**User input**:
+"This is definitely v3.0 stuff, so no need to preserve backwards compatibility
+There should be no separate fanout concept, only one workflow type
+
+So probably manifest would disappear, you'd just have pipeline.yaml, maybe with an ability to reference other pipeline.yaml files for fanout steps"
+
+**Decision**: Recorded the v3.0 direction in `aidlc-docs/unit-16-intent-meta-loop.md` under "User direction (2026-12-07, v3.0): one workflow type, no separate fanout". Updated the interpretation, illustrative shape, desired end state, architecture options, hurdles, non-goals, open questions, and relationship notes so they no longer describe a separate fanout manifest or a separate fanout CLI as the target. Rewrote `aidlc-docs/inception/requirements/unit-16-requirement-verification-questions.md` for the v3.0 model with Q1-Q11: CLI surface, entry shape, child pipeline granularity and scope, fanout step fields, report, verdict, page, backend, v1 boundaries, and remote backend. No code, commit, push, or merge.
+
+## Unit-16 requirement questions answered
+
+**Timestamp**: 2026-12-07T17:37:00Z
+**User input**:
+"1) A
+2) A
+3) A
+4) A
+5) A
+6) this is incorrect now, since fanout is just a 'normal' step with the same sematics as everything else
+7) A
+8) A
+9) A
+10) B unless it adds significant complexity, otherwise fall back to A
+11) 091 is implemented now"
+
+**Decision**: Recorded the answers in `aidlc-docs/inception/requirements/unit-16-requirement-verification-questions.md`. Q1, Q2, Q3, Q4, Q5, Q7, Q8, and Q9 are A. Q5 carries the Q6 correction: no special `report` field, and the step uses the normal `produces` or `artifact` + `verdicts` output semantics. Q6 is recorded as "Other" with the corrected premise: no special report contract. Q10 falls back to A because nested fanout adds significant complexity: recursive orchestration, nested worktree roots, a process that is both a fanout child and a fanout parent, cancellation and token-role handling, and page ownership. Q11 is B with the corrected premise: plan 091 is implemented, the `before_host_action` export hook exists in `src/fabriek/engine/stages.py` and `LiveBackendSession`, and the fanout step must call it before reading the parent repository. The next step is to draft `aidlc-docs/inception/requirements/unit-16-requirements.md`. No code, commit, push, or merge.
+
+## Unit-15 Workflow Planning approved
+
+**Timestamp**: 2026-12-07T17:37:58Z
+**User input**: "approved"
+
+**Decision**: Approved `aidlc-docs/inception/plans/execution-plan.md` for unit 15. The plan uses the separate `fabriek-kubernetes` distribution, topology B local orchestration with local AKS credentials, per-run ReadWriteOnce PVC, one Kubernetes Job per step, native NetworkPolicy and trusted-proxy egress, engine-owned retries, cancellation and labelled orphan recovery, live ordered logs, and export before marked host actions plus at run end. The unit-15 requirements already permit the pre-commit export and require preservation until successful export or explicit abandonment. Application Design is next. No code, commit, push, or merge.
+
+## Unit-15 Application Design started
+
+**Timestamp**: 2026-12-07T17:39:24Z
+**User input**: "approved" (Workflow Planning approval, 2026-12-07T17:37:58Z)
+
+**Decision**: Started unit-15 Application Design. Archived the unit-14 application-design artifacts under `aidlc-docs/inception/application-design/archive/unit-14/` and the unit-14 plan as `application-design-plan-unit-14-archived.md`. Created `aidlc-docs/inception/plans/application-design-plan.md` with Q-AD1 through Q-AD9. Q-AD1 asked; Q-AD2 to Q-AD9 pending. No code, commit, push, or merge.
+
+## Unit-16 design acceptance criterion: collapse the forks
+
+**Timestamp**: 2026-12-07T17:39:43Z
+**User input**:
+"Implementing this should both simplify and generalise the code, collapsing multiple forks into one path
+If it doesn't, the design is broken"
+
+**Decision**: Recorded as a requirements-level design acceptance criterion in `aidlc-docs/inception/requirements/unit-16-requirements.md` and in `aidlc-docs/unit-16-intent-meta-loop.md`. In-repo and cross-repo fanout must be one execution path distinguished only by resolved child pipeline paths. The new fanout step is the single orchestration entry point. The existing `engine/fanout.py` and `engine/repo_fanout.py` orchestration layers, their duplicate stream pumps, signal handlers, table renderers, aggregate functions, and the duplicate `FanoutProgress` model must be collapsed into thin adapters or removed. No third path and no wrapper that keeps both old paths alive. FR-16.30, FR-16.37, NFR-16.1, and NFR-16.15 capture the criterion. No code, commit, push, or merge.
+
+## Unit-16 requirements draft created
+
+**Timestamp**: 2026-12-07T17:40:56Z
+**User input**: "continue to functional requirements" (Requirements Analysis start), plus the Q1-Q11 answers at 2026-12-07T17:37:00Z and the design acceptance criterion at 2026-12-07T17:39:43Z.
+
+**Decision**: Created `aidlc-docs/inception/requirements/unit-16-requirements.md` with status REQUIREMENTS DRAFT - AWAITING USER APPROVAL (2026-12-07). It contains the intent analysis, Q1-Q11 decisions, FR-16.1 to FR-16.37, NFR-16.1 to NFR-16.15, Security, Resiliency, and PBT compliance, key summary, and scope boundaries. Updated `aidlc-docs/aidlc-state.md` and `aidlc-docs/unit-16-intent-meta-loop.md`. ASCII checks passed. Awaiting explicit approval before Workflow Planning. No code, commit, push, or merge.
+
+## Unit-16 correction: old orchestrator modules removed, not adapted
+
+**Timestamp**: 2026-12-07T17:44:51Z
+**User input**:
+"with engine/fanout.py and engine/repo_fanout.py reduced to thin adapters
+No, removed. If they're adapters, that's an architectural smell"
+
+**Decision**: Tightened the design acceptance criterion. The old `engine/fanout.py` and `engine/repo_fanout.py` modules must be removed, not reduced to thin adapters. Their reusable pure components move into the one execution path. No adapter, compatibility shim, or wrapper may keep the old modules alive. Updated the requirements design criterion, FR-16.30, FR-16.33, FR-16.37, NFR-16.1, NFR-16.13, NFR-16.15, Key Requirements Summary, Scope Boundaries, the intent document, and the state file. No code, commit, push, or merge.
+
+## Unit-16 ubiquitous language: fanout is a step type
+
+**Timestamp**: 2026-12-07T17:46:19Z
+**User input**: "In the ubiquitous language, fanout just becomes a step type"
+
+**Decision**: Fixed the domain vocabulary in the requirements and intent documents. `fanout` is a step type in `pipeline.yaml`, alongside `agent`, `action`, `command`, and `brief_inputs`. A "fanout step" means a step of that type. It is not a mode, command, manifest, or separate orchestration layer. Added a Ubiquitous Language section to `aidlc-docs/inception/requirements/unit-16-requirements.md` and `aidlc-docs/unit-16-intent-meta-loop.md`; updated FR-16.5 and NFR-16.1 to say "step type"; updated `aidlc-docs/aidlc-state.md`. No code, commit, push, or merge.
+
+## Unit-16 Requirements Analysis approved
+
+**Timestamp**: 2026-12-07T17:48:05Z
+**User input**: "3"
+
+**Decision**: Approved `aidlc-docs/inception/requirements/unit-16-requirements.md` with option 3 (Approve & Continue). Requirements status set to REQUIREMENTS APPROVED. Proceeding to Workflow Planning. No code, commit, push, or merge.
+
+## Unit-15 Application Design Q-AD1 answered
+
+**Timestamp**: 2026-12-07T17:48:30Z
+**User input**: "A"
+
+**Decision**: Q-AD1 is A. The Kubernetes/AKS backend ships as a separate `fabriek-kubernetes` distribution in its own repository, depends on `fabriek` only for the public `fabriek.plugin` module, carries its own Kubernetes client and manifests, and adds no Kubernetes code to Fabriek core. Application Design is in progress; Q-AD2 asked. No code, commit, push, or merge.
+
+## Unit-15 Q-AD1 packaging clarification
+
+**Timestamp**: 2026-12-07T17:49:01Z
+**User input**: "It won't even be open-source, I'm building it for a client so they'll own it"
+
+**Decision**: Q-AD1 remains A, a separate `fabriek-kubernetes` distribution in its own repository depending only on `fabriek.plugin`. The repository and package are private and client-owned, not a public or open-source deliverable, and need not be published on PyPI. Installation can use the client's private registry or source. The public `fabriek.plugin` interface is public API; the plugin implementation is not open source. No code, commit, push, or merge.
+
+## Unit-16 Workflow Planning plan created
+
+**Timestamp**: 2026-12-07T17:49:22Z
+**User input**: "3" (Requirements approval, 2026-12-07T17:48:05Z)
+
+**Decision**: Created `aidlc-docs/inception/plans/unit-16-execution-plan.md` with status DRAFT - AWAITING USER APPROVAL. Recommended phases: Application Design EXECUTE, Units Generation SKIP (unit 16 is already one defined unit), Functional Design EXECUTE, Keep it DRY EXECUTE, NFR Requirements EXECUTE, NFR Design SKIP, Infrastructure Design SKIP, Code Generation and Build and Test EXECUTE; User Stories SKIP. Risk High; rollback difficult because v3.0 is deliberately breaking; testing complex. Updated `aidlc-docs/aidlc-state.md`. No code, commit, push, or merge.
+
+## Unit-15 Q-AD2 provider and session ownership answered
+
+**Timestamp**: 2026-12-07T17:50:18Z
+**User input**: "A sounds reasonable, as ever, we want an analogue of the Docker one"
+
+**Decision**: Q-AD2 is A. One `KubernetesBackendProvider` opens one `KubernetesBackendSession` per run or fanout entry. The session owns the Kubernetes client, namespace, PVC, one Job per step, log stream, and cleanup. The shared engine owns orchestration and retry routing, matching the Docker run-scoped session model. No code, commit, push, or merge.
+
+## Unit-15 Q-AD3 configuration and credentials answered
+
+**Timestamp**: 2026-12-07T17:55:08Z
+**User input**: "A"
+
+**Decision**: Q-AD3 is A. `backend_config` supplies a kubeconfig path or content, plus optional context, namespace, storage class, workspace size, and egress profile. The plugin validates configuration, loads the Kubernetes client, owns authentication, and fails loudly when credentials are missing or invalid. It receives no inherited environment and no Fabriek control-plane token. No code, commit, push, or merge.
+
+## Unit-15 Q-AD4 workspace import and export answered
+
+**Timestamp**: 2026-12-07T17:56:41Z
+**User input**: "A - this is what we discussed before, right? It will be streamed / Is the filter path configurable? Caches could vary depending on toolset"
+
+**Decision**: Q-AD4 is A. Per-run ReadWriteOnce PVC seeded from a filtered local workspace archive. The filter uses the existing pipeline policy: VCS metadata, gitignored paths, declared `caches:` and `sync_excludes:` paths, and the state dir. Cache and sync-exclude paths stay declared in the pipeline; the backend receives the resolved lists and must not invent a second filter list. Import and export may stream internally, but the public prepare and export calls are single lifecycle operations. Export happens before marked host actions and at run end; the only copy is preserved until a successful export or explicit abandonment. No code, commit, push, or merge.
+
+## Unit-15 Q-AD5 resource model answered
+
+**Timestamp**: 2026-12-07T17:57:48Z
+**User input**: "A - as per our discussion"
+
+**Decision**: Q-AD5 is A. One PVC per run or fanout entry, one Kubernetes Job per step, labels for run, session, entry, and role on every resource, an operator-provided namespace, and no extra control-plane workload. Recorded in the unit-15 application-design plan. Q-AD6 is asked. No code, commit, push, or merge.
+
+## Unit-15 Q-AD6 egress and security boundary answered
+
+**Timestamp**: 2026-12-07T18:01:44Z
+**User input**: "we discussed thus before, I think A"
+
+**Decision**: Q-AD6 is A. Operator-supplied egress profiles, a trusted proxy, and per-run NetworkPolicies rendered by the plugin. Pods run with PSA restricted, non-root, dropped capabilities, no privilege escalation, and no host paths. No code, commit, push, or merge.
+
+## Unit-15 Application Design answers reconciled
+
+**Timestamp**: 2026-12-07T18:04:51Z
+**User input**: "We did this whole section" and "go ahead"
+
+**Decision**: Stopped re-asking the unit-15 Application Design questions. Q-AD7, Q-AD8, and Q-AD9 are recorded as A, derived from the approved unit-15 requirements and prior decisions rather than re-asked. Q-AD7: live ordered logs, active Job cancellation, run/session/entry labels, bounded orphan reaping, close after successful export or abandonment. Q-AD8: one backend per fanout, one session per entry, independent PVC/Jobs/logs/retries/cleanup, local view model. Q-AD9: separate private client-owned distribution, version support, documentation, conformance, fake-client, kind, real AKS, and two-child fanout. Artifacts are being generated. No code, commit, push, or merge.
+
+## Unit-15 Application Design artifacts generated
+
+**Timestamp**: 2026-12-07T18:18:34Z
+**User input**: "go ahead"
+
+**Decision**: Generated `components.md`, `component-methods.md`, `services.md`, `component-dependency.md`, and `application-design.md` under `aidlc-docs/inception/application-design/`. The five artifacts total 2,227 lines and trace all 61 FR-15.x and NFR-15.x identifiers. The design records D1-D14, the topology-B runtime model, per-run PVC workspace policy, one Job per prepared execute, live logs, egress and security boundary, cancellation and orphan recovery, fanout behavior, and the private client-owned distribution. The design requires a small additive core supplier for `BackendOpenRequest.metadata["workspace_policy"]`; the current graph passes only `pipeline_path`. No code, commit, push, or merge.
+
+## Unit-16 Workflow Planning approved
+
+**Timestamp**: 2026-12-07T18:28:25Z
+**User input**: "approve and continue"
+
+**Decision**: Approved `aidlc-docs/inception/plans/unit-16-execution-plan.md`. Status set to APPROVED. Proceeding to Application Design. No code, commit, push, or merge.
+
+
+## Unit-15 Application Design approval
+
+**Timestamp**: 2026-12-07T18:29:11Z
+**User input**: "approved"
+
+**Decision**: Approved the unit-15 application design. The five artifacts under `aidlc-docs/inception/application-design/` trace all 61 FR-15.x/NFR-15.x IDs and record Q-AD1 through Q-AD9. The design keeps the private client-owned `fabriek-kubernetes` distribution separate from Fabriek core, uses one run-scoped session and one Job per prepared execute, and records the additive `BackendOpenRequest.metadata["workspace_policy"]` core supplier dependency. Functional Design is next. No code, commit, push, or merge.
+
+## Unit-16 Application Design plan created
+
+**Timestamp**: 2026-12-07T18:28:25Z
+**User input**: "approve and continue"
+
+**Decision**: Execution plan approved. Created `aidlc-docs/inception/plans/unit-16-application-design-plan.md` with Q-AD1 through Q-AD7 pending. Unit-16 artifacts will be written under `aidlc-docs/inception/application-design/unit-16/` to avoid the concurrent unit-15 files. No code, commit, push, or merge.
+
+
+## Unit-15 Functional Design Q-FD1 answered A
+
+**Timestamp**: 2026-12-07T18:33:35Z
+**User input**: "A"
+
+**Decision**: Core resolves the workspace policy from `PipelineConfig.caches`, `sync_excludes`, gitignored paths, and VCS metadata, then passes a backend-neutral mapping in `BackendOpenRequest.metadata["workspace_policy"]`. The plugin consumes it and never parses `pipeline.yaml`. Q-FD1 is recorded; Q-FD2 is next. No code, commit, push, or merge.
+
+## Unit-15 Functional Design Q-FD2 answered A
+
+**Timestamp**: 2026-12-07T18:36:30Z
+**User input**: "A"
+
+**Decision**: The session aggregate owns the Kubernetes client, namespace, one ReadWriteOnce PVC, the active Job, the log stream, and cleanup state. Each prepared execute creates one Job. The session never owns pipeline traversal or retries. Q-FD2 is recorded; Q-FD3 is next. No code, commit, push, or merge.
+
+## Unit-15 Functional Design Q-FD3 answered A
+
+**Timestamp**: 2026-12-07T18:38:32Z
+**User input**: "A"
+
+**Decision**: Import is an idempotent filtered archive into the PVC. Export is idempotent, streams the workspace, and reports success or raises. A failed export never reports success and never deletes the only remote copy. Local mirror writes are applied only after a successful transfer or staged and swapped. Q-FD3 is recorded; Q-FD4 is next. No code, commit, push, or merge.
+
+## Unit-15 Functional Design Q-FD4 answered A
+
+**Timestamp**: 2026-12-07T18:40:12Z
+**User input**: "A"
+
+**Decision**: Each Job has zero retries. The plugin streams ordered LogEvent values, returns the Job exit status as a backend result, deletes the active Job on cancel, and reaps labelled orphans with a bounded timeout. Close removes resources only after successful export or explicit abandonment. Q-FD4 is recorded; Q-FD5 is next. No code, commit, push, or merge.
+
+## Unit-15 Functional Design Q-FD5 answered A
+
+**Timestamp**: 2026-12-07T18:40:03Z
+**User input**: "A"
+
+**Decision**: Each fanout entry has an independent run ID, session, ReadWriteOnce PVC, Jobs, logs, retries, and cleanup. Entry failure does not stop siblings unless the operator cancels. The local parent and local view model remain authoritative. Q-FD5 is recorded; Q-FD6 is next. No code, commit, push, or merge.
+
+## Unit-15 Functional Design Q-FD6 answered A
+
+**Timestamp**: 2026-12-07T18:43:17Z
+**User input**: "A"
+
+**Decision**: `backend_config` carries the kubeconfig path or content, context, namespace, storage class, workspace size, and egress profile. The plugin validates it, owns credentials, declares its supported Fabriek and plugin API versions, and fails loudly on mismatch. Evidence is fake-client tests, kind integration, real AKS smoke with a real LLM, and a two-child private-repo fanout. All Q-FD questions are answered; Functional Design artifacts are next. No code, commit, push, or merge.
+
+## Unit-15 Functional Design approval
+
+**Timestamp**: 2026-12-07T18:58:34Z
+**User input**: "approved"
+
+**Decision**: The user approval input was provided before artifact generation. The four Functional Design artifacts now exist and have been validated: `domain-entities.md`, `business-rules.md`, `business-logic-model.md`, and `frontend-components.md`. They total 2,618 lines, contain 61 unique FR-15.x/NFR-15.x IDs, 132 business rules, and zero non-ASCII characters and zero em dashes. Functional Design is recorded as APPROVED. Keep it DRY is next. Approval notes record the core workspace-policy supplier prerequisite, storage expansion scope, cross-process re-adoption key, and provision-Job write treatment. No code, commit, push, or merge.
+
+## Unit-15 Functional Design approval
+
+**Timestamp**: 2026-12-07T18:58:34Z
+**User input**: "approved"
+
+**Decision**: The user approval input was provided before artifact generation. The four Functional Design artifacts now exist and have been validated: `domain-entities.md`, `business-rules.md`, `business-logic-model.md`, and `frontend-components.md`. They total 2,618 lines, contain 61 unique FR-15.x/NFR-15.x IDs, 132 business rules, and zero non-ASCII characters and zero em dashes. Functional Design is recorded as APPROVED. Keep it DRY is next. Approval notes record the core workspace-policy supplier prerequisite, storage expansion scope, cross-process re-adoption key, and provision-Job write treatment. No code, commit, push, or merge.
+
+## Unit-15 Keep it DRY started
+
+**Timestamp**: 2026-12-07T18:59:08Z
+**User input**: "approved"
+
+**Decision**: Unit-15 Functional Design is approved. Started the required Keep it DRY stage. A reuse analysis will inventory every unit-15 component, record reuse/extend/generalize/new/delete-merge decisions, and update the execution plan and Functional Design reuse points before the blocking review gate. No code, commit, push, or merge.
+
+## Unit-15 Keep it DRY review applied
+
+**Timestamp**: 2026-12-07T19:09:27Z
+**User input**: "approved"
+
+**Decision**: Applied the Keep it DRY review updates. The execution plan now names reuse points and records H11 (workspace policy supplier) and H12 (shared gitignore helper) as prerequisites. Functional Design now has a Files and Reuse Points section; BR-WS-03 names H12; WorkspacePolicy says core produces the policy; frontend notes reuse H7 and H8; the empty conformance workspace rule is recorded. The reuse analysis is reviewed and awaiting user approval. No code, commit, push, or merge.

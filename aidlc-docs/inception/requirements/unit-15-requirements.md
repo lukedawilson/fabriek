@@ -1,6 +1,7 @@
 # Unit-15 Requirements - Kubernetes/AKS External Backend Plugin
 
 > **Status: REQUIREMENTS APPROVED (2026-12-07T15:29:59Z).** User: "3" (Approve & Continue).
+> **Amendment 2026-12-07:** export may also run before a host-side built-in that reads the workspace, currently `commit`. Export is idempotent and is not called after every step. `close` must preserve the only workspace copy after a failed, missing, or capability-absent export until an operator explicitly abandons it.
 
 ## Intent Analysis Summary
 
@@ -38,7 +39,7 @@
 ### Per-step execution
 
 - **FR-15.11** One Kubernetes Job shall execute one prepared step. `execute` shall create the Job, wait for its terminal state, stream its logs, and return a `BackendResult`.
-- **FR-15.12** `prepare` shall create the run-scoped workspace and the resources needed for step execution. `close` shall remove run-scoped resources after export or failure.
+- **FR-15.12** `prepare` shall create the run-scoped workspace and the resources needed for step execution. `close` shall remove run-scoped resources only after a successful export of a changed workspace or explicit operator abandonment. It shall not delete the only workspace copy after a failed, capability-absent, or never-completed export.
 - **FR-15.13** Kubernetes Job retries shall be set to zero. The shared Fabriek engine shall own all retries, attempt accounting, verdicts, and routing. A Job failure shall be returned as a backend result, and the engine shall decide whether to retry as a new step attempt.
 - **FR-15.14** A failed, timed-out, or cancelled Job shall never be reported as a successful result.
 
@@ -49,9 +50,9 @@
 - **FR-15.17** When the local tree is clean and the exact commit is reachable on the remote, `prepare` may download that commit archive from GitHub instead of uploading the local tree. This is an optimisation, not the default source of truth for a dirty or local-only workspace.
 - **FR-15.18** `backend_config` may supply an explicit `workspace_size`. The plugin shall estimate the filtered workspace size plus build headroom, fail loudly when the requested size is too small, and require a storage class that supports expansion.
 - **FR-15.19** Caches and object storage are out of scope for the first release. A very large repository may later use object storage or a cache volume; the first release shall not claim that support.
-- **FR-15.20** `export` shall return the full run workspace as one logical archive at run end, not between steps. It shall apply the local mirror through the existing shared sync-back declared-rw paths and excludes, shall not delete untracked local files outside that policy, and shall never touch `.git`.
+- **FR-15.20** `export` shall return the full run workspace as one logical archive at run end and before any host-side built-in action that reads the workspace, currently `commit`. It is not called after every step. Export shall be idempotent and may be called more than once. It shall apply the local mirror through the existing shared sync-back declared-rw paths and excludes, shall not delete untracked local files outside that policy, and shall never touch `.git`.
 - **FR-15.21** The plugin shall not use GitHub branches or pull requests as the step-to-step workspace transport. Per-step state persists on the PVC. Final commit, push, and pull-request workflow remains the host-side Fabriek workflow.
-- **FR-15.22** Export shall run after the pipeline and before `close`, including failure and cancellation paths when the local operator process survives. A hard local kill leaves cleanup and recovery to the labelled orphan path.
+- **FR-15.22** Export shall run after the pipeline and before `close`, and before a marked host-side action such as `commit`, including failure and cancellation paths when the local operator process survives. A hard local kill leaves cleanup and recovery to the labelled orphan path.
 
 ### Credentials and authentication
 
@@ -70,7 +71,7 @@
 
 - **FR-15.30** The plugin shall use one session per run. `cancel` shall delete the active Job or pod.
 - **FR-15.31** All Jobs, pods, PVCs, NetworkPolicies, proxies, and transfer resources shall carry run and session identity labels.
-- **FR-15.32** `close` shall delete run-scoped resources. A later attempt shall be able to re-adopt or clean up matching orphaned resources within a bounded timeout.
+- **FR-15.32** `close` shall delete run-scoped resources only after a successful export of a changed workspace or explicit operator abandonment. A failed, capability-absent, or never-completed export shall preserve the workspace. A later attempt shall be able to re-adopt or clean up matching orphaned resources within a bounded timeout, preserving or explicitly abandoning the workspace before deletion.
 - **FR-15.33** Cleanup shall never delete resources belonging to another run or another fanout entry. Re-adoption shall not create a second Job for the same work.
 
 ### Fanout behavior
@@ -107,7 +108,7 @@
 - **NFR-15.6 Deny-by-default network:** Run pods shall have no unrestricted egress. NetworkPolicy and the trusted proxy shall enforce the selected operator profile, DNS, and the documented proxy path.
 - **NFR-15.7 Workspace integrity:** Only declared writable paths shall be mirrored back. `.git`, ignored paths, caches, the state directory, and sync-excludes shall not be exported. Cleanup and export shall never delete unrelated local files.
 - **NFR-15.8 Storage behavior:** The plugin shall use one ReadWriteOnce PVC per run, tolerate attach and detach delays between sequential Jobs, and fail loudly on insufficient workspace size or an incompatible storage class.
-- **NFR-15.9 Failure correctness:** Job failure, timeout, cancellation, missing credentials, missing logs, and cleanup failure shall produce explicit failures. No partial run shall be reported as successful.
+- **NFR-15.9 Failure correctness:** Job failure, timeout, cancellation, missing credentials, missing logs, failed export, and cleanup failure shall produce explicit failures. A failed export shall not be reported as successful. No partial run shall be reported as successful.
 - **NFR-15.10 Bounded operations:** Job waits, log collection, export, cancellation, and orphan cleanup shall have bounded waits. A stuck remote resource shall not hang the local operator indefinitely.
 - **NFR-15.11 Observability:** The plugin shall expose ordered lifecycle and execution events, Job status, and retained logs. The existing local graph and stage views shall continue to receive progress without a second UI.
 - **NFR-15.12 Testability:** The plugin shall be testable with a fake Kubernetes client for unit tests and with kind for integration tests. The real AKS smoke and two-child fanout are release evidence, not optional examples.
@@ -174,7 +175,7 @@ Hypothesis remains the framework.
 
 Unit 15 delivers a separate Kubernetes/AKS backend plugin for the unit-14 public contract. It runs topology B only: the local Fabriek operator uses locally stored AKS credentials, creates one Kubernetes Job per step, and keeps the local run store, fanout parent, and viz authoritative. Each run or fanout entry gets one ReadWriteOnce PVC seeded from a filtered local workspace, with no per-step git commits or GitHub-as-transport. Jobs mount the claim sequentially, stream ordered logs, and return execution results to the shared engine. Fabriek owns retries, verdicts, routing, and fanout grouping; Kubernetes Job retries are zero.
 
-The plugin owns Kubernetes credentials through explicit `backend_config`, enforces egress with native NetworkPolicies and a trusted proxy, labels all resources, cancels and reaps orphans within bounds, and exports the final workspace through the existing sync-back policy. It is a separate distribution with its own Kubernetes client and manifests, registered through explicit `module:Class` refs. Release evidence is fake-client unit tests, kind integration, a real AKS smoke with a real LLM step, and a two-child private-repository fanout. Docker remains the default, and existing local behavior is unchanged.
+The plugin owns Kubernetes credentials through explicit `backend_config`, enforces egress with native NetworkPolicies and a trusted proxy, labels all resources, cancels and reaps orphans within bounds, and exports the workspace both before a marked host-side action and at the end through the existing sync-back policy. Export is idempotent, and close preserves the only workspace copy until a successful export or explicit abandonment. It is a separate distribution with its own Kubernetes client and manifests, registered through explicit `module:Class` refs. Release evidence is fake-client unit tests, kind integration, a real AKS smoke with a real LLM step, and a two-child private-repository fanout. Docker remains the default, and existing local behavior is unchanged.
 
 ## Scope Boundaries and Deferred Work
 

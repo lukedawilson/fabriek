@@ -1,253 +1,219 @@
-# Unit-14 Application Design Plan - Public Backend Plugin API
+# Application Design Plan - Unit 15 (Kubernetes/AKS External Plugin)
 
 **Stage**: INCEPTION - Application Design
 
-**Status**: APPROVED (2026-12-06). User: "commit the docs, approve and continue".
+**Status**: APPROVED (2026-12-07T18:29:11Z). User: "approved".
 
 **Inputs**:
-- `aidlc-docs/inception/requirements/unit-14-requirements.md` (approved 2026-12-06T18:51:56Z)
-- `aidlc-docs/inception/requirements/unit-14-requirement-verification-questions.md`
-- `aidlc-docs/unit-14-intent-public-plugin-api.md`
-- `aidlc-docs/inception/plans/execution-plan.md` (approved 2026-12-06T19:00:19Z)
-- Current code under `src/fabriek/core`, `src/fabriek/engine`, `src/fabriek/backends/docker`, and tests.
+- `aidlc-docs/inception/requirements/unit-15-requirements.md` (approved)
+- `aidlc-docs/inception/plans/execution-plan.md` (approved)
+- `aidlc-docs/unit-15-intent-kubernetes-aks-backend.md`
+- The unit-6 proof of concept is a design spike only. No code is copied.
 
-**Scope note**: Domain Standards requires exposition before model proposals.
-This plan asks only the decisions needed for component boundaries, contracts,
-and dependency direction. Detailed business rules, persistence, and the ERD
-remain in Functional Design. `services.md` is a descent audit, not a proposal
-for a service layer.
+**Scope note**: Unit 15 is an external Python distribution. Fabriek core owns
+orchestration, retries, verdicts, fanout grouping, run state, and view models.
+The plugin owns Kubernetes execution mechanics, workspace materialisation,
+credentials, egress resources, and cleanup. Application Design names the
+components, public seams, and dependency direction. Functional Design owns the
+domain model and invariants.
 
 ## Artifact Handling
 
-The approved unit-7 application-design artifacts were archived to
-`aidlc-docs/inception/application-design/archive/unit-7/`. The unit-7
-application-design plan was archived to
-`aidlc-docs/inception/plans/application-design-plan-unit-7-archived.md`.
-
-Unit-14 artifacts will be generated in
-`aidlc-docs/inception/application-design/` after all questions are answered.
+The approved unit-14 application-design artifacts were archived under
+`aidlc-docs/inception/application-design/archive/unit-14/`. The unit-14 plan was
+archived as `application-design-plan-unit-14-archived.md`. New unit-15 artifacts
+will be written under `aidlc-docs/inception/application-design/`.
 
 ## Design Plan Checklist
 
-- [x] Q-AD1 answered: public API package and dependency direction
-- [x] Q-AD2 answered: public contract shape
-- [x] Q-AD3 answered: registration bridge
-- [x] Q-AD4 answered: Docker conformance relationship
-- [x] Q-AD5 answered: bundled local backend plugin
-- [x] Q-AD6 answered: in-repo conformance seam
-- [x] Q-AD7 answered: version negotiation
-- [x] Q-AD8 answered: configuration and authentication handoff
-- [x] Q-AD9 answered: documentation deliverable
-- [x] Q-AD10 answered: contract compatibility tests and release gate
+- [x] Q-AD1 answered: package and dependency boundary
+- [x] Q-AD2 answered: provider and session ownership
+- [x] Q-AD3 answered: configuration and credential handoff
+- [x] Q-AD4 answered: workspace import and export
+- [x] Q-AD5 answered: Kubernetes resource model and labels
+- [x] Q-AD6 answered: egress, network, and security boundary
+- [x] Q-AD7 answered: logs, cancellation, orphan recovery, cleanup
+- [x] Q-AD8 answered: fanout and local view behavior
+- [x] Q-AD9 answered: packaging, documentation, and verification
 - [x] Generate `components.md`
 - [x] Generate `component-methods.md`
 - [x] Generate `services.md` as a descent audit
 - [x] Generate `component-dependency.md`
 - [x] Generate `application-design.md`
-- [x] Validate every FR-14.x and NFR-14.x
+- [x] Validate every FR-15.x and NFR-15.x
 - [x] Present the Application Design approval gate
 
-## Domain Exposition Questions (Phase 1)
+## Domain Exposition Questions
 
-### Q-AD1. Public API package and dependency direction
+### Q-AD1. Package and dependency boundary
 
-The public API must be a stable module inside the main Fabriek distribution,
-and plugins must not reach into the Fabriek implementation. Unit 14 also needs
-one source of truth for the public protocols, value types, and error taxonomy.
+The plugin cannot import `fabriek.core`, `fabriek.engine`, or
+`fabriek.backends`. It receives only the public `fabriek.plugin` surface.
 
-A) Keep the public API inside the main Fabriek distribution under
-`fabriek.plugin`, and make that module self-contained: protocols, frozen value
-types, capabilities, and errors. Fabriek core may import it; plugins import only
-`fabriek.plugin`, never `fabriek.core` or `fabriek.engine`. A loader-time import
-audit, conformance checks, and contract tests enforce the boundary. A separate
-distribution is deferred. (Recommended)
+A) Build a separate `fabriek-kubernetes` Python distribution in its own
+   repository. It depends on `fabriek` for `fabriek.plugin`, carries its own
+   Kubernetes client and manifests, and contains no Kubernetes code in core.
+   (Recommended)
 
-B) Ship a separate `fabriek-plugin-api` distribution that owns the
-`fabriek.plugin` package; Fabriek core imports it and external plugins depend
-only on it.
+B) Put the Kubernetes implementation in a subpackage of the main `fabriek`
+   distribution and rely on import rules to keep it out of core.
 
-C) Publish a separate top-level `fabriek_plugin` package name rather than a
-`fabriek.plugin` namespace, and have core import it.
+C) Build a separate repository that vendors a copy of `fabriek.plugin`.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: B. Keep the public API inside the main Fabriek distribution under fabriek.plugin. Core may import it; plugins import only fabriek.plugin and never fabriek.core or fabriek.engine. A loader-time import audit, conformance checks, and contract tests enforce the boundary; a separate distribution is deferred.
+[Answer]: A. Build a separate private, client-owned `fabriek-kubernetes` Python distribution in its own repository. It depends on `fabriek` only for `fabriek.plugin`, carries its own Kubernetes client and manifests, and contains no Kubernetes code in Fabriek core. It is not an open-source deliverable and need not be published publicly; the client owns the repository and package.
 
-### Q-AD2. Public contract shape
 
-The public contract needs a lifecycle that existing Docker and future
-Kubernetes implementations can satisfy without inheriting engine internals.
+### Q-AD2. Provider and session ownership
 
-A) Use `typing.Protocol` interfaces plus frozen dataclasses for requests,
-results, capabilities, configuration, and errors. No plugin must subclass a
-Fabriek base class. (Recommended)
+The public contract has one provider per backend family and one run-scoped
+session per run. The plugin must decide where Kubernetes state lives.
 
-B) Use abstract base classes for providers and sessions, with Fabriek-owned
-base classes that plugins subclass.
+A) A `KubernetesBackendProvider` opens one `KubernetesBackendSession` per run or
+   fanout entry. The session owns the client, namespace, PVC, one Job per step,
+   log stream, and cleanup. The shared engine owns all orchestration and retry
+   routing. (Recommended)
 
-C) Use protocols for providers but abstract base classes for sessions.
+B) A provider creates a fresh session for every step, with no session-scoped
+   state.
 
-D) Other (please describe after [Answer]: A. Use typing.Protocol interfaces plus frozen dataclasses for requests, results, capabilities, configuration, and errors. No plugin must subclass a Fabriek base class. tag below)
-
-[Answer]: A. Add pytest contract-compatibility tests pinning the public import surface, protocol and method signatures, dataclass fields and defaults, capability and error taxonomy, version constants, and serialization round trips, as a release blocker. Also add Hypothesis property-based tests for serialization round trips, mapping and idempotence invariants, signature and field invariants, and generator quality.
-
-### Q-AD3. Registration bridge
-
-The extension loader already imports explicit `module:Class` references and
-calls `Extension.register(registry)`. The internal backend registry is separate
-and currently registers only Docker in composition.
-
-A) Define a small public `PluginRegistry` protocol with `add_backend(provider)`.
-The engine registry adapts to it, so an extension can register a backend the
-same way it registers a document loader. No entry-point discovery.
-(Recommended)
-
-B) Expose the engine `Registry` directly to plugins and add `add_backend` on it.
-
-C) Add a separate `backends:` pipeline list with its own loader and validation
-path.
-
-D) Other (please describe after [Answer]: A. Public `PluginRegistry` protocol with `add_backend(provider)`; the engine registry adapts it; registration uses the existing pipeline `extensions:` list and `Extension.register`, with no entry-point discovery.
-
-[Answer]:
-
-### Q-AD4. Docker conformance relationship
-
-Docker remains the default backend. Unit 14 also needs to prove that the
-public contract is implementable and that conformance is real.
-
-A) Wrap the existing internal Docker provider behind the public provider and
-session protocols. Keep Docker built in and default. Run the public conformance
-suite against it and against the bundled local backend plugin. (Recommended)
-
-B) Move Docker out into an external plugin distribution now, and make the
-built-in default a tiny internal bootstrap that loads it.
-
-C) Keep Docker entirely internal and test the public contract only through the
-bundled local backend plugin.
+C) A long-lived controller or operator owns Jobs and sessions, recreating a
+   second control plane.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Wrap the existing internal Docker provider behind the public provider and session protocols, keep Docker built in and the default, and run the public conformance suite against Docker and the bundled local backend plugin.
+[Answer]: A. A `KubernetesBackendProvider` opens one `KubernetesBackendSession` per run or fanout entry. The session owns the Kubernetes client, namespace, PVC, one Job per step, log stream, and cleanup. The shared engine owns orchestration and retry routing, matching the Docker run-scoped session model.
 
-### Q-AD5. Bundled local backend plugin
+### Q-AD3. Configuration and credential handoff
 
-The local host-process backend is a bundled plugin, not an example. It proves
-the same registration and conformance path that a future extracted Docker
-plugin will use.
+The plugin owns authentication. Fabriek passes only `backend_config` from
+`pipeline.yaml`; it never injects environment variables or its control-plane
+token.
 
-A) Ship a bundled local host-process backend plugin inside the main
-distribution under `src/fabriek/plugins/local/`. It implements the public
-`fabriek.plugin` API, registers through the normal plugin path, streams logs,
-executes a real pipeline, and passes conformance. It is selected by name,
-documented as trusted local execution without sandboxing, and is not a
-production default. Docker remains built in for now and may become a bundled
-plugin in a later unit. (Recommended)
+A) `backend_config` carries a kubeconfig path or content plus optional context,
+   namespace, storage class, workspace size, and egress profile. The plugin
+   validates it, loads the Kubernetes client, and fails loudly when credentials
+   are missing or invalid. (Recommended)
 
-B) Ship the bundled local backend as a separately installable distribution that
-is still packaged and released with Fabriek.
+B) The plugin reads kubeconfig or Azure credentials from the operator
+   environment.
 
-C) Keep the local backend under `tests/support/` only and do not ship it as a
-plugin.
+C) Fabriek resolves the AKS credentials and passes resolved secrets to the
+   plugin.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Ship a bundled local host-process backend plugin inside the main distribution under `src/fabriek/plugins/local/`; implement the public `fabriek.plugin` API, register through the normal plugin path, stream logs, execute a real pipeline, pass conformance, and select by name. Document it as trusted local execution without sandboxing, not a production default.
+[Answer]: A. `backend_config` supplies a kubeconfig path or content, plus optional context, namespace, storage class, workspace size, and egress profile. The plugin validates the configuration, loads the Kubernetes client, owns authentication, and fails loudly when credentials are missing or invalid. It receives no inherited environment and no Fabriek control-plane token.
 
-Docker extraction note: design `fabriek.plugin` against Docker's current needs now; keep Docker built in for unit 14 and extract it to `src/fabriek/plugins/docker/` in a follow-up unit.
+### Q-AD4. Workspace import and export
 
-### Q-AD6. In-repo conformance seam
+Each step Job must see the same evolving workspace, and the host must see the
+changes before a marked host action and at the end of the run.
 
-External authors need a way to check compatibility themselves. Fabriek CI also
-needs to protect the published contract without a separate package or CLI.
+A) One per-run ReadWriteOnce PVC, seeded from a filtered local workspace
+   archive. The seed excludes `.git`, gitignored paths, caches, the state dir,
+   and sync-excludes. An optional GitHub commit archive is used only when the
+   local tree is clean and the exact commit is reachable. Export runs before
+   marked host actions and at run end, and preserves the only copy until a
+   successful export or explicit abandonment. (Recommended)
 
-A) Expose the conformance suite in the main distribution, for example
-`fabriek.plugin.conformance`, with a public `run_conformance(provider)` or
-`assert_conforms(provider)` seam that accepts the plugin provider or its
-session factory. Fabriek CI calls it against Docker and the bundled local
-backend plugin. External authors call the same seam from their own tests with
-their plugin. It is not an approval or support gate. (Recommended)
+B) A Job-local `emptyDir` with a fresh upload or clone for every step.
 
-B) Keep the conformance tests in the main repository and tell authors to
-copy them.
-
-C) Ship a standalone conformance CLI instead of a callable seam.
+C) Clone from GitHub and push a branch after every step, using git as the
+   inter-step workspace transport.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Expose an in-repo conformance seam such as `run_conformance(provider)` in `fabriek.plugin.conformance`. Fabriek CI runs it against Docker and the bundled local backend plugin; external authors pass their own plugin from their tests. No separate package or CLI. It is not an approval or support gate.
+[Answer]: A. Per-run ReadWriteOnce PVC seeded from a filtered local workspace archive. The filter is the existing pipeline policy: exclude VCS metadata (`.git` today), gitignored paths via git check-ignore, the declared `caches:` and `sync_excludes:` paths, and the state dir. Cache and sync-exclude paths stay declared in the pipeline because they are toolset-specific; the backend receives the resolved lists and must not invent a second filter list. Import and export may stream internally, but the public prepare and export calls are single lifecycle operations. Export before marked host actions and at run end; preserve the only copy until successful export or explicit abandonment.
 
-### Q-AD7. Version negotiation
+### Q-AD5. Kubernetes resource model and labels
 
-Plugins are installed packages, not entry-point-discovered services. Fabriek
-must refuse an incompatible plugin before it can affect a run.
+The plugin must name and label every resource so the local operator and a
+later attempt can find or clean it.
 
-A) The public package defines one API-version constant and a declared major
-version on the provider. Fabriek accepts the same major, supports all minor
-releases on that major, and refuses an incompatible plugin at load time with a
-diagnostic naming both versions. (Recommended)
+A) One PVC per run or fanout entry, one Job per step, and run, session, entry,
+   and role labels on Jobs, pods, PVCs, transfer resources, and NetworkPolicies.
+   The namespace is operator supplied. There is no additional control-plane
+   workload. (Recommended)
 
-B) Rely on Python package metadata and let import errors surface naturally.
+B) One long-lived Job per run that executes all steps.
 
-C) Check only advertised capabilities, with no API-version handshake.
-
-D) Other (please describe after [Answer]: tag below)
-
-[Answer]: A. Define one API-version constant in fabriek.plugin and a declared major version on each provider. Fabriek accepts the same major, supports all minor releases on that major, and refuses an incompatible plugin at load time with a diagnostic naming both plugin and Fabriek versions.
-
-### Q-AD8. Configuration and authentication handoff
-
-The plugin owns backend authentication. Fabriek core must not read the
-operator environment, acquire AKS credentials, or pass its control-plane token.
-
-A) Pass a public `PluginConfig` mapping supplied explicitly by the operator or
-pipeline. The plugin owns credential acquisition, refresh, expiry, and clear
-failure. Core never injects inherited environment variables or secrets.
-(Recommended)
-
-B) Let plugins read `os.environ` directly, but document which variables are
-reserved.
-
-C) Have core resolve backend credentials and pass resolved values to the
-plugin.
+C) One shared PVC for all entries, with only job-name separation.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]: A. Pass the explicit backend configuration mapping from pipeline.yaml to the plugin. The plugin owns credential acquisition, refresh, expiry, and clear failure. Core does not inject inherited environment variables or secrets.
+[Answer]: A. One PVC per run or fanout entry, one Kubernetes Job per step, labels for run, session, entry, and role on every resource, an operator-provided namespace, and no extra control-plane workload.
 
-### Q-AD9. Documentation deliverable
+### Q-AD6. Egress, network, and security boundary
 
-The PyPI page and linked public docs are the product surface for an external
-agent building an AKS backend.
+The unit-6 spike used operator egress profiles, a trusted proxy, and per-run
+NetworkPolicies. The plugin must reimplement the boundary natively.
 
-A) Ship `docs/plugin-api.md` plus the PyPI README, a complete local example,
-and an AKS-oriented walkthrough covering imports, registration, lifecycle,
-value types, errors, capabilities, config, auth, packaging, conformance, and
-selection. The acceptance test is an external agent building a working backend
-from the PyPI URL without reading Fabriek source. (Recommended)
+A) Operator-supplied egress profiles, a trusted proxy, and per-run
+   NetworkPolicies rendered by the plugin. PSA restricted, non-root, dropped
+   capabilities, no privilege escalation, and no host paths. (Recommended)
 
-B) Rely on public docstrings and a short README.
+B) Allow all egress and rely on the agent's own controls.
 
-C) Publish a separate documentation site with no repository-level guide.
-
-D) Other (please describe after [Answer]: A. Ship docs/plugin-api.md and the PyPI README, plus a complete local example and an AKS-oriented walkthrough; update the GitHub Pages docs site with the same material. Acceptance is an external agent can build and select an AKS backend from the PyPI page and linked docs without reading Fabriek source.
-
-[Answer]:
-
-### Q-AD10. Contract compatibility tests and release gate
-
-The public contract is now versioned. A release must fail if the published
-import surface or value shapes change unexpectedly.
-
-A) Add pytest contract-compatibility tests that pin the public import surface,
-protocol and method signatures, dataclass fields and defaults, capability and
-error taxonomy, version constants, and serialization round trips. They are a
-release blocker for unit 14. (Recommended)
-
-B) Rely on the conformance suite alone.
-
-C) Rely on manual API review before each release.
+C) Per-pod egress rules without a profile or proxy layer.
 
 D) Other (please describe after [Answer]: tag below)
 
-[Answer]:
+[Answer]: A. Operator-supplied egress profiles, a trusted proxy, and per-run NetworkPolicies rendered by the plugin. PSA restricted, non-root, dropped capabilities, no privilege escalation, and no host paths.
+
+### Q-AD7. Logs, cancellation, orphan recovery, and cleanup
+
+A local operator may be interrupted, and a later attempt must not duplicate or
+leak work.
+
+A) Stream each Job's logs live as ordered `LogEvent` values. `cancel` deletes the
+   active Job. All resources carry run and session labels; a later attempt can
+   re-adopt or reap labelled orphans within a bounded timeout. `close` deletes
+   resources only after a successful workspace export or explicit abandonment.
+   (Recommended)
+
+B) Collect logs only after completion and leave orphan cleanup to the operator.
+
+C) Delete all resources immediately on any error without attempting export.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Stream live ordered LogEvent values from each Job; cancel deletes the active Job; all resources carry run, session, entry, and role labels; a later attempt re-adopts or reaps matching orphans under a bounded timeout; close removes resources only after a successful export or explicit abandonment. Derived from the approved requirements and prior decisions; not re-asked.
+
+### Q-AD8. Fanout and local view behavior
+
+One backend applies to the whole fanout. The local parent and local viz remain
+the operator experience.
+
+A) The local fanout parent opens one session per entry. Each entry gets its own
+   run, PVC, Jobs, log stream, retry accounting, and cleanup scope. One entry
+   failure does not stop siblings unless the operator cancels. The local view
+   model consumes the shared run and fanout state. (Recommended)
+
+B) Mix backends per entry or run.
+
+C) Serve fanout and viz from the cluster in this release.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. One backend for the whole fanout; the local parent opens one session per entry; each entry has independent PVC, Jobs, logs, retries, and cleanup; the local view model remains the operator view. Derived from the approved requirements and prior decisions; not re-asked.
+
+### Q-AD9. Packaging, documentation, and verification
+
+The plugin is consumed by an external operator and must be testable without a
+live cloud for most checks.
+
+A) A separate Python package and repository, explicit Fabriek and plugin API
+   version support, public installation and configuration docs, conformance,
+   fake-client unit tests, kind integration tests, a real AKS smoke with a real
+   LLM step, and a two-child private-repo fanout. (Recommended)
+
+B) Keep the plugin inside the Fabriek repository and document it as internal
+   only.
+
+C) Ship documentation only; verify manually.
+
+D) Other (please describe after [Answer]: tag below)
+
+[Answer]: A. Separate private client-owned distribution; explicit Fabriek and plugin API version support; documentation for install, registration, configuration, run, cancel, and troubleshooting; conformance; fake-client unit tests; kind integration; real AKS smoke with a real LLM; and a two-child private-repo fanout. Derived from the approved requirements and prior decisions; not re-asked.
