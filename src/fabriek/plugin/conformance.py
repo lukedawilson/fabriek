@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .contract import (
     BackendAuthenticationError,
+    BackendCancelledError,
     BackendCapabilities,
     BackendOpenRequest,
     BackendProvider,
@@ -225,6 +226,8 @@ async def _cancel_probe(session, root: Path, timeout: float) -> None:
     await session.cancel("conformance")
     try:
         await asyncio.wait_for(task, timeout=min(timeout, 10.0))
+    except BackendCancelledError:
+        return
     except asyncio.TimeoutError:
         raise AssertionError("cancellation did not finish within the bound")
 

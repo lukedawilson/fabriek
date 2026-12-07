@@ -177,3 +177,13 @@ def test_backend_adapter_imports_without_engine():
     )
     result = _run(code)
     assert result.returncode == 0, result.stderr
+
+
+def test_core_never_imports_kubernetes():
+    """Unit-15 S9: no Kubernetes client may enter the core adapters."""
+    offenders = []
+    for path, tree in _modules():
+        for module in _module_imports(path, tree):
+            if module == "kubernetes" or module.startswith("kubernetes."):
+                offenders.append((path.name, module))
+    assert offenders == []

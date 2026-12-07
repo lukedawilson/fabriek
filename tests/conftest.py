@@ -23,6 +23,13 @@ _SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
+# unit-15: the private Kubernetes plugin is staged under plugins/ so the dev
+# loop can exercise it before extraction to its own distribution.
+_PLUGIN_SRC = str(Path(__file__).resolve().parents[1] / "plugins" /
+                  "fabriek-kubernetes" / "src")
+if _PLUGIN_SRC not in sys.path:
+    sys.path.insert(0, _PLUGIN_SRC)
+
 import pytest
 
 
