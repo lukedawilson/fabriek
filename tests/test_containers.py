@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 from fabriek.backends.docker.containers import containers_report
-from fabriek.backends.docker.backend import (CONTAINER_REGISTRY, CmdResult,
+from fabriek.core.execution.command import CmdResult
+from fabriek.backends.docker.backend import (CONTAINER_REGISTRY,
                                                process_start)
 
 

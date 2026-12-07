@@ -305,6 +305,33 @@ backend's only workspace copy; preservation follows the export contract above.
 No plugin failure is reported as a successful run. A cancelled run is never
 reported as successful.
 
+### Workspace policy metadata
+
+`BackendOpenRequest.metadata["workspace_policy"]` is a JSON object encoded as a
+string. Fabriek supplies it on every `open`; it is the only workspace contract
+a plugin reads, and the plugin never parses `pipeline.yaml`.
+
+The schema, format `1`:
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Policy format version, currently `1`. |
+| `state_dir` | Absolute host run-state directory. It is exempt from the inside-workspace rule and is never an archive member or seeded into the remote workspace. |
+| `exclude_paths` | Exclusions: literal component-prefix paths such as `.git`, `fnmatch` patterns from `sync_excludes` (for example `**/bin/**`), and gitignored paths from the workspace walk. A literal entry excludes its whole subtree; a wildcard entry is `fnmatch` on the full posix relative path. Do not treat every entry as an exact file. |
+| `cache_paths` | Declared cache directories. Caches are never seeded into the remote workspace; they are bind-mounted or otherwise provided, not copied. |
+| `write_paths` | The run-level union of declared read-write mount paths, in first-declaration order. The list may be empty: a pipeline that declares no writable path exports nothing. |
+| `steps` | Every configured step mapped to `{"mounts": [{"path": ..., "mode": ...}]}`, with mode `rw` or `ro`. A step with no declaration has `{"mounts": []}`. |
+
+Ignored-directory descendants are collapsed to their directory prefix, so a
+large ignored tree is one entry. Gitignore resolution happens once at open: a
+file created during the run that matches `.gitignore` is not in
+`exclude_paths` and may be exported when it sits under `write_paths`. A plugin
+must not run its own second ignore resolver.
+
+`run_conformance` does not send a `workspace_policy` key: its default
+workspace is empty. A non-empty workspace without a policy is a configuration
+error, and conformance evidence uses the default empty workspace.
+
 ## Configuration and authentication
 
 `PluginConfig` is an immutable string-keyed mapping built from the explicit

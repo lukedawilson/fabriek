@@ -35,9 +35,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Protocol
 
 from fabriek.core.config import IsolationConfig, PipelineConfig
+from fabriek.core.execution.command import (
+    CmdResult, CommandRunner, SubprocessRunner, _default_runner,
+    _run_subprocess,)
+from fabriek.core.execution.gitignore import resolve_ignored_paths
 from fabriek.core.execution import egress_policy as egress_policy_module
 from fabriek.core.execution import egress_proxy as egress_proxy_module
 from fabriek.core.execution.boundary import (
@@ -541,47 +544,6 @@ def select_backend(platform: str, probe_result: ProbeResult) -> type["Sandbox"]:
     """Totality: exactly one backend for every input - DockerBackend. Retained
     as the seam where a future native/gVisor backend plugs in (BR-3.3)."""
     return DockerBackend
-
-
-# ---------------------------------------------------------------------------
-# Command runner seam (unit tests inject this - NOT monkeypatching)
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class CmdResult:
-    exit_code: int | None
-    stdout: str
-    stderr: str
-
-
-class CommandRunner(Protocol):
-    def run(self, argv: list[str], *, timeout: float | None,
-            check: bool = False, input: str | None = None) -> CmdResult: ...
-
-
-def _run_subprocess(argv: list[str], *, timeout: float | None = None,
-                    check: bool = False, input: str | None = None) -> CmdResult:
-    try:
-        proc = subprocess.run(argv, capture_output=True, text=True,
-                              timeout=timeout, check=check, input=input)
-        return CmdResult(exit_code=proc.returncode, stdout=proc.stdout,
-                         stderr=proc.stderr)
-    except subprocess.TimeoutExpired as e:
-        return CmdResult(exit_code=None, stdout=e.stdout or "", stderr=e.stderr or "")
-    except FileNotFoundError as e:
-        return CmdResult(exit_code=127, stdout="", stderr=str(e))
-
-
-class SubprocessRunner:
-    """The real subprocess-based docker CLI runner (the default)."""
-
-    def run(self, argv: list[str], *, timeout: float | None = None,
-            check: bool = False, input: str | None = None) -> CmdResult:
-        return _run_subprocess(argv, timeout=timeout, check=check, input=input)
-
-
-_default_runner = SubprocessRunner()
 
 
 # ---------------------------------------------------------------------------
@@ -1636,51 +1598,6 @@ def _reap_entries(entries: list[dict], runner: CommandRunner,
 # ---------------------------------------------------------------------------
 # Eager startup (Q2) - probe → image → run -d --rm → provision all setups
 # ---------------------------------------------------------------------------
-
-def resolve_ignored_paths(repo: str | Path,
-                         runner: CommandRunner | None = None,
-                         walk_root: str | Path | None = None) -> frozenset[str]:
-    """Resolve the repo's ignored-path set host-side (052) via
-    ``git check-ignore --stdin -z`` - covers ``.gitignore``,
-    ``.git/info/exclude``, and global excludes, with default index-aware
-    semantics (a tracked file is never ignored even if a pattern matches).
-    One git subprocess, all candidate paths batched over stdin. ``walk_root``
-    is the tree whose paths are checked (the export at sync-back time, so
-    gitignored dirs created mid-run are caught); ``repo`` is always the git
-    repository the ignore rules come from. A missing git or a non-repo
-    workspace is a loud failure (never silently degraded)."""
-    repo = Path(repo)
-    walk = Path(walk_root) if walk_root is not None else repo
-    runner = runner or _default_runner
-    candidates: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(walk):
-        dirnames[:] = [x for x in dirnames if x != ".git"]
-        rel_dir = Path(dirpath).relative_to(walk)
-        prefix = rel_dir.as_posix()
-        if prefix == ".":
-            prefix = ""
-        for x in dirnames:
-            candidates.append(f"{prefix}/{x}" if prefix else x)
-        for x in filenames:
-            candidates.append(f"{prefix}/{x}" if prefix else x)
-    if not candidates:
-        return frozenset()
-    payload = "\0".join(candidates) + "\0"
-    res = runner.run(
-        ["git", "-C", str(repo), "check-ignore", "--stdin", "-z"],
-        input=payload, timeout=60)
-    if res.exit_code not in (0, 1):
-        raise SandboxError(
-            "git check-ignore failed - the workspace must be a git repository "
-            "with git on PATH (git said: "
-            f"{res.stderr.strip() or res.stdout.strip()})")
-    ignored: set[str] = set()
-    for token in res.stdout.split("\0"):
-        token = token.replace("\\", "/").rstrip("/")
-        if token:
-            ignored.add(token)
-    return frozenset(ignored)
-
 
 _MODULE_TAG = __name__.rsplit(".", 1)[-1]
 

@@ -12,8 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fabriek.backends.docker.backend import (CommandRunner, _default_runner, _pid_alive_matches,
-                        _read_registry)
+from fabriek.core.execution.command import CommandRunner, _default_runner
+from fabriek.backends.docker.backend import _pid_alive_matches, _read_registry
 
 
 def _labeled_names(runner: CommandRunner, kind: str) -> set[str]:

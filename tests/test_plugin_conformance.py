@@ -313,3 +313,16 @@ def test_real_container_provider_passes_conformance(tmp_path):
         workspace=str(repo))
 
     assert result.passed, result.failures
+
+
+def test_conformance_sends_no_workspace_policy():
+    seen = {}
+
+    class _CaptureProvider(_Provider):
+        def open(self, request):
+            seen["metadata"] = dict(request.metadata)
+            return _Session()
+
+    result = run_conformance(_CaptureProvider)
+    assert result.passed, result.failures
+    assert "workspace_policy" not in seen["metadata"]

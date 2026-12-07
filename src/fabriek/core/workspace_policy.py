@@ -1,0 +1,99 @@
+"""Backend-neutral workspace policy builder (H11).
+
+Core resolves the policy once at backend open from the loaded pipeline and the
+workspace, then hands it to every backend as a JSON string in
+``BackendOpenRequest.metadata["workspace_policy"]``. The plugin decodes it;
+no backend parses ``pipeline.yaml`` or keeps a second filter list.
+
+The policy is neutral: it carries no run-specific artifacts, ledger state,
+cluster settings, or backend names. It is not a public ``fabriek.plugin``
+type - only the JSON string crosses the boundary.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from .config import PipelineConfig
+from .execution.command import CommandRunner
+from .execution.gitignore import resolve_ignored_paths
+from .execution.mounts import resolve_mount_set
+
+POLICY_FORMAT = 1
+
+
+def _collapse_ignored(paths: frozenset[str]) -> list[str]:
+    """Collapse ignored-directory descendants to their directory prefix.
+
+    ``resolve_ignored_paths`` returns every ignored path it walked, so an
+    ignored ``node_modules`` tree arrives with thousands of descendants. The
+    policy keeps the directory prefix and drops anything under it, keeping
+    the serialized policy (stored in the plugin ledger) bounded.
+    """
+    kept: list[str] = []
+    for path in sorted(set(paths)):
+        if any(path == root or path.startswith(root + "/") for root in kept):
+            continue
+        kept.append(path)
+    return kept
+
+
+def _dedupe(paths: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for path in paths:
+        if path in seen:
+            continue
+        seen.add(path)
+        result.append(path)
+    return result
+
+
+def build_workspace_policy(cfg: PipelineConfig, *, workspace: str | Path,
+                           state_dir: str | Path,
+                           runner: CommandRunner | None = None) -> dict[str, Any]:
+    """Build the backend-neutral workspace policy mapping.
+
+    ``state_dir`` is the same value passed to ``BackendOpenRequest.state_dir``,
+    converted to ``str`` and not independently resolved: it is an absolute
+    host path and is exempt from the inside-workspace rule.
+
+    A non-git workspace yields an empty gitignored set (``strict=False``). A
+    git worktree whose ignore scan fails raises ``SandboxError`` - the policy
+    is never silently partial.
+    """
+    workspace_path = Path(workspace)
+    ignored = resolve_ignored_paths(workspace_path, runner=runner, strict=False)
+    exclude_paths = _dedupe([
+        ".git",
+        *[str(spec) for spec in cfg.sync_excludes],
+        *_collapse_ignored(ignored),
+    ])
+
+    write_paths: list[str] = []
+    steps: dict[str, dict[str, list[dict[str, str]]]] = {}
+    for step in cfg.steps:
+        mounts = resolve_mount_set(step.mounts)
+        write_paths.extend(mounts.rw_paths())
+        steps[step.name] = {"mounts": mounts.to_dict()}
+
+    return {
+        "format": POLICY_FORMAT,
+        "state_dir": str(state_dir),
+        "exclude_paths": exclude_paths,
+        "cache_paths": [str(cache) for cache in cfg.caches],
+        "write_paths": _dedupe(write_paths),
+        "steps": steps,
+    }
+
+
+def workspace_policy_json(cfg: PipelineConfig, *, workspace: str | Path,
+                          state_dir: str | Path,
+                          runner: CommandRunner | None = None) -> str:
+    """Serialize the policy deterministically (sorted keys, compact, ASCII)."""
+    policy = build_workspace_policy(
+        cfg, workspace=workspace, state_dir=state_dir, runner=runner)
+    return json.dumps(policy, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True)

@@ -9,6 +9,7 @@ command through it.
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -110,8 +111,10 @@ class _RecordingProvider:
 
     def __init__(self):
         self.session: _RecordingSession | None = None
+        self.request = None
 
     def open(self, request):
+        self.request = request
         self.session = _RecordingSession(HostProcessBackendProvider().open(request))
         return self.session
 
@@ -141,6 +144,46 @@ def test_run_pipeline_selects_backend_and_drives_one_session(tmp_path,
     assert session.exports == 1
     assert session.closes == 1
     assert any("host-out.txt" in command for command in session.commands)
+
+
+def test_run_pipeline_sends_a_decodable_workspace_policy(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    provider = _RecordingProvider()
+    ok, _attempts = run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                                 backend_providers=[provider])
+
+    assert ok is True
+    request = provider.request
+    assert request is not None
+    assert request.metadata["pipeline_path"].endswith("pipeline.yaml")
+    policy = json.loads(request.metadata["workspace_policy"])
+    assert policy["format"] == 1
+    assert policy["state_dir"] == request.state_dir
+    assert set(policy["steps"]) == {"run"}
+    assert policy["write_paths"] == []
+    assert ".git" in policy["exclude_paths"]
+
+
+def test_run_pipeline_wraps_a_workspace_policy_failure_at_open(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(HOST_YAML)
+    (repo / ".git").mkdir()
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+
+    provider = _RecordingProvider()
+    with pytest.raises(BackendExecutionError) as excinfo:
+        run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                     backend_providers=[provider])
+    assert "open failed" in str(excinfo.value)
+    assert provider.request is None
 
 
 def _marked_registry(action_events: list[str]) -> Registry:
