@@ -1,8 +1,9 @@
 """Shared gitignore resolver (H12).
 
 One ``git check-ignore`` implementation for the container backend and the
-workspace-policy builder. A repository is detected by ``<repo>/.git``; no git
-stderr parsing and no ``git rev-parse`` probe.
+workspace-policy builder. A repository is detected by ``.git`` in the
+workspace or an ancestor; no git stderr parsing and no ``git rev-parse``
+probe.
 
 ``strict=True`` (the container default) raises for a non-empty non-repository.
 ``strict=False`` (the policy builder) returns an empty set for a
@@ -21,8 +22,14 @@ from .command import CommandRunner, _default_runner
 
 
 def _repo_root(repo: Path) -> bool:
-    """A repository is signalled by ``<repo>/.git`` (directory or gitfile)."""
-    return (repo / ".git").exists()
+    """A repository is signalled by ``.git`` at or above the workspace."""
+    current = repo.resolve()
+    while True:
+        if (current / ".git").exists():
+            return True
+        if current.parent == current:
+            return False
+        current = current.parent
 
 
 def resolve_ignored_paths(repo: str | Path,
@@ -57,7 +64,7 @@ def resolve_ignored_paths(repo: str | Path,
         if strict:
             raise SandboxError(
                 "git check-ignore failed - the workspace must be a git "
-                "repository with git on PATH (no .git found at "
+                "repository with git on PATH (no .git found at or above "
                 f"{repo})")
         return frozenset()
     payload = "\0".join(candidates) + "\0"

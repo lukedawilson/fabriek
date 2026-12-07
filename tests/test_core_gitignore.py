@@ -173,3 +173,14 @@ class TestRepositoryDetection:
             resolve_ignored_paths(
                 ws, runner=FakeRunner(fail(128, "fatal: not a repository")),
                 strict=strict)
+
+
+def test_nested_workspace_inside_a_repository_uses_its_gitignore(tmp_path):
+    repo = _init_repo(tmp_path)
+    (repo / ".gitignore").write_text("*.log\n")
+    nested = repo / "pkg"
+    nested.mkdir()
+    (nested / "a.log").write_text("x")
+
+    assert resolve_ignored_paths(nested) == frozenset({"a.log"})
+    assert resolve_ignored_paths(nested, strict=False) == frozenset({"a.log"})
