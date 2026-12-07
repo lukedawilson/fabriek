@@ -2332,3 +2332,94 @@ A plugin might just be to run on the local system for someone who doesn't want s
 **User input**: "agreed, commit the docs"
 
 **Decision**: Approved the code generation plan for planning purposes only. Implementation has not started because the user instructed "Do NOT write code". The plan at `aidlc-docs/construction/plans/unit-14-code-generation-plan.md` has ten TDD steps covering the public module, registry and descriptor, explicit loader registration and AST audit, CLI and fanout selection, public lifecycle and Docker bridge, bundled local plugin, conformance seam, contract and PBT matrix, documentation, and full verification. No source or test code has been written. No push or merge.
+
+## Unit-15 Requirements Analysis started
+
+**Timestamp**: 2026-12-07T12:53:17Z
+**User input**: "Ok, let's not do any direct copy then. Instead, continue with functional requirements, and we'll use fanout-unit-6 like a spike to inform the design and highlight solved problems"
+
+**Decision**: Started unit-15 Requirements Analysis. Created `aidlc-docs/inception/requirements/unit-15-requirement-verification-questions.md` with 13 questions covering execution topology, workspace materialisation, credentials, egress, retry ownership, cancellation and orphan recovery, workspace export, logs, fanout, cleanup, verification, packaging and first-release scope. The PoC branch `loop/fanout/unit-6` is recorded as a design spike only; no code is copied. Unit 14 is recorded as complete and released in 2.0.0rc2. No code, commit, push, or merge.
+
+## Unit-15 Q1 execution topology answered
+
+**Timestamp**: 2026-12-07T13:17:21Z
+**User input**: "A / Orchestration is local for this version, fabriek runs locally and orchastrates the AKS pods, with its locally stored credentials / So it needs to run from a machine that can access the cluster, which is perfectly viable"
+
+**Decision**: Q1 is A. The first topology is local orchestration: Fabriek runs on the operator machine with locally stored AKS credentials, creates one Kubernetes Job per step, observes the Job, streams logs, and returns the result. The operator machine must have network and credential access to the cluster. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Q2 workspace materialisation answered
+
+**Timestamp**: 2026-12-07T13:26:08Z
+**User input**: "No, ok, we can go with your recommendation" followed by "How would it copy the local repo copy? Couldn't these get quite large?"
+
+**Decision**: Q2 is A. Use a per-run ReadWriteOnce PersistentVolumeClaim. `prepare` creates it and seeds it from the local prepared workspace by streaming a filtered archive that excludes `.git`, gitignored paths, caches, the state dir, and sync-excludes. If the local tree is clean and the exact commit is reachable on the remote, `prepare` may download that commit archive from GitHub instead of uploading the tree. Each step Job mounts the same claim sequentially. `export` writes changed files back to the local workspace and `close` deletes the claim. The claim size is an explicit plugin configuration value; the implementation must fail loudly rather than silently truncate. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Q3 Kubernetes credentials answered
+
+**Timestamp**: 2026-12-07T13:30:09Z
+**User input**: "Q3) A"
+
+**Decision**: Q3 is A. `backend_config` supplies a kubeconfig path or kubeconfig content, plus an optional context and namespace. The plugin loads it with the Kubernetes client and fails loudly when credentials are missing or invalid. Fabriek does not pass environment variables or its own control-plane token. No code, commit, push, or merge.
+
+## Unit-15 Q4 egress boundary answered
+
+**Timestamp**: 2026-12-07T13:34:41Z
+**User input**: "A\nAgain, analagous to the Docker implementation, using native K8S funtionality to enforce egress boundaries"
+
+**Decision**: Q4 is A. Reimplement the operator-profile and trusted-proxy model cleanly, using native Kubernetes functionality for enforcement: per-run NetworkPolicies and the documented proxy boundary. Keep the mandatory ordered log stream. Use the unit-6 spike as a design reference, not as copied code. No code, commit, push, or merge.
+
+## Unit-15 Q5 retry ownership answered
+
+**Timestamp**: 2026-12-07T13:35:54Z
+**User input**: "A"
+
+**Decision**: Q5 is A. Kubernetes Job retries are set to zero. The shared Fabriek engine owns all retries, attempt accounting, verdicts, and routing. A Job failure is returned as a backend result; the engine decides whether to retry as a new step attempt. No code, commit, push, or merge.
+
+## Unit-15 Q6 cancellation and orphan recovery answered
+
+**Timestamp**: 2026-12-07T13:36:44Z
+**User input**: "A"
+
+**Decision**: Q6 is A. One session per run. `cancel` deletes the active Job or pod. All run resources are labelled with the run and session identity. The plugin can re-adopt or clean up matching orphaned resources on the next attempt, without creating a second job for the same work. No code, commit, push, or merge.
+
+## Unit-15 Q7 workspace export answered
+
+**Timestamp**: 2026-12-07T13:38:24Z
+**User input**: "A - will this be streamed as well? Also, I presume this only happens once at the end, not between steps?"
+
+**Decision**: Q7 is A. Export the full run workspace as one archive at run end, not between steps. Each step Job mounts the same per-run PVC, so step changes persist. The final export runs after the pipeline and before close, including failure and cancellation paths when the local process survives. The archive may be streamed internally and export progress may be emitted on the log stream, but there is no separate streaming export API. The local mirror uses the existing shared sync-back declared-rw paths and excludes, does not delete untracked local files outside that policy, and never touches .git. No code, commit, push, or merge.
+
+## Unit-15 Q8 logs and progress answered
+
+**Timestamp**: 2026-12-07T13:45:34Z
+**User input**: "A"
+
+**Decision**: Q8 is A. Stream Kubernetes pod logs live, convert them into ordered `LogEvent` values, and retain the final log for the run. No code, commit, push, or merge.
+
+## Unit-15 Q9 fanout semantics answered
+
+**Timestamp**: 2026-12-07T13:56:10Z
+**User input**: "Agreed"
+
+**Decision**: Q9 is A. Fabriek selects one backend for the whole fanout. The local parent launches independent child sessions through the plugin. Each fanout entry has its own run, BackendSession, PVC, labelled Jobs, log stream, retry accounting, and cleanup scope; one entry failure does not stop siblings unless the operator cancels. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Q10 cleanup and retention answered
+
+**Timestamp**: 2026-12-07T13:56:51Z
+**User input**: "A"
+
+**Decision**: Q10 is A. Jobs, pods, PVCs, NetworkPolicies and transfer resources are labelled with the run and session identity. `close` deletes them, and a later attempt can reap labelled orphans with a bounded timeout. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Q11 verification and release evidence answered
+
+**Timestamp**: 2026-12-07T13:58:48Z
+**User input**: "A / We have an existing /qa-regression skill, we can adapt this / For the qa agent within the loop, we can run against the local k8s tool (minikube?)"
+
+**Decision**: Q11 is A. Release evidence is fake-client unit tests, kind integration tests, a real AKS smoke test with a real LLM step, and a two-child private-repo fanout. Adapt the existing `/qa-regression` command for the local checks. Use kind for local Kubernetes QA because the repository already uses kind; minikube is optional and not required. No PoC code is copied. No construction has started. No code, commit, push, or merge.
+
+## Unit-15 Q12 packaging and registration answered
+
+**Timestamp**: 2026-12-07T13:59:56Z
+**User input**: "kind is fine, no need for minikube" / "Q12) A"
+
+**Decision**: Q11 local QA uses kind; minikube is not needed. Q12 is A. The Kubernetes/AKS plugin is a separate Python distribution that depends on `fabriek` for `fabriek.plugin`, carries its own `kubernetes` client dependency and manifests, registers through explicit `module:Class` in `extensions:`, and declares its supported Fabriek and plugin API versions. No PoC code is copied. No construction has started. No code, commit, push, or merge.
