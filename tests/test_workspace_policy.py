@@ -199,3 +199,23 @@ def test_failing_git_scan_raises_sandbox_error(tmp_path):
         build_workspace_policy(_cfg(), workspace=workspace,
                                state_dir=tmp_path / "state",
                                runner=FailingRunner())
+
+
+def test_gitignored_glob_metacharacters_keep_literal_and_subtree_semantics(tmp_path):
+    workspace = _init_repo(tmp_path / "ws")
+    (workspace / ".gitignore").write_text("report\\[1\\].txt\ncache\\[1\\]/\n")
+    (workspace / "report[1].txt").write_text("x")
+    (workspace / "report1.txt").write_text("x")
+    (workspace / "cache[1]").mkdir()
+    (workspace / "cache[1]" / "x.txt").write_text("x")
+    (workspace / "cache1").mkdir()
+    (workspace / "cache1" / "x.txt").write_text("x")
+
+    policy = build_workspace_policy(_cfg(), workspace=workspace,
+                                    state_dir=tmp_path / "state")
+    excludes = policy["exclude_paths"]
+
+    assert path_excluded("report[1].txt", excludes) is True
+    assert path_excluded("report1.txt", excludes) is False
+    assert path_excluded("cache[1]/x.txt", excludes) is True
+    assert path_excluded("cache1/x.txt", excludes) is False

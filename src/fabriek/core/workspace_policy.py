@@ -40,6 +40,36 @@ def _collapse_ignored(paths: frozenset[str]) -> list[str]:
     return kept
 
 
+_GLOB_METACHARACTERS = "*?["
+
+
+def _escape_glob(path: str) -> str:
+    """Turn a literal Git path into an equivalent fnmatch pattern."""
+    return "".join(f"[{ch}]" if ch in _GLOB_METACHARACTERS else ch
+                   for ch in path)
+
+
+def _ignored_excludes(workspace: Path, paths: frozenset[str]) -> list[str]:
+    """Return ignored paths as literal excludes without losing subtrees.
+
+    ``exclude_paths`` mixes literal component-prefix paths with fnmatch
+    patterns from ``sync_excludes``. A Git filename containing ``*``, ``?`` or
+    ``[`` must therefore be escaped before it enters the mixed list, and an
+    escaped directory also needs a descendant pattern because its escaped
+    name is no longer a literal prefix.
+    """
+    excludes: list[str] = []
+    for path in _collapse_ignored(paths):
+        if not any(ch in _GLOB_METACHARACTERS for ch in path):
+            excludes.append(path)
+            continue
+        escaped = _escape_glob(path)
+        excludes.append(escaped)
+        if (workspace / path).is_dir():
+            excludes.append(f"{escaped}/*")
+    return excludes
+
+
 def _dedupe(paths: list[str]) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
@@ -69,7 +99,7 @@ def build_workspace_policy(cfg: PipelineConfig, *, workspace: str | Path,
     exclude_paths = _dedupe([
         ".git",
         *[str(spec) for spec in cfg.sync_excludes],
-        *_collapse_ignored(ignored),
+        *_ignored_excludes(workspace_path, ignored),
     ])
 
     write_paths: list[str] = []
