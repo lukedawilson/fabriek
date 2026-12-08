@@ -126,6 +126,10 @@ If the analysis in step 7 reveals ANY ambiguous answers, you MUST:
 - [ ] If all steps complete, verify units are ready for design stages
 - [ ] Mark Units Generation stage as complete
 
+### Stage Review Gate
+
+Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ## Step 16: Present Completion Message
 
 ```markdown

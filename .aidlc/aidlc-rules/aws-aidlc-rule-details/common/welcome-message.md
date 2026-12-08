@@ -50,6 +50,7 @@ AI-DLC is a structured yet flexible software development process that adapts to 
         |   - Infrastructure Design (COND)      |
         |   - Code Generation (ALWAYS)          |
         | * Build and Test (ALWAYS)             |
+        | * Stage Review before each gate       |
         +---------------------------------------+
                               |
                               v

@@ -60,6 +60,10 @@ Map logical software components to actual infrastructure choices for deployment 
 - Before generating artifacts: resolve EVI-02 spikes and their verbatim-transfer check
 - After generating artifacts: update the Coolify model per EVI-03 and run `python3 tools/check-coolify-model.py`
 
+### Stage Review Gate
+
+Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ### Step 7: Present Completion Message
 - Present completion message in this structure:
      1. **Completion Announcement** (mandatory): Always start with this:

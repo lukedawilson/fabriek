@@ -250,6 +250,11 @@ Create `aidlc-docs/inception/plans/execution-plan.md`:
 - **Rollback Complexity**: [Easy/Moderate/Difficult]
 - **Testing Complexity**: [Simple/Moderate/Complex]
 
+### Stage Review Depth
+- **Reviewers per stage**: [High: two; Medium: one; Low: one short review]
+- **Intent ledger**: `aidlc-docs/inception/requirements/<unit>-intent-ledger.md` for a unit-scoped workflow, or `aidlc-docs/inception/requirements/intent-ledger.md` for a project-scoped workflow
+- **Review rule**: `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md`
+
 ## Workflow Visualization
 
 ```mermaid
@@ -328,6 +333,8 @@ flowchart TD
   - **Rationale**: Implementation planning and code generation needed
 - [ ] Build and Test - EXECUTE (ALWAYS)
   - **Rationale**: Build, test, and verification needed
+
+**Stage review**: every executing stage above is preceded by its mandatory Stage Review Gate. A failed review blocks the approval gate.
 
 ### 🟡 OPERATIONS PHASE
 - [ ] Operations - PLACEHOLDER
