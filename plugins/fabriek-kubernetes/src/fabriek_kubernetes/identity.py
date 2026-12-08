@@ -28,6 +28,10 @@ def _normalise(value: str, *, fallback: str = "x") -> str:
     return lowered or fallback
 
 
+def _truncate_label(value: str, limit: int, *, fallback: str = "x") -> str:
+    return _normalise(value, fallback=fallback)[:limit].rstrip("-") or fallback
+
+
 def compute_scope(*, workspace: str, pipeline_path: str | None,
                   namespace: str, run_scope: str | None) -> str:
     """Stable scope hash so a resumed attempt finds the prior resources."""
@@ -63,7 +67,7 @@ class ResourceIdentity:
             namespace=settings.namespace, run_scope=settings.run_scope)
         return cls(
             scope=scope,
-            run=_normalise(request.run_id or "run")[:16],
+            run=_truncate_label(request.run_id or "run", 16),
             session=uuid.uuid4().hex,
             entry=workspace_hash(request.workspace),
             namespace=settings.namespace,
@@ -101,7 +105,7 @@ class ResourceIdentity:
             "fabriek.io/role": role,
         }
         if step:
-            labels["fabriek.io/step"] = _normalise(step)[:63]
+            labels["fabriek.io/step"] = _truncate_label(step, 63)
         if execution:
             labels["fabriek.io/execution"] = str(execution)
         return labels
@@ -117,5 +121,5 @@ class ResourceIdentity:
         if role is not None:
             parts.append(f"fabriek.io/role={role}")
         if step is not None:
-            parts.append(f"fabriek.io/step={_normalise(step)[:63]}")
+            parts.append(f"fabriek.io/step={_truncate_label(step, 63)}")
         return ",".join(parts)

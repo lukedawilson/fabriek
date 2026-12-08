@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -137,8 +138,12 @@ def _iter_entries(workspace: Path, policy: WorkspacePolicy):
                 continue
             if path.is_symlink():
                 yield path, rel, "symlink"
-            else:
+            elif stat.S_ISREG(path.lstat().st_mode):
                 yield path, rel, "file"
+            else:
+                raise BackendConfigurationError(
+                    f"workspace entry {rel!r} is not a regular file or "
+                    "symlink")
 
 
 def _digest(path: Path) -> str:
@@ -229,6 +234,15 @@ class WorkspaceArchive:
                 os.unlink(raw_path)
             except OSError:
                 pass
+        try:
+            local_entries = {rel for _path, rel, _kind in _iter_entries(
+                Path(workspace), policy)}
+        except BackendConfigurationError:
+            os.unlink(out_path)
+            return None
+        if set(entries) != local_entries:
+            os.unlink(out_path)
+            return None
         if not entries:
             os.unlink(out_path)
             return None

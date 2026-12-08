@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from fabriek.plugin import BackendExecutionError
+from fabriek.plugin import BackendCleanupError, BackendExecutionError
 
 from ..cluster.gateway import ClusterGateway, JobState
 from ..errors import BackendStreamError
@@ -134,6 +134,7 @@ class StepJobRunner:
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
+        buffer = ""
         while True:
             try:
                 kind, value = await asyncio.wait_for(queue.get(), timeout=timeout)
@@ -144,6 +145,8 @@ class StepJobRunner:
                 self._logs.fail(error)
                 raise error from exc
             if kind == "eof":
+                if buffer:
+                    self._emit_log_line(buffer, spec, collected)
                 break
             if kind == "error":
                 error = BackendStreamError(
@@ -151,11 +154,18 @@ class StepJobRunner:
                     f"{type(value).__name__}: {value}")
                 self._logs.fail(error)
                 raise error from value
-            scrubbed = self._logs.scrub(value)
-            collected.append(scrubbed)
-            self._logs.emit(scrubbed, step=spec.step, level="info")
+            buffer += value
+            while "\n" in buffer:
+                line, buffer = buffer.split("\n", 1)
+                self._emit_log_line(line.rstrip("\r"), spec, collected)
         await self._await_terminal_after_eof(name)
         return "\n".join(collected)
+
+    def _emit_log_line(self, line: str, spec: JobSpec,
+                       collected: list[str]) -> None:
+        scrubbed = self._logs.scrub(line)
+        collected.append(scrubbed)
+        self._logs.emit(scrubbed, step=spec.step, level="info")
 
     async def _await_terminal_after_eof(self, name: str) -> None:
         grace = self._settings.timeouts.log_eof_grace_seconds
@@ -189,6 +199,35 @@ class StepJobRunner:
             if time.monotonic() - start >= deadline:
                 return None
             await asyncio.sleep(_POLL_SECONDS)
+
+    async def _stop_job(self, name: str) -> None:
+        try:
+            await asyncio.to_thread(
+                self._gateway.delete_job, name, self._settings.namespace,
+                timeout=self._settings.timeouts.api_seconds)
+        except Exception as exc:  # noqa: BLE001 - cleanup failure is fatal
+            raise BackendCleanupError(
+                f"could not stop Job {name!r} after a timeout or stream "
+                f"failure: {type(exc).__name__}: {exc}") from exc
+
+    async def _wait_with_pump(self, name: str, pump_task, spec: JobSpec
+                              ) -> JobState | None:
+        wait_task = asyncio.create_task(self._wait(name, spec))
+        if pump_task is None:
+            return await wait_task
+        done, _pending = await asyncio.wait(
+            {pump_task, wait_task}, return_when=asyncio.FIRST_COMPLETED)
+        if pump_task in done:
+            error = pump_task.exception()
+            if error is not None:
+                wait_task.cancel()
+                try:
+                    await wait_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                await self._stop_job(name)
+                raise error
+        return await wait_task
 
     async def _collect_or_cancel(self, name: str, pump_task, spec: JobSpec,
                                  state: JobState | None,
@@ -287,7 +326,9 @@ class StepJobRunner:
             pump_task = asyncio.create_task(
                 self._pump(pod_name, name, spec,
                            self._settings.timeouts.log_idle_seconds, collected))
-        state = await self._wait(name, spec)
+        state = await self._wait_with_pump(name, pump_task, spec)
+        if state is None and not self._cancelled:
+            await self._stop_job(name)
         output = await self._collect_or_cancel(
             name, pump_task, spec, state, collected)
         return self._finish(name, spec, pod_name, state, output,
@@ -302,11 +343,15 @@ class StepJobRunner:
         self._active = JobHandle(
             name=state.name, namespace=self._settings.namespace,
             pod_name=None, step=spec.step, secret_name=secret_name)
-        self._record_started(secret_name)
         if secret_name is not None:
             env = self._gateway.get_secret(
-                secret_name, self._settings.namespace) or {}
+                secret_name, self._settings.namespace)
+            if env is None:
+                raise BackendExecutionError(
+                    f"recorded execution Secret {secret_name!r} is missing; "
+                    "refusing to adopt a running Job without redactions")
             self._logs.redact(env.values())
+        self._record_started(secret_name)
         pod_name = state.pod_name or await self._resolve_pod(state.name, deadline)
         self._active = JobHandle(
             name=state.name, namespace=self._settings.namespace,
@@ -319,7 +364,9 @@ class StepJobRunner:
             pump_task = asyncio.create_task(
                 self._pump(pod_name, state.name, spec,
                            self._settings.timeouts.log_idle_seconds, collected))
-        terminal = await self._wait(state.name, spec)
+        terminal = await self._wait_with_pump(state.name, pump_task, spec)
+        if terminal is None and not self._cancelled:
+            await self._stop_job(state.name)
         output = await self._collect_or_cancel(
             state.name, pump_task, spec, terminal, collected)
         return self._finish(state.name, spec, pod_name, terminal, output,

@@ -88,6 +88,7 @@ class KubernetesBackendSession:
         self._status = ""
         self._baseline: tuple[BaselineEntry, ...] = ()
         self._execution_secret: str | None = None
+        self._provision_execution = 0
         self._profile: EgressProfile | None = None
         self._bare = policy.empty and not workspace_has_files(open_request.workspace)
 
@@ -315,8 +316,10 @@ class KubernetesBackendSession:
         if not command:
             return
         self._logs.emit("provision started")
+        self._provision_execution += 1
         spec = JobSpec(
-            command=command, step=None, execution=0, role="provision",
+            command=command, step=None, execution=self._provision_execution,
+            role="provision",
             mounts=(MountDeclaration(path=".", mode="rw"),),
             env=dict(env),
             timeout_seconds=self._settings.timeouts.provision_seconds,

@@ -26,23 +26,30 @@ def wait_for_pods_absent(gateway: ClusterGateway, namespace: str,
     per pass and never blocks past ``deadline``.
     """
     while True:
-        remaining = _present_pods(gateway, namespace, selectors, call_timeout)
+        remaining = _present_pods(gateway, namespace, selectors, deadline,
+                                 call_timeout)
         if not remaining:
             return ()
         now = time.monotonic()
         if now >= deadline:
             return tuple(remaining)
         time.sleep(min(_POLL_SECONDS, max(deadline - now, 0.001)))
+        if time.monotonic() >= deadline:
+            return tuple(remaining)
 
 
 def _present_pods(gateway: ClusterGateway, namespace: str,
-                  selectors: Sequence[str],
+                  selectors: Sequence[str], deadline: float,
                   call_timeout: float | None) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
     for selector in selectors:
-        for pod in gateway.list_pods(namespace, selector,
-                                     timeout=call_timeout):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        bounded = remaining if call_timeout is None else min(
+            call_timeout, remaining)
+        for pod in gateway.list_pods(namespace, selector, timeout=bounded):
             if pod.name not in seen:
                 seen.add(pod.name)
                 names.append(pod.name)
