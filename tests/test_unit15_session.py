@@ -317,7 +317,7 @@ def test_prepare_fails_loudly_on_an_unsupported_file_mode(tmp_path):
     gateway = FakeClusterGateway()
     session, workspace, state = _session(
         tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
-    os.chmod(workspace / "a.txt", 0o640)
+    os.chmod(workspace / "a.txt", 0o400)
     with pytest.raises(BackendConfigurationError):
         _prepare(session, workspace, state)
 
