@@ -22,3 +22,5 @@ fabriek/.fanout.yaml
 
 .hypothesis/
 .deja/
+
+.fsm/
