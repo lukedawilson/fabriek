@@ -123,7 +123,9 @@ EXTERNAL_RC=1
 ```
 
 The only reachable application path was the selected `role=client` to
-`role=server` TCP 80 path. External egress remained denied.
+`role=server` TCP 80 path. External egress was not proven: the attempt to reach
+`example.com` timed out after the policy was applied, but no successful external
+baseline was recorded before the policy.
 
 ### Final policy inventory
 
@@ -140,7 +142,10 @@ default-deny             <none>
 The kind plus Calico environment is a valid local integration target for the
 unit-15 NetworkPolicy boundary. The design may rely on the same NetworkPolicy
 semantics used by the AKS target for deny-all, podSelector allow rules, and
-DNS to kube-dns over UDP and TCP 53. The probe did not test AKS CNI parity in
+DNS to kube-dns over UDP and TCP 53. The probe does not prove external egress
+denial because it never recorded a successful external baseline. The kind
+harness must record baseline success before applying default-deny, then prove
+denial. The probe did not test AKS CNI parity in
 this run; the unit-6 AKS V1-V4 facts remain the production-side evidence.
 
 The throwaway kind cluster and temporary probe files were deleted after this

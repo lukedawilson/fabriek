@@ -287,6 +287,10 @@ Update `aidlc-docs/aidlc-state.md`:
 - **Artifacts Location**: aidlc-docs/inception/reverse-engineering/
 ```
 
+### Stage Review Gate
+
+Run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the Reverse Engineering profile before Step 12. The intent ledger does not exist yet; record `N/A - intent ledger created at Requirements` in the review artifact. Require `PASS` or `PASS WITH MINOR`; when it is `CHANGES REQUIRED`, present only Request Changes. Record the status, artifact path, reviewer, and risk in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ## Step 12: Present Completion Message to User
 
 ```markdown

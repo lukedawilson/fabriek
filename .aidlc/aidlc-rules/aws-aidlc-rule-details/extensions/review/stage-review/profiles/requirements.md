@@ -14,7 +14,8 @@
 - the requirement verification questions and answers
 - the intent ledger
 - the original user request and any approved intent changes
-- the execution plan risk rating
+- the provisional risk derived from the intent analysis; Workflow Planning reconciles it with the final execution-plan risk
+- the draft requirements created so far; this review runs before the requirements approval gate
 
 ## Mandatory checks
 

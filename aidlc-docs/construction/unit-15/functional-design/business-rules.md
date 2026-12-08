@@ -191,7 +191,12 @@ Where rules interact, the following precedence applies:
   (FR-15.11, FR-15.37)
 - **BR-JOB-13** `provision` creates one labelled setup Job with
   `role=provision` and a bounded wait. It returns no verdict and is not counted
-  as a step attempt. (FR-15.6, FR-15.9)
+  as a step attempt. Every non-empty setup Job mounts the run PVC at the
+  workspace root read-write, because the public `provision(command, env)`
+  contract has no mount declaration. This is the sole exception to
+  strict-by-default step mounts. It marks the workspace as possibly unique and
+  resets the successful-export flag. An empty command creates no Job. (FR-15.6,
+  FR-15.9, FR-15.12, FR-15.32)
 - **BR-JOB-14** The pod terminal mapping covers exit code, termination reason,
   termination message, eviction, and pod failure. An unreadable or contradictory
   terminal state is a loud failure, not a success. (NFR-15.9)

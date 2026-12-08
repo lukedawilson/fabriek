@@ -297,13 +297,20 @@ Run, in order:
    the bundled local backend.
 4. Plugin conformance through `run_conformance` and a fake-client lifecycle
    test.
-5. Manual kind integration with the S-15-01 evidence and manual AKS smoke
-   with a real LLM step and a two-child private-repo fanout. These are release
-   evidence, not loop gates because the dev loop has no AKS credentials.
+5. Automated kind integration in a separate credential-free CI job: create a
+   kind cluster with Calico, install the pinned step, transfer, and proxy
+   images, apply the generated manifests, and run the S-15-01 harness. The
+   harness must record a successful external baseline before policy, then prove
+   default-deny, selected allow, and off-profile denial. This job runs on every
+   pull request and requires no cloud credentials.
+6. Manual AKS smoke with a real LLM step and a two-child private-repo fanout.
+   These remain release evidence, not loop gates, because the dev loop has no
+   AKS credentials.
 
 The code generation step is complete only when the focused suite is green,
-the full non-Docker suite is green, the plugin has passed conformance, and the
-manual evidence items are recorded with the exact commands and environment.
+the full non-Docker suite is green, the plugin has passed conformance, the
+kind CI job is green, and the manual AKS and fanout evidence is recorded with
+the exact commands and environment.
 
 ## Out of scope
 

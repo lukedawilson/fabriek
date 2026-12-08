@@ -137,6 +137,12 @@ before_sending_upstream: |
 
 ### Phase 4 - Fix at cause
 
+**Phase 4 approval checkpoint (mandatory).** Phase 4 edits code or tests. If the request
+was investigation-only, or did not explicitly ask for a fix or implementation
+in this turn, stop after the diagnosis and present it. Do not write or edit
+code or tests until the user approves the fix in the current turn. The approval
+must be explicit; a request to investigate is not approval to change code.
+
 ```yaml
 goal: Minimal, root-cause-targeted fix with a test that captures the bug.
 steps:

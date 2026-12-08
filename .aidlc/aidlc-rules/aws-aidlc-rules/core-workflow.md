@@ -133,8 +133,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
    - Generate technology stack documentation
    - Generate dependencies documentation
 
-4. **Wait for Explicit Approval**: Present detailed completion message (see reverse-engineering.md for message format) - DO NOT PROCEED until user confirms
-5. **MANDATORY**: Log user's response in audit.md with complete raw input
+4. **MANDATORY**: Run the Stage Review Gate for Reverse Engineering before presenting the completion message. The intent ledger does not exist yet; record `N/A - intent ledger created at Requirements`.
+5. **Wait for Explicit Approval**: Present detailed completion message (see reverse-engineering.md for message format) - DO NOT PROCEED until user confirms
+6. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## Requirements Analysis (ALWAYS EXECUTE - Adaptive Depth)
 
@@ -224,8 +225,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 6. Execute at appropriate depth (minimal/standard/comprehensive)
 7. **PART 1 - Planning**: Create story plan with questions, wait for user answers, analyze for ambiguities, get approval
 8. **PART 2 - Generation**: Execute approved plan to generate stories and personas
-9. **Wait for Explicit Approval**: Follow approval format from user-stories.md detailed steps - DO NOT PROCEED until user confirms
-10. **MANDATORY**: Log user's response in audit.md with complete raw input
+9. **MANDATORY**: Run the Stage Review Gate for User Stories before presenting the completion message
+10. **Wait for Explicit Approval**: Follow approval format from user-stories.md detailed steps - DO NOT PROCEED until user confirms
+11. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## Workflow Planning (ALWAYS EXECUTE)
 
@@ -243,23 +245,24 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
    - Create multi-package change sequence (if brownfield)
    - Generate workflow visualization (VALIDATE Mermaid syntax before writing)
 6. **MANDATORY**: Validate all content before file creation per content-validation.md rules
-7. **Wait for Explicit Approval**: Present recommendations using language from workflow-planning.md Step 9, emphasizing user control to override recommendations - DO NOT PROCEED until user confirms
-8. **MANDATORY**: Log user's response in audit.md with complete raw input
+7. **MANDATORY**: Run the Stage Review Gate for Workflow Planning before presenting the plan. Use the assessed risk; the approved plan establishes the final risk for later stages.
+8. **Wait for Explicit Approval**: Present recommendations using language from workflow-planning.md Step 9, emphasizing user control to override recommendations - DO NOT PROCEED until user confirms
+9. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## Stage Review Gate (MANDATORY)
 
 **Every executing stage MUST pass an independent agent review before its user approval gate.**
 
 1. Load `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` and the stage profile under `profiles/`.
-2. Require the intent ledger: `aidlc-docs/inception/requirements/<unit>-intent-ledger.md` for a unit-scoped workflow, or `aidlc-docs/inception/requirements/intent-ledger.md` for a project-scoped workflow. A missing or stale ledger is a Critical finding.
-3. Dispatch the reviewer with `.opencode/commands/stage-review.md` or the equivalent fresh subagent prompt. The reviewer must not see the conversation and must not edit artifacts.
-4. Use the execution plan risk rating: High uses two reviewers, Medium or Low uses one.
-5. The reviewer writes `aidlc-docs/construction/<unit>/stage-review-<stage>.md`.
+2. Check applicability. A unit that predates the extension and is recorded as `not retrofitted` in `aidlc-docs/aidlc-state.md` records `N/A - Stage Review Gate not applicable (pre-extension unit)` and continues without a review. Every other unit requires the gate.
+3. Require the intent ledger: `aidlc-docs/inception/requirements/<unit>-intent-ledger.md` for a unit-scoped workflow, or `aidlc-docs/inception/requirements/intent-ledger.md` for a project-scoped workflow. A missing or stale ledger is a Critical finding. Reverse Engineering records `N/A - intent ledger created at Requirements` because the ledger does not exist yet.
+4. Dispatch the reviewer with `.opencode/commands/stage-review.md` or the equivalent fresh subagent prompt. The reviewer must not see the conversation and must not edit artifacts.
+5. Use the risk rating: Critical or High uses two reviewers, Medium or Low uses one. Requirements Analysis uses a provisional risk assessed from the intent analysis; Workflow Planning records the final risk. Two reviewers write separate `stage-review-<stage>-domain.md` and `stage-review-<stage>-adversarial.md` artifacts; one reviewer writes `stage-review-<stage>.md`.
 6. Fix every Critical and Important finding before the gate. Maximum two review rounds per stage; unresolved findings go to the user.
-7. Record the review status, artifact path, session, profile, and accepted risks in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+7. Record the review status, artifact path or paths, session, profile, and accepted risks in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
 8. Add the Stage review summary to the completion message. When the status is `CHANGES REQUIRED`, offer only Request Changes.
 
-This gate is not a workflow stage and does not replace the normal user approval. Keep it DRY's reuse review satisfies the gate for that stage; record its artifact and session instead of running a duplicate review.
+This gate is not a workflow stage and does not replace the normal user approval. Keep it DRY's reuse review satisfies the gate for that stage only when it performs the common gate checks: fresh reviewer, intent ledger and Ledger delta, risk-based depth, and blocked Critical or Important findings. Record its artifact and session; do not run a duplicate review.
 
 ## Application Design (CONDITIONAL)
 

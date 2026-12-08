@@ -4,7 +4,7 @@
 
 **MANDATORY cross-cutting gate for every executing AI-DLC stage.**
 
-Every stage completion message MUST be preceded by an independent agent review. The review is tailored to the stage by a profile under `profiles/`. The review is blocking: the user approval gate MUST NOT be presented until the review status is `PASS`.
+Every stage completion message MUST be preceded by an independent agent review. The review is tailored to the stage by a profile under `profiles/`. The review is blocking: the user approval gate MUST NOT be presented until the review status is `PASS` or `PASS WITH MINOR`.
 
 This gate is not a new workflow stage. It is an activity attached to each existing stage, in the same way the security baseline attaches constraints to every stage.
 
@@ -16,7 +16,10 @@ Run the gate after the stage artifacts are complete and before the stage complet
 
 | Stage | Review moment |
 |---|---|
+| Reverse Engineering | After the reverse-engineering artifacts are complete and before Requirements; record `N/A - intent ledger created at Requirements` |
 | Requirements Analysis | After the requirements document, question answers, and intent ledger are complete |
+| User Stories | After the story plan and generated stories are complete |
+| Workflow Planning | After the execution plan and phase decisions are complete |
 | Application Design | After all design artifacts and traceability are complete |
 | Units Generation | After the unit plan and unit definitions are complete |
 | Functional Design | After domain, business rule, business logic, and frontend artifacts are complete |
@@ -27,6 +30,10 @@ Run the gate after the stage artifacts are complete and before the stage complet
 | Build and Test | After all gate evidence and e2e results are recorded |
 
 For a skipped stage, record `N/A - stage skipped` in the state. Do not run a review for a stage that did not execute.
+
+## Applicability to existing units
+
+Before dispatch, read the unit's entry in `aidlc-docs/aidlc-state.md` and the execution plan. The gate applies to units whose requirements were approved on or after 2026-12-08. A unit that predates the extension and is recorded as `not retrofitted` is exempt: record `N/A - Stage Review Gate not applicable (pre-extension unit)` in state and audit, then continue without a review. Do not invent an intent ledger for a pre-extension unit. A new unit, or a pre-extension unit that explicitly adopts the extension, requires the ledger and the review. The applicability decision is per unit and must be recorded.
 
 Keep it DRY has its own blocking review in `construction/reuse-analysis.md`. That review satisfies the stage review requirement for the Keep it DRY stage. Record the review artifact path and session in the stage review record; do not run a duplicate review.
 
@@ -39,12 +46,12 @@ The reviewer receives:
 - the stage rule file
 - the stage profile
 - the stage artifacts
-- the approved requirements and intent ledger
+- the current requirements and intent ledger; a Requirements Analysis review uses the draft requirements, and a pre-ledger stage records `N/A - intent ledger created at Requirements`
 - the upstream approved design artifacts
 - for Code Generation, the diff, tests, and runtime evidence
 - for Build and Test, the gate output, logs, and e2e evidence
 
-The reviewer MUST NOT edit artifacts, commit, push, or merge. The reviewer writes only its review artifact.
+Each reviewer MUST NOT edit artifacts, commit, push, or merge. Each reviewer writes only its own review artifact.
 
 The main agent MUST NOT review its own work. A review performed in the main conversation does not satisfy this gate.
 
@@ -54,9 +61,12 @@ The execution plan risk rating sets review depth.
 
 | Risk | Reviewers | Behavior |
 |---|---|---|
-| High | Two | One domain reviewer using the stage profile, one adversarial reviewer focused on omissions, contradictions, security, and false proof |
+| Critical | Two | One domain reviewer and one adversarial reviewer; both artifacts must pass |
+| High | Two | One domain reviewer and one adversarial reviewer focused on omissions, contradictions, security, and false proof; both artifacts must pass |
 | Medium | One | One reviewer using the stage profile |
 | Low | One | One reviewer using the stage profile with a short evidence pass |
+
+For Requirements Analysis, the execution plan does not exist yet. Use a provisional risk assessed from the intent analysis and record it in both review artifacts. Workflow Planning reconciles the provisional rating with the final execution-plan risk. For Critical and High, the reviewer artifacts are separate: `stage-review-<stage>-domain.md` and `stage-review-<stage>-adversarial.md`. A single shared file is invalid because one reviewer can overwrite the other.
 
 The adversarial reviewer receives the same artifacts and an explicit instruction to try to break the stage's claims. It reports findings, not a second opinion on style.
 
@@ -67,7 +77,7 @@ The gate uses three artifacts.
 | Artifact | Location | Purpose |
 |---|---|---|
 | Intent ledger | `aidlc-docs/inception/requirements/<unit>-intent-ledger.md` | Frozen intent baseline and every later change |
-| Stage review | `aidlc-docs/construction/<unit>/stage-review-<stage>.md` | Findings, evidence, and gate recommendation |
+| Stage review | `aidlc-docs/construction/<unit>/stage-review-<stage>.md`, or separate `-domain.md` and `-adversarial.md` files for Critical and High risk | Findings, evidence, and gate recommendation |
 | Execution plan | `aidlc-docs/inception/plans/execution-plan.md` | Risk rating and stage review depth |
 
 Use `aidlc-docs/inception/requirements/intent-ledger-template.md` and `aidlc-docs/construction/stage-review-template.md`.
@@ -108,7 +118,7 @@ Every stage review MUST include a `Ledger delta` section. The delta is either `N
 1. Determine the stage and profile.
 2. Read the execution plan risk rating and select review depth.
 3. Dispatch the reviewer or reviewers using `.opencode/commands/stage-review.md` or the equivalent subagent prompt.
-4. The reviewer reads the artifacts and writes `stage-review-<stage>.md`.
+4. The reviewer or reviewers read the artifacts and write separate review artifacts: `stage-review-<stage>.md` for one reviewer, or `stage-review-<stage>-domain.md` and `stage-review-<stage>-adversarial.md` for Critical and High risk.
 5. The main agent dispositions every finding. Critical and Important findings are fixed before the gate.
 6. A focused re-review checks only the findings and the changed sections. Do not rerun the whole review.
 7. Update the intent ledger with the `Ledger delta` and any approved change.
@@ -118,7 +128,7 @@ Every stage review MUST include a `Ledger delta` section. The delta is either `N
 
 ## Gate status and severity
 
-The review artifact has one status:
+Each review artifact has one status. When two reviewers run, both must be `PASS` or `PASS WITH MINOR`; a `CHANGES REQUIRED` from either reviewer blocks the gate.
 
 | Status | Gate behavior |
 |---|---|
@@ -192,7 +202,10 @@ The reviewer MUST check for these cross-stage failure modes:
 
 Use exactly one profile per executing stage:
 
+- `profiles/reverse-engineering.md`
 - `profiles/requirements.md`
+- `profiles/user-stories.md`
+- `profiles/workflow-planning.md`
 - `profiles/application-design.md`
 - `profiles/units-generation.md`
 - `profiles/functional-design.md`
@@ -229,7 +242,7 @@ Before the normal stage completion message, add:
 
 ```text
 Stage review: PASS | PASS WITH MINOR | CHANGES REQUIRED
-Review artifact: aidlc-docs/construction/<unit>/stage-review-<stage>.md
+Review artifact(s): aidlc-docs/construction/<unit>/stage-review-<stage>[-domain|-adversarial].md
 Intent ledger: <preserved> preserved, <extended> extended, <deferred> deferred-approved, <removed> removed-approved
 Open findings: <counts by severity>
 ```

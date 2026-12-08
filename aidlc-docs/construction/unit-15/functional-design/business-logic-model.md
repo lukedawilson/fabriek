@@ -177,6 +177,11 @@ Text alternative:
 
 ## Provision Flow
 
+The provision mount policy is explicit: every non-empty setup Job mounts the
+run PVC at the workspace root read-write. This is the sole exception to
+strict-by-default step mounts because the public `provision(command, env)`
+contract has no mount declaration.
+
 `provision` is optional setup work. It creates one labelled setup Job with
 `role=provision` on the run PVC and waits within the configured bound.
 
@@ -189,10 +194,8 @@ Text alternative:
 4. A successful setup Job returns `None`.
 5. A failed setup Job raises `BackendExecutionError` naming the Job and pod.
    It does not create a step verdict and does not consume a step attempt.
-6. A setup Job that declares a read-write mount marks the workspace as possibly
-   unique and resets the successful-export flag. A setup Job with no read-write
-   mount does not. This is the safe interpretation of a changed workspace for
-   the preservation rule.
+6. Every non-empty setup Job marks the workspace as possibly unique and resets
+   the successful-export flag. An empty command is a no-op and creates no Job.
 
 ## Execute One Job Flow
 
@@ -709,10 +712,10 @@ starts a second UI.
    Job; an agent step is one Job per terminal invocation, all on the same PVC.
    The phrase "one Job per step" in the requirements is read this way and does
    not mean one Job per configured step.
-2. **Provision writes count as workspace changes.** Any Job that declares and
-   mounts a read-write path, including the `provision` setup Job, marks the
-   workspace as possibly unique and resets the successful-export flag. A
-   no-mount Job does not. The component design's
+2. **Provision writes count as workspace changes.** Every non-empty `provision`
+   setup Job mounts the run PVC at the workspace root read-write and marks the
+   workspace as possibly unique, resetting the successful-export flag. This is
+   the sole exception to strict-by-default step mounts. The component design's
    "step Job" phrasing is read this way to satisfy "changed workspace" in
    FR-15.12 and FR-15.32. It prevents a failed provision from discarding writes
    that a later export has not seen.
