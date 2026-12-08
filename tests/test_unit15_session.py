@@ -149,6 +149,33 @@ def test_prepare_refuses_a_preserved_workspace(tmp_path):
     assert (identity.namespace, prior_pvc) in gateway.pvcs
 
 
+def test_prepare_stops_when_reap_preserves_a_young_dead_workspace(tmp_path):
+    from fabriek.plugin import BackendExecutionError
+    from fabriek_kubernetes.recovery import LedgerEntry, RecoveryLedger
+    from fabriek_kubernetes.cluster.gateway import PvcState
+
+    import time
+
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    identity = session.identity
+    prior_pvc = identity.name("pvc") + "-prior"
+    gateway.pvcs[(identity.namespace, prior_pvc)] = PvcState(
+        name=prior_pvc, namespace=identity.namespace, requested_size="1Gi",
+        bound_size="1Gi", phase="Bound", storage_class="standard")
+    RecoveryLedger(str(state)).save(LedgerEntry(
+        scope=identity.scope, run=identity.run, session="prior-session",
+        entry=identity.entry, namespace=identity.namespace,
+        pvc_name=prior_pvc, workspace=str(workspace),
+        export_completed=True, abandoned=False,
+        owner_pid=999999999, updated_at=str(time.time())))
+    with pytest.raises(BackendExecutionError, match="preserves workspace"):
+        asyncio.run(session.prepare(
+            PrepareRequest(workspace=str(workspace), state_dir=str(state))))
+    assert (identity.namespace, prior_pvc) in gateway.pvcs
+
+
 def test_provision_runs_one_setup_job(tmp_path):
     gateway = FakeClusterGateway()
     session, workspace, state = _session(

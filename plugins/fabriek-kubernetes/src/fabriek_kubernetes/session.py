@@ -270,7 +270,13 @@ class KubernetesBackendSession:
                 f"workspace (PVC {entry.pvc_name!r}) with no active Job and no "
                 "successful export; export or abandon it before starting new "
                 "work on this scope")
-        self._reaper.reap()
+        report = self._reaper.reap()
+        if report.preserved:
+            preserved = ", ".join(report.preserved)
+            raise BackendExecutionError(
+                f"scope {self._identity.scope!r} still preserves workspace "
+                f"resources ({preserved}); finish the export or abandon them "
+                "before starting new work on this scope")
         return False
 
     def _adopt(self, entry: LedgerEntry, identity: ResourceIdentity) -> None:
