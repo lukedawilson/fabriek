@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import sys
 import tarfile
 from pathlib import Path
@@ -212,3 +213,81 @@ def test_a_multi_mib_incompressible_binary_round_trips(tmp_path):
     report = asyncio.run(session.export(ExportRequest()))
     assert report.exported is True
     assert (workspace / "blob.bin").read_bytes() == changed
+
+
+def test_export_allocation_failure_still_deletes_the_transfer_pod(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendExecutionError
+    from fabriek_kubernetes.workspace import transfer as transfer_module
+
+    gateway = FakeClusterGateway()
+    workspace = tmp_path / "workspace"
+    state = tmp_path / "state"
+    session, _ = open_session(
+        gateway, tmp_path, workspace_files={"a.txt": "x"},
+        workspace_policy=policy(workspace, state))
+    asyncio.run(session.prepare(
+        PrepareRequest(workspace=str(workspace), state_dir=str(state))))
+
+    def fail_mkstemp(*args, **kwargs):
+        raise OSError("disk full")
+
+    original = transfer_module.tempfile.mkstemp
+    transfer_module.tempfile.mkstemp = fail_mkstemp
+    try:
+        with pytest.raises(BackendExecutionError, match="could not allocate"):
+            asyncio.run(session.export(ExportRequest()))
+    finally:
+        transfer_module.tempfile.mkstemp = original
+    assert not [name for _ns, name in gateway.pods]
+
+
+def test_export_flushes_before_reading_the_tar_back(tmp_path):
+    from fabriek_kubernetes.settings import SettingsResolver
+    from fabriek_kubernetes.workspace.policy import WorkspacePolicy
+    from fabriek_kubernetes.workspace.transfer import WorkspaceTransfer
+
+    gateway = FakeClusterGateway()
+    workspace = tmp_path / "workspace"
+    state = tmp_path / "state"
+    session, request = open_session(
+        gateway, tmp_path, workspace_files={"a.txt": "x"},
+        workspace_policy=policy(workspace, state))
+    asyncio.run(session.prepare(
+        PrepareRequest(workspace=str(workspace), state_dir=str(state))))
+    gateway.volume["a.txt"] = b"new"
+    settings = SettingsResolver().resolve(request.config)
+    transfer = WorkspaceTransfer(gateway, settings, session.identity)
+    policy_obj = WorkspacePolicy(
+        format=1, state_dir=str(state), exclude_paths=[".git"],
+        cache_paths=[], write_paths=["."])
+
+    original = gateway.exec_stream
+
+    def chunked(pod, namespace, *, container, command, stdin=None,
+                stdout=None, stderr=None, timeout):
+        if "-c" not in command:
+            return original(pod, namespace, container=container,
+                            command=command, stdin=stdin, stdout=stdout,
+                            stderr=stderr, timeout=timeout)
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as tar:
+            root = tarfile.TarInfo(".")
+            root.type = tarfile.DIRTYPE
+            tar.addfile(root)
+            info = tarfile.TarInfo("./a.txt")
+            data = b"new"
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        raw = buffer.getvalue()
+        for index in range(0, len(raw), 7):
+            stdout.write(raw[index:index + 7])
+        return 0
+
+    gateway.exec_stream = chunked
+    archive = transfer.export(policy_obj)
+    try:
+        assert archive.complete
+        assert archive.entries == ("a.txt",)
+    finally:
+        archive.close()

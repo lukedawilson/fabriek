@@ -147,8 +147,14 @@ class WorkspaceTransfer:
 
     def export(self, policy: WorkspacePolicy) -> ExportArchive:
         pod_name = self._create_pod()
-        handle, path = tempfile.mkstemp(
-            prefix="fabriek-export-", suffix=".tar")
+        try:
+            handle, path = tempfile.mkstemp(
+                prefix="fabriek-export-", suffix=".tar")
+        except Exception as exc:
+            self._delete_quietly(pod_name)
+            raise BackendExecutionError(
+                f"export transfer via pod {pod_name!r} could not allocate a "
+                f"local archive: {type(exc).__name__}: {exc}") from exc
         stream = os.fdopen(handle, "w+b")
         try:
             excludes: list[str] = [".git"]
@@ -207,6 +213,7 @@ class WorkspaceTransfer:
                     f"{delete_error}") from delete_error
         except Exception:
             raise
+        stream.flush()
         size = stream.tell()
         complete = code == 0 and _tar_complete(path, size)
         entries = _entries(path) if complete else ()
