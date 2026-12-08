@@ -90,9 +90,9 @@ def normalise_mode(mode: int) -> int:
 def _safe_symlink_target(root: Path, rel: str, target: str,
                          policy: WorkspacePolicy) -> str:
     if not target or target.startswith("/"):
-        if target.startswith("/") and not _inside_workspace(root, target):
-            raise BackendConfigurationError(
-                f"symlink {rel!r} points outside the workspace")
+        raise BackendConfigurationError(
+            f"symlink {rel!r} has an absolute target; absolute symlinks are "
+            "not portable into the remote workspace")
     resolved = (root / rel).parent / target
     try:
         resolved = resolved.resolve()

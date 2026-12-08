@@ -198,3 +198,10 @@ def test_baseline_inventory_carries_mode_and_digest(tmp_path):
     assert entry.path == "a.txt"
     assert entry.mode == 0o600
     assert len(entry.digest) == 64
+
+
+def test_plan_local_rejects_absolute_symlinks_even_inside_the_workspace(tmp_path):
+    (tmp_path / "target.txt").write_text("inside")
+    (tmp_path / "link.txt").symlink_to(tmp_path / "target.txt")
+    with pytest.raises(BackendConfigurationError, match="absolute target"):
+        WorkspaceArchive().plan_local(str(tmp_path), _policy(tmp_path))
