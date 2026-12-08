@@ -12,6 +12,7 @@ target.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -218,8 +219,8 @@ def _assert_profile_narrowing(cluster, renderer, identity, settings,
     narrowed = EgressProfileCatalog.from_settings(narrowed_settings).get(
         "internet")
     config = renderer.proxy_config_map(narrowed, settings)
-    assert "example.com" not in config["data"]["policy.json"]
-    assert "pypi.org" in config["data"]["policy.json"]
+    policy = json.loads(config["data"]["policy.json"])
+    assert {target["host"] for target in policy["targets"]} == {"pypi.org"}
     for manifest in (
             renderer.network_policy(identity, settings, narrowed),
             renderer.proxy_config_map(narrowed, settings),
