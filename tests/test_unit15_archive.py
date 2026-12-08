@@ -177,7 +177,6 @@ def test_modes_are_mapped_and_special_bits_stripped(tmp_path):
     assert normalise_mode(0o664) == 0o644
     assert normalise_mode(0o4755) == 0o755
     (tmp_path / "regular.txt").write_text("x")
-    os.chmod(tmp_path / "regular.txt", 0o644)
     archive = WorkspaceArchive()
     plan = archive.plan_local(str(tmp_path), _policy(tmp_path))
     stream = archive.open_seed_stream(plan)
