@@ -14,8 +14,11 @@ Parse `$ARGUMENTS`.
 - `--advisory` enables advisory review mode.
 - A token ending in `.py`, `.ts`, `.js`, `.go`, `.cs`, `.java`, or `.rs` is a
   source file.
-- A remaining token containing `/` and no recognised source extension is the
-  output directory.
+- A remaining non-option token that is not a source file is the output
+  directory. Accept a bare relative directory such as `models`; do not require
+  a slash. If several non-source tokens remain, treat the last whitespace-free
+  token as the output directory and the earlier tokens as protocol description
+  text.
 - No source files: ask the user with the `question` tool which files contain
   the concurrent code. Stop until answered.
 
@@ -39,6 +42,11 @@ The output directory is `.fsm/<slug>/fsm` relative to the repository root.
 
 In advisory mode the output directory is always `.fsm/<slug>/fsm`; ignore any
 caller-supplied directory.
+
+Interactive mode may use a caller-supplied directory outside `.fsm/`, but the
+command must then write a `.gitignore` in that directory that names the exact
+generated files. Do not use a broad `*.md` ignore; it would hide unrelated
+documentation.
 
 `git rev-parse --show-toplevel` gives the working directory.
 
@@ -113,6 +121,8 @@ Next == \/ ActorA_Acquire \/ ActorA_Release
 
 Spec == Init /\ [][Next]_vars
 
+Terminal == <the valid terminal state predicate>
+NoDeadlock == Terminal \/ ENABLED Next
 SafetyInvariant == <the state predicate from the safety property>
 LockConsistency == <lock and critical-section consistency>
 =============================================================================
@@ -129,6 +139,10 @@ Rules:
   safety-only model and weak fairness conflicts with terminal states.
 - The core safety invariant must be a state predicate so TLC can evaluate it
   per state.
+- `CHECK_DEADLOCK FALSE` suppresses TLC deadlock reporting. To retain deadlock
+  coverage, define `Terminal` from the valid end states and
+  `NoDeadlock == Terminal \/ ENABLED Next`, and include `NoDeadlock` in the
+  invariants. Every nonterminal state must have an enabled next action.
 
 ### Configuration
 
@@ -143,12 +157,14 @@ CONSTANTS
 
 INVARIANTS
     TypeOK
+    NoDeadlock
     SafetyInvariant
     LockConsistency
 ```
 
-`CHECK_DEADLOCK FALSE` is required. Terminal states are valid end states, not
-bugs.
+`CHECK_DEADLOCK FALSE` is required because terminal states are valid end
+states. `NoDeadlock` is the actual deadlock check: an unintended blocked state
+violates it even though TLC itself does not report a deadlock.
 
 ### Companion Markdown
 
@@ -161,21 +177,43 @@ and a scenario-coverage table.
 Write `<output-dir>/.gitignore`:
 
 ```
+<ModuleName>.tla
+<ModuleName>.cfg
+<ModuleName>.md
+verification-report.md
 *.out
 *.tlc
 states/
 ```
+
+Name the generated files exactly. Do not use a broad `*.md` pattern; it would
+hide unrelated documentation when the output directory is not dedicated.
 
 ## Step 3 - Find or install TLC
 
 Resolve the jar in this order and stop at the first match:
 
 ```bash
-if [ -n "${TLC_JAR:-}" ] && [ -f "$TLC_JAR" ]; then echo "$TLC_JAR"; exit 0; fi
-find ~/.vscode/extensions -name tla2tools.jar 2>/dev/null | head -1
-find /Applications -name tla2tools.jar 2>/dev/null | head -1
-find ~/Library -name tla2tools.jar 2>/dev/null | head -1
-which tla2tools.jar 2>/dev/null
+resolve_tlc() {
+  if [ -n "${TLC_JAR:-}" ] && [ -f "$TLC_JAR" ]; then
+    printf '%s\n' "$TLC_JAR"
+    return 0
+  fi
+  for root in "$HOME/.vscode/extensions" /Applications "$HOME/Library"; do
+    found=$(find "$root" -name tla2tools.jar 2>/dev/null | head -1)
+    if [ -n "$found" ]; then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  done
+  found=$(command -v tla2tools.jar 2>/dev/null || true)
+  if [ -n "$found" ]; then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  return 1
+}
+TLC_JAR=$(resolve_tlc)
 ```
 
 If none is found, download the latest release to `/tmp/tla2tools.jar`:
@@ -217,11 +255,20 @@ the gitignored output directory. Do not commit them and do not cite the path
 from source, tests, ADRs, or public docs. If an invariant is worth keeping,
 state it in the relevant ADR and name the test that guards it.
 
-Parse or type error: diagnose the message, fix the `.tla` file, and rerun TLC.
+Parse or type error: in interactive mode, diagnose the message, fix the `.tla`
+file, and rerun TLC. In advisory mode, return `VERDICT: UNVERIFIED` with the
+parse or type error; do not repair or rerun.
 
-Deadlock despite `CHECK_DEADLOCK FALSE`: verify the `.cfg` on disk contains
-`CHECK_DEADLOCK FALSE`. If it does, write the override to
-`<ModuleName>.cfg.override` and rerun with that config.
+`NoDeadlock` violation: treat it as an unintended deadlock. Read the
+yielded state, identify which actors are blocked, and classify the root cause
+as a protocol bug or a missing terminal state. In interactive mode, propose a
+fix and rerun after approval. In advisory mode, return
+`VERDICT: FINDING (blocking)`.
+
+TLC reports `Deadlock reached` despite `CHECK_DEADLOCK FALSE`: verify the
+`.cfg` on disk contains `CHECK_DEADLOCK FALSE`. If it does, write the override
+to `<ModuleName>.cfg.override` and rerun with that config. This is a TLC or
+config application problem, not the protocol deadlock check.
 
 Invariant violation: read the counterexample trace and identify the violated
 invariant, the action sequence, and the variable values at the violation.
@@ -266,7 +313,7 @@ Extracted FSM:
 
 ```text
 VERDICT: UNVERIFIED
-Reason: <java missing | tla2tools.jar unavailable>
+Reason: <java missing | tla2tools.jar unavailable | parse/type error | TLC failed or incomplete>
 ```
 
 ## Final report
@@ -294,5 +341,7 @@ When the session ends, write `<output-dir>/verification-report.md`:
 <Plain-English statement of the safety guarantee TLC confirmed>
 ```
 
-Stop when TLC reports no errors and the user confirms, or when the user asks to
-stop. Do not commit `.fsm/` artifacts.
+Interactive mode: stop when TLC reports no errors and the user confirms, or
+when the user asks to stop. Advisory mode: write the report, return the
+verdict, and stop immediately; do not ask for confirmation. Do not commit
+`.fsm/` artifacts or any generated model/report files.
