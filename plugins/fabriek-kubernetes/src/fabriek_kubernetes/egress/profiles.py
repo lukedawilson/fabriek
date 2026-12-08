@@ -216,7 +216,7 @@ class EgressProfileCatalog:
                 if part.strip())
         except BackendConfigurationError:
             requested_targets = ()
-        if requested_targets and requested_targets == default.targets:
+        if requested_targets and set(requested_targets) == set(default.targets):
             return default
         raise BackendConfigurationError(
             "a step cannot supply a raw target list that differs from the "

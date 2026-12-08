@@ -105,6 +105,15 @@ def test_request_egress_must_match_the_run_profile():
             ExecutionRequest(command="true", egress="other.example:443"))
 
 
+def test_matching_targets_are_order_insensitive():
+    catalog = EgressProfileCatalog.from_settings(_settings(
+        egress_profiles={"internet": ["a.example:443", "b.example:443"]},
+        egress_profile="internet"))
+    profile = catalog.resolve_for_request(ExecutionRequest(
+        command="true", egress="b.example:443,a.example:443"))
+    assert profile.name == "internet"
+
+
 def test_a_step_cannot_select_a_different_configured_profile():
     catalog = EgressProfileCatalog.from_settings(_settings(
         egress_profiles={"internet": ["example.com:443"],
