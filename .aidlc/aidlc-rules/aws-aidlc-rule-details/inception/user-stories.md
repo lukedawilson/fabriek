@@ -248,6 +248,10 @@ If the analysis in step 9 reveals ANY ambiguous answers, you MUST:
 - [ ] If all steps complete, verify stories are ready for next stage
 - [ ] Ensure all mandatory artifacts are generated
 
+### Stage Review Gate
+
+Run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the User Stories profile before Step 19. Use the approved requirements and intent ledger. Require `PASS` or `PASS WITH MINOR`; when it is `CHANGES REQUIRED`, present only Request Changes. Record the status, artifact path, reviewer, and risk in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ## Step 19: Log Approval Prompt
 - Before asking for approval, log the prompt with timestamp in `aidlc-docs/audit.md`
 - Include the complete approval prompt text

@@ -133,8 +133,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
    - Generate technology stack documentation
    - Generate dependencies documentation
 
-4. **Wait for Explicit Approval**: Present detailed completion message (see reverse-engineering.md for message format) - DO NOT PROCEED until user confirms
-5. **MANDATORY**: Log user's response in audit.md with complete raw input
+4. **MANDATORY**: Run the Stage Review Gate for Reverse Engineering before presenting the completion message. The intent ledger does not exist yet; record `N/A - intent ledger created at Requirements`.
+5. **Wait for Explicit Approval**: Present detailed completion message (see reverse-engineering.md for message format) - DO NOT PROCEED until user confirms
+6. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## Requirements Analysis (ALWAYS EXECUTE - Adaptive Depth)
 
@@ -154,8 +155,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
    - Ask clarifying questions (if needed)
    - Generate requirements document
 4. Execute at appropriate depth (minimal/standard/comprehensive)
-5. **Wait for Explicit Approval**: Follow approval format from requirements-analysis.md detailed steps - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+5. **MANDATORY**: Run the Stage Review Gate for Requirements Analysis before presenting the completion message
+6. **Wait for Explicit Approval**: Follow approval format from requirements-analysis.md detailed steps - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## User Stories (CONDITIONAL)
 
@@ -223,8 +225,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 6. Execute at appropriate depth (minimal/standard/comprehensive)
 7. **PART 1 - Planning**: Create story plan with questions, wait for user answers, analyze for ambiguities, get approval
 8. **PART 2 - Generation**: Execute approved plan to generate stories and personas
-9. **Wait for Explicit Approval**: Follow approval format from user-stories.md detailed steps - DO NOT PROCEED until user confirms
-10. **MANDATORY**: Log user's response in audit.md with complete raw input
+9. **MANDATORY**: Run the Stage Review Gate for User Stories before presenting the completion message
+10. **Wait for Explicit Approval**: Follow approval format from user-stories.md detailed steps - DO NOT PROCEED until user confirms
+11. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## Workflow Planning (ALWAYS EXECUTE)
 
@@ -242,8 +245,24 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
    - Create multi-package change sequence (if brownfield)
    - Generate workflow visualization (VALIDATE Mermaid syntax before writing)
 6. **MANDATORY**: Validate all content before file creation per content-validation.md rules
-7. **Wait for Explicit Approval**: Present recommendations using language from workflow-planning.md Step 9, emphasizing user control to override recommendations - DO NOT PROCEED until user confirms
-8. **MANDATORY**: Log user's response in audit.md with complete raw input
+7. **MANDATORY**: Run the Stage Review Gate for Workflow Planning before presenting the plan. Use the assessed risk; the approved plan establishes the final risk for later stages.
+8. **Wait for Explicit Approval**: Present recommendations using language from workflow-planning.md Step 9, emphasizing user control to override recommendations - DO NOT PROCEED until user confirms
+9. **MANDATORY**: Log user's response in audit.md with complete raw input
+
+## Stage Review Gate (MANDATORY)
+
+**Every executing stage MUST pass an independent agent review before its user approval gate.**
+
+1. Load `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` and the stage profile under `profiles/`.
+2. Check applicability. A unit that predates the extension and is recorded as `not retrofitted` in `aidlc-docs/aidlc-state.md` records `N/A - Stage Review Gate not applicable (pre-extension unit)` and continues without a review. Every other unit requires the gate.
+3. Require the intent ledger: `aidlc-docs/inception/requirements/<unit>-intent-ledger.md` for a unit-scoped workflow, or `aidlc-docs/inception/requirements/intent-ledger.md` for a project-scoped workflow. A missing or stale ledger is a Critical finding. Reverse Engineering records `N/A - intent ledger created at Requirements` because the ledger does not exist yet.
+4. Dispatch the reviewer with `.opencode/commands/stage-review.md` or the equivalent fresh subagent prompt. The reviewer must not see the conversation and must not edit artifacts.
+5. Use the risk rating: Critical or High uses two reviewers, Medium or Low uses one. Requirements Analysis uses a provisional risk assessed from the intent analysis; Workflow Planning records the final risk. Two reviewers write separate `stage-review-<stage>-domain.md` and `stage-review-<stage>-adversarial.md` artifacts; one reviewer writes `stage-review-<stage>.md`.
+6. Fix every Critical and Important finding before the gate. Maximum two review rounds per stage; unresolved findings go to the user.
+7. Record the review status, artifact path or paths, session, profile, and accepted risks in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+8. Add the Stage review summary to the completion message. When the status is `CHANGES REQUIRED`, offer only Request Changes.
+
+This gate is not a workflow stage and does not replace the normal user approval. Keep it DRY's reuse review satisfies the gate for that stage only when it performs the common gate checks: fresh reviewer, intent ledger and Ledger delta, risk-based depth, and blocked Critical or Important findings. Record its artifact and session; do not run a duplicate review.
 
 ## Application Design (CONDITIONAL)
 
@@ -263,8 +282,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 2. Load all steps from `inception/application-design.md`
 3. Load reverse engineering artifacts (if brownfield)
 4. Execute at appropriate depth (minimal/standard/comprehensive)
-5. **Wait for Explicit Approval**: Present detailed completion message (see application-design.md for message format) - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+5. **MANDATORY**: Run the Stage Review Gate for Application Design before presenting the completion message
+6. **Wait for Explicit Approval**: Present detailed completion message (see application-design.md for message format) - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ## Units Generation (CONDITIONAL)
 
@@ -283,8 +303,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 2. Load all steps from `inception/units-generation.md`
 3. Load reverse engineering artifacts (if brownfield)
 4. Execute at appropriate depth (minimal/standard/comprehensive)
-5. **Wait for Explicit Approval**: Present detailed completion message (see units-generation.md for message format) - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+5. **MANDATORY**: Run the Stage Review Gate for Units Generation before presenting the completion message
+6. **Wait for Explicit Approval**: Present detailed completion message (see units-generation.md for message format) - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ---
 
@@ -327,9 +348,10 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 1. **MANDATORY**: Log any user input during this stage in audit.md
 2. Load all steps from `construction/functional-design.md`
 3. Execute functional design for this unit
-4. **MANDATORY**: Present standardized 2-option completion message as defined in functional-design.md - DO NOT use emergent 3-option behavior
-5. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+4. **MANDATORY**: Run the Stage Review Gate for Functional Design before presenting the completion message
+5. **MANDATORY**: Present standardized 2-option completion message as defined in functional-design.md - DO NOT use emergent 3-option behavior
+6. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ### Keep it DRY (ALWAYS, per-unit)
 
@@ -367,9 +389,10 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 1. **MANDATORY**: Log any user input during this stage in audit.md
 2. Load all steps from `construction/nfr-requirements.md`
 3. Execute NFR assessment for this unit
-4. **MANDATORY**: Present standardized 2-option completion message as defined in nfr-requirements.md - DO NOT use emergent behavior
-5. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+4. **MANDATORY**: Run the Stage Review Gate for NFR Requirements before presenting the completion message
+5. **MANDATORY**: Present standardized 2-option completion message as defined in nfr-requirements.md - DO NOT use emergent behavior
+6. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ### NFR Design (CONDITIONAL, per-unit)
 
@@ -385,9 +408,10 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 1. **MANDATORY**: Log any user input during this stage in audit.md
 2. Load all steps from `construction/nfr-design.md`
 3. Execute NFR design for this unit
-4. **MANDATORY**: Present standardized 2-option completion message as defined in nfr-design.md - DO NOT use emergent behavior
-5. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+4. **MANDATORY**: Run the Stage Review Gate for NFR Design before presenting the completion message
+5. **MANDATORY**: Present standardized 2-option completion message as defined in nfr-design.md - DO NOT use emergent behavior
+6. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ### Infrastructure Design (CONDITIONAL, per-unit)
 
@@ -404,9 +428,10 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 1. **MANDATORY**: Log any user input during this stage in audit.md
 2. Load all steps from `construction/infrastructure-design.md`
 3. Execute infrastructure design for this unit
-4. **MANDATORY**: Present standardized 2-option completion message as defined in infrastructure-design.md - DO NOT use emergent behavior
-5. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+4. **MANDATORY**: Run the Stage Review Gate for Infrastructure Design before presenting the completion message
+5. **MANDATORY**: Present standardized 2-option completion message as defined in infrastructure-design.md - DO NOT use emergent behavior
+6. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ### Code Generation (ALWAYS EXECUTE, per-unit)
 
@@ -421,9 +446,10 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
 2. Load all steps from `construction/code-generation.md`
 3. **PART 1 - Planning**: Create code generation plan with checkboxes, get user approval
 4. **PART 2 - Generation**: Execute approved plan to generate code for this unit
-5. **MANDATORY**: Present standardized 2-option completion message as defined in code-generation.md - DO NOT use emergent behavior
-6. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
-7. **MANDATORY**: Log user's response in audit.md with complete raw input
+5. **MANDATORY**: Run the Stage Review Gate for Code Generation before presenting the completion message
+6. **MANDATORY**: Present standardized 2-option completion message as defined in code-generation.md - DO NOT use emergent behavior
+7. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms
+8. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ---
 
@@ -438,8 +464,9 @@ All subsequent rule detail file references (e.g., `common/process-overview.md`, 
    - Performance test instructions (if applicable)
    - Additional test instructions as needed (contract tests, security tests, e2e tests)
 4. Create instruction files in build-and-test/ subdirectory: build-instructions.md, unit-test-instructions.md, integration-test-instructions.md, performance-test-instructions.md, build-and-test-summary.md
-5. **Wait for Explicit Approval**: Ask: "**Build and test instructions complete. Ready to proceed to Operations stage?**" - DO NOT PROCEED until user confirms
-6. **MANDATORY**: Log user's response in audit.md with complete raw input
+5. **MANDATORY**: Run the Stage Review Gate for Build and Test before presenting the results.
+6. **Wait for Explicit Approval**: Ask: "**Build and test instructions complete. Ready to proceed to Operations stage?**" - DO NOT PROCEED until user confirms
+7. **MANDATORY**: Log user's response in audit.md with complete raw input
 
 ---
 

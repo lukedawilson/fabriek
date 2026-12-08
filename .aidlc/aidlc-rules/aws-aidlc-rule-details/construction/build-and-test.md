@@ -304,6 +304,10 @@ Update `aidlc-docs/aidlc-state.md`:
 
 ---
 
+### Stage Review Gate
+
+Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ## Step 9: Present Results to User
 
 Present completion message in this structure:

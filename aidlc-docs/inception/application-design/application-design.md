@@ -196,9 +196,9 @@ already-loaded pipeline config and passes it in
 {
   "format": 1,
   "state_dir": "/home/operator/.fabriek/state",
-  "exclude_paths": ["dist", "coverage"],
+  "exclude_paths": [".git", "dist"],
   "cache_paths": ["node_modules"],
-  "write_paths": [".", "docs"],
+  "write_paths": ["."],
   "steps": {
     "dev": {"mounts": [{"path": ".", "mode": "rw"}]},
     "review": {"mounts": [{"path": ".", "mode": "ro"}]}

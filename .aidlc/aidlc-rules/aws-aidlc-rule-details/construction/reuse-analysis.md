@@ -157,7 +157,22 @@ stage.
   `audit.md`.
 
 ### Step 7: Pass the review gate
-A reviewer checks the inventory against the tree:
+
+This review is the Stage Review for the Keep it DRY stage. Do not run a second
+stage review. Before dispatching, read
+`.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md`
+and apply its common gate checks:
+
+- The reviewer is a fresh reviewer: a fresh agent with no conversation history.
+- The intent ledger is read and every intent row is checked for status,
+  approval, and contradiction. Missing or stale ledger is Critical unless the
+  unit is a recorded pre-extension unit, in which case record the N/A decision.
+- The review artifact includes a `Ledger delta` section.
+- Review depth follows the execution plan risk. Critical and High use two
+  reviewers with separate domain and adversarial reuse artifacts; both must
+  pass. Medium and Low use one reviewer.
+
+A reviewer then checks the inventory against the tree:
 - Every capability has a decision.
 - Every new item names the candidates examined and the specific reason none
   of them fits.

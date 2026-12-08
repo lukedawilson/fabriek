@@ -124,6 +124,10 @@ This stage generates code for each unit of work through two integrated parts:
 - [ ] If more steps remain, return to Step 10
 - [ ] If all steps complete, proceed to present completion message
 
+### Stage Review Gate
+
+Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ## Step 14: Present Completion Message
 - Present completion message in this structure:
      1. **Completion Announcement** (mandatory): Always start with this:

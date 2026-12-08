@@ -147,6 +147,10 @@ Update `aidlc-docs/aidlc-state.md`:
 - [x] Requirements Analysis
 ```
 
+### Stage Review Gate
+
+Create the intent ledger from `aidlc-docs/inception/requirements/intent-ledger-template.md` and record every user requirement, constraint, and explicit exclusion before the review. Then run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+
 ### Step 9: Log and Proceed
    - Log approval prompt with timestamp in `aidlc-docs/audit.md`
    - Present completion message in this structure:

@@ -18,6 +18,7 @@
 ## How It Works:
 • **AI analyzes** your request, workspace, and complexity to determine which stages are needed
 • **These stages always execute**: Workspace Detection, Requirements Analysis (adaptive depth), Workflow Planning, Keep it DRY (per-unit), Code Generation (per-unit), Build and Test
+• **Every executing stage passes a Stage Review Gate**: an independent, stage-specific review must pass before the user approval gate
 • **All other stages are conditional**: Reverse Engineering, User Stories, Application Design, Units Generation, per-unit design stages (Functional Design, NFR Requirements, NFR Design, Infrastructure Design)
 • **No fixed sequences**: Stages execute in the order that makes sense for your specific task
 
@@ -133,6 +134,7 @@ flowchart TD
 - Infrastructure Design: Map to actual infrastructure services (CONDITIONAL, per-unit)
 - Code Generation: Generate code with Part 1 - Planning, Part 2 - Generation (ALWAYS, per-unit)
 - Build and Test: Build all units and execute comprehensive testing (ALWAYS)
+- Stage Review Gate: Independent stage-specific review before every approval gate (MANDATORY, not a stage)
 
 **🟡 OPERATIONS PHASE** - Placeholder
 - Operations: Placeholder for future deployment and monitoring workflows (PLACEHOLDER)

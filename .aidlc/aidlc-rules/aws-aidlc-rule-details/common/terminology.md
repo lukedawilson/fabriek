@@ -9,6 +9,8 @@
 - 🟢 **CONSTRUCTION PHASE** - Design, Implementation & Test (HOW)
 - 🟡 **OPERATIONS PHASE** - Deployment & Monitoring (future expansion)
 
+**Stage Review Gate**: A mandatory independent review that precedes a stage approval gate. It is tailored by a stage profile and checks the intent ledger. It is not a separate stage.
+
 **Stage**: An individual workflow activity within a phase
 - Examples: Context Assessment stage, Requirements Assessment stage, Code Generation stage
 - Each stage has specific prerequisites, steps, and outputs
@@ -70,6 +72,7 @@
 ## Workflow Stages
 
 ### Always-Execute Stages
+- **Stage Review Gate**: Independent, stage-profile review before every executing stage approval (cross-cutting, not a stage)
 - **Workspace Detection**: Initial analysis of workspace state and project type
 - **Requirements Analysis**: Gathering requirements (depth varies based on complexity)
 - **Workflow Planning**: Creating execution plan for which phases to run

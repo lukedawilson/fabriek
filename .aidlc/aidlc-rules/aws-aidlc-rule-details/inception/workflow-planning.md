@@ -250,6 +250,11 @@ Create `aidlc-docs/inception/plans/execution-plan.md`:
 - **Rollback Complexity**: [Easy/Moderate/Difficult]
 - **Testing Complexity**: [Simple/Moderate/Complex]
 
+### Stage Review Depth
+- **Reviewers per stage**: [Critical: two; High: two; Medium: one; Low: one short review]
+- **Intent ledger**: `aidlc-docs/inception/requirements/<unit>-intent-ledger.md` for a unit-scoped workflow, or `aidlc-docs/inception/requirements/intent-ledger.md` for a project-scoped workflow
+- **Review rule**: `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md`
+
 ## Workflow Visualization
 
 ```mermaid
@@ -329,6 +334,8 @@ flowchart TD
 - [ ] Build and Test - EXECUTE (ALWAYS)
   - **Rationale**: Build, test, and verification needed
 
+**Stage review**: every executing stage above is preceded by its mandatory Stage Review Gate. A failed review blocks the approval gate.
+
 ### 🟡 OPERATIONS PHASE
 - [ ] Operations - PLACEHOLDER
   - **Rationale**: Future deployment and monitoring workflows
@@ -396,6 +403,10 @@ Update `aidlc-docs/aidlc-state.md`:
 - **Next Stage**: [Next stage to execute]
 - **Status**: Ready to proceed
 ```
+
+### Stage Review Gate
+
+Run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the Workflow Planning profile before Step 9. Use the assessed risk; the approved plan establishes the final risk for later stages. Require `PASS` or `PASS WITH MINOR`; when it is `CHANGES REQUIRED`, present only Request Changes. Record the status, artifact path or paths, reviewer, and risk in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
 
 ## Step 9: Present Plan to User
 

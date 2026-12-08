@@ -160,14 +160,13 @@ Where rules interact, the following precedence applies:
   referenced with `envFrom`. The Secret is deleted with its Job. The command is
   passed as container args, never as a label or annotation.
   (FR-15.26, NFR-15.3)
-- **BR-JOB-05** A step with no `mounts` declaration mounts nothing, so it has
-  no workspace access and contributes no write path. When a step declares a
-  `.` mount, the Job mounts the run PVC at the configured workspace mount path
-  with that declared mode; other declared mounts are rendered as `subPath`
-  mounts. Declared read-only mounts are rendered read-only so the step cannot
-  write them through the root mount. The result reports `wrote_workspace=True`
-  when at least one read-write mount was present, and `False` when every
-  declared mount was read-only or the step declared none. (NFR-15.7, NFR-15.5)
+- **BR-JOB-05** A Job mounts only the workspace paths its step declares.
+  There is no implicit PVC root mount and no-declaration step mounts nothing.
+  Declared read-only mounts are rendered as read-only `subPath` mounts so the
+  step cannot write them through a broader mount. The result reports
+  `wrote_workspace=True` when at least one read-write mount was present, and
+  `False` when every declared mount was read-only or there were no mounts.
+  (NFR-15.7, NFR-15.5)
 - **BR-JOB-06** A Job never retries itself. When Fabriek decides to retry, a
   new step attempt creates a new Job with a new execution label. The plugin
   does not count attempts or choose retries. (FR-15.13)
@@ -192,7 +191,12 @@ Where rules interact, the following precedence applies:
   (FR-15.11, FR-15.37)
 - **BR-JOB-13** `provision` creates one labelled setup Job with
   `role=provision` and a bounded wait. It returns no verdict and is not counted
-  as a step attempt. (FR-15.6, FR-15.9)
+  as a step attempt. Every non-empty setup Job mounts the run PVC at the
+  workspace root read-write, because the public `provision(command, env)`
+  contract has no mount declaration. This is the sole exception to
+  strict-by-default step mounts. It marks the workspace as possibly unique and
+  resets the successful-export flag. An empty command creates no Job. (FR-15.6,
+  FR-15.9, FR-15.12, FR-15.32)
 - **BR-JOB-14** The pod terminal mapping covers exit code, termination reason,
   termination message, eviction, and pod failure. An unreadable or contradictory
   terminal state is a loud failure, not a success. (NFR-15.9)
