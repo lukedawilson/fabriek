@@ -74,6 +74,21 @@ def test_invalid_ipv6_forms_are_rejected(target):
             egress_profiles={"bad": [target]}))
 
 
+def test_profile_digest_includes_the_proxy_stack():
+    first = EgressProfileCatalog.from_settings(_settings(
+        egress_profiles={"internet": ["example.com:443"]},
+        proxy_image="p@sha256:" + "a" * 64, proxy_port=8443)).get("internet")
+    second = EgressProfileCatalog.from_settings(_settings(
+        egress_profiles={"internet": ["example.com:443"]},
+        proxy_image="p@sha256:" + "b" * 64, proxy_port=8443)).get("internet")
+    third = EgressProfileCatalog.from_settings(_settings(
+        egress_profiles={"internet": ["example.com:443"]},
+        proxy_image="p@sha256:" + "a" * 64, proxy_port=9443)).get("internet")
+    assert first.digest != second.digest
+    assert first.digest != third.digest
+    assert first.label_value != second.label_value
+
+
 def test_request_egress_must_match_the_run_profile():
     catalog = EgressProfileCatalog.from_settings(_settings(
         egress_profiles={"internet": ["example.com:443"]},

@@ -127,10 +127,14 @@ def _parse_target(spec: str) -> EgressTarget:
     return EgressTarget(host=lowered, port=port)
 
 
-def profile_digest(name: str, targets: tuple[EgressTarget, ...]) -> str:
+def profile_digest(name: str, targets: tuple[EgressTarget, ...], *,
+                   proxy_image: str = "",
+                   proxy_port: int | None = None) -> str:
     canonical = json.dumps(
         {"name": name,
-         "targets": [[target.host, target.port] for target in targets]},
+         "targets": [[target.host, target.port] for target in targets],
+         "proxy_image": proxy_image,
+         "proxy_port": proxy_port},
         sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -151,13 +155,20 @@ class EgressProfileCatalog:
             profiles[name] = EgressProfile(
                 name=name,
                 targets=targets,
-                digest=profile_digest(name, targets),
+                digest=profile_digest(
+                    name, targets,
+                    proxy_image=settings.proxy_image or "",
+                    proxy_port=settings.proxy_port),
                 proxy_image=settings.proxy_image or "",
                 proxy_port=settings.proxy_port,
             )
         if "deny" not in profiles:
             profiles["deny"] = EgressProfile(
-                name="deny", targets=(), digest=profile_digest("deny", ()),
+                name="deny", targets=(),
+                digest=profile_digest(
+                    "deny", (),
+                    proxy_image=settings.proxy_image or "",
+                    proxy_port=settings.proxy_port),
                 proxy_image=settings.proxy_image or "",
                 proxy_port=settings.proxy_port)
         return cls(profiles, settings.egress_profile)
