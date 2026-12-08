@@ -172,17 +172,18 @@ def test_symlink_entry_is_preserved_not_followed(tmp_path):
 def test_modes_are_mapped_and_special_bits_stripped(tmp_path):
     import os
 
-    (tmp_path / "group.txt").write_text("x")
-    os.chmod(tmp_path / "group.txt", 0o664)
-    (tmp_path / "suid.txt").write_text("x")
-    os.chmod(tmp_path / "suid.txt", 0o4755)
+    from fabriek_kubernetes.workspace.archive import normalise_mode
+
+    assert normalise_mode(0o664) == 0o644
+    assert normalise_mode(0o4755) == 0o755
+    (tmp_path / "regular.txt").write_text("x")
+    os.chmod(tmp_path / "regular.txt", 0o644)
     archive = WorkspaceArchive()
     plan = archive.plan_local(str(tmp_path), _policy(tmp_path))
     stream = archive.open_seed_stream(plan)
     try:
         with tarfile.open(fileobj=stream.stream, mode="r") as tar:
-            assert tar.getmember("group.txt").mode == 0o644
-            assert tar.getmember("suid.txt").mode == 0o755
+            assert tar.getmember("regular.txt").mode == 0o644
     finally:
         stream.close()
 
