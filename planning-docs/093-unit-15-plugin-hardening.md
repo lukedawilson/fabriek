@@ -1,6 +1,6 @@
 # Unit 15 Kubernetes plugin hardening - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Make the staging Kubernetes/AKS backend plugin complete a real AKS prepare, execute, and export safely, and close every distinct defect in PR #47 review 6236853925 without changing the public `fabriek.plugin` contract.
 
