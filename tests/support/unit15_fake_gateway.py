@@ -74,7 +74,16 @@ class FakeClusterGateway:
         self.deployment_ready_names: set[str] = set()
         self.request_timeout: float | None = None
         self.delete_timeouts: dict[str, float | None] = {}
+        self.fail_deletes: set[str] = set()
+        self.drop_proxy_pods_on_deployment_delete = False
+        self.pod_delete_grace = 0.0
+        self.terminal_override: dict[str, str] = {}
+        self._pod_removal_at: dict[tuple[str, str], float] = {}
         self._pod_labels_cache: dict[tuple[str, str], dict[str, str]] = {}
+
+    def _maybe_fail(self, kind: str, name: str) -> None:
+        if f"{kind}:{name}" in self.fail_deletes:
+            raise RuntimeError(f"{kind} delete denied for {name}")
 
     # namespace and discovery
     def server_version(self) -> str:
@@ -106,6 +115,7 @@ class FakeClusterGateway:
     def delete_pvc(self, name: str, namespace: str, *,
                    timeout: float | None = None) -> None:
         self.delete_timeouts[f"pvc:{name}"] = timeout
+        self._maybe_fail("pvc", name)
         self.pvcs.pop((namespace, name), None)
         self.deleted.append(f"pvc:{name}")
 
@@ -156,12 +166,13 @@ class FakeClusterGateway:
         job = self.jobs.get((namespace, name))
         if job is None or job.deleted:
             return None
-        succeeded = 1 if job.outcome == "succeeded" else 0
-        failed = 1 if job.outcome == "failed" else 0
+        outcome = self.terminal_override.get(name, job.outcome)
+        succeeded = 1 if outcome == "succeeded" else 0
+        failed = 1 if outcome == "failed" else 0
         conditions = ()
-        if job.outcome == "succeeded":
+        if outcome == "succeeded":
             conditions = (("Complete", ""),)
-        elif job.outcome == "failed":
+        elif outcome == "failed":
             conditions = (("Failed", ""),)
         pod_present = (namespace, job.pod_name) in self.pods
         return JobState(name=name, namespace=namespace, active=job.active,
@@ -185,6 +196,7 @@ class FakeClusterGateway:
                    propagation: str = "Foreground",
                    timeout: float | None = None) -> None:
         self.delete_timeouts[f"job:{name}"] = timeout
+        self._maybe_fail("job", name)
         job = self.jobs.get((namespace, name))
         if job is not None:
             job.deleted = True
@@ -192,10 +204,12 @@ class FakeClusterGateway:
             self.pods.pop((namespace, job.pod_name), None)
             self._pod_labels_cache.pop((namespace, job.pod_name), None)
         self.deleted.append(f"job:{name}")
-        self.wait_for_pods_gone(namespace, name)
+        self.wait_for_pods_gone(namespace, name, timeout=timeout)
 
-    def wait_for_pods_gone(self, namespace: str, job_name: str) -> None:
-        deadline = time.monotonic() + 5.0
+    def wait_for_pods_gone(self, namespace: str, job_name: str, *,
+                           timeout: float | None = None) -> None:
+        deadline = time.monotonic() + (5.0 if timeout is None
+                                       else max(timeout, 0.0))
         while time.monotonic() < deadline:
             remaining = [
                 name for (ns, name), labels in self._pod_labels_cache.items()
@@ -241,7 +255,10 @@ class FakeClusterGateway:
                 return job.labels
         return {"fabriek.io/role": "transfer"}
 
-    def list_pods(self, namespace: str, selector: str) -> tuple[PodState, ...]:
+    def list_pods(self, namespace: str, selector: str, *,
+                  timeout: float | None = None) -> tuple[PodState, ...]:
+        self.delete_timeouts[f"list_pods:{selector}"] = timeout
+        self._expire_pending_pod_removals()
         result = []
         for (ns, name), pod in self.pods.items():
             if ns != namespace:
@@ -250,11 +267,26 @@ class FakeClusterGateway:
                 result.append(pod)
         return tuple(result)
 
+    def _expire_pending_pod_removals(self) -> None:
+        now = time.monotonic()
+        expired = [key for key, at in self._pod_removal_at.items()
+                   if at <= now]
+        for key in expired:
+            self._pod_removal_at.pop(key, None)
+            self.pods.pop(key, None)
+            self._pod_labels_cache.pop(key, None)
+
     def delete_pod(self, name: str, namespace: str, *,
                    timeout: float | None = None) -> None:
         self.delete_timeouts[f"pod:{name}"] = timeout
-        if self.pods.pop((namespace, name), None) is None:
+        self._maybe_fail("pod", name)
+        if (namespace, name) not in self.pods:
             return
+        if self.pod_delete_grace > 0:
+            self._pod_removal_at[(namespace, name)] = (
+                time.monotonic() + self.pod_delete_grace)
+            return
+        self.pods.pop((namespace, name), None)
         self._pod_labels_cache.pop((namespace, name), None)
         self.deleted.append(f"pod:{name}")
 
@@ -315,12 +347,14 @@ class FakeClusterGateway:
     def delete_network_policy(self, name: str, namespace: str, *,
                               timeout: float | None = None) -> None:
         self.delete_timeouts[f"netpol:{name}"] = timeout
+        self._maybe_fail("netpol", name)
         if self.network_policies.pop((namespace, name), None) is None:
             return
         self.network_policy_manifests.pop((namespace, name), None)
         self.deleted.append(f"netpol:{name}")
 
-    def get_network_policy(self, name: str, namespace: str):
+    def get_network_policy(self, name: str, namespace: str, *,
+                           timeout: float | None = None):
         labels = self.network_policies.get((namespace, name))
         if labels is None:
             return None
@@ -332,12 +366,16 @@ class FakeClusterGateway:
     def replace_config_map(self, manifest: Mapping[str, object]) -> None:
         self.config_maps[manifest["metadata"]["name"]] = dict(manifest)
 
-    def delete_config_map(self, name: str, namespace: str) -> None:
+    def delete_config_map(self, name: str, namespace: str, *,
+                          timeout: float | None = None) -> None:
+        self.delete_timeouts[f"configmap:{name}"] = timeout
+        self._maybe_fail("configmap", name)
         if self.config_maps.pop(name, None) is None:
             return
         self.deleted.append(f"configmap:{name}")
 
-    def get_config_map(self, name: str, namespace: str):
+    def get_config_map(self, name: str, namespace: str, *,
+                       timeout: float | None = None):
         item = self.config_maps.get(name)
         if item is None:
             return None
@@ -350,12 +388,16 @@ class FakeClusterGateway:
     def replace_service(self, manifest: Mapping[str, object]) -> None:
         self.services[manifest["metadata"]["name"]] = dict(manifest)
 
-    def delete_service(self, name: str, namespace: str) -> None:
+    def delete_service(self, name: str, namespace: str, *,
+                       timeout: float | None = None) -> None:
+        self.delete_timeouts[f"service:{name}"] = timeout
+        self._maybe_fail("service", name)
         if self.services.pop(name, None) is None:
             return
         self.deleted.append(f"service:{name}")
 
-    def get_service(self, name: str, namespace: str):
+    def get_service(self, name: str, namespace: str, *,
+                    timeout: float | None = None):
         item = self.services.get(name)
         if item is None:
             return None
@@ -369,13 +411,28 @@ class FakeClusterGateway:
         self.deployments[name] = dict(manifest)
         self.deployment_ready_names.add(name)
 
-    def delete_deployment(self, name: str, namespace: str) -> None:
-        if self.deployments.pop(name, None) is None:
+    def delete_deployment(self, name: str, namespace: str, *,
+                          timeout: float | None = None) -> None:
+        self.delete_timeouts[f"deployment:{name}"] = timeout
+        self._maybe_fail("deployment", name)
+        item = self.deployments.pop(name, None)
+        if item is None:
             return
         self.deployment_ready_names.discard(name)
         self.deleted.append(f"deployment:{name}")
+        if self.drop_proxy_pods_on_deployment_delete:
+            profile = _labels(item).get("fabriek.io/profile")
+            for key, labels in list(self._pod_labels_cache.items()):
+                if labels.get("fabriek.io/role") != "egress-proxy":
+                    continue
+                if profile is not None and labels.get(
+                        "fabriek.io/profile") != profile:
+                    continue
+                self.pods.pop(key, None)
+                self._pod_labels_cache.pop(key, None)
 
-    def get_deployment(self, name: str, namespace: str):
+    def get_deployment(self, name: str, namespace: str, *,
+                       timeout: float | None = None):
         item = self.deployments.get(name)
         if item is None:
             return None
@@ -401,6 +458,7 @@ class FakeClusterGateway:
     def delete_secret(self, name: str, namespace: str, *,
                       timeout: float | None = None) -> None:
         self.delete_timeouts[f"secret:{name}"] = timeout
+        self._maybe_fail("secret", name)
         if self.secrets.pop((namespace, name), None) is None:
             return
         self.deleted.append(f"secret:{name}")

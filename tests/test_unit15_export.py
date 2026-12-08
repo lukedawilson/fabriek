@@ -378,3 +378,264 @@ def test_symlink_ancestors_created_during_export_cannot_escape_hard_links(tmp_pa
         mirror.apply(_raw_archive([a, escape, link]),
                      mirror.plan(str(workspace), policy))
     assert not (outside / "evil2.txt").exists()
+
+
+def _sym(name, target):
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.SYMTYPE
+    info.linkname = target
+    return info
+
+
+def _hard(name, target):
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.LNKTYPE
+    info.linkname = target
+    return info
+
+
+def _workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    return workspace
+
+
+def test_a_missing_hard_link_source_does_not_replace_other_files(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendExecutionError
+
+    workspace = _workspace(tmp_path)
+    (workspace / "a.txt").write_text("old")
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendExecutionError):
+        mirror.apply(_raw_archive([("a.txt", "new"), _hard("hard.txt",
+                                                           "missing.txt")]),
+                     mirror.plan(str(workspace), policy))
+    assert (workspace / "a.txt").read_text() == "old"
+    assert not (workspace / "hard.txt").exists()
+
+
+def test_a_source_outside_the_write_policy_does_not_replace_files(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    workspace = _workspace(tmp_path)
+    (workspace / "src").mkdir()
+    (workspace / "src" / "a.txt").write_text("old")
+    (workspace / "outside.txt").write_text("outside")
+    policy = _policy(tmp_path, write_paths=("src",))
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            ("src/a.txt", "new"),
+            _hard("src/hard.txt", "outside.txt")]),
+            mirror.plan(str(workspace), policy))
+    assert (workspace / "src" / "a.txt").read_text() == "old"
+    assert not (workspace / "src" / "hard.txt").exists()
+
+
+def test_a_hard_link_whose_source_symlink_resolves_outside_the_write_policy_is_rejected(
+        tmp_path):
+    import os
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    workspace = _workspace(tmp_path)
+    (workspace / "src").mkdir()
+    (workspace / "outside.txt").write_text("outside")
+    (workspace / "src" / "a.txt").write_text("old")
+    os.symlink("../outside.txt", workspace / "src" / "link.txt")
+    policy = _policy(tmp_path, write_paths=("src",))
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            ("src/a.txt", "new"),
+            _hard("src/hard.txt", "src/link.txt")]),
+            mirror.plan(str(workspace), policy))
+    assert (workspace / "src" / "a.txt").read_text() == "old"
+    assert not (workspace / "src" / "hard.txt").exists()
+
+
+def test_a_hard_link_chain_to_a_staged_file_is_allowed_in_both_orders(tmp_path):
+    import os
+
+    for order in (0, 1):
+        workspace = _workspace(tmp_path / str(order))
+        policy = _policy(tmp_path / str(order))
+        members = [("file.txt", "chain"),
+                   _hard("hard2.txt", "file.txt"),
+                   _hard("hard1.txt", "hard2.txt")]
+        if order:
+            members = list(reversed(members))
+        ExportMirror().apply(_raw_archive(members),
+                             ExportMirror().plan(str(workspace), policy))
+        assert (workspace / "hard1.txt").read_text() == "chain"
+        assert os.stat(workspace / "hard1.txt").st_ino == os.stat(
+            workspace / "file.txt").st_ino
+
+
+def test_a_hard_link_cycle_is_rejected(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    workspace = _workspace(tmp_path)
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            _hard("hard1.txt", "hard2.txt"),
+            _hard("hard2.txt", "hard1.txt")]),
+            mirror.plan(str(workspace), policy))
+    assert not (workspace / "hard1.txt").exists()
+
+
+def test_a_symlink_to_a_regular_file_is_still_a_valid_hard_link_source(tmp_path):
+    import os
+
+    workspace = _workspace(tmp_path)
+    (workspace / "target.txt").write_text("old")
+    policy = _policy(tmp_path)
+    ExportMirror().apply(_raw_archive([
+        _sym("link.txt", "target.txt"),
+        _hard("hard.txt", "link.txt")]),
+        ExportMirror().plan(str(workspace), policy))
+    assert (workspace / "link.txt").is_symlink()
+    assert not (workspace / "hard.txt").is_symlink()
+    assert (workspace / "hard.txt").read_text() == "old"
+    assert os.stat(workspace / "hard.txt").st_ino == os.stat(
+        workspace / "target.txt").st_ino
+
+
+def test_a_symlink_created_in_the_same_operation_set_cannot_be_an_escape_ancestor(
+        tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "evil.txt").write_text("outside")
+    workspace = _workspace(tmp_path)
+    (workspace / "keep.txt").write_text("keep")
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            _sym("a", "."),
+            _sym("escape", "a/dir/../../outside"),
+            _hard("escape/evil2.txt", "escape/evil.txt")]),
+            mirror.plan(str(workspace), policy))
+    assert not (workspace / "a").exists()
+    assert not (workspace / "escape").exists()
+    assert not (outside / "evil2.txt").exists()
+    assert (outside / "evil.txt").read_text() == "outside"
+    assert (workspace / "keep.txt").read_text() == "keep"
+
+
+def test_a_same_set_symlink_source_is_accepted_in_either_archive_order(tmp_path):
+    import os
+
+    for order in (0, 1):
+        workspace = _workspace(tmp_path / str(order))
+        policy = _policy(tmp_path / str(order))
+        members = [("target.txt", "new"),
+                   _sym("link.txt", "target.txt"),
+                   _hard("hard.txt", "link.txt")]
+        if order:
+            members = list(reversed(members))
+        ExportMirror().apply(_raw_archive(members),
+                             ExportMirror().plan(str(workspace), policy))
+        assert not (workspace / "hard.txt").is_symlink()
+        assert (workspace / "hard.txt").read_text() == "new"
+        assert os.stat(workspace / "hard.txt").st_ino == os.stat(
+            workspace / "target.txt").st_ino
+
+
+def test_a_hard_link_to_a_same_set_symlink_succeeds_in_both_archive_orders(
+        tmp_path):
+    import os
+
+    for order in (0, 1):
+        workspace = _workspace(tmp_path / str(order))
+        (workspace / "realdir").mkdir()
+        (workspace / "realdir" / "file.txt").write_text("real")
+        policy = _policy(tmp_path / str(order))
+        members = [_sym("d", "realdir"), _hard("h", "d/file.txt")]
+        if order:
+            members = list(reversed(members))
+        ExportMirror().apply(_raw_archive(members),
+                             ExportMirror().plan(str(workspace), policy))
+        assert (workspace / "h").read_text() == "real"
+        assert os.stat(workspace / "h").st_ino == os.stat(
+            workspace / "realdir" / "file.txt").st_ino
+
+
+def test_a_same_set_path_shape_conflict_does_not_replace_files(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    workspace = _workspace(tmp_path)
+    (workspace / "keep.txt").write_text("keep")
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            ("a/b.txt", "new"),
+            _sym("a", "."),
+            ("keep.txt", "changed")]),
+            mirror.plan(str(workspace), policy))
+    assert (workspace / "keep.txt").read_text() == "keep"
+    assert not (workspace / "a").exists()
+
+
+def test_duplicate_rels_and_symlink_cycles_are_rejected(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    workspace = _workspace(tmp_path)
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([("dup.txt", "one"), ("dup.txt", "two")]),
+                     mirror.plan(str(workspace), policy))
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            _sym("s1", "s2"), _sym("s2", "s1")]),
+            mirror.plan(str(workspace), policy))
+    assert not (workspace / "dup.txt").exists()
+
+
+def test_a_hard_link_first_archive_has_the_same_error_class(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    workspace = _workspace(tmp_path)
+    (workspace / "keep.txt").write_text("keep")
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([
+            _hard("escape/evil.txt", "escape/evil.txt"),
+            _sym("a", "."),
+            _sym("escape", "a/dir/../../outside")]),
+            mirror.plan(str(workspace), policy))
+    assert (workspace / "keep.txt").read_text() == "keep"
+
+
+def test_a_directory_hard_link_source_is_rejected(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendExecutionError
+
+    workspace = _workspace(tmp_path)
+    (workspace / "dir").mkdir()
+    (workspace / "keep.txt").write_text("keep")
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendExecutionError):
+        mirror.apply(_raw_archive([
+            ("keep.txt", "changed"),
+            _hard("hard.txt", "dir")]),
+            mirror.plan(str(workspace), policy))
+    assert (workspace / "keep.txt").read_text() == "keep"

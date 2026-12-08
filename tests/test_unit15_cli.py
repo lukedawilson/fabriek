@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "support"))
@@ -126,24 +129,76 @@ def test_main_wires_a_real_client_factory_through_config(tmp_path, capsys):
     assert "PASS namespace psa: restricted" in capsys.readouterr().out
 
 
+def _hold_child(state_dir: Path, scope: str):
+    marker = state_dir / "cli-child-acquired"
+    script = (
+        "import sys, time\n"
+        "from fabriek_kubernetes.recovery import RecoveryLedger\n"
+        "ledger = RecoveryLedger(sys.argv[1])\n"
+        "ledger.acquire_scope(sys.argv[2])\n"
+        "open(sys.argv[3], 'w').write('ok')\n"
+        "time.sleep(30)\n"
+    )
+    env = dict(os.environ)
+    plugin_src = str(Path(__file__).resolve().parents[1] / "plugins" /
+                     "fabriek-kubernetes" / "src")
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = (plugin_src if not existing
+                         else plugin_src + os.pathsep + existing)
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(state_dir), scope, str(marker)],
+        env=env)
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        if marker.is_file():
+            return process
+        if process.poll() is not None:
+            raise AssertionError(
+                f"child exited before acquiring: {process.returncode}")
+        time.sleep(0.02)
+    process.kill()
+    raise AssertionError("child did not acquire the scope within 10s")
+
+
 def test_maintenance_acquires_and_releases_the_scope(tmp_path, capsys):
     gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
     cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
     assert cli.main(["workspace", "export", "--scope", identity.scope]) == 0
     lock = (tmp_path / "state" / "fabriek-kubernetes" / "ledger" /
             f"{identity.scope}.lock")
-    assert not lock.exists()
+    assert lock.is_file()
 
 
-def test_maintenance_refuses_a_scope_held_by_a_live_process(tmp_path, capsys):
+def test_maintenance_refuses_a_scope_held_by_a_live_child(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    process = _hold_child(tmp_path / "state", identity.scope)
+    try:
+        cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+        assert cli.main(["workspace", "export", "--scope",
+                         identity.scope]) == 1
+        assert "FAIL" in capsys.readouterr().err
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+def test_maintenance_reacquires_after_the_child_exits(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    process = _hold_child(tmp_path / "state", identity.scope)
+    process.terminate()
+    process.wait(timeout=10)
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 0
+
+
+def test_a_leftover_pid_file_does_not_block_maintenance(tmp_path, capsys):
     gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
     lock = (tmp_path / "state" / "fabriek-kubernetes" / "ledger" /
             f"{identity.scope}.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
-    lock.write_text("1")
+    lock.write_text("999999")
     cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
-    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 1
-    assert "FAIL" in capsys.readouterr().err
+    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 0
 
 
 def test_maintenance_refuses_an_active_job(tmp_path, capsys):
@@ -218,7 +273,7 @@ def test_prune_reports_a_deletion_failure_as_failure(tmp_path, capsys):
                      "labels": {"fabriek.io/role": "egress-proxy",
                                 "fabriek.io/profile": "deadprofile"}}})
 
-    def deny(name, namespace):
+    def deny(name, namespace, *, timeout=None):
         raise RuntimeError("delete denied")
 
     gateway.delete_deployment = deny

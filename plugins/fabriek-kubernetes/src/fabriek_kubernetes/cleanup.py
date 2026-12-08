@@ -14,10 +14,14 @@ from dataclasses import dataclass, field
 
 from fabriek.plugin import BackendCleanupError
 
+from . import teardown
 from .cluster.gateway import ClusterGateway
 from .identity import ResourceIdentity
 from .settings import KubernetesSettings
 from .workspace.volume import RunVolume
+
+_POD_ROLES = ("step", "provision", "transfer")
+_JOB_ROLES = ("step", "provision")
 
 
 @dataclass(frozen=True)
@@ -46,32 +50,18 @@ class CleanupCoordinator:
         namespace = self._settings.namespace
         jobs: list[str] = []
         pods: list[str] = []
-        for role in ("step", "provision"):
+        for role in _JOB_ROLES:
             jobs.extend(job.name for job in self._gateway.list_jobs(
                 namespace, self._identity.selector(role=role)))
-        for role in ("step", "provision", "transfer"):
+        for role in _POD_ROLES:
             pods.extend(pod.name for pod in self._gateway.list_pods(
                 namespace, self._identity.selector(role=role)))
         secrets = [item.name for item in self._gateway.list_by_role(
             namespace, self._identity.selector(), "secret")]
         return jobs, pods, secrets
 
-    def _wait_pods_absent(self, deadline: float) -> None:
-        namespace = self._settings.namespace
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise BackendCleanupError(
-                    "workload pods did not terminate before the cleanup "
-                    "deadline; preserving the NetworkPolicy and PVC")
-            remaining_pods: list[str] = []
-            for role in ("step", "provision", "transfer"):
-                remaining_pods.extend(
-                    pod.name for pod in self._gateway.list_pods(
-                        namespace, self._identity.selector(role=role)))
-            if not remaining_pods:
-                return
-            time.sleep(min(0.2, remaining))
+    def _pod_selectors(self) -> list[str]:
+        return [self._identity.selector(role=role) for role in _POD_ROLES]
 
     def plan(self, *, job_started: bool, export_completed: bool,
              abandoned: bool) -> CleanupPlan:
@@ -130,7 +120,13 @@ class CleanupCoordinator:
         _jobs, pods, _secrets = self._resources()
         for pod in pods:
             _step(pod, self._gateway.delete_pod, pod, namespace)
-        self._wait_pods_absent(deadline)
+        remaining = teardown.wait_for_pods_absent(
+            self._gateway, namespace, self._pod_selectors(), deadline,
+            call_timeout=self._settings.timeouts.api_seconds)
+        if remaining:
+            raise BackendCleanupError(
+                "workload pods did not terminate before the cleanup "
+                "deadline; preserving the Secrets, NetworkPolicy, and PVC")
         _jobs, _pods, secrets = self._resources()
         for secret in secrets:
             _step(secret, self._gateway.delete_secret, secret, namespace)
@@ -142,9 +138,13 @@ class CleanupCoordinator:
                 "NetworkPolicy and PVC")
         netpol = self._identity.name("netpol")
         _step(netpol, self._gateway.delete_network_policy, netpol, namespace)
+        if failures:
+            detail = "; ".join(f"{name}: {reason}"
+                               for name, reason in sorted(failures.items()))
+            raise BackendCleanupError(
+                f"isolation teardown failed for {detail}; preserving the PVC")
         if self._volume.pvc_name in plan.delete:
-            if _step(self._volume.pvc_name, self._volume.delete):
-                pass
+            _step(self._volume.pvc_name, self._volume.delete)
         if failures:
             detail = "; ".join(f"{name}: {reason}"
                                for name, reason in sorted(failures.items()))

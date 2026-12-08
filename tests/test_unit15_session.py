@@ -406,8 +406,41 @@ def test_cancel_raises_cleanup_error_when_the_job_delete_fails(tmp_path):
     _prepare(session, workspace, state)
     session._jobs._active = JobHandle(
         name="job", namespace="fabriek", pod_name=None, step="dev")
+    session._volume.job_started = True
     with pytest.raises(BackendCleanupError):
         asyncio.run(session.cancel("test"))
+    asyncio.run(session.close())
+    assert gateway.pvcs, "a started Job with no export must preserve the PVC"
+
+
+def test_cancel_delete_failure_without_a_started_job_still_deletes_the_pvc(tmp_path):
+    from fabriek.plugin import BackendCleanupError
+    from fabriek_kubernetes.execution.jobs import JobHandle
+
+    class _FailDelete(FakeClusterGateway):
+        def delete_job(self, name, namespace, *, propagation="Foreground",
+                       timeout=None):
+            raise RuntimeError("delete denied")
+
+    gateway = _FailDelete()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+    session._jobs._active = JobHandle(
+        name="job", namespace="fabriek", pod_name=None, step="dev")
+    with pytest.raises(BackendCleanupError):
+        asyncio.run(session.cancel("test"))
+    asyncio.run(session.close())
+    assert gateway.pvcs == {}, "no started Job means the workspace is disposable"
+
+
+def test_close_deletes_the_pvc_when_no_job_started(tmp_path):
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+    asyncio.run(session.close())
+    assert gateway.pvcs == {}
 
 
 def test_custom_labels_are_applied_to_run_resources(tmp_path):
@@ -622,3 +655,29 @@ def test_execute_and_provision_jobs_carry_the_proxy_env(tmp_path):
         values = {item["name"]: item["value"] for item in container["env"]}
         assert values["HTTP_PROXY"].startswith("http://fk-proxy-")
         assert values["NO_PROXY"] == "127.0.0.1,localhost,.svc,.cluster.local"
+
+
+def test_cancel_returning_while_execute_is_in_flight_cannot_succeed(tmp_path):
+    from fabriek.plugin import BackendCancelledError
+    from fabriek_kubernetes.execution.jobs import JobOutcome
+
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+
+    from fabriek_kubernetes.manifests import JobSpec
+
+    class _StepJobRunner:
+        async def run(self, spec):
+            assert isinstance(spec, JobSpec)
+            session._cancelled = True
+            return JobOutcome(
+                exit_code=0, stdout="", stderr="", duration_seconds=0.0,
+                timed_out=False, wrote_workspace=False, job_name="job",
+                pod_name=None, cancelled=False)
+
+    session._jobs = _StepJobRunner()
+    with pytest.raises(BackendCancelledError):
+        asyncio.run(session.execute(
+            ExecutionRequest(command="printf conformance-ok", step="dev")))

@@ -136,7 +136,8 @@ class ClusterGateway(Protocol):
                    timeout: float | None = None) -> None: ...
     def create_pod(self, manifest: Mapping[str, object]) -> None: ...
     def get_pod(self, name: str, namespace: str) -> PodState | None: ...
-    def list_pods(self, namespace: str, selector: str) -> tuple[PodState, ...]: ...
+    def list_pods(self, namespace: str, selector: str, *,
+                  timeout: float | None = None) -> tuple[PodState, ...]: ...
     def delete_pod(self, name: str, namespace: str, *,
                    timeout: float | None = None) -> None: ...
     def read_pod_log(self, name: str, namespace: str, *,
@@ -152,19 +153,26 @@ class ClusterGateway(Protocol):
     def replace_network_policy(self, manifest: Mapping[str, object]) -> None: ...
     def delete_network_policy(self, name: str, namespace: str, *,
                               timeout: float | None = None) -> None: ...
-    def get_network_policy(self, name: str, namespace: str) -> ResourceState | None: ...
+    def get_network_policy(self, name: str, namespace: str, *,
+                           timeout: float | None = None) -> ResourceState | None: ...
     def apply_config_map(self, manifest: Mapping[str, object]) -> None: ...
     def replace_config_map(self, manifest: Mapping[str, object]) -> None: ...
-    def delete_config_map(self, name: str, namespace: str) -> None: ...
-    def get_config_map(self, name: str, namespace: str) -> ResourceState | None: ...
+    def delete_config_map(self, name: str, namespace: str, *,
+                          timeout: float | None = None) -> None: ...
+    def get_config_map(self, name: str, namespace: str, *,
+                       timeout: float | None = None) -> ResourceState | None: ...
     def apply_service(self, manifest: Mapping[str, object]) -> None: ...
     def replace_service(self, manifest: Mapping[str, object]) -> None: ...
-    def delete_service(self, name: str, namespace: str) -> None: ...
-    def get_service(self, name: str, namespace: str) -> ResourceState | None: ...
+    def delete_service(self, name: str, namespace: str, *,
+                       timeout: float | None = None) -> None: ...
+    def get_service(self, name: str, namespace: str, *,
+                    timeout: float | None = None) -> ResourceState | None: ...
     def apply_deployment(self, manifest: Mapping[str, object]) -> None: ...
     def replace_deployment(self, manifest: Mapping[str, object]) -> None: ...
-    def delete_deployment(self, name: str, namespace: str) -> None: ...
-    def get_deployment(self, name: str, namespace: str) -> ResourceState | None: ...
+    def delete_deployment(self, name: str, namespace: str, *,
+                          timeout: float | None = None) -> None: ...
+    def get_deployment(self, name: str, namespace: str, *,
+                       timeout: float | None = None) -> ResourceState | None: ...
     def deployment_ready(self, name: str, namespace: str) -> bool: ...
     def create_secret(self, manifest: Mapping[str, object]) -> None: ...
     def get_secret(self, name: str, namespace: str) -> Mapping[str, str] | None: ...
@@ -422,10 +430,10 @@ class KubernetesClusterGateway:
                 return None
             raise BackendExecutionError("could not read the pod") from exc
 
-    def list_pods(self, namespace, selector):  # pragma: no cover - live only
+    def list_pods(self, namespace, selector, *, timeout=None):  # pragma: no cover
         pods = self._core.list_namespaced_pod(
             namespace, label_selector=selector,
-            _request_timeout=self._request_timeout)
+            _request_timeout=self._bound(timeout))
         return tuple(self._pod_state(pod) for pod in pods.items)
 
     def delete_pod(self, name, namespace, *, timeout=None):  # pragma: no cover
@@ -538,11 +546,11 @@ class KubernetesClusterGateway:
             raise BackendCleanupError(
                 f"could not delete NetworkPolicy {name!r}") from exc
 
-    def get_network_policy(self, name, namespace):  # pragma: no cover
+    def get_network_policy(self, name, namespace, *, timeout=None):  # pragma: no cover
         from kubernetes.client.rest import ApiException
         try:
             item = self._networking.read_namespaced_network_policy(
-                name, namespace, _request_timeout=self._request_timeout)
+                name, namespace, _request_timeout=self._bound(timeout))
         except ApiException as exc:
             if exc.status == 404:
                 return None
@@ -559,12 +567,13 @@ class KubernetesClusterGateway:
                       self._core.create_namespaced_config_map,
                       self._core.patch_namespaced_config_map, manifest)
 
-    def delete_config_map(self, name, namespace):  # pragma: no cover - live only
-        self._delete(self._core.delete_namespaced_config_map, name, namespace)
+    def delete_config_map(self, name, namespace, *, timeout=None):  # pragma: no cover
+        self._delete(self._core.delete_namespaced_config_map, name, namespace,
+                     timeout)
 
-    def get_config_map(self, name, namespace):  # pragma: no cover - live only
+    def get_config_map(self, name, namespace, *, timeout=None):  # pragma: no cover
         return self._get(self._core.read_namespaced_config_map, "ConfigMap",
-                         name, namespace)
+                         name, namespace, timeout)
 
     def apply_service(self, manifest):  # pragma: no cover - live only
         self.replace_service(manifest)
@@ -574,12 +583,13 @@ class KubernetesClusterGateway:
                       self._core.create_namespaced_service,
                       self._core.patch_namespaced_service, manifest)
 
-    def delete_service(self, name, namespace):  # pragma: no cover - live only
-        self._delete(self._core.delete_namespaced_service, name, namespace)
+    def delete_service(self, name, namespace, *, timeout=None):  # pragma: no cover
+        self._delete(self._core.delete_namespaced_service, name, namespace,
+                     timeout)
 
-    def get_service(self, name, namespace):  # pragma: no cover - live only
+    def get_service(self, name, namespace, *, timeout=None):  # pragma: no cover
         return self._get(self._core.read_namespaced_service, "Service",
-                         name, namespace)
+                         name, namespace, timeout)
 
     def apply_deployment(self, manifest):  # pragma: no cover - live only
         self.replace_deployment(manifest)
@@ -589,12 +599,13 @@ class KubernetesClusterGateway:
                       self._apps.create_namespaced_deployment,
                       self._apps.patch_namespaced_deployment, manifest)
 
-    def delete_deployment(self, name, namespace):  # pragma: no cover - live only
-        self._delete(self._apps.delete_namespaced_deployment, name, namespace)
+    def delete_deployment(self, name, namespace, *, timeout=None):  # pragma: no cover
+        self._delete(self._apps.delete_namespaced_deployment, name, namespace,
+                     timeout)
 
-    def get_deployment(self, name, namespace):  # pragma: no cover - live only
+    def get_deployment(self, name, namespace, *, timeout=None):  # pragma: no cover
         return self._get(self._apps.read_namespaced_deployment, "Deployment",
-                         name, namespace)
+                         name, namespace, timeout)
 
     def deployment_ready(self, name, namespace):  # pragma: no cover - live only
         from kubernetes.client.rest import ApiException
@@ -683,10 +694,11 @@ class KubernetesClusterGateway:
             raise BackendExecutionError(
                 f"{manifest.get('kind')} could not be updated") from exc
 
-    def _get(self, read, kind, name, namespace):  # pragma: no cover - live only
+    def _get(self, read, kind, name, namespace, timeout=None):  # pragma: no cover
         from kubernetes.client.rest import ApiException
         try:
-            item = read(name, namespace, _request_timeout=self._request_timeout)
+            item = read(name, namespace,
+                        _request_timeout=self._bound(timeout))
         except ApiException as exc:
             if exc.status == 404:
                 return None
@@ -694,10 +706,11 @@ class KubernetesClusterGateway:
         return ResourceState(kind=kind, name=item.metadata.name,
                              labels=dict(item.metadata.labels or {}))
 
-    def _delete(self, delete, name, namespace) -> None:  # pragma: no cover
+    def _delete(self, delete, name, namespace,
+                timeout=None) -> None:  # pragma: no cover
         from kubernetes.client.rest import ApiException
         try:
-            delete(name, namespace, _request_timeout=self._request_timeout)
+            delete(name, namespace, _request_timeout=self._bound(timeout))
         except ApiException as exc:
             if exc.status == 404:
                 return
@@ -714,7 +727,7 @@ class KubernetesClusterGateway:
             raise BackendConfigurationError(f"unknown resource kind {kind!r}")
         deadline = time.monotonic() + max(float(timeout), 0.0)
         while True:
-            if getter(name, namespace) is None:
+            if getter(name, namespace, timeout=timeout) is None:
                 return True
             if time.monotonic() >= deadline:
                 return False

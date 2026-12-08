@@ -97,3 +97,29 @@ def test_a_terminal_job_with_zero_lines_returns_empty_stdout(tmp_path):
         ExecutionRequest(command="printf conformance-ok", step="conformance")))
     assert result.exit_code == 0
     assert result.stdout == ""
+
+
+def test_overlapping_secrets_are_redacted_longest_first():
+    from fabriek_kubernetes.execution.logs import LogStreamer
+
+    for values in (["abc", "abcdef-secret"], ["abcdef-secret", "abc"]):
+        logs = LogStreamer()
+        logs.redact(values)
+        event = logs.emit("value abcdef-secret and abc")
+        assert "abcdef-secret" not in event.message
+        assert "def-secret" not in event.message
+        assert "abc" not in event.message
+        assert event.message == "value <redacted> and <redacted>"
+
+
+def test_a_later_registration_does_not_rewrite_a_retained_event():
+    from fabriek_kubernetes.execution.logs import LogStreamer
+
+    logs = LogStreamer()
+    first = logs.emit("value abcdef-secret")
+    logs.redact(["abcdef-secret"])
+    second = logs.emit("value abcdef-secret")
+    assert first.message == "value abcdef-secret"
+    assert second.message == "value <redacted>"
+    assert [event.message for event in logs.retained()] == [
+        first.message, second.message]

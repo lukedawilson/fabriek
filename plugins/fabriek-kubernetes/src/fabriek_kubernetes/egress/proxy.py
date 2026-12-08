@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 from fabriek.plugin import BackendCleanupError, BackendExecutionError
 
-from ..cluster.gateway import ClusterGateway
+from .. import teardown
+from ..cluster.gateway import ClusterGateway, ResourceState
 from ..manifests import ManifestRenderer
 from ..settings import KubernetesSettings
 from .profiles import EgressProfile
@@ -65,27 +66,42 @@ class EgressProxyInstaller:
     def prune(self, active_profiles: set[str]) -> tuple[str, ...]:
         """Delete proxy stacks whose profile label is not referenced.
 
-        ``active_profiles`` holds profile ``label_value`` strings, the same
-        value rendered into every proxy label and selector. A resource counts
-        as removed only after a get/list confirms the whole stack is absent.
+        ``active_profiles`` holds profile ``label_value`` strings. Every
+        resource for a name is grouped before filtering: if any sibling is
+        active the whole name is skipped, and otherwise every sibling must
+        carry the same non-empty profile label or the prune fails closed
+        before deleting anything.
         """
+        namespace = self._settings.namespace
         selector = "fabriek.io/role=egress-proxy"
-        resources = self._gateway.list_by_role(
-            self._settings.namespace, selector, "egress-proxy")
-        stale: dict[str, str] = {}
+        resources = self._gateway.list_by_role(namespace, selector,
+                                               "egress-proxy")
+        grouped: dict[str, list[ResourceState]] = {}
         for resource in resources:
-            if resource.labels.get("fabriek.io/profile") in active_profiles:
+            grouped.setdefault(resource.name, []).append(resource)
+        stale: dict[str, str] = {}
+        for name, items in grouped.items():
+            labels = {item.labels.get("fabriek.io/profile")
+                      for item in items}
+            if any(label in active_profiles for label in labels if label):
                 continue
-            stale[resource.name] = resource.kind
+            if len(labels) != 1 or None in labels or "" in labels:
+                raise BackendCleanupError(
+                    f"proxy stack {name!r} does not carry one consistent "
+                    "non-empty fabriek.io/profile label; refusing to prune it")
+            stale[name] = next(iter(labels))
+        if not stale:
+            return ()
+        deadline = time.monotonic() + self._settings.timeouts.cleanup_seconds
         removed: list[str] = []
         failures: list[str] = []
-        for name in stale:
+        for name, label in stale.items():
             try:
-                self._delete_stack(name)
+                self._delete_stack(name, label, namespace, deadline)
             except Exception as exc:
                 failures.append(f"{name}: {type(exc).__name__}: {exc}")
                 continue
-            if self._confirmed_absent(name):
+            if self._confirmed_absent(name, namespace, deadline):
                 removed.append(name)
             else:
                 failures.append(f"{name}: still present after deletion")
@@ -95,20 +111,46 @@ class EgressProxyInstaller:
                 + "; ".join(sorted(failures)))
         return tuple(removed)
 
-    def _delete_stack(self, name: str) -> None:
-        namespace = self._settings.namespace
-        self._gateway.delete_deployment(name, namespace)
-        self._gateway.delete_service(name, namespace)
-        self._gateway.delete_config_map(name, namespace)
-        self._gateway.delete_network_policy(name, namespace)
+    def _delete_stack(self, name: str, label: str, namespace: str,
+                      deadline: float) -> None:
+        def _call(action, *args) -> None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BackendCleanupError(
+                    f"the cleanup deadline expired before deleting {name!r}")
+            action(*args, timeout=min(remaining,
+                                      self._settings.timeouts.api_seconds))
 
-    def _confirmed_absent(self, name: str) -> bool:
-        deadline = time.monotonic() + self._settings.timeouts.cleanup_seconds
+        _call(self._gateway.delete_deployment, name, namespace)
+        selectors = [
+            f"fabriek.io/role=egress-proxy,"
+            f"fabriek.io/profile={label}",
+        ]
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            raise BackendCleanupError(
+                f"the cleanup deadline expired before waiting for {name!r} "
+                "proxy pods")
+        remaining = teardown.wait_for_pods_absent(
+            self._gateway, namespace, selectors, deadline,
+            call_timeout=min(budget, self._settings.timeouts.api_seconds))
+        if remaining:
+            raise BackendCleanupError(
+                f"proxy pods for {name!r} did not terminate before the "
+                "cleanup deadline; preserving the Service, ConfigMap, and "
+                "NetworkPolicy")
+        _call(self._gateway.delete_service, name, namespace)
+        _call(self._gateway.delete_config_map, name, namespace)
+        _call(self._gateway.delete_network_policy, name, namespace)
+
+    def _confirmed_absent(self, name: str, namespace: str,
+                          deadline: float) -> bool:
         for kind in _KINDS:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
+            per_call = min(remaining, self._settings.timeouts.api_seconds)
             if not self._gateway.wait_for_absent(
-                    kind, name, self._settings.namespace, remaining):
+                    kind, name, namespace, per_call):
                 return False
         return True

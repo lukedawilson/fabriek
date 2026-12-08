@@ -20,9 +20,13 @@ class LogStreamer:
         self._changed: asyncio.Event | None = None
 
     def redact(self, values: Iterable[str]) -> None:
+        changed = False
         for value in values:
             if value and value not in self._redactions:
                 self._redactions.append(value)
+                changed = True
+        if changed:
+            self._redactions.sort(key=len, reverse=True)
 
     def scrub(self, message: str) -> str:
         scrubbed = message

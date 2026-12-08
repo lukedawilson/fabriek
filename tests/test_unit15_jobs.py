@@ -145,9 +145,9 @@ def test_a_pending_pod_is_waited_for_until_ready(tmp_path):
             super().__init__()
             self.calls = 0
 
-        def list_pods(self, namespace, selector):
+        def list_pods(self, namespace, selector, *, timeout=None):
             self.calls += 1
-            pods = super().list_pods(namespace, selector)
+            pods = super().list_pods(namespace, selector, timeout=timeout)
             if self.calls < 3 and pods:
                 pod = pods[0]
                 return (PodState(name=pod.name, namespace=pod.namespace,
@@ -176,7 +176,7 @@ def test_a_terminal_job_without_a_pod_fails_loudly(tmp_path):
             return JobState(name=name, namespace=namespace, succeeded=1,
                             conditions=(("Complete", ""),))
 
-        def list_pods(self, namespace, selector):
+        def list_pods(self, namespace, selector, *, timeout=None):
             return ()
 
     gateway = _NoPod()

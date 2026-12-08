@@ -158,6 +158,16 @@ def _safe_hardlink(linkname: str, workspace: Path,
     return normalized
 
 
+
+def _ancestor_paths(rel: str) -> tuple[str, ...]:
+    parts = rel.split("/")
+    return tuple("/".join(parts[:index]) for index in range(1, len(parts)))
+
+
+def _parent_rel(rel: str) -> str:
+    parts = rel.split("/")
+    return "/".join(parts[:-1])
+
 class ExportMirror:
     def plan(self, workspace: str, policy: WorkspacePolicy, *,
              baseline: tuple[BaselineEntry, ...] = ()) -> ExportPlan:
@@ -183,7 +193,7 @@ class ExportMirror:
         staging = Path(plan.staging_dir)
         try:
             staged = self._stage(archive, plan, staging)
-            operations = self._operations(staged, plan, workspace)
+            operations = self._preflight_operations(staged, plan, workspace)
             deletions, skipped = self._baseline_deletions(staged, plan,
                                                           workspace)
             changed = self._apply_operations(
@@ -257,15 +267,193 @@ class ExportMirror:
                 "the exported archive is not a valid tar stream") from exc
         return tuple(staged)
 
-    def _operations(self, staged: tuple[StagedEntry, ...], plan: ExportPlan,
-                    workspace: Path) -> list[StagedEntry]:
+    def _preflight_operations(self, staged: tuple[StagedEntry, ...],
+                              plan: ExportPlan,
+                              workspace: Path) -> list[StagedEntry]:
+        """Validate the complete operation graph before any replacement."""
         policy = plan.policy
         assert policy is not None
-        operations: list[StagedEntry] = []
+        entries: dict[str, StagedEntry] = {}
+        symlinks: dict[str, str] = {}
+        hardlinks: dict[str, str] = {}
+        files: set[str] = set()
         for entry in staged:
+            if entry.rel in entries:
+                raise BackendConfigurationError(
+                    f"export archive declares {entry.rel!r} more than once")
+            entries[entry.rel] = entry
+            if entry.kind == "symlink":
+                symlinks[entry.rel] = entry.linkname or ""
+            elif entry.kind == "hardlink":
+                hardlinks[entry.rel] = entry.linkname or ""
+            elif entry.kind == "file":
+                files.add(entry.rel)
+        implied_dirs: set[str] = set()
+        for rel in entries:
+            implied_dirs.update(_ancestor_paths(rel))
+        link_rels = set(symlinks) | set(hardlinks)
+        for rel in entries:
+            for ancestor in _ancestor_paths(rel):
+                if ancestor in link_rels:
+                    raise BackendConfigurationError(
+                        f"export path {rel!r} lies under the same-set link "
+                        f"{ancestor!r}")
+            if rel in implied_dirs:
+                raise BackendConfigurationError(
+                    f"export path {rel!r} is both a link or file and a "
+                    "directory needed by the operation set")
+        for entry in entries.values():
             _resolve_target(workspace, entry.rel, policy)
-            operations.append(entry)
-        return operations
+        for rel, linkname in symlinks.items():
+            target = workspace / rel
+            _safe_link(target, linkname, workspace, policy)
+            resolved = self._resolve_virtual(
+                symlinks, hardlinks, files, _parent_rel(rel), linkname,
+                follow_final=True, stack=(rel,))
+            self._validate_virtual_target(workspace, policy, resolved)
+        for rel, source in hardlinks.items():
+            self._validate_hardlink_source(
+                source, symlinks, hardlinks, files, workspace, policy,
+                stack=(rel,))
+        return list(entries.values())
+
+    def _resolve_virtual(self, symlinks: dict[str, str],
+                         hardlinks: dict[str, str], files: set[str],
+                         base_dir: str, target: str, *,
+                         follow_final: bool,
+                         stack: tuple[str, ...]) -> str:
+        """Resolve a path against the virtual post-operation namespace."""
+        if target.startswith("/"):
+            raise BackendConfigurationError(
+                f"symlink target {target!r} is absolute")
+        current: list[str] = base_dir.split("/") if base_dir else []
+        parts = target.split("/")
+        index = 0
+        while index < len(parts):
+            part = parts[index]
+            index += 1
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not current:
+                    raise BackendConfigurationError(
+                        f"path {target!r} escapes the workspace")
+                current.pop()
+                continue
+            candidate = "/".join([*current, part])
+            if (candidate in symlinks
+                    and (index < len(parts) or follow_final)):
+                if candidate in stack:
+                    raise BackendConfigurationError(
+                        f"symlink cycle across {candidate!r}")
+                linked = self._resolve_virtual(
+                    symlinks, hardlinks, files, _parent_rel(candidate),
+                    symlinks[candidate], follow_final=True,
+                    stack=(*stack, candidate))
+                parts = (linked.split("/") if linked else []) + parts[index:]
+                index = 0
+                current = []
+                continue
+            current.append(part)
+        return "/".join(current)
+
+    def _validate_virtual_target(self, workspace: Path,
+                                 policy: WorkspacePolicy,
+                                 resolved: str) -> None:
+        root = workspace.resolve()
+        if any(part == ".." for part in resolved.split("/")):
+            raise BackendConfigurationError(
+                f"export path {resolved!r} traverses outside the workspace")
+        candidate = (workspace / resolved) if resolved else workspace
+        try:
+            relative = candidate.resolve().relative_to(root)
+        except (ValueError, OSError) as exc:
+            raise BackendConfigurationError(
+                f"export path {resolved!r} escapes the workspace") from exc
+        if resolved and policy.is_excluded(relative.as_posix()):
+            raise BackendConfigurationError(
+                f"export path {resolved!r} points into an excluded path")
+
+    def _validate_hardlink_source(self, source: str,
+                                  symlinks: dict[str, str],
+                                  hardlinks: dict[str, str],
+                                  files: set[str], workspace: Path,
+                                  policy: WorkspacePolicy,
+                                  stack: tuple[str, ...]) -> None:
+        resolved = self._resolve_virtual(
+            symlinks, hardlinks, files, "", source, follow_final=True,
+            stack=())
+        self._validate_virtual_target(workspace, policy, resolved)
+        if resolved in files:
+            if not policy.is_export_path(resolved) or policy.is_excluded(
+                    resolved):
+                raise BackendConfigurationError(
+                    f"hard link source {source!r} is outside the write policy")
+            return
+        if resolved in hardlinks:
+            if resolved in stack:
+                raise BackendConfigurationError(
+                    f"hard link cycle across {resolved!r}")
+            self._validate_hardlink_source(
+                hardlinks[resolved], symlinks, hardlinks, files, workspace,
+                policy, stack=(*stack, resolved))
+            return
+        path = workspace / resolved
+        if path.is_symlink():
+            try:
+                real = path.resolve()
+                real_rel = real.relative_to(workspace.resolve()).as_posix()
+            except (ValueError, OSError) as exc:
+                raise BackendConfigurationError(
+                    f"hard link source {source!r} escapes the workspace") from exc
+            if real.is_dir():
+                raise BackendExecutionError(
+                    f"hard link {source!r} targets a directory")
+            if not real.is_file():
+                raise BackendExecutionError(
+                    f"hard link source {source!r} is unavailable")
+            if not policy.is_export_path(real_rel) or policy.is_excluded(
+                    real_rel):
+                raise BackendConfigurationError(
+                    f"hard link source {source!r} resolves outside the write "
+                    "policy")
+            return
+        if path.is_dir():
+            raise BackendExecutionError(
+                f"hard link {source!r} targets a directory")
+        if not path.is_file():
+            raise BackendExecutionError(
+                f"hard link {source!r} is unavailable")
+        if not policy.is_export_path(resolved) or policy.is_excluded(resolved):
+            raise BackendConfigurationError(
+                f"hard link source {source!r} is outside the write policy")
+
+    @staticmethod
+    def _ordered_hardlinks(
+            operations: list[StagedEntry]) -> list[StagedEntry]:
+        entries = {entry.rel: entry for entry in operations
+                   if entry.kind == "hardlink"}
+        order: list[StagedEntry] = []
+        visited: set[str] = set()
+        visiting: set[str] = set()
+
+        def visit(rel: str) -> None:
+            if rel in visited:
+                return
+            if rel in visiting:
+                raise BackendConfigurationError(
+                    f"hard link cycle across {rel!r}")
+            visiting.add(rel)
+            source = entries[rel].linkname or ""
+            if source in entries:
+                visit(source)
+            visiting.discard(rel)
+            visited.add(rel)
+            order.append(entries[rel])
+
+        for rel in entries:
+            visit(rel)
+        return order
 
     def _baseline_deletions(self, staged: tuple[StagedEntry, ...],
                             plan: ExportPlan,
@@ -336,19 +524,24 @@ class ExportMirror:
             os.replace(temp_name, target)
             changed = True
         for entry in operations:
+            if entry.kind != "symlink":
+                continue
             target, _ = _resolve_target(workspace, entry.rel, policy)
-            if entry.kind == "symlink":
-                _safe_link(target, entry.linkname, workspace, policy)
-                changed |= self._apply_symlink(workspace, entry)
-            elif entry.kind == "hardlink":
-                _resolve_target(workspace, entry.linkname, policy)
-                _safe_hardlink(entry.linkname, workspace, policy)
-                changed |= self._apply_hardlink(workspace, entry)
-            elif entry.kind == "file":
-                if target.is_file() and normalise_mode(
-                        target.lstat().st_mode) != entry.mode:
-                    os.chmod(target, entry.mode)
-                    changed = True
+            _safe_link(target, entry.linkname, workspace, policy)
+            changed |= self._apply_symlink(workspace, entry)
+        for entry in self._ordered_hardlinks(operations):
+            target, _ = _resolve_target(workspace, entry.rel, policy)
+            _resolve_target(workspace, entry.linkname, policy)
+            _safe_hardlink(entry.linkname, workspace, policy)
+            changed |= self._apply_hardlink(workspace, entry)
+        for entry in operations:
+            if entry.kind != "file":
+                continue
+            target, _ = _resolve_target(workspace, entry.rel, policy)
+            if target.is_file() and normalise_mode(
+                    target.lstat().st_mode) != entry.mode:
+                os.chmod(target, entry.mode)
+                changed = True
         for rel in deletions:
             target, _ = _resolve_target(workspace, rel, policy)
             if target.is_symlink() or target.is_file():
@@ -375,6 +568,8 @@ class ExportMirror:
             raise BackendExecutionError(
                 f"hard link {entry.rel!r} targets unavailable path "
                 f"{entry.linkname!r}")
+        if source.is_symlink():
+            source = source.resolve()
         if target.exists() and os.path.samefile(target, source):
             return False
         if target.is_symlink() or target.is_file():

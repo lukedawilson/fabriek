@@ -7,16 +7,18 @@ export a preserved run, and a baseline inventory. It never records credentials.
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import json
 import os
-import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from fabriek.plugin import BackendExecutionError
+from fabriek.plugin import BackendConfigurationError, BackendExecutionError
 
+from . import teardown
 from .cluster.gateway import ClusterGateway
 from .identity import ResourceIdentity
 from .settings import KubernetesSettings
@@ -101,6 +103,7 @@ def _age_seconds(entry: LedgerEntry) -> float:
 class RecoveryLedger:
     def __init__(self, state_dir: str) -> None:
         self._root = Path(state_dir) / "fabriek-kubernetes" / "ledger"
+        self._locks: dict[str, int] = {}
 
     def _path(self, scope: str) -> Path:
         return self._root / f"{scope}.json"
@@ -144,66 +147,92 @@ class RecoveryLedger:
             pass
 
     def acquire_scope(self, scope: str) -> None:
-        """Atomic create-exclusive lock plus an in-process guard."""
-        self._root.mkdir(parents=True, exist_ok=True)
+        """Take a persistent POSIX advisory lock held for the scope lifetime.
+
+        The descriptor stays open, the file is never unlinked, and the OS
+        releases the lock when the process exits. Contention is an execution
+        error; a lock primitive that cannot work here is a configuration error.
+        """
+        self._ensure_root()
         with _LOCK_GUARD:
             if scope in _PROCESS_LOCKS:
                 raise BackendExecutionError(
                     f"scope {scope!r} is already held by this process")
-            lock = self._lock_path(scope)
-            while True:
-                handle, temp_name = tempfile.mkstemp(
-                    dir=str(self._root), prefix=".scope-", suffix=".tmp")
-                try:
-                    with os.fdopen(handle, "w", encoding="utf-8") as temp:
-                        temp.write(str(os.getpid()))
-                        temp.flush()
-                        os.fsync(temp.fileno())
-                    try:
-                        os.link(temp_name, lock)
-                    except FileExistsError:
-                        owner = self._read_pid(lock)
-                        if owner is None:
-                            raise BackendExecutionError(
-                                f"scope {scope!r} lock owner is unreadable; "
-                                "refusing to steal it")
-                        if owner != os.getpid() and _pid_alive(owner):
-                            raise BackendExecutionError(
-                                f"scope {scope!r} is held by a live process "
-                                f"{owner}; refusing to share it")
-                        if owner == os.getpid():
-                            raise BackendExecutionError(
-                                f"scope {scope!r} is already held by this "
-                                "process")
-                        try:
-                            lock.unlink()
-                        except FileNotFoundError:
-                            pass
-                        continue
-                finally:
-                    try:
-                        os.unlink(temp_name)
-                    except FileNotFoundError:
-                        pass
-                _PROCESS_LOCKS.add(scope)
-                return
+        lock = self._lock_path(scope)
+        descriptor = self._open_lock(lock)
+        try:
+            self._flock(descriptor, lock)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with _LOCK_GUARD:
+            _PROCESS_LOCKS.add(scope)
+        self._locks[scope] = descriptor
 
     def release_scope(self, scope: str) -> None:
+        descriptor = self._locks.pop(scope, None)
+        if descriptor is None:
+            return
         with _LOCK_GUARD:
             _PROCESS_LOCKS.discard(scope)
-            lock = self._lock_path(scope)
-            if not lock.is_file():
-                return
-            owner = self._read_pid(lock)
-            if owner == os.getpid():
-                lock.unlink(missing_ok=True)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            os.close(descriptor)
+
+    def _ensure_root(self) -> None:
+        try:
+            self._root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._translate_lock_error(exc, self._root, "create the lock directory")
+
+    def _open_lock(self, lock: Path) -> int:
+        try:
+            return os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError as exc:
+            self._translate_lock_error(exc, lock, "open the scope lock")
+        raise AssertionError("unreachable")
+
+    def _flock(self, descriptor: int, lock: Path) -> None:
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno == errno.EINTR:
+                    continue
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise BackendExecutionError(
+                        f"scope lock {str(lock)!r} is held by another process; "
+                        "refusing to share it") from exc
+                self._translate_lock_error(exc, lock, "lock the scope")
+        try:
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, str(os.getpid()).encode("ascii"))
+        except OSError:
+            pass
 
     @staticmethod
-    def _read_pid(lock: Path) -> int | None:
-        try:
-            return int(lock.read_text("utf-8").strip())
-        except (OSError, ValueError):
-            return None
+    def _translate_lock_error(exc: OSError, path: Path, action: str) -> None:
+        transient = {errno.EMFILE, errno.ENFILE, errno.ENOMEM}
+        configuration = {errno.EACCES, errno.ENOLCK}
+        if hasattr(errno, "ENOTSUP"):
+            configuration.add(errno.ENOTSUP)
+        if hasattr(errno, "EOPNOTSUPP"):
+            configuration.add(errno.EOPNOTSUPP)
+        if exc.errno in transient:
+            raise BackendExecutionError(
+                f"could not {action} at {str(path)!r}: transient resource "
+                "exhaustion; retry the operation") from exc
+        if exc.errno in configuration:
+            raise BackendConfigurationError(
+                f"could not {action} at {str(path)!r}: {exc.strerror or exc}; "
+                "the state directory must be on a local POSIX filesystem with "
+                "working advisory locks") from exc
+        raise BackendExecutionError(
+            f"could not {action} at {str(path)!r}: {exc}") from exc
 
 
 def _pid_alive(pid: int) -> bool:
@@ -223,23 +252,6 @@ class OrphanReaper:
         self._identity = identity
         self._ledger = ledger
         self._settings = settings
-
-    def _wait_pods_absent(self, namespace: str, identity: ResourceIdentity,
-                          deadline: float) -> None:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise BackendExecutionError(
-                    "orphan workload pods did not terminate before the "
-                    "cleanup deadline; preserving the NetworkPolicy and PVC")
-            remaining_pods: list[str] = []
-            for role in ("step", "provision", "transfer"):
-                remaining_pods.extend(
-                    pod.name for pod in self._gateway.list_pods(
-                        namespace, identity.selector(role=role)))
-            if not remaining_pods:
-                return
-            time.sleep(min(0.2, remaining))
 
     def reap(self, *, abandon: bool = False) -> OrphanReport:
         entry = self._ledger.load(self._identity.scope)
@@ -283,10 +295,16 @@ class OrphanReaper:
             for pod in self._gateway.list_pods(
                     namespace, identity.selector(role=role)):
                 _delete(pod.name, self._gateway.delete_pod, pod.name, namespace)
-        try:
-            self._wait_pods_absent(namespace, identity, deadline)
-        except BackendExecutionError as exc:
-            failed.append(str(exc))
+        selectors = [identity.selector(role=role)
+                     for role in ("step", "provision", "transfer")]
+        remaining = teardown.wait_for_pods_absent(
+            self._gateway, namespace, selectors, deadline,
+            call_timeout=self._settings.timeouts.api_seconds)
+        if remaining:
+            raise BackendExecutionError(
+                "orphan workload pods did not terminate before the cleanup "
+                "deadline; preserving the Secrets, NetworkPolicy, and PVC: "
+                + ", ".join(sorted(remaining)))
         for secret in self._gateway.list_by_role(
                 namespace, identity.selector(), "secret"):
             _delete(secret.name, self._gateway.delete_secret, secret.name,
@@ -297,6 +315,10 @@ class OrphanReaper:
                 f"{entry.scope!r}: " + ", ".join(sorted(failed)))
         netpol = identity.name("netpol")
         _delete(netpol, self._gateway.delete_network_policy, netpol, namespace)
+        if failed:
+            raise BackendExecutionError(
+                f"could not reap the isolation resource for scope "
+                f"{entry.scope!r}: " + ", ".join(sorted(failed)))
         if entry.pvc_name:
             _delete(entry.pvc_name, self._gateway.delete_pvc, entry.pvc_name,
                     namespace)

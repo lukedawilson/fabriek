@@ -93,7 +93,13 @@ class.
 The seed excludes `.git`, gitignored paths, declared caches, the state-dir
 prefix, and sync-excludes. Export runs before a host-side action that reads the
 workspace (`commit`) and again at run end. It applies only the policy's declared
-writable paths and never touches `.git`.
+writable paths and never touches `.git`. Every archive member is validated
+against the complete operation graph before any workspace file is replaced: a
+duplicate path, a path-shape conflict, a symlink cycle, or a hard-link cycle is
+a configuration error, and a missing or unavailable hard-link source is an
+execution error. A hard link whose source is a regular file outside the
+declared write paths now rejects the whole export with a configuration error;
+this is a deliberate write-policy tightening.
 
 ## Egress profiles
 
@@ -144,9 +150,19 @@ failure. Proxy resources are profile-scoped and are never deleted by a run.
 
 Abandonment deletes the PVC and ledger only after the ordered teardown of Jobs,
 pods, and Secrets succeeds. A failed workload teardown preserves the PVC and
-the ledger, and the command reports failure rather than success. Maintenance
-commands acquire the scope lock before reading the ledger and hold it through
-cleanup; a live process or an active Job owns the scope and is refused.
+the ledger, and the command reports failure rather than success. A failed
+NetworkPolicy deletion also preserves the PVC, and proxy pruning deletes the
+NetworkPolicy only after the proxy pods are gone. Maintenance commands acquire
+the scope lock before reading the ledger and hold it through cleanup; a live
+process or an active Job owns the scope and is refused.
+
+The scope lock is a POSIX advisory lock (`fcntl.flock`) on a persistent file
+under the state directory. The descriptor stays open for the scope lifetime and
+the OS releases the lock when the process exits, so no dead-owner reclamation is
+needed. The plugin never unlinks the lock file. The state directory must live on
+a local POSIX filesystem with working advisory locks; network filesystems that
+silently ignore advisory locks are unsupported. macOS, Linux, and WSL2 are
+supported; native Windows is not.
 
 The plugin-owned operator CLI is a local terminal command. It accepts a JSON
 `backend_config` file with `--config` and never imports Fabriek internals:
@@ -166,8 +182,12 @@ matrix. `labels` adds operator labels to the run-scoped resources.
 `egress prune` considers a profile live when it appears in an existing
 NetworkPolicy pod selector or in the configured catalog, and it reports a proxy
 stack removed only after a get/list confirms the Deployment, Service,
-ConfigMap, and NetworkPolicy are gone. A deletion failure is reported as a
-failure, never as a removal.
+ConfigMap, and NetworkPolicy are gone. It deletes the Deployment first, waits
+for the profile's proxy pods to disappear, then deletes the Service and
+ConfigMap, with the NetworkPolicy last; a Service or ConfigMap failure preserves
+the NetworkPolicy. A stack without one consistent non-empty
+`fabriek.io/profile` label fails closed before any deletion, and a deletion
+failure is reported as a failure, never as a removal.
 
 ## Troubleshooting
 

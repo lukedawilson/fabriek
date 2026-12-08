@@ -405,11 +405,14 @@ class KubernetesBackendSession:
                 outcome = await self._jobs.run(spec)
         finally:
             self._executing = False
+        if self._cancelled:
+            raise BackendCancelledError(
+                f"execution for step {request.step!r} was cancelled while the "
+                "Job was in flight")
         if outcome.cancelled:
             raise BackendCancelledError(
                 f"execution for step {request.step!r} was cancelled")
-        if not self._cancelled:
-            self._status = "prepared"
+        self._status = "prepared"
         self._logs.emit(
             f"execute finished: exit={outcome.exit_code!r} "
             f"timed_out={outcome.timed_out}", step=request.step,
