@@ -26,9 +26,11 @@ def _settings(**overrides):
 class _Factory:
     def __init__(self):
         self.received = None
+        self.request_timeout = None
 
-    def create(self, credentials):
+    def create(self, credentials, *, request_timeout=None):
         self.received = credentials
+        self.request_timeout = request_timeout
         return object()
 
 

@@ -7,10 +7,12 @@ only: it never decides a verdict, retry, route, or run state.
 
 from __future__ import annotations
 
+import asyncio
 import posixpath
 import sys
+import time
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from fabriek.plugin import (
     BackendCancelledError,
@@ -29,31 +31,28 @@ from fabriek.plugin import (
 )
 
 from .cleanup import CleanupCoordinator, CleanupPlan
-from .cluster.gateway import ClusterGateway, PermissionCheck
+from .cluster.gateway import ClusterGateway
 from .credentials import ClusterCredentials
 from .egress.network_policy import NetworkPolicyFactory
-from .egress.profiles import EgressProfileCatalog
+from .egress.profiles import EgressProfile, EgressProfileCatalog
 from .egress.proxy import EgressProxyInstaller
 from .execution.jobs import JobOutcome, JobSpec, StepJobRunner
 from .execution.logs import LogStreamer
 from .identity import ResourceIdentity
 from .manifests import ManifestRenderer
-from .recovery import LedgerEntry, OrphanReaper, RecoveryLedger
+from .recovery import (
+    LedgerEntry,
+    OrphanReaper,
+    RecoveryLedger,
+    validate_recorded_settings,
+)
+from .security import permission_matrix
 from .settings import KubernetesSettings
-from .workspace.archive import ArchivePlan, WorkspaceArchive
+from .workspace.archive import ArchivePlan, BaselineEntry, WorkspaceArchive
 from .workspace.export import ExportMirror
 from .workspace.policy import MountDeclaration, WorkspacePolicy, workspace_has_files
 from .workspace.transfer import WorkspaceTransfer
 from .workspace.volume import RunVolume
-
-_REQUIRED_PERMISSIONS = (
-    PermissionCheck("create", "batch", "jobs"),
-    PermissionCheck("create", "", "pods"),
-    PermissionCheck("create", "", "persistentvolumeclaims"),
-    PermissionCheck("create", "", "secrets"),
-    PermissionCheck("create", "networking.k8s.io", "networkpolicies"),
-    PermissionCheck("create", "apps", "deployments"),
-)
 
 
 def _mirror(message: str) -> None:
@@ -87,6 +86,9 @@ class KubernetesBackendSession:
         self._cancelled = False
         self._closed = False
         self._status = ""
+        self._baseline: tuple[BaselineEntry, ...] = ()
+        self._execution_secret: str | None = None
+        self._profile: EgressProfile | None = None
         self._bare = policy.empty and not workspace_has_files(open_request.workspace)
 
     def _wire(self, identity: ResourceIdentity) -> None:
@@ -126,7 +128,9 @@ class KubernetesBackendSession:
             raise BackendExecutionError(
                 "kubernetes session is not prepared; call prepare() first")
 
-    def _record_ledger(self) -> None:
+    def _record_ledger(self, secret_name: str | None = None) -> None:
+        if secret_name is not None:
+            self._execution_secret = secret_name
         if self._bare:
             return
         entry = LedgerEntry(
@@ -142,6 +146,17 @@ class KubernetesBackendSession:
                        "network_policy": self._identity.name("netpol")},
             export_completed=self._volume.export_completed,
             abandoned=self._volume.abandoned,
+            execution_secret=self._execution_secret,
+            workspace_mount_path=self._settings.workspace_mount_path,
+            transfer_image=self._settings.transfer_image,
+            egress_profile=self._settings.egress_profile,
+            baseline=[asdict(item) for item in self._baseline],
+            settings={
+                "namespace": self._settings.namespace,
+                "workspace_mount_path": self._settings.workspace_mount_path,
+                "transfer_image": self._settings.transfer_image,
+                "egress_profile": self._settings.egress_profile,
+            },
         )
         self._ledger.save(entry)
 
@@ -162,7 +177,7 @@ class KubernetesBackendSession:
             raise BackendConfigurationError(
                 f"namespace {self._settings.namespace!r} must be labelled "
                 "pod-security.kubernetes.io/enforce=restricted")
-        results = self._gateway.check_permissions(_REQUIRED_PERMISSIONS)
+        results = self._gateway.check_permissions(permission_matrix())
         for result in results:
             if not result.allowed:
                 check = result.check
@@ -183,20 +198,25 @@ class KubernetesBackendSession:
                 adopted = self._recover_scope()
             self._preflight()
             profile = self._catalog.default()
+            self._profile = profile if profile.targets else None
             if not adopted:
                 plan = self._plan_archive(workspace)
+                self._baseline = self._local_baseline(workspace)
                 self._volume.ensure(self._archive.estimate_bytes(plan))
             if profile.targets:
                 self._proxy.ensure(profile)
                 self._logs.emit(
                     f"proxy ready: {profile.name}",
                     payload={"profile": profile.name})
-            self._netpol.apply(profile)
+            self._netpol.apply(self._profile)
             self._logs.emit("network policy applied")
             if not adopted:
                 if plan.entries:
                     stream = self._archive.open_seed_stream(plan)
-                    self._transfer.seed(plan, stream)
+                    try:
+                        self._transfer.seed(plan, stream)
+                    finally:
+                        stream.close()
                     self._logs.emit(
                         f"seed complete: {len(plan.entries)} entries",
                         payload={"entries": len(plan.entries)})
@@ -213,6 +233,9 @@ class KubernetesBackendSession:
         self._logs.emit("prepare complete")
         return self._prepared
 
+    def _local_baseline(self, workspace: str) -> tuple[BaselineEntry, ...]:
+        return self._archive.plan_local(workspace, self._policy).baseline
+
     def _recover_scope(self) -> bool:
         """Adopt an active prior Job or reap/preserve a recorded scope.
 
@@ -222,12 +245,13 @@ class KubernetesBackendSession:
         entry = self._ledger.load(self._identity.scope)
         if entry is None or entry.session == self._identity.session:
             return False
+        validate_recorded_settings(
+            entry, self._settings, self._open_request.workspace)
         adopted_identity = ResourceIdentity.from_ledger(
             entry, entry.namespace)
         active = next(
             (state for state in self._gateway.list_jobs(
-                self._settings.namespace,
-                adopted_identity.selector(role="step"))
+                entry.namespace, adopted_identity.selector(role="step"))
              if not state.terminal), None)
         if active is not None:
             if entry.export_completed or entry.abandoned:
@@ -252,6 +276,12 @@ class KubernetesBackendSession:
     def _adopt(self, entry: LedgerEntry, identity: ResourceIdentity) -> None:
         self._adopt_entry = entry
         self._identity = identity
+        if self._settings.namespace != entry.namespace:
+            self._settings = replace(self._settings,
+                                     namespace=entry.namespace)
+        self._baseline = tuple(
+            BaselineEntry(**item) for item in entry.baseline or ())
+        self._execution_secret = entry.execution_secret
         self._wire(identity)
         self._volume.pvc_name = entry.pvc_name
         self._volume.job_started = True
@@ -259,12 +289,7 @@ class KubernetesBackendSession:
         self._volume.abandoned = entry.abandoned
 
     async def _prepare_failed(self) -> None:
-        if self._volume.job_started:
-            return
-        try:
-            self._volume.delete()
-        except Exception:
-            pass
+        # A failed prepare preserves the PVC: the workspace contract owns it.
         if not self._bare:
             self._ledger.release_scope(self._identity.scope)
 
@@ -287,7 +312,9 @@ class KubernetesBackendSession:
         spec = JobSpec(
             command=command, step=None, execution=0, role="provision",
             mounts=(MountDeclaration(path=".", mode="rw"),),
-            env=dict(env), timeout_seconds=self._settings.timeouts.provision_seconds)
+            env=dict(env),
+            timeout_seconds=self._settings.timeouts.provision_seconds,
+            egress_profile=self._profile)
         outcome = await self._jobs.run(spec)
         if outcome.cancelled:
             raise BackendCancelledError("provision was cancelled")
@@ -341,9 +368,13 @@ class KubernetesBackendSession:
 
     async def execute(self, request: ExecutionRequest) -> BackendResult:
         self._ensure_prepared()
+        if self._closed:
+            raise BackendCancelledError("session is closed")
         if self._cancelled:
             raise BackendCancelledError("execution cancelled before it started")
-        self._catalog.resolve_for_request(request, self._settings.egress_profile)
+        profile = self._catalog.resolve_for_request(
+            request, self._settings.egress_profile)
+        self._profile = profile if profile.targets else None
         mounts = self._policy.mounts_for_step(request.step)
         cwd = self._container_cwd(request, mounts)
         self._execution += 1
@@ -353,7 +384,7 @@ class KubernetesBackendSession:
             command=request.command, step=request.step,
             execution=self._execution, role="step", mounts=mounts,
             env=dict(request.env), cwd=cwd, timeout_seconds=request.timeout,
-            step_label=request.step or "")
+            step_label=request.step or "", egress_profile=self._profile)
         try:
             if self._adopt_entry is not None:
                 adopted = self._active_adopted_job(request.step)
@@ -362,7 +393,8 @@ class KubernetesBackendSession:
                         "the adopted scope has no active Job for the requested "
                         f"step {request.step!r}; refusing to start new work on "
                         "a preserved workspace")
-                outcome = await self._jobs.attach(adopted, spec)
+                outcome = await self._jobs.attach(
+                    adopted, spec, self._adopt_entry.execution_secret)
             else:
                 outcome = await self._jobs.run(spec)
         finally:
@@ -397,7 +429,14 @@ class KubernetesBackendSession:
                 "export cannot run while an execution is in flight")
         self._logs.emit("export started")
         archive = self._transfer.export(self._policy)
-        plan = self._mirror.plan(self._open_request.workspace, self._policy)
+        if not archive.complete:
+            archive.close()
+            raise BackendExecutionError(
+                "the exported archive is incomplete; the workspace is "
+                "preserved and export is not marked complete")
+        plan = self._mirror.plan(
+            self._open_request.workspace, self._policy,
+            baseline=self._baseline)
         report = self._mirror.apply(archive, plan)
         self._volume.record_export_completed()
         self._record_ledger()
@@ -429,6 +468,17 @@ class KubernetesBackendSession:
         self._closed = True
         self._logs.emit("cleanup started")
         try:
+            if self._executing:
+                try:
+                    await self._jobs.cancel_active("close")
+                except Exception as exc:
+                    self._logs.emit(
+                        f"close cancel failed: {type(exc).__name__}",
+                        level="error")
+                deadline = time.monotonic() + \
+                    self._settings.timeouts.cleanup_seconds
+                while self._executing and time.monotonic() < deadline:
+                    await asyncio.sleep(0.05)
             if self._prepared is None:
                 self._logs.emit("cleanup complete")
                 return

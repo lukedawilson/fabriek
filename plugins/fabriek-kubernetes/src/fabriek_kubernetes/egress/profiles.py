@@ -23,7 +23,8 @@ from fabriek.plugin import (
 from ..settings import KubernetesSettings
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_CLUSTER_SUFFIXES = (".svc", ".svc.cluster.local", ".cluster.local", ".local")
+_CLUSTER_SUFFIXES = (".svc", ".svc.cluster.local", ".cluster.local", ".local",
+                     ".internal")
 _METADATA_IPS = {ipaddress.ip_address("169.254.169.254"),
                  ipaddress.ip_address("fd00:ec2::254")}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -44,6 +45,11 @@ class EgressProfile:
     digest: str
     proxy_image: str
     proxy_port: int
+
+    @property
+    def label_value(self) -> str:
+        """A Kubernetes-label-sized value (labels cap at 63 characters)."""
+        return self.digest[:32]
 
 
 def _reject(target: str, reason: str) -> None:
@@ -83,6 +89,14 @@ def _parse_target(spec: str) -> EgressTarget:
         _reject(spec, "loopback is not allowed")
     if address.is_link_local:
         _reject(spec, "link-local is not allowed")
+    if address.is_private:
+        _reject(spec, "private addresses are not allowed")
+    if address.is_multicast:
+        _reject(spec, "multicast addresses are not allowed")
+    if address.is_unspecified:
+        _reject(spec, "unspecified addresses are not allowed")
+    if not address.is_global:
+        _reject(spec, "non-global addresses are not allowed")
     if address in _METADATA_IPS:
         _reject(spec, "the cloud metadata address is not allowed")
     if address.version == 6:

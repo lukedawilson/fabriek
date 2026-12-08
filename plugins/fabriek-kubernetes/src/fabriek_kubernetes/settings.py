@@ -96,8 +96,12 @@ class Timeouts:
     provision_seconds: float = 1800.0
     transfer_seconds: float = 1800.0
     log_idle_seconds: float = 120.0
+    log_eof_grace_seconds: float = 30.0
+    pod_start_seconds: float = 300.0
+    proxy_ready_seconds: float = 180.0
     cleanup_seconds: float = 120.0
     orphan_seconds: float = 600.0
+    api_seconds: float = 30.0
 
 
 @dataclass(frozen=True)

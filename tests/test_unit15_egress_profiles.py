@@ -86,6 +86,48 @@ def test_a_profile_with_targets_requires_a_proxy_image():
 
 
 def test_digest_changes_with_targets():
-    first = profile_digest("p", ())
-    second = profile_digest("p", ())
-    assert first == second
+    from fabriek_kubernetes.egress.profiles import EgressTarget
+
+    assert profile_digest("p", ()) == profile_digest("p", ())
+    a = (EgressTarget(host="a.example", port=443),)
+    b = (EgressTarget(host="b.example", port=443),)
+    assert profile_digest("p", a) != profile_digest("p", b)
+    assert profile_digest("p", a) != profile_digest("p", ())
+    assert profile_digest("q", a) != profile_digest("p", a)
+
+
+def test_label_value_is_label_sized_and_stable():
+    settings = _settings(egress_profiles={"internet": ["example.com:443"]})
+    profile = EgressProfileCatalog.from_settings(settings).get("internet")
+    assert len(profile.label_value) <= 63
+    assert len(profile.label_value) == 32
+    assert len(profile.digest) == 64
+    assert profile.label_value == profile.digest[:32]
+
+
+@pytest.mark.parametrize("target", [
+    "10.0.0.1",
+    "192.168.1.1",
+    "172.16.0.1",
+    "fd00::1",
+    "fe80::1",
+    "224.0.0.1",
+    "255.255.255.255",
+    "0.0.0.0",
+    "::",
+    "100.64.0.1",
+    "example.internal",
+    "api.internal",
+])
+def test_private_multicast_unspecified_and_internal_are_rejected(target):
+    with pytest.raises(BackendConfigurationError):
+        EgressProfileCatalog.from_settings(_settings(
+            egress_profiles={"bad": [target]}))
+
+
+def test_public_ip_literal_is_accepted():
+    catalog = EgressProfileCatalog.from_settings(_settings(
+        egress_profiles={"internet": ["93.184.216.34:80"]}))
+    profile = catalog.get("internet")
+    assert profile.targets[0].host == "93.184.216.34"
+    assert profile.targets[0].port == 80

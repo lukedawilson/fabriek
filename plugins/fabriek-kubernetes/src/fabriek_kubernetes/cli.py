@@ -10,31 +10,24 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from fabriek.plugin import BackendError, PluginConfig
 
 from .cleanup import CleanupCoordinator
-from .cluster.gateway import PermissionCheck
+from .cluster.gateway import KubernetesClientFactory
 from .credentials import ClientFactory, CredentialResolver
 from .egress.profiles import EgressProfileCatalog
 from .egress.proxy import EgressProxyInstaller
 from .identity import ResourceIdentity
-from .recovery import LedgerEntry, RecoveryLedger
+from .recovery import LedgerEntry, RecoveryLedger, validate_recorded_settings
+from .security import permission_matrix
 from .settings import KubernetesSettings, SettingsResolver
 from .workspace.export import ExportMirror
 from .workspace.policy import WorkspacePolicyDecoder
 from .workspace.transfer import WorkspaceTransfer
 from .workspace.volume import RunVolume
-
-_PERMISSION_CHECKS = (
-    PermissionCheck("create", "batch", "jobs"),
-    PermissionCheck("create", "", "pods"),
-    PermissionCheck("create", "", "persistentvolumeclaims"),
-    PermissionCheck("create", "", "secrets"),
-    PermissionCheck("create", "networking.k8s.io", "networkpolicies"),
-    PermissionCheck("create", "apps", "deployments"),
-)
 
 
 class OperatorCli:
@@ -110,12 +103,12 @@ class OperatorCli:
         else:
             psa = facts.psa_enforced
             if psa == "restricted":
-                print(f"PASS namespace psa: restricted")
+                print("PASS namespace psa: restricted")
             else:
                 print(f"FAIL namespace psa: {psa or 'unset'}")
                 failures += 1
         try:
-            results = gateway.check_permissions(_PERMISSION_CHECKS)
+            results = gateway.check_permissions(permission_matrix())
         except Exception as exc:
             print(f"FAIL permissions: {type(exc).__name__}")
             failures += 1
@@ -142,6 +135,18 @@ class OperatorCli:
             print(f"{job.namespace}/{job.name}")
         return 0
 
+    def _scope_guard(self, gateway, ledger: RecoveryLedger, scope: str,
+                     entry: LedgerEntry) -> None:
+        identity = ResourceIdentity.from_ledger(entry, entry.namespace)
+        for role in ("step", "provision"):
+            active = [state for state in gateway.list_jobs(
+                entry.namespace, identity.selector(role=role))
+                if not state.terminal]
+            if active:
+                raise BackendError(
+                    f"scope {scope!r} has an active Job {active[0].name!r}; "
+                    "cancel it before maintenance")
+
     def export_workspace(self, config: dict | None, scope: str,
                          state_dir: str | None = None) -> int:
         gateway, settings = self._resolve(config)
@@ -149,19 +154,43 @@ class OperatorCli:
             print("FAIL scope is required")
             return 1
         ledger = self._ledger_for(state_dir)
-        entry = ledger.load(scope)
-        if entry is None:
-            print(f"FAIL no preserved workspace recorded for scope {scope}")
-            return 1
-        identity = ResourceIdentity.from_ledger(entry, entry.namespace)
-        policy = WorkspacePolicyDecoder().from_snapshot(entry.policy)
-        archive = WorkspaceTransfer(gateway, settings, identity).export(policy)
-        mirror = ExportMirror()
-        report = mirror.apply(archive, mirror.plan(entry.workspace, policy))
-        print(f"exported={report.exported} {report.detail}")
-        entry.export_completed = True
-        ledger.save(entry)
-        return self._delete_preserved(gateway, settings, ledger, entry, identity)
+        ledger.acquire_scope(scope)
+        try:
+            entry = ledger.load(scope)
+            if entry is None:
+                print(f"FAIL no preserved workspace recorded for scope {scope}")
+                return 1
+            validate_recorded_settings(entry, settings)
+            self._scope_guard(gateway, ledger, scope, entry)
+            identity = ResourceIdentity.from_ledger(entry, entry.namespace)
+            entry_settings = replace(
+                settings, namespace=entry.namespace,
+                workspace_mount_path=(
+                    entry.workspace_mount_path
+                    or settings.workspace_mount_path),
+                transfer_image=entry.transfer_image or settings.transfer_image,
+                egress_profile=(
+                    entry.egress_profile or settings.egress_profile))
+            policy = WorkspacePolicyDecoder().from_snapshot(entry.policy)
+            archive = WorkspaceTransfer(
+                gateway, entry_settings, identity).export(policy)
+            if not archive.complete:
+                archive.close()
+                print("FAIL the exported archive is incomplete; preserving "
+                      "the recorded workspace")
+                return 1
+            mirror = ExportMirror()
+            baseline = tuple(
+                _baseline_entry(item) for item in (entry.baseline or ()))
+            report = mirror.apply(archive, mirror.plan(
+                entry.workspace, policy, baseline=baseline))
+            print(f"exported={report.exported} {report.detail}")
+            entry.export_completed = True
+            ledger.save(entry)
+            return self._delete_preserved(
+                gateway, entry_settings, ledger, entry, identity)
+        finally:
+            ledger.release_scope(scope)
 
     def abandon_workspace(self, config: dict | None, scope: str,
                           state_dir: str | None = None) -> int:
@@ -170,20 +199,52 @@ class OperatorCli:
             print("FAIL scope is required")
             return 1
         ledger = self._ledger_for(state_dir)
-        entry = ledger.load(scope)
-        if entry is None:
-            print(f"FAIL no preserved workspace recorded for scope {scope}")
-            return 1
-        entry.abandoned = True
-        ledger.save(entry)
-        identity = ResourceIdentity.from_ledger(entry, entry.namespace)
-        return self._delete_preserved(gateway, settings, ledger, entry, identity)
+        ledger.acquire_scope(scope)
+        try:
+            entry = ledger.load(scope)
+            if entry is None:
+                print(f"FAIL no preserved workspace recorded for scope {scope}")
+                return 1
+            validate_recorded_settings(entry, settings)
+            self._scope_guard(gateway, ledger, scope, entry)
+            identity = ResourceIdentity.from_ledger(entry, entry.namespace)
+            entry_settings = replace(
+                settings, namespace=entry.namespace,
+                workspace_mount_path=(
+                    entry.workspace_mount_path
+                    or settings.workspace_mount_path),
+                transfer_image=entry.transfer_image or settings.transfer_image,
+                egress_profile=(
+                    entry.egress_profile or settings.egress_profile))
+            volume = RunVolume(gateway, entry_settings, identity)
+            volume.pvc_name = entry.pvc_name
+            volume.job_started = True
+            volume.export_completed = entry.export_completed
+            volume.abandoned = True
+            coordinator = CleanupCoordinator(
+                gateway, identity, volume, entry_settings)
+            plan = coordinator.plan(
+                job_started=True, export_completed=entry.export_completed,
+                abandoned=True)
+            try:
+                report = coordinator.execute(plan)
+            except BackendError as exc:
+                print(f"FAIL cleanup: {exc}; the PVC and ledger are preserved")
+                return 1
+            ledger.clear(entry.scope)
+            print(f"deleted {len(report.deleted)} resources")
+            return 0
+        finally:
+            ledger.release_scope(scope)
 
     def _delete_preserved(self, gateway, settings: KubernetesSettings,
                           ledger: RecoveryLedger, entry: LedgerEntry,
                           identity: ResourceIdentity) -> int:
         volume = RunVolume(gateway, settings, identity)
         volume.pvc_name = entry.pvc_name
+        volume.job_started = True
+        volume.export_completed = entry.export_completed
+        volume.abandoned = entry.abandoned
         coordinator = CleanupCoordinator(gateway, identity, volume, settings)
         plan = coordinator.plan(
             job_started=True,
@@ -192,7 +253,7 @@ class OperatorCli:
         try:
             report = coordinator.execute(plan)
         except BackendError as exc:
-            print(f"FAIL cleanup: {exc}")
+            print(f"FAIL cleanup: {exc}; the PVC and ledger are preserved")
             return 1
         ledger.clear(entry.scope)
         print(f"deleted {len(report.deleted)} resources")
@@ -201,13 +262,22 @@ class OperatorCli:
     def prune_egress(self, config: dict | None) -> int:
         gateway, settings = self._resolve(config)
         catalog = EgressProfileCatalog.from_settings(settings)
-        active = {catalog.get(name).digest for name in catalog.names()}
+        active = {catalog.get(name).label_value for name in catalog.names()}
+        live = gateway.network_policy_profile_values(settings.namespace)
+        active |= live
         removed = EgressProxyInstaller(gateway, settings).prune(active)
         if not removed:
             print("egress prune: no unreferenced profiles")
         else:
             print(f"egress prune: removed {', '.join(removed)}")
         return 0
+
+
+def _baseline_entry(item):
+    from .workspace.archive import BaselineEntry
+    if isinstance(item, BaselineEntry):
+        return item
+    return BaselineEntry(**item)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -224,8 +294,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                   file=sys.stderr)
             return 1
         config = loaded
-    return OperatorCli(state_dir=getattr(args, "state_dir", None)).main(
-        argv, config)
+    return OperatorCli(
+        client_factory=KubernetesClientFactory(),
+        state_dir=getattr(args, "state_dir", None)).main(argv, config)
 
 
 def _build_parser() -> argparse.ArgumentParser:

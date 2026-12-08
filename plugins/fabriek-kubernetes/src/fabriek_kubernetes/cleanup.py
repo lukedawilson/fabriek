@@ -2,11 +2,14 @@
 
 Deletion runs only when the workspace may be discarded: no Job has started, a
 successful export followed the last change, or the operator abandoned it.
-Preservation is a successful safety outcome, not a cleanup failure.
+Preservation is a successful safety outcome, not a cleanup failure. Workload
+resources are deleted before isolation and storage, and a workload failure
+stops the teardown before the NetworkPolicy and PVC.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 from fabriek.plugin import BackendCleanupError
@@ -81,39 +84,51 @@ class CleanupCoordinator:
     def execute(self, plan: CleanupPlan) -> CleanupReport:
         if plan.preserve:
             return CleanupReport(preserved=plan.preserve)
+        namespace = self._settings.namespace
+        budget = self._settings.timeouts.cleanup_seconds
+        deadline = time.monotonic() + budget
         deleted: list[str] = []
         failures: dict[str, str] = {}
-        jobs, pods, secrets = self._resources()
-        namespace = self._settings.namespace
-        for job in jobs:
-            self._deleting(job, namespace, deleted, failures,
-                           self._gateway.delete_job)
-        for pod in pods:
-            self._deleting(pod, namespace, deleted, failures,
-                           self._gateway.delete_pod)
-        for secret in secrets:
-            self._deleting(secret, namespace, deleted, failures,
-                           self._gateway.delete_secret)
-        self._deleting(self._identity.name("netpol"), namespace, deleted,
-                       failures, self._gateway.delete_network_policy)
-        if self._volume.pvc_name in plan.delete:
+
+        def _remaining() -> float:
+            return deadline - time.monotonic()
+
+        def _step(name: str, action, *args) -> bool:
+            remaining = _remaining()
+            if remaining <= 0:
+                failures[name] = "cleanup deadline exceeded"
+                return False
+            per_call = min(remaining, self._settings.timeouts.api_seconds)
             try:
-                self._volume.delete()
-                deleted.append(self._volume.pvc_name)
+                action(*args, timeout=per_call)
             except Exception as exc:
-                failures[self._volume.pvc_name] = str(exc)
+                failures[name] = str(exc)
+                return False
+            deleted.append(name)
+            return True
+
+        jobs, _pods, _secrets = self._resources()
+        for job in jobs:
+            _step(job, self._gateway.delete_job, job, namespace)
+        _jobs, pods, _secrets = self._resources()
+        for pod in pods:
+            _step(pod, self._gateway.delete_pod, pod, namespace)
+        _jobs, _pods, secrets = self._resources()
+        for secret in secrets:
+            _step(secret, self._gateway.delete_secret, secret, namespace)
+        if failures:
+            detail = "; ".join(f"{name}: {reason}"
+                               for name, reason in sorted(failures.items()))
+            raise BackendCleanupError(
+                f"workload teardown failed for {detail}; preserving the "
+                "NetworkPolicy and PVC")
+        netpol = self._identity.name("netpol")
+        _step(netpol, self._gateway.delete_network_policy, netpol, namespace)
+        if self._volume.pvc_name in plan.delete:
+            if _step(self._volume.pvc_name, self._volume.delete):
+                pass
         if failures:
             detail = "; ".join(f"{name}: {reason}"
                                for name, reason in sorted(failures.items()))
             raise BackendCleanupError(f"cleanup failed for {detail}")
         return CleanupReport(deleted=tuple(deleted))
-
-    @staticmethod
-    def _deleting(name: str, namespace: str, deleted: list[str],
-                  failures: dict[str, str], delete) -> None:
-        try:
-            delete(name, namespace)
-        except Exception as exc:
-            failures[name] = str(exc)
-        else:
-            deleted.append(name)

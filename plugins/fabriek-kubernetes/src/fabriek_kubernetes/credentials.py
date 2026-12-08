@@ -42,7 +42,8 @@ class ClusterCredentials:
 class ClientFactory(Protocol):
     """Build a cluster gateway from resolved credentials."""
 
-    def create(self, credentials: ClusterCredentials) -> object: ...
+    def create(self, credentials: ClusterCredentials, *,
+               request_timeout: float | None = None) -> object: ...
 
 
 class CredentialResolver:
@@ -94,7 +95,9 @@ class CredentialResolver:
                 "no Kubernetes client factory is configured; install the "
                 "pinned kubernetes client or inject one")
         try:
-            return self._client_factory.create(credentials)
+            return self._client_factory.create(
+                credentials,
+                request_timeout=settings.timeouts.api_seconds)
         except BackendAuthenticationError:
             raise
         except Exception as exc:

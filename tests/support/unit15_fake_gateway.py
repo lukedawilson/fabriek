@@ -1,14 +1,16 @@
 """In-memory ClusterGateway for unit-15 tests.
 
 This is a test-only double of the plugin's external cluster boundary. It models
-PVCs, Jobs, pods, logs, exec tar streams, NetworkPolicies, and Secrets so the
-production session, Job runner, transfer, and cleanup paths run unchanged.
+PVCs, Jobs, pods, logs, exec tar streams, NetworkPolicies, Deployments,
+Services, ConfigMaps, and Secrets so the production session, Job runner,
+transfer, and cleanup paths run unchanged.
 """
 
 from __future__ import annotations
 
 import io
 import tarfile
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import BinaryIO
@@ -50,6 +52,8 @@ class FakeJob:
     deleted: bool = False
     active: bool = False
     log_lines: list[str] = field(default_factory=list)
+    pod_ready: bool = True
+    secret_name: str | None = None
 
 
 class FakeClusterGateway:
@@ -59,12 +63,18 @@ class FakeClusterGateway:
         self.pods: dict[tuple[str, str], PodState] = {}
         self.secrets: dict[tuple[str, str], dict[str, str]] = {}
         self.network_policies: dict[tuple[str, str], dict[str, str]] = {}
+        self.network_policy_manifests: dict[
+            tuple[str, str], dict[str, object]] = {}
         self.deployments: dict[str, dict[str, object]] = {}
         self.services: dict[str, dict[str, object]] = {}
         self.config_maps: dict[str, dict[str, object]] = {}
         self.volume: dict[str, bytes] = {}
         self.namespace_labels = {"pod-security.kubernetes.io/enforce": "restricted"}
         self.deleted: list[str] = []
+        self.deployment_ready_names: set[str] = set()
+        self.request_timeout: float | None = None
+        self.delete_timeouts: dict[str, float | None] = {}
+        self._pod_labels_cache: dict[tuple[str, str], dict[str, str]] = {}
 
     # namespace and discovery
     def server_version(self) -> str:
@@ -93,7 +103,9 @@ class FakeClusterGateway:
     def get_pvc(self, name: str, namespace: str) -> PvcState | None:
         return self.pvcs.get((namespace, name))
 
-    def delete_pvc(self, name: str, namespace: str) -> None:
+    def delete_pvc(self, name: str, namespace: str, *,
+                   timeout: float | None = None) -> None:
+        self.delete_timeouts[f"pvc:{name}"] = timeout
         self.pvcs.pop((namespace, name), None)
         self.deleted.append(f"pvc:{name}")
 
@@ -120,16 +132,25 @@ class FakeClusterGateway:
             outcome = "failed"
         else:
             outcome = "succeeded"
+        secret_ref = None
+        env_from = container.get("envFrom") or []
+        if env_from:
+            secret_ref = env_from[0].get("secretRef", {}).get("name")
         job = FakeJob(name=meta["name"], namespace=meta["namespace"],
                       command=command, role=container["name"], labels=labels,
                       pod_name=pod_name, outcome=outcome,
                       active=outcome == "pending",
                       log_lines=["conformance-ok"] if outcome == "succeeded"
-                      and "printf" in command else [command])
+                      and "printf" in command else [command],
+                      secret_name=secret_ref)
         self.jobs[(meta["namespace"], meta["name"])] = job
+        pod_labels = dict(labels)
+        pod_labels["job-name"] = meta["name"]
         self.pods[(meta["namespace"], pod_name)] = PodState(
             name=pod_name, namespace=meta["namespace"],
-            phase="Running" if outcome == "pending" else "Succeeded")
+            phase="Running" if outcome == "pending" else "Succeeded",
+            ready=True)
+        self._pod_labels_cache[(meta["namespace"], pod_name)] = pod_labels
 
     def get_job(self, name: str, namespace: str) -> JobState | None:
         job = self.jobs.get((namespace, name))
@@ -142,9 +163,11 @@ class FakeClusterGateway:
             conditions = (("Complete", ""),)
         elif job.outcome == "failed":
             conditions = (("Failed", ""),)
+        pod_present = (namespace, job.pod_name) in self.pods
         return JobState(name=name, namespace=namespace, active=job.active,
                         succeeded=succeeded, failed=failed,
-                        pod_name=job.pod_name, conditions=conditions)
+                        pod_name=job.pod_name if pod_present else None,
+                        conditions=conditions)
 
     def list_jobs(self, namespace: str, selector: str) -> tuple[JobState, ...]:
         states = []
@@ -159,23 +182,60 @@ class FakeClusterGateway:
         return tuple(states)
 
     def delete_job(self, name: str, namespace: str, *,
-                   propagation: str = "Foreground") -> None:
+                   propagation: str = "Foreground",
+                   timeout: float | None = None) -> None:
+        self.delete_timeouts[f"job:{name}"] = timeout
         job = self.jobs.get((namespace, name))
         if job is not None:
             job.deleted = True
             job.active = False
             self.pods.pop((namespace, job.pod_name), None)
+            self._pod_labels_cache.pop((namespace, job.pod_name), None)
         self.deleted.append(f"job:{name}")
+        self.wait_for_pods_gone(namespace, name)
+
+    def wait_for_pods_gone(self, namespace: str, job_name: str) -> None:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            remaining = [
+                name for (ns, name), labels in self._pod_labels_cache.items()
+                if ns == namespace and labels.get("job-name") == job_name
+            ]
+            if not remaining:
+                return
+            for name in remaining:
+                self.pods.pop((namespace, name), None)
+                self._pod_labels_cache.pop((namespace, name), None)
+            time.sleep(0.01)
 
     def create_pod(self, manifest: Mapping[str, object]) -> None:
         meta = manifest["metadata"]
+        labels = _labels(manifest)
         self.pods[(meta["namespace"], meta["name"])] = PodState(
-            name=meta["name"], namespace=meta["namespace"], phase="Running")
+            name=meta["name"], namespace=meta["namespace"], phase="Running",
+            ready=True)
+        self._pod_labels_cache[(meta["namespace"], meta["name"])] = labels
+
+
+    def drop_pod(self, name: str, namespace: str) -> None:
+        """Remove a pod's visible state without recording a deletion."""
+        self.pods.pop((namespace, name), None)
+        self._pod_labels_cache.pop((namespace, name), None)
+
+    def set_pod_not_ready(self, name: str, namespace: str) -> None:
+        pod = self.pods.get((namespace, name))
+        if pod is not None:
+            self.pods[(namespace, name)] = PodState(
+                name=pod.name, namespace=pod.namespace, phase="Pending",
+                container_statuses=pod.container_statuses, ready=False)
 
     def get_pod(self, name: str, namespace: str) -> PodState | None:
         return self.pods.get((namespace, name))
 
     def _pod_labels(self, name: str, namespace: str) -> dict[str, str]:
+        cached = self._pod_labels_cache.get((namespace, name))
+        if cached is not None:
+            return cached
         for job in self.jobs.values():
             if job.pod_name == name and job.namespace == namespace:
                 return job.labels
@@ -190,8 +250,12 @@ class FakeClusterGateway:
                 result.append(pod)
         return tuple(result)
 
-    def delete_pod(self, name: str, namespace: str) -> None:
-        self.pods.pop((namespace, name), None)
+    def delete_pod(self, name: str, namespace: str, *,
+                   timeout: float | None = None) -> None:
+        self.delete_timeouts[f"pod:{name}"] = timeout
+        if self.pods.pop((namespace, name), None) is None:
+            return
+        self._pod_labels_cache.pop((namespace, name), None)
         self.deleted.append(f"pod:{name}")
 
     # logs and streams
@@ -205,7 +269,10 @@ class FakeClusterGateway:
 
     def exec_stream(self, pod: str, namespace: str, *, container: str,
                     command: Sequence[str], stdin: BinaryIO | None = None,
-                    stdout: BinaryIO | None = None, timeout: float) -> int:
+                    stdout: BinaryIO | None = None,
+                    stderr: BinaryIO | None = None, timeout: float) -> int:
+        self.last_exec = {"pod": pod, "command": list(command),
+                          "timeout": timeout}
         command = [part for part in command if not part.startswith("--exclude=")]
         command = [part for part in command if part != "tar"]
         if "-x" in command:
@@ -222,8 +289,12 @@ class FakeClusterGateway:
         if "-c" in command:
             buffer = io.BytesIO()
             with tarfile.open(fileobj=buffer, mode="w") as tar:
+                # Mirror GNU/busybox tar's `-C dir .` member naming.
+                root = tarfile.TarInfo(".")
+                root.type = tarfile.DIRTYPE
+                tar.addfile(root)
                 for rel, data in sorted(self.volume.items()):
-                    info = tarfile.TarInfo(rel)
+                    info = tarfile.TarInfo(f"./{rel}")
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
             if stdout is not None:
@@ -233,30 +304,86 @@ class FakeClusterGateway:
 
     # policy and support resources
     def apply_network_policy(self, manifest: Mapping[str, object]) -> None:
-        meta = manifest["metadata"]
-        self.network_policies[(meta["namespace"], meta["name"])] = _labels(manifest)
+        self.replace_network_policy(manifest)
 
-    def delete_network_policy(self, name: str, namespace: str) -> None:
-        self.network_policies.pop((namespace, name), None)
+    def replace_network_policy(self, manifest: Mapping[str, object]) -> None:
+        meta = manifest["metadata"]
+        key = (meta["namespace"], meta["name"])
+        self.network_policies[key] = _labels(manifest)
+        self.network_policy_manifests[key] = dict(manifest)
+
+    def delete_network_policy(self, name: str, namespace: str, *,
+                              timeout: float | None = None) -> None:
+        self.delete_timeouts[f"netpol:{name}"] = timeout
+        if self.network_policies.pop((namespace, name), None) is None:
+            return
+        self.network_policy_manifests.pop((namespace, name), None)
         self.deleted.append(f"netpol:{name}")
 
+    def get_network_policy(self, name: str, namespace: str):
+        labels = self.network_policies.get((namespace, name))
+        if labels is None:
+            return None
+        return ResourceState(kind="NetworkPolicy", name=name, labels=labels)
+
     def apply_config_map(self, manifest: Mapping[str, object]) -> None:
+        self.replace_config_map(manifest)
+
+    def replace_config_map(self, manifest: Mapping[str, object]) -> None:
         self.config_maps[manifest["metadata"]["name"]] = dict(manifest)
 
     def delete_config_map(self, name: str, namespace: str) -> None:
-        self.config_maps.pop(name, None)
+        if self.config_maps.pop(name, None) is None:
+            return
+        self.deleted.append(f"configmap:{name}")
+
+    def get_config_map(self, name: str, namespace: str):
+        item = self.config_maps.get(name)
+        if item is None:
+            return None
+        return ResourceState(kind="ConfigMap", name=name,
+                             labels=_labels(item))
 
     def apply_service(self, manifest: Mapping[str, object]) -> None:
+        self.replace_service(manifest)
+
+    def replace_service(self, manifest: Mapping[str, object]) -> None:
         self.services[manifest["metadata"]["name"]] = dict(manifest)
 
     def delete_service(self, name: str, namespace: str) -> None:
-        self.services.pop(name, None)
+        if self.services.pop(name, None) is None:
+            return
+        self.deleted.append(f"service:{name}")
+
+    def get_service(self, name: str, namespace: str):
+        item = self.services.get(name)
+        if item is None:
+            return None
+        return ResourceState(kind="Service", name=name, labels=_labels(item))
 
     def apply_deployment(self, manifest: Mapping[str, object]) -> None:
-        self.deployments[manifest["metadata"]["name"]] = dict(manifest)
+        self.replace_deployment(manifest)
+
+    def replace_deployment(self, manifest: Mapping[str, object]) -> None:
+        name = manifest["metadata"]["name"]
+        self.deployments[name] = dict(manifest)
+        self.deployment_ready_names.add(name)
 
     def delete_deployment(self, name: str, namespace: str) -> None:
-        self.deployments.pop(name, None)
+        if self.deployments.pop(name, None) is None:
+            return
+        self.deployment_ready_names.discard(name)
+        self.deleted.append(f"deployment:{name}")
+
+    def get_deployment(self, name: str, namespace: str):
+        item = self.deployments.get(name)
+        if item is None:
+            return None
+        return ResourceState(kind="Deployment", name=name,
+                             labels=_labels(item))
+
+    def deployment_ready(self, name: str, namespace: str) -> bool:
+        return name in self.deployment_ready_names
 
     def create_secret(self, manifest: Mapping[str, object]) -> None:
         meta = manifest["metadata"]
@@ -265,26 +392,71 @@ class FakeClusterGateway:
             "data": dict(manifest.get("stringData", {})),
         }
 
-    def delete_secret(self, name: str, namespace: str) -> None:
-        self.secrets.pop((namespace, name), None)
+    def get_secret(self, name: str, namespace: str):
+        record = self.secrets.get((namespace, name))
+        if record is None:
+            return None
+        return dict(record["data"])
+
+    def delete_secret(self, name: str, namespace: str, *,
+                      timeout: float | None = None) -> None:
+        self.delete_timeouts[f"secret:{name}"] = timeout
+        if self.secrets.pop((namespace, name), None) is None:
+            return
         self.deleted.append(f"secret:{name}")
+
+    def network_policy_profile_values(self, namespace: str) -> set[str]:
+        values: set[str] = set()
+        for (ns, _name), manifest in self.network_policy_manifests.items():
+            if ns != namespace:
+                continue
+            spec = manifest.get("spec", {})
+            for rule in spec.get("egress", []):
+                for peer in rule.get("to", []):
+                    labels = (peer.get("podSelector", {})
+                              .get("matchLabels", {}))
+                    value = labels.get("fabriek.io/profile")
+                    if value:
+                        values.add(value)
+        return values
+
+    def wait_for_absent(self, kind: str, name: str, namespace: str,
+                        timeout: float) -> bool:
+        getter = {
+            "Deployment": self.get_deployment,
+            "Service": self.get_service,
+            "ConfigMap": self.get_config_map,
+            "NetworkPolicy": self.get_network_policy,
+        }[kind]
+        return getter(name, namespace) is None
 
     def list_by_role(self, namespace: str, selector: str,
                      role: str) -> tuple[ResourceState, ...]:
+        result: list[ResourceState] = []
         if role == "egress-proxy":
-            result = []
-            for name, manifest in self.deployments.items():
-                labels = _labels(manifest)
-                if manifest["metadata"]["namespace"] != namespace:
+            for kind, store in (("Deployment", self.deployments),
+                                ("Service", self.services),
+                                ("ConfigMap", self.config_maps)):
+                for name, manifest in store.items():
+                    labels = _labels(manifest)
+                    if manifest["metadata"].get("namespace") != namespace:
+                        continue
+                    if labels.get("fabriek.io/role") != role:
+                        continue
+                    if not _matches(selector, labels):
+                        continue
+                    result.append(ResourceState(kind=kind, name=name,
+                                                labels=labels))
+            for (ns, name), labels in self.network_policies.items():
+                if ns != namespace:
                     continue
                 if labels.get("fabriek.io/role") != role:
                     continue
                 if not _matches(selector, labels):
                     continue
-                result.append(ResourceState(kind="Deployment", name=name,
+                result.append(ResourceState(kind="NetworkPolicy", name=name,
                                             labels=labels))
             return tuple(result)
-        result = []
         for (ns, name), record in self.secrets.items():
             if ns != namespace:
                 continue
@@ -299,6 +471,8 @@ class FakeClusterGateway:
 
 def fake_client_factory(gateway: FakeClusterGateway):
     class _Factory:
-        def create(self, credentials):
+        def create(self, credentials, *, request_timeout=None):
+            gateway.request_timeout = request_timeout
             return gateway
+
     return _Factory()

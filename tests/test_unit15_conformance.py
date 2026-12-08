@@ -46,3 +46,16 @@ def test_missing_credential_hook_raises_authentication_error(config):
         client_factory=fake_client_factory(FakeClusterGateway()))
     with pytest.raises(BackendAuthenticationError):
         provider.conformance_missing_credential()
+
+
+def test_api_timeout_setting_reaches_the_client_factory(config):
+    gateway = FakeClusterGateway()
+    config = dict(config, timeouts={"api_seconds": 12})
+    provider = KubernetesBackendProvider(
+        client_factory=fake_client_factory(gateway))
+    from fabriek.plugin import BackendOpenRequest
+
+    provider.open(BackendOpenRequest(
+        run_id="run", workspace="/workspace", state_dir="/state",
+        config=PluginConfig(config)))
+    assert gateway.request_timeout == 12

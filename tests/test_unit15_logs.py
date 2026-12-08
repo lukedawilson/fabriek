@@ -74,3 +74,26 @@ def test_fail_surfaces_the_error_on_the_stream():
         assert "broken stream" in str(error)
     else:  # pragma: no cover
         raise AssertionError("a failed stream must raise")
+
+
+def test_a_terminal_job_with_zero_lines_returns_empty_stdout(tmp_path):
+    gateway = FakeClusterGateway()
+    workspace = tmp_path / "workspace"
+    state = tmp_path / "state"
+    session, _ = open_session(
+        gateway, tmp_path, workspace_files={"a.txt": "x"},
+        workspace_policy=policy(workspace, state))
+    asyncio.run(session.prepare(
+        PrepareRequest(workspace=str(workspace), state_dir=str(state))))
+    original = gateway.create_job
+
+    def silence(manifest):
+        original(manifest)
+        name = manifest["metadata"]["name"]
+        gateway.jobs[("fabriek", name)].log_lines = []
+
+    gateway.create_job = silence
+    result = asyncio.run(session.execute(
+        ExecutionRequest(command="printf conformance-ok", step="conformance")))
+    assert result.exit_code == 0
+    assert result.stdout == ""

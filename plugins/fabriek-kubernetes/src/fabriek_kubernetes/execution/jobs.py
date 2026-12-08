@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from fabriek.plugin import BackendExecutionError
 
 from ..cluster.gateway import ClusterGateway, JobState
+from ..errors import BackendStreamError
 from ..identity import ResourceIdentity
 from ..manifests import JobSpec, ManifestRenderer
 from ..settings import KubernetesSettings
@@ -24,8 +25,8 @@ from .logs import LogStreamer
 
 #: How often the bounded wait polls the Job state.
 _POLL_SECONDS = 0.05
-#: Upper bound on waiting for a freshly created Job pod to appear.
-_POD_READY_SECONDS = 30.0
+
+JobStartedCallback = Callable[[str | None], None]
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class JobHandle:
     namespace: str
     pod_name: str | None
     step: str | None
+    secret_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,7 @@ class StepJobRunner:
                  identity: ResourceIdentity, volume: RunVolume,
                  logs: LogStreamer,
                  renderer: ManifestRenderer | None = None,
-                 on_job_started: Callable[[], None] | None = None) -> None:
+                 on_job_started: JobStartedCallback | None = None) -> None:
         self._gateway = gateway
         self._settings = settings
         self._identity = identity
@@ -66,64 +68,69 @@ class StepJobRunner:
         self._cancelled = False
         self._execution = 0
 
-    def active_job(self) -> JobHandle | None:
-        return self._active
-
-    def find_active(self, step: str | None) -> JobState | None:
-        """Return a non-terminal adopted Job for ``step``, if any."""
-        selector = self._identity.selector(role="step", step=step or "")
-        for state in self._gateway.list_jobs(self._settings.namespace, selector):
-            if not state.terminal:
-                return state
-        return None
-
-    def any_active_step(self) -> JobState | None:
-        for state in self._gateway.list_jobs(
-                self._settings.namespace,
-                self._identity.selector(role="step")):
-            if not state.terminal:
-                return state
-        return None
-
     def _job_name(self, spec: JobSpec) -> str:
         return self._identity.name(spec.role, step=spec.step_label,
                                    execution=spec.execution)
 
-    async def _resolve_pod(self, name: str, spec: JobSpec,
-                           deadline: float) -> str | None:
+    def _select_pod(self, name: str) -> str | None:
+        selector = f"job-name={name}"
+        for pod in self._gateway.list_pods(self._settings.namespace, selector):
+            if pod.phase == "Running" and pod.ready:
+                return pod.name
+        return None
+
+    def _terminal_pod(self, name: str) -> str | None:
+        selector = f"job-name={name}"
+        for pod in self._gateway.list_pods(self._settings.namespace, selector):
+            if pod.phase in ("Succeeded", "Failed"):
+                return pod.name
+        return None
+
+    async def _resolve_pod(self, name: str, deadline: float) -> str | None:
+        """Select only a pod owned by the created Job; never by role."""
         start = time.monotonic()
-        bound = min(_POD_READY_SECONDS, deadline)
+        bound = min(self._settings.timeouts.pod_start_seconds, deadline)
         while True:
+            if self._cancelled:
+                return None
+            pod_name = self._select_pod(name)
+            if pod_name is not None:
+                return pod_name
             state = self._gateway.get_job(name, self._settings.namespace)
-            if state is not None and state.pod_name:
-                return state.pod_name
-            pods = self._gateway.list_pods(
-                self._settings.namespace,
-                self._identity.selector(role=spec.role))
-            if pods:
-                return pods[0].name
             if state is not None and state.terminal:
-                return None
+                finished = self._terminal_pod(name)
+                if finished is not None:
+                    return finished
+                raise BackendExecutionError(
+                    f"Job {name!r} is terminal but produced no pod; "
+                    "logs are unavailable")
             if time.monotonic() - start >= bound:
-                return None
+                raise BackendExecutionError(
+                    f"Job {name!r} produced no ready pod within "
+                    f"{bound:.0f}s")
             await asyncio.sleep(_POLL_SECONDS)
 
-    async def _pump(self, pod_name: str, spec: JobSpec,
-                    timeout: float) -> str:
+    async def _pump(self, pod_name: str, name: str, spec: JobSpec,
+                    timeout: float, collected: list[str]) -> str:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
-        collected: list[str] = []
+
+        def post(item) -> None:
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:
+                pass
 
         def worker() -> None:
             try:
                 for line in self._gateway.read_pod_log(
                         pod_name, self._settings.namespace,
                         container=spec.role, follow=True):
-                    loop.call_soon_threadsafe(queue.put_nowait, ("line", line))
+                    post(("line", line))
             except BaseException as exc:  # noqa: BLE001 - surfaced below
-                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+                post(("error", exc))
             else:
-                loop.call_soon_threadsafe(queue.put_nowait, ("eof", None))
+                post(("eof", None))
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
@@ -131,7 +138,7 @@ class StepJobRunner:
             try:
                 kind, value = await asyncio.wait_for(queue.get(), timeout=timeout)
             except asyncio.TimeoutError as exc:
-                error = BackendExecutionError(
+                error = BackendStreamError(
                     f"log stream for pod {pod_name!r} was idle beyond "
                     f"{timeout:.0f}s")
                 self._logs.fail(error)
@@ -139,14 +146,31 @@ class StepJobRunner:
             if kind == "eof":
                 break
             if kind == "error":
-                error = BackendExecutionError(
+                error = BackendStreamError(
                     f"log stream for pod {pod_name!r} failed: "
-                    f"{type(value).__name__}")
+                    f"{type(value).__name__}: {value}")
                 self._logs.fail(error)
                 raise error from value
-            collected.append(value)
-            self._logs.emit(value, step=spec.step, level="info")
+            scrubbed = self._logs.scrub(value)
+            collected.append(scrubbed)
+            self._logs.emit(scrubbed, step=spec.step, level="info")
+        await self._await_terminal_after_eof(name)
         return "\n".join(collected)
+
+    async def _await_terminal_after_eof(self, name: str) -> None:
+        grace = self._settings.timeouts.log_eof_grace_seconds
+        start = time.monotonic()
+        while True:
+            state = self._gateway.get_job(name, self._settings.namespace)
+            if state is not None and state.terminal:
+                return
+            if time.monotonic() - start >= grace:
+                error = BackendStreamError(
+                    f"log stream for Job {name!r} ended before the Job "
+                    f"reached a terminal state within {grace:.0f}s")
+                self._logs.fail(error)
+                raise error
+            await asyncio.sleep(_POLL_SECONDS)
 
     def _deadline(self, spec: JobSpec) -> float:
         if spec.timeout_seconds is not None:
@@ -166,19 +190,29 @@ class StepJobRunner:
                 return None
             await asyncio.sleep(_POLL_SECONDS)
 
-    async def _collect(self, pump_task, spec: JobSpec) -> str:
+    async def _collect_or_cancel(self, name: str, pump_task, spec: JobSpec,
+                                 state: JobState | None,
+                                 collected: list[str]) -> str:
         if pump_task is None:
             return ""
-        try:
-            return await asyncio.wait_for(
-                pump_task, timeout=self._settings.timeouts.log_idle_seconds)
-        except asyncio.TimeoutError:
-            pump_task.cancel()
-            return ""
+        if state is None:
+            if pump_task.done():
+                error = pump_task.exception()
+                if error is not None:
+                    raise error
+            else:
+                pump_task.cancel()
+                try:
+                    await pump_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            return "\n".join(collected)
+        return await pump_task
 
     def _finish(self, name: str, spec: JobSpec, pod_name: str | None,
                 state: JobState | None, output: str,
                 duration: float) -> JobOutcome:
+        output = self._logs.scrub(output)
         wrote = any(mount.mode == "rw" for mount in spec.mounts)
         if self._cancelled:
             self._logs.emit(f"job cancelled: {name}", level="warning",
@@ -205,6 +239,11 @@ class StepJobRunner:
                           wrote_workspace=wrote, job_name=name,
                           pod_name=pod_name)
 
+    def _record_started(self, secret_name: str | None) -> None:
+        self._volume.mark_workspace_changed()
+        if self.on_job_started is not None:
+            self.on_job_started(secret_name)
+
     async def run(self, spec: JobSpec) -> JobOutcome:
         self._cancelled = False
         name = self._job_name(spec)
@@ -218,52 +257,71 @@ class StepJobRunner:
             command=spec.command, step=spec.step, execution=spec.execution,
             role=spec.role, mounts=spec.mounts, env=spec.env, cwd=spec.cwd,
             timeout_seconds=spec.timeout_seconds, env_secret=env_secret,
-            step_label=spec.step_label)
+            step_label=spec.step_label, egress_profile=spec.egress_profile)
         manifest = self._renderer.job(
             self._identity, self._settings, job_spec, self._identity.name("pvc"))
-        self._gateway.create_job(manifest)
-        self._volume.mark_workspace_changed()
-        if self.on_job_started is not None:
-            self.on_job_started()
+        self._active = JobHandle(
+            name=name, namespace=self._settings.namespace, pod_name=None,
+            step=spec.step, secret_name=env_secret)
+        try:
+            self._record_started(env_secret)
+        except Exception:
+            self._active = None
+            raise
+        try:
+            self._gateway.create_job(manifest)
+        except Exception:
+            self._active = None
+            raise
         deadline = self._deadline(spec)
-        pod_name = await self._resolve_pod(name, spec, deadline)
-        self._active = JobHandle(name=name, namespace=self._settings.namespace,
-                                 pod_name=pod_name, step=spec.step)
         self._logs.emit(f"job created: {name}", step=spec.step,
                         payload={"job": name, "role": spec.role})
+        pod_name = await self._resolve_pod(name, deadline)
+        self._active = JobHandle(
+            name=name, namespace=self._settings.namespace, pod_name=pod_name,
+            step=spec.step, secret_name=env_secret)
         start = time.monotonic()
+        collected: list[str] = []
         pump_task = None
         if pod_name is not None:
             pump_task = asyncio.create_task(
-                self._pump(pod_name, spec,
-                           self._settings.timeouts.log_idle_seconds))
+                self._pump(pod_name, name, spec,
+                           self._settings.timeouts.log_idle_seconds, collected))
         state = await self._wait(name, spec)
-        output = await self._collect(pump_task, spec)
+        output = await self._collect_or_cancel(
+            name, pump_task, spec, state, collected)
         return self._finish(name, spec, pod_name, state, output,
                             time.monotonic() - start)
 
-    async def attach(self, state: JobState, spec: JobSpec) -> JobOutcome:
+    async def attach(self, state: JobState, spec: JobSpec,
+                     secret_name: str | None = None) -> JobOutcome:
         """Attach to an adopted active Job instead of creating a second one."""
         self._cancelled = False
         start = time.monotonic()
         deadline = self._deadline(spec)
-        pod_name = state.pod_name or await self._resolve_pod(
-            state.name, spec, deadline)
-        self._active = JobHandle(name=state.name,
-                                 namespace=self._settings.namespace,
-                                 pod_name=pod_name, step=spec.step)
-        self._volume.mark_workspace_changed()
-        if self.on_job_started is not None:
-            self.on_job_started()
+        self._active = JobHandle(
+            name=state.name, namespace=self._settings.namespace,
+            pod_name=None, step=spec.step, secret_name=secret_name)
+        self._record_started(secret_name)
+        if secret_name is not None:
+            env = self._gateway.get_secret(
+                secret_name, self._settings.namespace) or {}
+            self._logs.redact(env.values())
+        pod_name = state.pod_name or await self._resolve_pod(state.name, deadline)
+        self._active = JobHandle(
+            name=state.name, namespace=self._settings.namespace,
+            pod_name=pod_name, step=spec.step, secret_name=secret_name)
         self._logs.emit(f"job adopted: {state.name}", step=spec.step,
                         payload={"job": state.name, "role": spec.role})
+        collected: list[str] = []
         pump_task = None
         if pod_name is not None:
             pump_task = asyncio.create_task(
-                self._pump(pod_name, spec,
-                           self._settings.timeouts.log_idle_seconds))
+                self._pump(pod_name, state.name, spec,
+                           self._settings.timeouts.log_idle_seconds, collected))
         terminal = await self._wait(state.name, spec)
-        output = await self._collect(pump_task, spec)
+        output = await self._collect_or_cancel(
+            state.name, pump_task, spec, terminal, collected)
         return self._finish(state.name, spec, pod_name, terminal, output,
                             time.monotonic() - start)
 

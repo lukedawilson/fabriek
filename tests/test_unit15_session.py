@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -283,6 +284,17 @@ def test_close_deletes_the_execution_secret(tmp_path):
     assert gateway.secrets == {}, "the Secret must be deleted with its Job"
 
 
+def test_prepare_fails_loudly_on_an_unsupported_file_mode(tmp_path):
+    from fabriek.plugin import BackendConfigurationError
+
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    os.chmod(workspace / "a.txt", 0o666)
+    with pytest.raises(BackendConfigurationError):
+        _prepare(session, workspace, state)
+
+
 def test_prepare_fails_when_the_namespace_is_not_restricted(tmp_path):
     from fabriek.plugin import BackendConfigurationError
 
@@ -357,7 +369,8 @@ def test_cancel_raises_cleanup_error_when_the_job_delete_fails(tmp_path):
     from fabriek_kubernetes.execution.jobs import JobHandle
 
     class _FailDelete(FakeClusterGateway):
-        def delete_job(self, name, namespace, *, propagation="Foreground"):
+        def delete_job(self, name, namespace, *, propagation="Foreground",
+                       timeout=None):
             raise RuntimeError("delete denied")
 
     gateway = _FailDelete()
@@ -418,3 +431,167 @@ def test_a_corrupt_ledger_fails_prepare_loudly(tmp_path):
     with pytest.raises(BackendExecutionError):
         _prepare(session, workspace, state)
     assert corrupt.is_file(), "a loud failure must preserve the ledger"
+
+
+def test_preflight_derives_the_full_permission_matrix(tmp_path):
+    from fabriek_kubernetes.security import permission_matrix
+
+    class _Capture(FakeClusterGateway):
+        def __init__(self):
+            super().__init__()
+            self.checks = ()
+
+        def check_permissions(self, checks):
+            self.checks = tuple(checks)
+            return super().check_permissions(checks)
+
+    gateway = _Capture()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+    assert gateway.checks == permission_matrix()
+
+
+def test_export_requires_a_complete_archive_and_preserves(tmp_path):
+    from fabriek.plugin import BackendExecutionError
+    from fabriek_kubernetes.recovery import RecoveryLedger
+    from fabriek_kubernetes.workspace.transfer import ExportArchive
+
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+    asyncio.run(session.execute(
+        ExecutionRequest(command="printf conformance-ok", step="dev")))
+
+    def incomplete(policy):
+        import io
+        return ExportArchive(stream=io.BytesIO(b""), entries=(),
+                             size_bytes=0, complete=False)
+
+    session._transfer.export = incomplete
+    with pytest.raises(BackendExecutionError):
+        asyncio.run(session.export(ExportRequest()))
+    asyncio.run(session.close())
+    assert gateway.pvcs, "an incomplete export must preserve the PVC"
+    entry = RecoveryLedger(str(state)).load(session.identity.scope)
+    assert entry is not None and entry.export_completed is False
+
+
+def test_a_failed_proxy_readiness_preserves_the_pvc(tmp_path):
+    from fabriek.plugin import BackendExecutionError
+    from unit15_helpers import PROXY_IMAGE, backend_config, open_session
+
+    gateway = FakeClusterGateway()
+    gateway.deployment_ready = lambda name, namespace: False
+    workspace = tmp_path / "workspace"
+    state = tmp_path / "state"
+    config = backend_config(
+        tmp_path, egress_profile="internet",
+        egress_profiles={"internet": ["example.com:443"]},
+        proxy_image=PROXY_IMAGE,
+        timeouts={"proxy_ready_seconds": 0.05})
+    session, _ = open_session(
+        gateway, tmp_path, config=config, workspace_files={"a.txt": "x"},
+        workspace_policy=policy(workspace, state, steps=_STEPS))
+    with pytest.raises(BackendExecutionError):
+        _prepare(session, workspace, state)
+    assert gateway.pvcs, "a failed prepare must preserve the PVC"
+
+
+def test_a_typed_stream_error_survives_the_session(tmp_path):
+    from fabriek_kubernetes.errors import BackendStreamError
+
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+
+    def broken_log(name, namespace, **kwargs):
+        raise RuntimeError("stream broke")
+        yield ""
+
+    gateway.read_pod_log = broken_log
+    with pytest.raises(BackendStreamError):
+        asyncio.run(session.execute(
+            ExecutionRequest(command="printf conformance-ok", step="dev")))
+
+
+def test_an_adopted_job_restores_redactions_from_the_recorded_secret(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import PvcState
+    from fabriek_kubernetes.identity import ResourceIdentity
+    from fabriek_kubernetes.manifests import JobSpec, ManifestRenderer
+    from fabriek_kubernetes.recovery import LedgerEntry, RecoveryLedger
+    from fabriek_kubernetes.settings import SettingsResolver
+    from fabriek_kubernetes.workspace.policy import MountDeclaration
+    from unit15_fake_gateway import FakeJob
+    from unit15_helpers import backend_config
+
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    settings = SettingsResolver().resolve(backend_config(tmp_path))
+    current = session.identity
+    prior = ResourceIdentity(
+        scope=current.scope, run=current.run, session="prior-session",
+        entry=current.entry, namespace=current.namespace)
+    prior_pvc = prior.name("pvc")
+    gateway.pvcs[(prior.namespace, prior_pvc)] = PvcState(
+        name=prior_pvc, namespace=prior.namespace, requested_size="1Gi",
+        bound_size="1Gi", phase="Bound", storage_class="standard")
+    secret = prior.name("secret", execution=1)
+    gateway.create_secret({"metadata": {
+        "name": secret, "namespace": prior.namespace,
+        "labels": prior.labels("secret", execution=1)},
+        "stringData": {"STEP_TOKEN": "super-secret"}})
+    spec = JobSpec(command="sleep 30", step="dev", execution=1, role="step",
+                   mounts=(MountDeclaration(path=".", mode="rw"),),
+                   step_label="dev", env_secret=secret)
+    gateway.create_job(ManifestRenderer().job(prior, settings, spec, prior_pvc))
+    job = gateway.jobs[(prior.namespace, prior.name(
+        "step", step="dev", execution=1))]
+    job.log_lines = ["token super-secret"]
+    RecoveryLedger(str(state)).save(LedgerEntry(
+        scope=current.scope, run=current.run, session="prior-session",
+        entry=current.entry, namespace=current.namespace, pvc_name=prior_pvc,
+        workspace=str(workspace), export_completed=False, abandoned=False,
+        execution_secret=secret))
+
+    _prepare(session, workspace, state)
+    result = asyncio.run(session.execute(
+        ExecutionRequest(command="sleep 30", step="dev", timeout=1)))
+    assert "super-secret" not in result.stdout
+    assert "<redacted>" in result.stdout
+
+
+def test_execute_and_provision_jobs_carry_the_proxy_env(tmp_path):
+    from unit15_helpers import PROXY_IMAGE, backend_config, open_session
+
+    gateway = FakeClusterGateway()
+    workspace = tmp_path / "workspace"
+    state = tmp_path / "state"
+    config = backend_config(
+        tmp_path, egress_profile="internet",
+        egress_profiles={"internet": ["example.com:443"]},
+        proxy_image=PROXY_IMAGE)
+    session, _ = open_session(
+        gateway, tmp_path, config=config, workspace_files={"a.txt": "x"},
+        workspace_policy=policy(workspace, state, steps=_STEPS))
+    _prepare(session, workspace, state)
+    captured = []
+    original = gateway.create_job
+
+    def capture(manifest):
+        captured.append(manifest)
+        original(manifest)
+
+    gateway.create_job = capture
+    asyncio.run(session.execute(
+        ExecutionRequest(command="printf conformance-ok", step="dev")))
+    asyncio.run(session.provision("printf conformance-ok", {}))
+    step_container = captured[0]["spec"]["template"]["spec"]["containers"][0]
+    provision_container = captured[1]["spec"]["template"]["spec"]["containers"][0]
+    for container in (step_container, provision_container):
+        values = {item["name"]: item["value"] for item in container["env"]}
+        assert values["HTTP_PROXY"].startswith("http://fk-proxy-")
+        assert values["NO_PROXY"] == "127.0.0.1,localhost,.svc,.cluster.local"

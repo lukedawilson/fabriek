@@ -28,3 +28,17 @@ def test_backend_config_keys_are_documented():
 def test_supported_version_matrix_is_published():
     assert "public plugin api" in README.lower()
     assert "2.x" in README
+
+
+def test_readme_declares_proxy_image_and_the_image_contract():
+    assert "proxy_image" in README
+    assert "/bin/sh" in README
+    assert "python3" in README
+    assert "fabriek.core.execution.egress_proxy" in README
+
+
+def test_readme_documents_abandonment_and_dns_residual():
+    assert "ordered teardown" in README
+    assert "preserves the PVC" in README
+    assert "DNS exfiltration" in README
+    assert "residual risk" in README

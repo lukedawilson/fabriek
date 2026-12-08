@@ -8,6 +8,7 @@ root mount, and a step with no declaration mounts nothing.
 
 from __future__ import annotations
 
+import json
 import posixpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -17,6 +18,38 @@ from .identity import ResourceIdentity
 from .security import container_security_context, pod_security_context
 from .settings import KubernetesSettings
 from .workspace.policy import MountDeclaration
+
+#: The proxy reads its policy from the mounted ConfigMap key.
+POLICY_KEY = "policy.json"
+POLICY_MOUNT_PATH = "/etc/fabriek-egress"
+EVENTS_DIR = "/var/run/fabriek"
+NO_PROXY_HOSTS = "127.0.0.1,localhost,.svc,.cluster.local"
+
+_IPV4_INTERNAL = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+)
+_IPV6_INTERNAL = (
+    "::/128",
+    "::1/128",
+    "::ffff:0:0/96",
+    "64:ff9b::/96",
+    "100::/64",
+    "2001::/32",
+    "2002::/16",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +64,7 @@ class JobSpec:
     timeout_seconds: float | None = None
     env_secret: str | None = None
     step_label: str = ""
+    egress_profile: EgressProfile | None = None
 
 
 def _labels(identity: ResourceIdentity, role: str, *, step: str = "",
@@ -61,6 +95,43 @@ def _resources(settings: KubernetesSettings) -> dict[str, object]:
         "limits": {"cpu": resources.cpu_limit,
                    "memory": resources.memory_limit},
     }
+
+
+def _proxy_name(profile: EgressProfile) -> str:
+    return f"fk-proxy-{profile.label_value[:12]}"
+
+
+def _proxy_value(profile: EgressProfile) -> str:
+    return f"http://{_proxy_name(profile)}:{profile.proxy_port}"
+
+
+def proxy_env(profile: EgressProfile) -> list[dict[str, str]]:
+    """Explicit proxy env for a step container; overrides any secret keys."""
+    url = _proxy_value(profile)
+    return [
+        {"name": "HTTP_PROXY", "value": url},
+        {"name": "HTTPS_PROXY", "value": url},
+        {"name": "http_proxy", "value": url},
+        {"name": "https_proxy", "value": url},
+        {"name": "NO_PROXY", "value": NO_PROXY_HOSTS},
+        {"name": "no_proxy", "value": NO_PROXY_HOSTS},
+    ]
+
+
+def _proxy_policy(profile: EgressProfile) -> dict[str, object]:
+    return {
+        "class": "allowlist",
+        "targets": [{"host": target.host,
+                     "port": target.port if target.port is not None else 443}
+                    for target in profile.targets],
+    }
+
+
+def _internal_egress() -> list[dict[str, object]]:
+    return [
+        {"ipBlock": {"cidr": "0.0.0.0/0", "except": list(_IPV4_INTERNAL)}},
+        {"ipBlock": {"cidr": "::/0", "except": list(_IPV6_INTERNAL)}},
+    ]
 
 
 class ManifestRenderer:
@@ -137,6 +208,8 @@ class ManifestRenderer:
         }
         if spec.env_secret:
             container["envFrom"] = [{"secretRef": {"name": spec.env_secret}}]
+        if spec.egress_profile is not None:
+            container["env"] = proxy_env(spec.egress_profile)
         if spec.cwd:
             container["workingDir"] = spec.cwd
         volume_mounts = self._volume_mounts(settings, spec.mounts)
@@ -179,35 +252,39 @@ class ManifestRenderer:
         }
 
     def transfer_pod(self, identity: ResourceIdentity,
-                     settings: KubernetesSettings, pvc_name: str) -> Mapping[str, object]:
+                     settings: KubernetesSettings, pvc_name: str,
+                     name: str | None = None) -> Mapping[str, object]:
         labels = _labels(identity, "transfer", extra=settings.labels)
+        spec: dict[str, object] = {
+            "restartPolicy": "Never",
+            "serviceAccountName": settings.service_account,
+            "automountServiceAccountToken": False,
+            "securityContext": pod_security_context(),
+            "containers": [{
+                "name": "transfer",
+                "image": settings.transfer_image,
+                "imagePullPolicy": "IfNotPresent",
+                "command": ["/bin/sh", "-c"],
+                "args": ["sleep 3600"],
+                "securityContext": container_security_context(),
+                "volumeMounts": [{
+                    "name": "workspace",
+                    "mountPath": settings.workspace_mount_path,
+                }],
+            }],
+            "volumes": [_workspace_volume("workspace", pvc_name)],
+        }
+        if settings.image_pull_secrets:
+            spec["imagePullSecrets"] = _image_pull_secrets(settings)
         return {
             "apiVersion": "v1",
             "kind": "Pod",
             "metadata": {
-                "name": identity.name("transfer"),
+                "name": name or identity.name("transfer"),
                 "namespace": settings.namespace,
                 "labels": labels,
             },
-            "spec": {
-                "restartPolicy": "Never",
-                "serviceAccountName": settings.service_account,
-                "automountServiceAccountToken": False,
-                "securityContext": pod_security_context(),
-                "containers": [{
-                    "name": "transfer",
-                    "image": settings.transfer_image,
-                    "imagePullPolicy": "IfNotPresent",
-                    "command": ["/bin/sh", "-c"],
-                    "args": ["sleep 3600"],
-                    "securityContext": container_security_context(),
-                    "volumeMounts": [{
-                        "name": "workspace",
-                        "mountPath": settings.workspace_mount_path,
-                    }],
-                }],
-                "volumes": [_workspace_volume("workspace", pvc_name)],
-            },
+            "spec": spec,
         }
 
     def network_policy(self, identity: ResourceIdentity,
@@ -229,7 +306,10 @@ class ManifestRenderer:
             egress.append({
                 "to": [{
                     "podSelector": {
-                        "matchLabels": {"fabriek.io/profile": profile.digest}
+                        "matchLabels": {
+                            "fabriek.io/role": "egress-proxy",
+                            "fabriek.io/profile": profile.label_value,
+                        }
                     }
                 }],
                 "ports": [{"protocol": "TCP", "port": profile.proxy_port}],
@@ -260,16 +340,14 @@ class ManifestRenderer:
             "apiVersion": "v1",
             "kind": "ConfigMap",
             "metadata": {
-                "name": f"fk-proxy-{profile.digest[:12]}",
+                "name": _proxy_name(profile),
                 "namespace": settings.namespace,
                 "labels": {"fabriek.io/role": "egress-proxy",
-                           "fabriek.io/profile": profile.digest},
+                           "fabriek.io/profile": profile.label_value},
             },
             "data": {
+                POLICY_KEY: json.dumps(_proxy_policy(profile), sort_keys=True),
                 "profile": profile.name,
-                "targets": "\n".join(
-                    f"{target.host}:{target.port}" if target.port
-                    else target.host for target in profile.targets),
             },
         }
 
@@ -279,14 +357,14 @@ class ManifestRenderer:
             "apiVersion": "v1",
             "kind": "Service",
             "metadata": {
-                "name": f"fk-proxy-{profile.digest[:12]}",
+                "name": _proxy_name(profile),
                 "namespace": settings.namespace,
                 "labels": {"fabriek.io/role": "egress-proxy",
-                           "fabriek.io/profile": profile.digest},
+                           "fabriek.io/profile": profile.label_value},
             },
             "spec": {
                 "selector": {"fabriek.io/role": "egress-proxy",
-                             "fabriek.io/profile": profile.digest},
+                             "fabriek.io/profile": profile.label_value},
                 "ports": [{"port": profile.proxy_port,
                            "targetPort": profile.proxy_port}],
             },
@@ -295,13 +373,55 @@ class ManifestRenderer:
     def proxy_deployment(self, profile: EgressProfile,
                          settings: KubernetesSettings) -> Mapping[str, object]:
         labels = {"fabriek.io/role": "egress-proxy",
-                  "fabriek.io/profile": profile.digest}
+                  "fabriek.io/profile": profile.label_value}
+        config_map = _proxy_name(profile)
         image = profile.proxy_image
+        container: dict[str, object] = {
+            "name": "proxy",
+            "image": image,
+            "imagePullPolicy": "IfNotPresent",
+            "command": ["/bin/sh", "-c"],
+            "args": [
+                "exec python3 -m fabriek.core.execution.egress_proxy "
+                '--policy "$FABRIEK_EGRESS_POLICY" '
+                f"--events {EVENTS_DIR}/events.jsonl "
+                '--host 0.0.0.0 --port "$PROXY_PORT"'
+            ],
+            "securityContext": container_security_context(),
+            "ports": [{"containerPort": profile.proxy_port}],
+            "env": [
+                {"name": "FABRIEK_EGRESS_POLICY",
+                 "valueFrom": {"configMapKeyRef": {
+                     "name": config_map, "key": POLICY_KEY}}},
+                {"name": "PROXY_PORT", "value": str(profile.proxy_port)},
+            ],
+            "volumeMounts": [
+                {"name": "policy", "mountPath": POLICY_MOUNT_PATH,
+                 "readOnly": True},
+                {"name": "runtime", "mountPath": EVENTS_DIR},
+            ],
+            "readinessProbe": {
+                "tcpSocket": {"port": profile.proxy_port},
+                "periodSeconds": 5,
+                "failureThreshold": 3,
+            },
+        }
+        pod_spec: dict[str, object] = {
+            "automountServiceAccountToken": False,
+            "securityContext": pod_security_context(),
+            "containers": [container],
+            "volumes": [
+                {"name": "policy", "configMap": {"name": config_map}},
+                {"name": "runtime", "emptyDir": {}},
+            ],
+        }
+        if settings.image_pull_secrets:
+            pod_spec["imagePullSecrets"] = _image_pull_secrets(settings)
         return {
             "apiVersion": "apps/v1",
             "kind": "Deployment",
             "metadata": {
-                "name": f"fk-proxy-{profile.digest[:12]}",
+                "name": config_map,
                 "namespace": settings.namespace,
                 "labels": labels,
             },
@@ -310,17 +430,39 @@ class ManifestRenderer:
                 "selector": {"matchLabels": labels},
                 "template": {
                     "metadata": {"labels": labels},
-                    "spec": {
-                        "automountServiceAccountToken": False,
-                        "securityContext": pod_security_context(),
-                        "containers": [{
-                            "name": "proxy",
-                            "image": image,
-                            "imagePullPolicy": "IfNotPresent",
-                            "securityContext": container_security_context(),
-                            "ports": [{"containerPort": profile.proxy_port}],
-                        }],
-                    },
+                    "spec": pod_spec,
                 },
+            },
+        }
+
+    def proxy_network_policy(self, profile: EgressProfile,
+                             settings: KubernetesSettings) -> Mapping[str, object]:
+        labels = {"fabriek.io/role": "egress-proxy",
+                  "fabriek.io/profile": profile.label_value}
+        egress: list[dict[str, object]] = [{
+            "to": [{
+                "namespaceSelector": {
+                    "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
+                },
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
+            "ports": [
+                {"protocol": "UDP", "port": 53},
+                {"protocol": "TCP", "port": 53},
+            ],
+        }]
+        egress.extend(_internal_egress())
+        return {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {
+                "name": _proxy_name(profile),
+                "namespace": settings.namespace,
+                "labels": labels,
+            },
+            "spec": {
+                "podSelector": {"matchLabels": labels},
+                "policyTypes": ["Egress"],
+                "egress": egress,
             },
         }

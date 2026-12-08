@@ -114,6 +114,7 @@ class RunVolume:
     def can_delete(self) -> bool:
         return self.decision().delete_allowed
 
-    def delete(self) -> None:
-        self.gateway.delete_pvc(self.pvc_name, self.settings.namespace)
+    def delete(self, *, timeout: float | None = None) -> None:
+        self.gateway.delete_pvc(
+            self.pvc_name, self.settings.namespace, timeout=timeout)
         self.deleted = True

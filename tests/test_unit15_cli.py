@@ -106,3 +106,166 @@ def test_orphans_list_subcommand_is_accepted(tmp_path, capsys):
     cli, _gateway = _cli(tmp_path)
     assert cli.main(["orphans", "list"]) == 0
     assert "no labelled resources" in capsys.readouterr().out
+
+
+def test_main_wires_a_real_client_factory_through_config(tmp_path, capsys):
+    import json
+    from fabriek_kubernetes import cli as cli_module
+    from fabriek_kubernetes.settings import SettingsResolver
+    from unit15_fake_gateway import fake_client_factory
+
+    gateway = FakeClusterGateway()
+    config_path = tmp_path / "backend.json"
+    config_path.write_text(json.dumps(backend_config(tmp_path)))
+    original = cli_module.KubernetesClientFactory
+    cli_module.KubernetesClientFactory = lambda: fake_client_factory(gateway)
+    try:
+        assert cli_module.main(["--config", str(config_path), "doctor"]) == 0
+    finally:
+        cli_module.KubernetesClientFactory = original
+    assert "PASS namespace psa: restricted" in capsys.readouterr().out
+
+
+def test_maintenance_acquires_and_releases_the_scope(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 0
+    lock = (tmp_path / "state" / "fabriek-kubernetes" / "ledger" /
+            f"{identity.scope}.lock")
+    assert not lock.exists()
+
+
+def test_maintenance_refuses_a_scope_held_by_a_live_process(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    lock = (tmp_path / "state" / "fabriek-kubernetes" / "ledger" /
+            f"{identity.scope}.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("1")
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 1
+    assert "FAIL" in capsys.readouterr().err
+
+
+def test_maintenance_refuses_an_active_job(tmp_path, capsys):
+    from unit15_fake_gateway import FakeJob
+
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    job = FakeJob(name=identity.name("step", step="dev", execution=1),
+                  namespace=settings.namespace, command="sleep 30",
+                  role="step",
+                  labels=identity.labels("step", step="dev", execution=1),
+                  pod_name="pod-1", outcome="pending", active=True)
+    gateway.jobs[(settings.namespace, job.name)] = job
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 1
+    assert "active Job" in capsys.readouterr().err
+
+
+def test_maintenance_refuses_recorded_settings_mismatch(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    entry = ledger.load(identity.scope)
+    entry.namespace = "other-namespace"
+    ledger.save(entry)
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["workspace", "export", "--scope", identity.scope]) == 1
+    assert "FAIL" in capsys.readouterr().err
+
+
+def test_abandon_preserves_the_pvc_and_ledger_after_a_failed_job_delete(tmp_path, capsys):
+    from unit15_fake_gateway import FakeJob
+
+    class _FailJob(FakeClusterGateway):
+        def delete_job(self, name, namespace, *, propagation="Foreground",
+                       timeout=None):
+            raise RuntimeError("job delete denied")
+
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    failing = _FailJob()
+    failing.pvcs = gateway.pvcs
+    failing.volume = gateway.volume
+    job = FakeJob(name=identity.name("step", step="dev", execution=1),
+                  namespace=settings.namespace, command="true", role="step",
+                  labels=identity.labels("step", step="dev", execution=1),
+                  pod_name="pod-1", outcome="succeeded")
+    failing.jobs[(settings.namespace, job.name)] = job
+    cli = OperatorCli(gateway=failing, settings=settings, ledger=ledger)
+    assert cli.main(["workspace", "abandon", "--scope", identity.scope]) == 1
+    assert (settings.namespace, pvc) in failing.pvcs
+    assert ledger.load(identity.scope) is not None
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_prune_uses_live_network_policy_profiles(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    gateway.apply_deployment({
+        "metadata": {"name": "fk-proxy-live", "namespace": settings.namespace,
+                     "labels": {"fabriek.io/role": "egress-proxy",
+                                "fabriek.io/profile": "liveprofile"}}})
+    gateway.apply_network_policy({
+        "metadata": {"name": "run-netpol", "namespace": settings.namespace,
+                     "labels": {"fabriek.io/role": "network-policy"}},
+        "spec": {"egress": [{"to": [{"podSelector": {"matchLabels": {
+            "fabriek.io/profile": "liveprofile"}}}]}]}})
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["egress", "prune"]) == 0
+    assert "fk-proxy-live" in gateway.deployments
+
+
+def test_prune_reports_a_deletion_failure_as_failure(tmp_path, capsys):
+    gateway, settings, ledger, identity, pvc, workspace = _preserved(tmp_path)
+    gateway.apply_deployment({
+        "metadata": {"name": "fk-proxy-dead", "namespace": settings.namespace,
+                     "labels": {"fabriek.io/role": "egress-proxy",
+                                "fabriek.io/profile": "deadprofile"}}})
+
+    def deny(name, namespace):
+        raise RuntimeError("delete denied")
+
+    gateway.delete_deployment = deny
+    cli = OperatorCli(gateway=gateway, settings=settings, ledger=ledger)
+    assert cli.main(["egress", "prune"]) == 1
+    out = capsys.readouterr()
+    assert "FAIL" in out.err
+    assert "removed" not in out.out
+
+
+def test_preflight_permission_set_is_exact():
+    from fabriek_kubernetes.security import permission_matrix
+
+    matrix = {(check.verb, check.group, check.resource)
+              for check in permission_matrix()}
+    required = {
+        ("get", "", "secrets"),
+        ("create", "", "secrets"),
+        ("delete", "", "secrets"),
+        ("list", "networking.k8s.io", "networkpolicies"),
+        ("create", "networking.k8s.io", "networkpolicies"),
+        ("delete", "networking.k8s.io", "networkpolicies"),
+        ("get", "batch", "jobs"),
+        ("list", "batch", "jobs"),
+        ("create", "batch", "jobs"),
+        ("delete", "batch", "jobs"),
+        ("get", "", "pods"),
+        ("list", "", "pods"),
+        ("create", "", "pods"),
+        ("delete", "", "pods"),
+        ("create", "", "pods/exec"),
+        ("get", "", "pods/log"),
+        ("get", "", "persistentvolumeclaims"),
+        ("create", "", "persistentvolumeclaims"),
+        ("patch", "", "persistentvolumeclaims"),
+        ("delete", "", "persistentvolumeclaims"),
+        ("get", "apps", "deployments"),
+        ("list", "apps", "deployments"),
+        ("create", "apps", "deployments"),
+        ("delete", "apps", "deployments"),
+        ("get", "", "services"),
+        ("list", "", "services"),
+        ("create", "", "services"),
+        ("delete", "", "services"),
+        ("get", "", "configmaps"),
+        ("list", "", "configmaps"),
+        ("create", "", "configmaps"),
+        ("delete", "", "configmaps"),
+    }
+    assert matrix == required

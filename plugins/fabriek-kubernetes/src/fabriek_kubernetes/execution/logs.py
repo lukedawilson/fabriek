@@ -24,11 +24,14 @@ class LogStreamer:
             if value and value not in self._redactions:
                 self._redactions.append(value)
 
-    def _scrub(self, message: str) -> str:
+    def scrub(self, message: str) -> str:
         scrubbed = message
         for value in self._redactions:
             scrubbed = scrubbed.replace(value, "<redacted>")
         return scrubbed
+
+    def _scrub(self, message: str) -> str:
+        return self.scrub(message)
 
     def _signal(self) -> None:
         if self._changed is not None:

@@ -63,20 +63,59 @@ def test_no_git_repository_uses_local_plan(tmp_path):
 
 def test_commit_archive_filter_drops_excluded_members(tmp_path):
     import io
+    import os
 
     policy = _policy(tmp_path, excludes=(".git",))
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as tar:
+    raw_path = tmp_path / "raw.tar"
+    with tarfile.open(raw_path, mode="w") as tar:
         for name, data in {".git/config": b"x", "src/app.py": b"print(1)\n"}.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-    content, entries, total = WorkspaceArchive()._filter_tar(
-        buffer.getvalue(), policy)
-    assert entries == ("src/app.py",)
-    assert total == len(b"print(1)\n")
-    with tarfile.open(fileobj=io.BytesIO(content), mode="r") as tar:
-        assert tar.getnames() == ["src/app.py"]
+    out_path, entries, total = WorkspaceArchive()._filter_tar(
+        str(raw_path), policy)
+    try:
+        assert entries == ("src/app.py",)
+        assert total == len(b"print(1)\n")
+        with tarfile.open(out_path, mode="r") as tar:
+            assert tar.getnames() == ["src/app.py"]
+    finally:
+        os.unlink(out_path)
+
+
+def _git_repo(tmp_path):
+    import subprocess
+
+    def run(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True,
+                       capture_output=True, text=True)
+
+    run("init", "-q")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "t")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print(1)\n")
+    run("add", "-A")
+    run("commit", "-q", "-m", "seed")
+    run("remote", "add", "origin", "https://github.com/example/repo.git")
+
+
+def test_commit_plan_is_disk_backed_and_the_stream_owns_the_file(tmp_path):
+    import os
+
+    _git_repo(tmp_path)
+    archive = WorkspaceArchive()
+    plan = archive.plan_commit(str(tmp_path), _policy(tmp_path))
+    assert plan is not None
+    assert plan.content_path is not None
+    assert os.path.isfile(plan.content_path)
+    stream = archive.open_seed_stream(plan)
+    try:
+        assert not os.path.exists(plan.content_path)
+        with tarfile.open(fileobj=stream.stream, mode="r") as tar:
+            assert "src/app.py" in tar.getnames()
+    finally:
+        stream.close()
 
 
 def test_plan_local_rejects_a_symlink_that_escapes(tmp_path):
@@ -85,3 +124,77 @@ def test_plan_local_rejects_a_symlink_that_escapes(tmp_path):
     (tmp_path / "link.txt").symlink_to(outside)
     with pytest.raises(BackendConfigurationError):
         WorkspaceArchive().plan_local(str(tmp_path), _policy(tmp_path))
+
+
+def test_archive_stream_owns_and_unlinks_its_temp_file(tmp_path):
+    import os
+
+    (tmp_path / "a.txt").write_text("hello")
+    archive = WorkspaceArchive()
+    plan = archive.plan_local(str(tmp_path), _policy(tmp_path))
+    stream = archive.open_seed_stream(plan)
+    assert os.path.exists(stream.path)
+    stream.close()
+    assert not os.path.exists(stream.path)
+
+
+def test_archive_stream_unlinks_after_a_failure(tmp_path):
+    import os
+
+    (tmp_path / "a.txt").write_text("hello")
+    archive = WorkspaceArchive()
+    plan = archive.plan_local(str(tmp_path), _policy(tmp_path))
+    stream = archive.open_seed_stream(plan)
+    path = stream.path
+    try:
+        raise RuntimeError("exec failed")
+    except RuntimeError:
+        stream.close()
+    assert not os.path.exists(path)
+
+
+def test_symlink_entry_is_preserved_not_followed(tmp_path):
+    (tmp_path / "target.txt").write_text("hello")
+    (tmp_path / "link.txt").symlink_to("target.txt")
+    archive = WorkspaceArchive()
+    plan = archive.plan_local(str(tmp_path), _policy(tmp_path))
+    assert "link.txt" in plan.entries
+    stream = archive.open_seed_stream(plan)
+    try:
+        with tarfile.open(fileobj=stream.stream, mode="r") as tar:
+            member = tar.getmember("link.txt")
+            assert member.issym()
+            assert member.linkname == "target.txt"
+    finally:
+        stream.close()
+
+
+def test_modes_are_mapped_and_special_bits_stripped(tmp_path):
+    import os
+
+    (tmp_path / "group.txt").write_text("x")
+    os.chmod(tmp_path / "group.txt", 0o664)
+    (tmp_path / "suid.txt").write_text("x")
+    os.chmod(tmp_path / "suid.txt", 0o4755)
+    archive = WorkspaceArchive()
+    plan = archive.plan_local(str(tmp_path), _policy(tmp_path))
+    stream = archive.open_seed_stream(plan)
+    try:
+        with tarfile.open(fileobj=stream.stream, mode="r") as tar:
+            assert tar.getmember("group.txt").mode == 0o644
+            assert tar.getmember("suid.txt").mode == 0o755
+    finally:
+        stream.close()
+
+
+def test_baseline_inventory_carries_mode_and_digest(tmp_path):
+    import os
+
+    (tmp_path / "a.txt").write_text("hello")
+    os.chmod(tmp_path / "a.txt", 0o600)
+    plan = WorkspaceArchive().plan_local(str(tmp_path), _policy(tmp_path))
+    assert plan.baseline
+    entry = plan.baseline[0]
+    assert entry.path == "a.txt"
+    assert entry.mode == 0o600
+    assert len(entry.digest) == 64

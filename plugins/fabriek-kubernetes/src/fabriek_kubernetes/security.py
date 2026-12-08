@@ -29,3 +29,44 @@ def container_security_context() -> Mapping[str, object]:
         "readOnlyRootFilesystem": True,
         "capabilities": {"drop": ["ALL"]},
     }
+
+
+def permission_matrix() -> tuple[object, ...]:
+    """The exact preflight verbs every backend operation needs."""
+    from .cluster.gateway import PermissionCheck
+
+    checks = [
+        PermissionCheck("get", "", "secrets"),
+        PermissionCheck("create", "", "secrets"),
+        PermissionCheck("delete", "", "secrets"),
+        PermissionCheck("list", "networking.k8s.io", "networkpolicies"),
+        PermissionCheck("create", "networking.k8s.io", "networkpolicies"),
+        PermissionCheck("delete", "networking.k8s.io", "networkpolicies"),
+        PermissionCheck("get", "batch", "jobs"),
+        PermissionCheck("list", "batch", "jobs"),
+        PermissionCheck("create", "batch", "jobs"),
+        PermissionCheck("delete", "batch", "jobs"),
+        PermissionCheck("get", "", "pods"),
+        PermissionCheck("list", "", "pods"),
+        PermissionCheck("create", "", "pods"),
+        PermissionCheck("delete", "", "pods"),
+        PermissionCheck("create", "", "pods/exec"),
+        PermissionCheck("get", "", "pods/log"),
+        PermissionCheck("get", "", "persistentvolumeclaims"),
+        PermissionCheck("create", "", "persistentvolumeclaims"),
+        PermissionCheck("patch", "", "persistentvolumeclaims"),
+        PermissionCheck("delete", "", "persistentvolumeclaims"),
+        PermissionCheck("get", "apps", "deployments"),
+        PermissionCheck("list", "apps", "deployments"),
+        PermissionCheck("create", "apps", "deployments"),
+        PermissionCheck("delete", "apps", "deployments"),
+        PermissionCheck("get", "", "services"),
+        PermissionCheck("list", "", "services"),
+        PermissionCheck("create", "", "services"),
+        PermissionCheck("delete", "", "services"),
+        PermissionCheck("get", "", "configmaps"),
+        PermissionCheck("list", "", "configmaps"),
+        PermissionCheck("create", "", "configmaps"),
+        PermissionCheck("delete", "", "configmaps"),
+    ]
+    return tuple(checks)

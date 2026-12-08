@@ -57,6 +57,7 @@ backend_config:
   image: registry.example.com/step@sha256:<64 hex>
   transfer_image: registry.example.com/transfer@sha256:<64 hex>
   workspace_size: 8Gi
+  proxy_image: registry.example.com/egress-proxy@sha256:<64 hex>
   egress_profile: internet
   egress_profiles:
     internet:
@@ -98,10 +99,40 @@ writable paths and never touches `.git`.
 
 Profiles are named operator configuration. A pipeline selects a profile name
 only and never supplies a raw target list. Raw CIDRs, wildcards, loopback,
-link-local, cluster-internal names, the cloud metadata address, NAT64, 6to4,
-and Teredo ranges are rejected. One trusted proxy Deployment, Service, and
-ConfigMap exist per profile digest, and one per-run NetworkPolicy allows only
-DNS and the selected proxy.
+link-local, private, multicast, unspecified, non-global, cluster-internal
+names, the cloud metadata address, NAT64, 6to4, and Teredo ranges are rejected.
+DNS names may not end in `.local`, `.internal`, `.svc`, or `.cluster.local`.
+One trusted proxy Deployment, Service, ConfigMap, and NetworkPolicy exist per
+profile, and one per-run NetworkPolicy allows only DNS and the selected proxy.
+
+The proxy NetworkPolicy permits egress only to public addresses: it excludes
+every IPv4 and IPv6 internal, transition, multicast, and metadata range at the
+network layer, so a public DNS name that resolves to an internal address is
+still blocked. DNS resolution itself is intentionally allowed to kube-dns;
+DNS exfiltration through kube-dns remains an accepted residual risk because the
+proxy must resolve operator-declared names. The per-run workload NetworkPolicy
+forces step traffic through the proxy and cannot reach the internet directly.
+
+### Proxy image contract
+
+`proxy_image` is digest-pinned and must provide:
+
+- `/bin/sh`
+- `python3`
+- the `fabriek.core.execution.egress_proxy` module
+
+The Deployment runs:
+
+```
+/bin/sh -c 'exec python3 -m fabriek.core.execution.egress_proxy   --policy "$FABRIEK_EGRESS_POLICY"   --events /var/run/fabriek/events.jsonl   --host 0.0.0.0 --port "$PROXY_PORT"'
+```
+
+`FABRIEK_EGRESS_POLICY` is the canonical allowlist JSON from the mounted
+ConfigMap (`/etc/fabriek-egress/policy.json`), and `/var/run/fabriek` is a
+writable emptyDir. `doctor` checks the digest pin; a proxy image that cannot run
+that entrypoint is a configuration error. Step and provision Jobs receive
+`HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy`, `NO_PROXY`, and
+`no_proxy`; the explicit plugin values win over a same-named step secret key.
 
 ## Cleanup and abandonment
 
@@ -110,6 +141,12 @@ followed the last workspace change, or the operator recorded explicit
 abandonment. Otherwise it preserves the entire run resource set and records the
 preservation. Preservation is a successful safety outcome, not a cleanup
 failure. Proxy resources are profile-scoped and are never deleted by a run.
+
+Abandonment deletes the PVC and ledger only after the ordered teardown of Jobs,
+pods, and Secrets succeeds. A failed workload teardown preserves the PVC and
+the ledger, and the command reports failure rather than success. Maintenance
+commands acquire the scope lock before reading the ledger and hold it through
+cleanup; a live process or an active Job owns the scope and is refused.
 
 The plugin-owned operator CLI is a local terminal command. It accepts a JSON
 `backend_config` file with `--config` and never imports Fabriek internals:
@@ -125,6 +162,12 @@ fabriek-kubernetes --config backend.json egress prune
 `workspace_retention: preserve` keeps the run resource set after a successful
 export so an operator can inspect it; the default `delete` follows the cleanup
 matrix. `labels` adds operator labels to the run-scoped resources.
+
+`egress prune` considers a profile live when it appears in an existing
+NetworkPolicy pod selector or in the configured catalog, and it reports a proxy
+stack removed only after a get/list confirms the Deployment, Service,
+ConfigMap, and NetworkPolicy are gone. A deletion failure is reported as a
+failure, never as a removal.
 
 ## Troubleshooting
 

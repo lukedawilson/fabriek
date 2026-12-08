@@ -2,14 +2,17 @@
 
 The archive is built from the local workspace and filtered by the
 core-supplied policy. The plugin never runs ``git check-ignore`` and never
-creates a full second copy of the workspace on disk.
+creates a full second copy of the workspace on disk: seed and commit archives
+are streamed through an owned temporary file.
 """
 
 from __future__ import annotations
 
-import io
+import hashlib
+import os
 import subprocess
 import tarfile
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -17,6 +20,17 @@ from typing import BinaryIO
 from fabriek.plugin import BackendConfigurationError
 
 from .policy import WorkspacePolicy
+
+MODE_ALLOWLIST = frozenset({0o600, 0o644, 0o700, 0o755})
+_MODE_MAP = {0o664: 0o644, 0o775: 0o755}
+_SPECIAL_BITS = 0o7000
+
+
+@dataclass(frozen=True)
+class BaselineEntry:
+    path: str
+    mode: int
+    digest: str
 
 
 @dataclass(frozen=True)
@@ -26,24 +40,113 @@ class ArchivePlan:
     entries: tuple[str, ...]
     total_bytes: int
     excludes: tuple[str, ...]
-    content: bytes | None = None
+    content_path: str | None = None
+    baseline: tuple[BaselineEntry, ...] = ()
 
 
-@dataclass(frozen=True)
 class ArchiveStream:
-    plan: ArchivePlan
-    stream: BinaryIO
-    content_length: int | None = None
+    """An owned on-disk tar stream; ``close`` closes and unlinks it."""
+
+    def __init__(self, plan: ArchivePlan, stream: BinaryIO, path: str,
+                 content_length: int) -> None:
+        self.plan = plan
+        self.stream = stream
+        self.path = path
+        self.content_length = content_length
+        self._closed = False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.stream.close()
+        finally:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
+
+    def __enter__(self) -> "ArchiveStream":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
 
-def _iter_files(workspace: Path, policy: WorkspacePolicy):
-    for path in sorted(workspace.rglob("*")):
-        if path.is_dir():
-            continue
-        rel = path.relative_to(workspace).as_posix()
-        if policy.is_excluded(rel):
-            continue
-        yield path, rel
+def normalise_mode(mode: int) -> int:
+    """Strip special bits and map common umask modes onto the allowlist."""
+    bits = mode & 0o777
+    if bits in MODE_ALLOWLIST:
+        return bits
+    mapped = _MODE_MAP.get(bits)
+    if mapped is not None:
+        return mapped
+    raise BackendConfigurationError(
+        f"file mode {bits:04o} is not in the allowlist "
+        "(0600, 0644, 0700, 0755) and has no safe mapping")
+
+
+def _safe_symlink_target(root: Path, rel: str, target: str,
+                         policy: WorkspacePolicy) -> str:
+    if not target or target.startswith("/"):
+        if target.startswith("/") and not _inside_workspace(root, target):
+            raise BackendConfigurationError(
+                f"symlink {rel!r} points outside the workspace")
+    resolved = (root / rel).parent / target
+    try:
+        resolved = resolved.resolve()
+        resolved.relative_to(root)
+    except (ValueError, OSError) as exc:
+        raise BackendConfigurationError(
+            f"symlink {rel!r} points outside the workspace") from exc
+    relative = resolved.relative_to(root).as_posix()
+    if relative and policy.is_excluded(relative):
+        raise BackendConfigurationError(
+            f"symlink {rel!r} points into an excluded path")
+    return target
+
+
+def _inside_workspace(root: Path, absolute: str) -> bool:
+    try:
+        Path(absolute).resolve().relative_to(root)
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def _iter_entries(workspace: Path, policy: WorkspacePolicy):
+    for dirpath, dirnames, filenames in os.walk(workspace, followlinks=False):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(workspace).as_posix()
+        keep_dirs: list[str] = []
+        for name in dirnames:
+            path = current / name
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            if policy.is_excluded(rel):
+                continue
+            if path.is_symlink():
+                yield path, rel, "symlink"
+            else:
+                keep_dirs.append(name)
+        dirnames[:] = keep_dirs
+        for name in filenames:
+            path = current / name
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            if policy.is_excluded(rel):
+                continue
+            if path.is_symlink():
+                yield path, rel, "symlink"
+            else:
+                yield path, rel, "file"
+
+
+def _digest(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 class WorkspaceArchive:
@@ -53,18 +156,27 @@ class WorkspaceArchive:
             raise BackendConfigurationError(
                 f"workspace {workspace!r} is not a directory")
         entries: list[str] = []
+        baseline: list[BaselineEntry] = []
         total = 0
-        for path, rel in _iter_files(root, policy):
+        for path, rel, kind in _iter_entries(root, policy):
             self.validate_member(rel, str(root))
             entries.append(rel)
-            try:
-                total += path.stat().st_size
-            except OSError:
+            stat = path.lstat()
+            if kind == "symlink":
+                target = os.readlink(path)
+                _safe_symlink_target(root, rel, target, policy)
+                baseline.append(BaselineEntry(
+                    path=rel, mode=0o777, digest=f"symlink:{target}"))
                 continue
+            mode = normalise_mode(stat.st_mode)
+            total += stat.st_size
+            baseline.append(BaselineEntry(
+                path=rel, mode=mode, digest=_digest(path)))
         return ArchivePlan(
             source="local", root=str(root), entries=tuple(entries),
             total_bytes=total,
-            excludes=tuple(policy.exclude_paths) + tuple(policy.cache_paths))
+            excludes=tuple(policy.exclude_paths) + tuple(policy.cache_paths),
+            baseline=tuple(baseline))
 
     def plan_commit(self, workspace: str,
                     policy: WorkspacePolicy) -> ArchivePlan | None:
@@ -94,86 +206,149 @@ class WorkspaceArchive:
             if not (remote.startswith("https://github.com/")
                     and remote.endswith(".git")):
                 return None
-            raw = subprocess.run(
-                ["git", "-C", str(root), "archive", "--format=tar", commit],
-                capture_output=True, timeout=60, check=False)
-            if raw.returncode != 0 or not raw.stdout:
+            raw_handle = tempfile.NamedTemporaryFile(
+                prefix="fabriek-git-archive-", suffix=".tar", delete=False)
+            raw_path = raw_handle.name
+            try:
+                archived = subprocess.run(
+                    ["git", "-C", str(root), "archive", "--format=tar",
+                     commit],
+                    stdout=raw_handle, stderr=subprocess.PIPE, timeout=60,
+                    check=False)
+            finally:
+                raw_handle.close()
+            if archived.returncode != 0 or os.path.getsize(raw_path) == 0:
+                os.unlink(raw_path)
                 return None
         except (OSError, subprocess.SubprocessError):
             return None
-        content, entries, total = self._filter_tar(raw.stdout, policy)
+        try:
+            out_path, entries, total = self._filter_tar(raw_path, policy)
+        finally:
+            try:
+                os.unlink(raw_path)
+            except OSError:
+                pass
         if not entries:
+            os.unlink(out_path)
             return None
         return ArchivePlan(
             source="commit", root=str(root), entries=entries,
             total_bytes=total,
             excludes=tuple(policy.exclude_paths) + tuple(policy.cache_paths),
-            content=content)
+            content_path=out_path)
 
-    def _filter_tar(self, raw: bytes,
-                    policy: WorkspacePolicy) -> tuple[bytes, tuple[str, ...], int]:
-        """Drop excluded and unsafe members from a tar stream."""
+    def _filter_tar(self, raw_path: str,
+                    policy: WorkspacePolicy) -> tuple[str, tuple[str, ...], int]:
+        """Drop excluded and unsafe members from a tar stream onto disk."""
         entries: list[str] = []
         total = 0
-        out = io.BytesIO()
+        out_handle = tempfile.NamedTemporaryFile(
+            prefix="fabriek-commit-", suffix=".tar", delete=False)
+        out_path = out_handle.name
         try:
-            with tarfile.open(fileobj=io.BytesIO(raw), mode="r") as src, \
-                    tarfile.open(fileobj=out, mode="w") as dst:
+            with open(raw_path, "rb") as raw_handle, \
+                    tarfile.open(fileobj=raw_handle, mode="r") as src, \
+                    tarfile.open(fileobj=out_handle, mode="w") as dst:
                 for member in src.getmembers():
-                    if not member.isfile():
-                        continue
-                    name = member.name[2:] if member.name.startswith("./") else member.name
-                    if not name or name == ".":
+                    name = (member.name[2:] if member.name.startswith("./")
+                            else member.name)
+                    if not name or name in (".", ""):
                         continue
                     if policy.is_excluded(name):
+                        continue
+                    if member.issym():
+                        info = tarfile.TarInfo(name)
+                        info.type = tarfile.SYMTYPE
+                        info.linkname = member.linkname
+                        info.mode = 0o777
+                        info.mtime = 0
+                        dst.addfile(info)
+                        entries.append(name)
+                        continue
+                    if not member.isfile():
                         continue
                     handle = src.extractfile(member)
                     if handle is None:
                         continue
-                    data = handle.read()
                     info = tarfile.TarInfo(name)
-                    info.size = len(data)
+                    info.size = member.size
+                    info.mode = normalise_mode(member.mode)
                     info.mtime = 0
                     info.uid = 0
                     info.gid = 0
                     info.uname = ""
                     info.gname = ""
-                    dst.addfile(info, io.BytesIO(data))
+                    dst.addfile(info, handle)
                     entries.append(name)
-                    total += len(data)
+                    total += member.size
+            out_handle.close()
         except tarfile.TarError as exc:
+            out_handle.close()
+            os.unlink(out_path)
             raise BackendConfigurationError(
                 "the exact-commit archive is not a valid tar stream") from exc
-        return out.getvalue(), tuple(entries), total
+        except Exception:
+            out_handle.close()
+            os.unlink(out_path)
+            raise
+        return out_path, tuple(entries), total
 
     def estimate_bytes(self, plan: ArchivePlan) -> int:
         return plan.total_bytes
 
     def open_seed_stream(self, plan: ArchivePlan) -> ArchiveStream:
-        if plan.content is not None:
-            buffer = io.BytesIO(plan.content)
-            buffer.seek(0)
-            return ArchiveStream(plan=plan, stream=buffer,
-                                 content_length=len(plan.content))
-        root = Path(plan.root)
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w") as tar:
-            for rel in plan.entries:
-                rel = self.validate_member(rel, plan.root)
-                path = (root / rel).resolve()
-                if not path.is_file():
-                    continue
-                info = tar.gettarinfo(str(path), arcname=rel)
-                info.mtime = 0
-                info.uid = 0
-                info.gid = 0
-                info.uname = ""
-                info.gname = ""
-                with path.open("rb") as handle:
-                    tar.addfile(info, handle)
-        buffer.seek(0)
-        return ArchiveStream(plan=plan, stream=buffer,
-                             content_length=buffer.getbuffer().nbytes)
+        handle, path = tempfile.mkstemp(prefix="fabriek-seed-", suffix=".tar")
+        stream = os.fdopen(handle, "w+b")
+        try:
+            if plan.content_path is not None:
+                with open(plan.content_path, "rb") as source:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        stream.write(chunk)
+                os.unlink(plan.content_path)
+                stream.flush()
+                size = stream.tell()
+                stream.seek(0)
+                return ArchiveStream(plan, stream, path, size)
+            root = Path(plan.root)
+            with tarfile.open(fileobj=stream, mode="w") as tar:
+                for rel in plan.entries:
+                    rel = self.validate_member(rel, plan.root)
+                    path_obj = root / rel
+                    if path_obj.is_symlink():
+                        info = tarfile.TarInfo(rel)
+                        info.type = tarfile.SYMTYPE
+                        info.linkname = os.readlink(path_obj)
+                        info.mode = 0o777
+                        info.mtime = 0
+                        tar.addfile(info)
+                        continue
+                    if not path_obj.is_file():
+                        continue
+                    stat = path_obj.lstat()
+                    info = tarfile.TarInfo(rel)
+                    info.size = stat.st_size
+                    info.mode = normalise_mode(stat.st_mode)
+                    info.mtime = 0
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = ""
+                    info.gname = ""
+                    with path_obj.open("rb") as source:
+                        tar.addfile(info, source)
+            size = stream.tell()
+            stream.seek(0)
+        except Exception:
+            stream.close()
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        return ArchiveStream(plan, stream, path, size)
 
     def validate_member(self, name: str, root: str) -> str:
         if not name or name.startswith("/"):
@@ -193,3 +368,4 @@ class WorkspaceArchive:
             raise BackendConfigurationError(
                 f"archive member {name!r} escapes the workspace") from exc
         return rel
+
