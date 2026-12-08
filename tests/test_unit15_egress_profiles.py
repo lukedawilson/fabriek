@@ -52,6 +52,28 @@ def test_unsafe_targets_are_rejected(target):
             egress_profiles={"bad": [target]}))
 
 
+def test_ipv6_literals_parse_with_and_without_ports():
+    settings = _settings(egress_profiles={
+        "internet": ["2001:4860:4860::8888",
+                     "[2001:4860:4860::8844]:443"]})
+    profile = EgressProfileCatalog.from_settings(settings).get("internet")
+    assert [(target.host, target.port) for target in profile.targets] == [
+        ("2001:4860:4860::8888", None),
+        ("2001:4860:4860::8844", 443),
+    ]
+
+
+@pytest.mark.parametrize("target", [
+    "[2001:4860:4860::8888",
+    "[2001:4860:4860::8888]bad",
+    "[2001:4860:4860::8888]:notaport",
+])
+def test_invalid_ipv6_forms_are_rejected(target):
+    with pytest.raises(BackendConfigurationError):
+        EgressProfileCatalog.from_settings(_settings(
+            egress_profiles={"bad": [target]}))
+
+
 def test_request_egress_must_match_the_run_profile():
     catalog = EgressProfileCatalog.from_settings(_settings(
         egress_profiles={"internet": ["example.com:443"]},

@@ -57,6 +57,23 @@ def _reject(target: str, reason: str) -> None:
         f"egress target {target!r} is not allowed: {reason}")
 
 
+def _split_host_port(spec: str) -> tuple[str, str | None]:
+    """Split a DNS name, IPv4 literal, or IPv6 literal from an optional port."""
+    if spec.startswith("["):
+        end = spec.find("]")
+        if end < 0:
+            _reject(spec, "an IPv6 literal must close its bracket")
+        host = spec[1:end]
+        rest = spec[end + 1:]
+        if rest and not rest.startswith(":"):
+            _reject(spec, "unexpected text after the IPv6 bracket")
+        return host, rest[1:] if rest else None
+    if spec.count(":") > 1:
+        return spec, None
+    host, sep, port_text = spec.partition(":")
+    return host, port_text if sep else None
+
+
 def _parse_target(spec: str) -> EgressTarget:
     if not isinstance(spec, str) or not spec:
         raise BackendConfigurationError("egress targets must be non-empty strings")
@@ -64,48 +81,49 @@ def _parse_target(spec: str) -> EgressTarget:
         _reject(spec, "schemes, paths, and CIDR blocks are not allowed")
     if "*" in spec:
         _reject(spec, "wildcards are not allowed")
-    host, sep, port_text = spec.partition(":")
+    host, port_text = _split_host_port(spec)
     port: int | None = None
-    if sep:
-        if not _HOST_RE.match(host):
-            _reject(spec, "not a DNS name or IP literal")
+    if port_text is not None:
         if not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
             raise BackendConfigurationError(
                 f"egress target {spec!r} has an invalid port")
         port = int(port_text)
-    if not host or not _HOST_RE.match(host):
-        _reject(spec, "not a DNS name or IP literal")
+    if not host:
+        _reject(spec, "the host is empty")
     lowered = host.lower()
-    if lowered == "localhost":
-        _reject(spec, "loopback is not allowed")
-    if lowered in ("kubernetes", "kubernetes.default") or lowered.endswith(
-            _CLUSTER_SUFFIXES):
-        _reject(spec, "cluster-internal names are not allowed")
     try:
         address = ipaddress.ip_address(lowered)
     except ValueError:
-        return EgressTarget(host=lowered, port=port)
-    if address.is_loopback:
-        _reject(spec, "loopback is not allowed")
-    if address.is_link_local:
-        _reject(spec, "link-local is not allowed")
-    if address.is_private:
-        _reject(spec, "private addresses are not allowed")
-    if address.is_multicast:
-        _reject(spec, "multicast addresses are not allowed")
-    if address.is_unspecified:
-        _reject(spec, "unspecified addresses are not allowed")
-    if not address.is_global:
-        _reject(spec, "non-global addresses are not allowed")
-    if address in _METADATA_IPS:
-        _reject(spec, "the cloud metadata address is not allowed")
-    if address.version == 6:
-        if address in _NAT64:
-            _reject(spec, "NAT64 is not allowed")
-        if address in _SIX_TO_FOUR:
-            _reject(spec, "6to4 is not allowed")
-        if address in _TEREDO:
-            _reject(spec, "Teredo is not allowed")
+        address = None
+        if not _HOST_RE.match(lowered):
+            _reject(spec, "not a DNS name or IP literal")
+        if lowered == "localhost":
+            _reject(spec, "loopback is not allowed")
+        if lowered in ("kubernetes", "kubernetes.default") or lowered.endswith(
+                _CLUSTER_SUFFIXES):
+            _reject(spec, "cluster-internal names are not allowed")
+    if address is not None:
+        if address.is_loopback:
+            _reject(spec, "loopback is not allowed")
+        if address.is_link_local:
+            _reject(spec, "link-local is not allowed")
+        if address.is_private:
+            _reject(spec, "private addresses are not allowed")
+        if address.is_multicast:
+            _reject(spec, "multicast addresses are not allowed")
+        if address.is_unspecified:
+            _reject(spec, "unspecified addresses are not allowed")
+        if not address.is_global:
+            _reject(spec, "non-global addresses are not allowed")
+        if address in _METADATA_IPS:
+            _reject(spec, "the cloud metadata address is not allowed")
+        if address.version == 6:
+            if address in _NAT64:
+                _reject(spec, "NAT64 is not allowed")
+            if address in _SIX_TO_FOUR:
+                _reject(spec, "6to4 is not allowed")
+            if address in _TEREDO:
+                _reject(spec, "Teredo is not allowed")
     return EgressTarget(host=lowered, port=port)
 
 
