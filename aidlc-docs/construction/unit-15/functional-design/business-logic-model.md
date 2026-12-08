@@ -125,8 +125,10 @@ Text alternative:
    `PreparedWorkspace` with the local workspace as its root, without creating a
    second PVC or seeding twice.
 2. The session acquires the scope lock. A live process holding the same scope
-   fails loudly rather than sharing it. A stale lock is broken only after the
-   orphan timeout and only when the recorded process is gone.
+   fails loudly rather than sharing it. The lock is a persistent POSIX advisory
+   lock (`fcntl.flock`) held by an open descriptor; the OS releases it when the
+   process exits, so no dead-owner reclamation is needed and the file is never
+   unlinked.
 3. If the ledger records an active Job for the same scope, step, and job role,
    the session attaches to that Job using the ledger's recorded run and session
    identity, keeps its PVC and policy, and does not create a second Job or

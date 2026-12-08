@@ -1,6 +1,6 @@
 # Unit 15 review invariant hardening and validation - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 > This plan merges the former fix plan and validation suite into one deliverable. The validation suite is part of the fix verification, not a separate plan.
 

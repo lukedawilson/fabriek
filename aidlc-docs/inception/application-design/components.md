@@ -372,9 +372,9 @@ authoritative.
   The ledger records run and session ids, namespace, PVC name, resource names,
   workspace policy, export state, and abandonment state. It never records
   credentials or command text.
-- The scope lock prevents two concurrent local runs from sharing a scope. A
-  stale lock is broken only after the configured orphan timeout and only when
-  the recorded process is gone.
+- The scope lock prevents two concurrent local runs from sharing a scope. It is
+  a persistent POSIX advisory lock (`fcntl.flock`) held by an open descriptor;
+  the OS releases it when the process exits and the plugin never unlinks it.
 - On open, a prior ledger entry is adopted: an active Job for the same step is
   attached to instead of recreated, completed Jobs are collected, and a
   preserved PVC becomes visible to `export` and `abandon`.

@@ -313,16 +313,16 @@ Fields:
 | `export_completed` | boolean | Whether a successful export followed the last change |
 | `abandoned` | boolean | Whether the operator explicitly abandoned the workspace |
 | `created_at`, `updated_at` | string | Timestamps |
-| `owner_pid` | integer | Owning local process for stale-lock detection |
+| `owner_pid` | integer | Owning local process used for orphan-age decisions; it does not convey lock ownership |
 
 Invariants:
 
 - It records no credential, token, kubeconfig body, command text, or step
   environment value.
 - It is written atomically under `<state_dir>/fabriek-kubernetes/ledger/`.
-- A scope lock prevents two concurrent local runs from sharing a scope.
-- A stale lock is broken only after the configured orphan timeout and only when
-  the recorded process is gone.
+- A scope lock prevents two concurrent local runs from sharing a scope. It is a
+  persistent POSIX advisory lock (`fcntl.flock`) held by an open descriptor; the
+  OS releases it when the process exits, and the plugin never unlinks the file.
 - The ledger is not a run store: it contains no attempts, verdicts, retry
   counts, or pipeline state.
 
