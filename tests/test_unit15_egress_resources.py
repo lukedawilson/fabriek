@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -116,8 +117,12 @@ def test_ensure_replaces_an_existing_stack_and_waits_for_ready(tmp_path):
                                 "fabriek.io/profile": "stale"}},
         "data": {"policy.json": "{}"}}
     handle = EgressProxyInstaller(gateway, settings).ensure(profile)
-    assert "example.com" in gateway.config_maps[handle.config_map]["data"][
-        "policy.json"]
+    policy = json.loads(
+        gateway.config_maps[handle.config_map]["data"]["policy.json"])
+    assert policy == {
+        "class": "allowlist",
+        "targets": [{"host": "example.com", "port": 443}],
+    }
     assert handle.network_policy in {
         name for (_ns, name) in gateway.network_policies}
 
