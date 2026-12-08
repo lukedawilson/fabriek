@@ -186,6 +186,18 @@ def test_provision_runs_one_setup_job(tmp_path):
     assert "provision" in roles
 
 
+def test_two_provisions_use_unique_job_names(tmp_path):
+    gateway = FakeClusterGateway()
+    session, workspace, state = _session(
+        tmp_path, gateway, lambda w, s: policy(w, s, steps=_STEPS))
+    _prepare(session, workspace, state)
+    asyncio.run(session.provision("printf one", {}))
+    asyncio.run(session.provision("printf two", {}))
+    jobs = [job for job in gateway.jobs.values() if job.role == "provision"]
+    assert len(jobs) == 2
+    assert len({job.name for job in jobs}) == 2
+
+
 def test_failed_provision_raises(tmp_path):
     from fabriek.plugin import BackendExecutionError
 

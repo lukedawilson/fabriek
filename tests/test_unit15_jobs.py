@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,10 @@ def test_deadline_returns_a_timeout_result(tmp_path):
     assert result.timed_out is True
     assert result.exit_code is None
     assert result.succeeded() is False
+    step_jobs = [job for job in gateway.jobs.values() if job.role == "step"]
+    assert step_jobs, "the timed-out execution must still have a Job"
+    assert all(job.deleted for job in step_jobs), (
+        "a timed-out Job must be deleted before another workspace operation")
 
 
 def test_cancellation_raises_and_never_reports_success(tmp_path):
@@ -395,3 +400,87 @@ def test_a_resumed_scope_with_mismatched_settings_is_refused(tmp_path):
     with pytest.raises(BackendExecutionError):
         asyncio.run(session.prepare(
             PrepareRequest(workspace=str(workspace), state_dir=str(state))))
+
+
+class _ChunkedSecretGateway(FakeClusterGateway):
+    def create_job(self, manifest):
+        super().create_job(manifest)
+        namespace = manifest["metadata"]["namespace"]
+        name = manifest["metadata"]["name"]
+        self.jobs[(namespace, name)].log_lines = ["split-", "secret-value"]
+
+
+def test_log_chunks_cannot_split_a_secret_across_redaction(tmp_path):
+    gateway = _ChunkedSecretGateway()
+    session, _ = _prepared_session(tmp_path, gateway)
+    result = asyncio.run(session.execute(ExecutionRequest(
+        command="printf conformance-ok", step="dev",
+        env={"TOKEN": "split-secret-value"})))
+    assert "split-" not in result.stdout
+    assert "secret-value" not in result.stdout
+
+
+def test_a_log_pump_failure_stops_the_job_without_waiting_for_the_deadline(
+        tmp_path):
+    gateway = FakeClusterGateway()
+    session, _ = _prepared_session(tmp_path, gateway)
+
+    def broken_log(*_args, **_kwargs):
+        yield "first line"
+        raise RuntimeError("stream broke")
+
+    gateway.read_pod_log = broken_log
+    started = time.monotonic()
+    with pytest.raises(BackendExecutionError):
+        asyncio.run(session.execute(
+            ExecutionRequest(command="sleep 30", step="dev", timeout=1)))
+    assert time.monotonic() - started < 0.5, (
+        "a broken mandatory log stream must not wait for the Job deadline")
+    step_jobs = [job for job in gateway.jobs.values() if job.role == "step"]
+    assert step_jobs and all(job.deleted for job in step_jobs), (
+        "a broken log stream must stop the Job")
+
+
+def test_adopted_job_with_a_missing_secret_fails_before_logs(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import PvcState
+    from fabriek_kubernetes.identity import ResourceIdentity
+    from fabriek_kubernetes.manifests import JobSpec, ManifestRenderer
+    from fabriek_kubernetes.recovery import LedgerEntry, RecoveryLedger
+    from fabriek_kubernetes.settings import SettingsResolver
+    from fabriek_kubernetes.workspace.policy import MountDeclaration
+    from unit15_helpers import backend_config
+
+    gateway = FakeClusterGateway()
+    workspace = tmp_path / "workspace"
+    state = tmp_path / "state"
+    session, _ = open_session(
+        gateway, tmp_path, workspace_files={"a.txt": "x"},
+        workspace_policy=policy(workspace, state, steps=_STEPS))
+    settings = SettingsResolver().resolve(backend_config(tmp_path))
+    current = session.identity
+    prior = ResourceIdentity(
+        scope=current.scope, run=current.run, session="prior-session",
+        entry=current.entry, namespace=current.namespace)
+    prior_pvc = prior.name("pvc")
+    gateway.pvcs[(prior.namespace, prior_pvc)] = PvcState(
+        name=prior_pvc, namespace=prior.namespace, requested_size="1Gi",
+        bound_size="1Gi", phase="Bound", storage_class="standard")
+    spec = JobSpec(command="sleep 30", step="dev", execution=1, role="step",
+                   mounts=(MountDeclaration(path=".", mode="rw"),),
+                   step_label="dev")
+    gateway.create_job(ManifestRenderer().job(prior, settings, spec, prior_pvc))
+    RecoveryLedger(str(state)).save(LedgerEntry(
+        scope=current.scope, run=current.run, session="prior-session",
+        entry=current.entry, namespace=current.namespace, pvc_name=prior_pvc,
+        workspace=str(workspace), export_completed=False, abandoned=False,
+        execution_secret="missing-secret"))
+    asyncio.run(session.prepare(
+        PrepareRequest(workspace=str(workspace), state_dir=str(state))))
+
+    started = time.monotonic()
+    with pytest.raises(BackendExecutionError):
+        asyncio.run(session.execute(
+            ExecutionRequest(command="printf conformance-ok", step="dev",
+                             timeout=1)))
+    assert time.monotonic() - started < 0.5, (
+        "a missing adopted Secret must fail before the log pump starts")

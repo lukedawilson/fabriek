@@ -7,15 +7,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, settings
-from hypothesis.stateful import (
-    RuleBasedStateMachine,
-    run_state_machine_as_test,
-    initialize,
-    invariant,
-    precondition,
-    rule,
-)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "support"))
 
@@ -24,76 +15,14 @@ from fabriek.plugin import (  # noqa: E402
     ExecutionRequest,
     PrepareRequest,
 )
-from unit15_adversarial import (  # noqa: E402
-    STATEFUL_STEPS,
-    LateReady,
-    NoPod,
-)
+from unit15_adversarial import LateReady, NoPod  # noqa: E402
 from unit15_fake_gateway import FakeClusterGateway  # noqa: E402
 from unit15_helpers import backend_config, open_session, policy  # noqa: E402
 
 
-class WaitPhaseModel(RuleBasedStateMachine):
-    """Model the prepared-to-terminal wait phase, including delete failure."""
-
-    @initialize()
-    def setup(self):
-        self.phase = "prepared"
-        self.cancelled = False
-        self.result = None
-
-    @rule()
-    @precondition(lambda self: self.phase == "prepared")
-    def create_job(self):
-        self.phase = "job_created"
-
-    @rule()
-    @precondition(lambda self: self.phase == "job_created")
-    def pod_pending(self):
-        self.phase = "pod_pending"
-
-    @rule()
-    @precondition(lambda self: self.phase in ("job_created", "pod_pending"))
-    def begin_execute(self):
-        self.phase = "executing"
-
-    @rule()
-    @precondition(lambda self: self.phase in ("executing", "pod_pending"))
-    def request_cancel(self):
-        self.cancelled = True
-        self.phase = "cancel_requested"
-
-    @rule()
-    @precondition(lambda self: self.phase == "executing" and not self.cancelled)
-    def terminal_success(self):
-        self.phase = "terminal"
-        self.result = "success"
-
-    @rule()
-    @precondition(lambda self: self.phase in ("job_created", "pod_pending"))
-    def delete_failed(self):
-        self.phase = "delete_failed"
-
-    @rule()
-    @precondition(lambda self: self.phase != "closed")
-    def close(self):
-        self.phase = "closed"
-
-    @rule()
-    def observe(self):
-        pass
-
-    @invariant()
-    def a_cancelled_execution_never_succeeds(self):
-        assert not (self.cancelled and self.result == "success")
-
-
-def test_state_machine_covers_wait_phase_cancellation():
-    run_state_machine_as_test(
-        WaitPhaseModel,
-        settings=settings(
-            stateful_step_count=STATEFUL_STEPS, deadline=None,
-            suppress_health_check=[HealthCheck.filter_too_much]))
+# The real-session harness tests below are the cancellation proof. A model-only
+# invariant was removed because it could not fail: every field it checked was
+# assigned by the model itself.
 
 
 def test_harness_reaches_the_in_flight_window(tmp_path):

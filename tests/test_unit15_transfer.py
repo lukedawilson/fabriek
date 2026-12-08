@@ -27,8 +27,7 @@ def test_prepare_seeds_the_claim_and_deletes_the_transfer_pod(tmp_path):
     asyncio.run(session.prepare(
         PrepareRequest(workspace=str(workspace), state_dir=str(state))))
     assert gateway.volume["src/app.py"] == b"print(1)\n"
-    assert not any(name.startswith("fk-") and name.endswith("-transfer")
-                   for _ns, name in gateway.pods)
+    assert not gateway.pods
 
 
 def test_export_round_trips_a_change_into_the_local_workspace(tmp_path):

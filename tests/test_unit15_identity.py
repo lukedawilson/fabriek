@@ -63,3 +63,20 @@ def test_labels_and_selector_carry_full_identity(tmp_path):
     for part in ("fabriek.io/scope=", "fabriek.io/run=",
                  "fabriek.io/session=", "fabriek.io/role=job"):
         assert part in selector
+
+
+def test_run_label_never_ends_with_a_hyphen(tmp_path):
+    identity = ResourceIdentity.create(
+        _request(str(tmp_path), run="a" * 15 + "-b"), _settings())
+    label = identity.labels("job")["fabriek.io/run"]
+    assert label and not label.endswith("-")
+    assert _DNS.match(label)
+
+
+def test_step_label_never_ends_with_a_hyphen(tmp_path):
+    identity = ResourceIdentity.create(_request(str(tmp_path)), _settings())
+    step = "a" * 62 + "-b"
+    label = identity.labels("job", step=step)["fabriek.io/step"]
+    assert label and not label.endswith("-")
+    assert _DNS.match(label)
+    assert f"fabriek.io/step={label}" in identity.selector(step=step)

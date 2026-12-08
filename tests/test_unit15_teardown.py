@@ -60,3 +60,21 @@ def test_a_pod_that_disappears_returns_empty_immediately():
     remaining = wait_for_pods_absent(
         gateway, _NAMESPACE, ["fabriek.io/role=transfer"], _deadline())
     assert remaining == ()
+
+
+def test_each_selector_request_is_capped_by_the_remaining_deadline():
+    class SlowGateway(FakeClusterGateway):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def list_pods(self, namespace, selector, *, timeout=None):
+            self.calls += 1
+            time.sleep(0.05)
+            return []
+
+    gateway = SlowGateway()
+    deadline = time.monotonic() + 0.02
+    wait_for_pods_absent(
+        gateway, _NAMESPACE, ["a", "b", "c"], deadline, call_timeout=0.05)
+    assert gateway.calls == 1

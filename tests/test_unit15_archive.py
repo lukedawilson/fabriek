@@ -205,3 +205,31 @@ def test_plan_local_rejects_absolute_symlinks_even_inside_the_workspace(tmp_path
     (tmp_path / "link.txt").symlink_to(tmp_path / "target.txt")
     with pytest.raises(BackendConfigurationError, match="absolute target"):
         WorkspaceArchive().plan_local(str(tmp_path), _policy(tmp_path))
+
+
+def test_commit_plan_falls_back_when_git_archive_omits_a_tracked_file(tmp_path):
+    import subprocess
+
+    _git_repo(tmp_path)
+    (tmp_path / ".gitattributes").write_text("src/app.py export-ignore\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", ".gitattributes"],
+                   check=True, capture_output=True, text=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m",
+                    "export-ignore"], check=True, capture_output=True,
+                   text=True)
+    plan = WorkspaceArchive().plan_commit(str(tmp_path), _policy(tmp_path))
+    assert plan is None
+
+
+def test_plan_local_rejects_a_fifo_before_hashing(tmp_path, monkeypatch):
+    import os
+    import fabriek_kubernetes.workspace.archive as archive_module
+
+    os.mkfifo(tmp_path / "pipe")
+
+    def refuse_digest(path):
+        raise AssertionError("hashed a non-regular workspace entry")
+
+    monkeypatch.setattr(archive_module, "_digest", refuse_digest)
+    with pytest.raises(BackendConfigurationError, match="regular"):
+        WorkspaceArchive().plan_local(str(tmp_path), _policy(tmp_path))

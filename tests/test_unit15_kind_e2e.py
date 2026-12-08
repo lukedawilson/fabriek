@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -81,7 +82,7 @@ def test_generated_stack_enforces_dns_proxy_and_rebinding_boundaries():
     proxy_image = os.environ["FABRIEK_UNIT15_PROXY_IMAGE"]
     settings = _settings(
         step_image, transfer_image, proxy_image,
-        {"internet": ("example.com:443", "pypi.org:443", "localtest.me:80")})
+        {"internet": ("example.com:443", "pypi.org:443", "localtest.me:8080")})
     cluster = create_cluster()
     renderer = ManifestRenderer()
     request = BackendOpenRequest(
@@ -124,12 +125,29 @@ def test_generated_stack_enforces_dns_proxy_and_rebinding_boundaries():
         assert rc != 0, "direct off-profile egress must be denied"
 
         # An allowlisted name that resolves to loopback must not reach a
-        # local service: the policy matches the name, but the resolved
-        # loopback address is internal.
+        # local service. First start a controlled listener in the client pod
+        # and prove the target is otherwise reachable, then prove the proxy
+        # rejects the loopback destination.
+        exec_in_pod(
+            cluster, "fk-client", namespace,
+            ["sh", "-c",
+             "python3 -m http.server 8080 --bind 127.0.0.1 "
+             ">/tmp/fk-loopback.log 2>&1 &"])
+        listener_ready = False
+        for _ in range(30):
+            rc, _out, _err = exec_in_pod(
+                cluster, "fk-client", namespace,
+                ["curl", "-sSf", "--max-time", "1",
+                 "http://127.0.0.1:8080/"])
+            if rc == 0:
+                listener_ready = True
+                break
+            time.sleep(0.1)
+        assert listener_ready, "loopback listener must be reachable"
         rc, _out, _err = exec_in_pod(
             cluster, "fk-client", namespace,
             ["curl", "-sSf", "--max-time", "8", "-x", proxy_url,
-             "http://localtest.me"])
+             "http://localtest.me:8080"])
         assert rc != 0, "a DNS-rebinding name resolving to loopback must fail"
 
         # Prove the proxy NetworkPolicy CIDR boundary directly: run inside the
