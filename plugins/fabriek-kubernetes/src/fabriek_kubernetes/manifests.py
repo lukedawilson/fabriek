@@ -129,8 +129,10 @@ def _proxy_policy(profile: EgressProfile) -> dict[str, object]:
 
 def _internal_egress() -> list[dict[str, object]]:
     return [
-        {"ipBlock": {"cidr": "0.0.0.0/0", "except": list(_IPV4_INTERNAL)}},
-        {"ipBlock": {"cidr": "::/0", "except": list(_IPV6_INTERNAL)}},
+        {"to": [{"ipBlock": {
+            "cidr": "0.0.0.0/0", "except": list(_IPV4_INTERNAL)}}]},
+        {"to": [{"ipBlock": {
+            "cidr": "::/0", "except": list(_IPV6_INTERNAL)}}]},
     ]
 
 

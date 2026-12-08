@@ -164,8 +164,8 @@ def test_proxy_network_policy_excludes_internal_and_transition_ranges(tmp_path):
         profile, _settings())
     egress = manifest["spec"]["egress"]
     assert egress[0]["ports"][0] == {"protocol": "UDP", "port": 53}
-    ipv4 = egress[1]["ipBlock"]
-    ipv6 = egress[2]["ipBlock"]
+    ipv4 = egress[1]["to"][0]["ipBlock"]
+    ipv6 = egress[2]["to"][0]["ipBlock"]
     assert ipv4["cidr"] == "0.0.0.0/0"
     for cidr in ("10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
                  "224.0.0.0/4", "240.0.0.0/4"):
