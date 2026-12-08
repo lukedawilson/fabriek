@@ -352,3 +352,29 @@ def test_a_hard_link_into_an_excluded_path_is_rejected(tmp_path):
         mirror.apply(_raw_archive([hardlink]),
                      mirror.plan(str(workspace), policy))
     assert not (workspace / "leak.txt").exists()
+
+
+def test_symlink_ancestors_created_during_export_cannot_escape_hard_links(tmp_path):
+    import pytest
+    from fabriek.plugin import BackendConfigurationError
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "evil.txt").write_text("outside")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    a = tarfile.TarInfo("a")
+    a.type = tarfile.SYMTYPE
+    a.linkname = "."
+    escape = tarfile.TarInfo("escape")
+    escape.type = tarfile.SYMTYPE
+    escape.linkname = "a/dir/../../outside"
+    link = tarfile.TarInfo("escape/evil2.txt")
+    link.type = tarfile.LNKTYPE
+    link.linkname = "escape/evil.txt"
+    policy = _policy(tmp_path)
+    mirror = ExportMirror()
+    with pytest.raises(BackendConfigurationError):
+        mirror.apply(_raw_archive([a, escape, link]),
+                     mirror.plan(str(workspace), policy))
+    assert not (outside / "evil2.txt").exists()

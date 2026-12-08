@@ -401,3 +401,86 @@ def test_reaper_bounds_each_delete_by_the_api_cap(tmp_path):
         timeouts=Timeouts(cleanup_seconds=120, api_seconds=9))
     OrphanReaper(gateway, current, ledger, settings).reap()
     assert gateway.delete_timeouts[f"job:{job.name}"] == 9
+
+
+def test_scope_lock_does_not_steal_an_empty_lock_file(tmp_path):
+    ledger = RecoveryLedger(str(tmp_path))
+    root = tmp_path / "fabriek-kubernetes" / "ledger"
+    root.mkdir(parents=True)
+    lock = root / "scope.lock"
+    lock.write_text("", encoding="utf-8")
+    with pytest.raises(BackendExecutionError):
+        ledger.acquire_scope("scope")
+    assert lock.is_file()
+
+
+def test_cleanup_waits_for_pods_before_deleting_isolation_and_storage(tmp_path):
+    from dataclasses import replace
+    from fabriek.plugin import BackendCleanupError
+    from fabriek_kubernetes.cluster.gateway import PvcState
+    from fabriek_kubernetes.settings import Timeouts
+
+    class _NoopPodDelete(FakeClusterGateway):
+        def delete_pod(self, name, namespace, *, timeout=None):
+            self.delete_timeouts[f"pod:{name}"] = timeout
+
+    gateway = _NoopPodDelete()
+    settings = replace(_settings(), timeouts=Timeouts(
+        cleanup_seconds=0.1, api_seconds=0.05))
+    identity = _identity(tmp_path)
+    volume = RunVolume(gateway, settings, identity)
+    gateway.pvcs[(identity.namespace, volume.pvc_name)] = PvcState(
+        name=volume.pvc_name, namespace=identity.namespace,
+        requested_size="1Gi", bound_size="1Gi", phase="Bound",
+        storage_class="standard")
+    gateway.apply_network_policy({"metadata": {
+        "name": identity.name("netpol"), "namespace": identity.namespace,
+        "labels": identity.labels("network-policy")}})
+    gateway.create_pod({"metadata": {
+        "name": "pod-1", "namespace": identity.namespace,
+        "labels": identity.labels("step", step="dev", execution=1)}})
+    coordinator = CleanupCoordinator(gateway, identity, volume, settings)
+    plan = coordinator.plan(job_started=True, export_completed=True,
+                            abandoned=False)
+    with pytest.raises(BackendCleanupError):
+        coordinator.execute(plan)
+    assert (identity.namespace, identity.name("netpol")) in gateway.network_policies
+    assert (identity.namespace, volume.pvc_name) in gateway.pvcs
+
+
+def test_reaper_waits_for_pods_before_deleting_isolation_and_storage(tmp_path):
+    from dataclasses import replace
+    from fabriek_kubernetes.cluster.gateway import PvcState
+    from fabriek_kubernetes.settings import Timeouts
+
+    class _NoopPodDelete(FakeClusterGateway):
+        def delete_pod(self, name, namespace, *, timeout=None):
+            self.delete_timeouts[f"pod:{name}"] = timeout
+
+    gateway = _NoopPodDelete()
+    current = _identity(tmp_path)
+    settings = replace(_settings(), timeouts=Timeouts(
+        cleanup_seconds=0.1, api_seconds=0.05))
+    prior = ResourceIdentity(scope=current.scope, run=current.run,
+                             session="old-session", entry=current.entry,
+                             namespace="fabriek")
+    pvc = prior.name("pvc")
+    gateway.pvcs[(prior.namespace, pvc)] = PvcState(
+        name=pvc, namespace=prior.namespace, requested_size="1Gi",
+        bound_size="1Gi", phase="Bound", storage_class="standard")
+    gateway.apply_network_policy({"metadata": {
+        "name": prior.name("netpol"), "namespace": prior.namespace,
+        "labels": prior.labels("network-policy")}})
+    gateway.create_pod({"metadata": {
+        "name": "pod-1", "namespace": prior.namespace,
+        "labels": prior.labels("step", step="dev", execution=1)}})
+    ledger = RecoveryLedger(str(tmp_path))
+    ledger.save(LedgerEntry(
+        scope=current.scope, run=current.run, session="old-session",
+        entry=current.entry, namespace=prior.namespace, pvc_name=pvc,
+        workspace=str(tmp_path), export_completed=True))
+    with pytest.raises(BackendExecutionError):
+        OrphanReaper(gateway, current, ledger, settings).reap()
+    assert (prior.namespace, prior.name("netpol")) in gateway.network_policies
+    assert (prior.namespace, pvc) in gateway.pvcs
+    assert ledger.load(current.scope) is not None

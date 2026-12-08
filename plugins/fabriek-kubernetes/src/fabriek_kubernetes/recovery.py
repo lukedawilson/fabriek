@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -151,25 +152,39 @@ class RecoveryLedger:
                     f"scope {scope!r} is already held by this process")
             lock = self._lock_path(scope)
             while True:
+                handle, temp_name = tempfile.mkstemp(
+                    dir=str(self._root), prefix=".scope-", suffix=".tmp")
                 try:
-                    handle = os.open(
-                        lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                except FileExistsError:
-                    owner = self._read_pid(lock)
-                    if owner is not None and owner != os.getpid() \
-                            and _pid_alive(owner):
-                        raise BackendExecutionError(
-                            f"scope {scope!r} is held by a live process "
-                            f"{owner}; refusing to share it")
+                    with os.fdopen(handle, "w", encoding="utf-8") as temp:
+                        temp.write(str(os.getpid()))
+                        temp.flush()
+                        os.fsync(temp.fileno())
                     try:
-                        lock.unlink()
+                        os.link(temp_name, lock)
+                    except FileExistsError:
+                        owner = self._read_pid(lock)
+                        if owner is None:
+                            raise BackendExecutionError(
+                                f"scope {scope!r} lock owner is unreadable; "
+                                "refusing to steal it")
+                        if owner != os.getpid() and _pid_alive(owner):
+                            raise BackendExecutionError(
+                                f"scope {scope!r} is held by a live process "
+                                f"{owner}; refusing to share it")
+                        if owner == os.getpid():
+                            raise BackendExecutionError(
+                                f"scope {scope!r} is already held by this "
+                                "process")
+                        try:
+                            lock.unlink()
+                        except FileNotFoundError:
+                            pass
+                        continue
+                finally:
+                    try:
+                        os.unlink(temp_name)
                     except FileNotFoundError:
                         pass
-                    continue
-                try:
-                    os.write(handle, str(os.getpid()).encode("utf-8"))
-                finally:
-                    os.close(handle)
                 _PROCESS_LOCKS.add(scope)
                 return
 
@@ -180,7 +195,7 @@ class RecoveryLedger:
             if not lock.is_file():
                 return
             owner = self._read_pid(lock)
-            if owner == os.getpid() or owner is None:
+            if owner == os.getpid():
                 lock.unlink(missing_ok=True)
 
     @staticmethod
@@ -208,6 +223,23 @@ class OrphanReaper:
         self._identity = identity
         self._ledger = ledger
         self._settings = settings
+
+    def _wait_pods_absent(self, namespace: str, identity: ResourceIdentity,
+                          deadline: float) -> None:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BackendExecutionError(
+                    "orphan workload pods did not terminate before the "
+                    "cleanup deadline; preserving the NetworkPolicy and PVC")
+            remaining_pods: list[str] = []
+            for role in ("step", "provision", "transfer"):
+                remaining_pods.extend(
+                    pod.name for pod in self._gateway.list_pods(
+                        namespace, identity.selector(role=role)))
+            if not remaining_pods:
+                return
+            time.sleep(min(0.2, remaining))
 
     def reap(self, *, abandon: bool = False) -> OrphanReport:
         entry = self._ledger.load(self._identity.scope)
@@ -251,6 +283,10 @@ class OrphanReaper:
             for pod in self._gateway.list_pods(
                     namespace, identity.selector(role=role)):
                 _delete(pod.name, self._gateway.delete_pod, pod.name, namespace)
+        try:
+            self._wait_pods_absent(namespace, identity, deadline)
+        except BackendExecutionError as exc:
+            failed.append(str(exc))
         for secret in self._gateway.list_by_role(
                 namespace, identity.selector(), "secret"):
             _delete(secret.name, self._gateway.delete_secret, secret.name,

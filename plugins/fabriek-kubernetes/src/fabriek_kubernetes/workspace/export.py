@@ -186,7 +186,8 @@ class ExportMirror:
             operations = self._operations(staged, plan, workspace)
             deletions, skipped = self._baseline_deletions(staged, plan,
                                                           workspace)
-            changed = self._apply_operations(operations, deletions, workspace)
+            changed = self._apply_operations(
+                operations, deletions, workspace, policy)
         finally:
             archive.close()
             self.cleanup_staging(plan)
@@ -299,7 +300,8 @@ class ExportMirror:
         return deletions, skipped
 
     def _apply_operations(self, operations: list[StagedEntry],
-                          deletions: list[str], workspace: Path) -> bool:
+                          deletions: list[str], workspace: Path,
+                          policy: WorkspacePolicy) -> bool:
         changed = False
         temps: list[tuple[str, Path]] = []
         try:
@@ -334,18 +336,21 @@ class ExportMirror:
             os.replace(temp_name, target)
             changed = True
         for entry in operations:
+            target, _ = _resolve_target(workspace, entry.rel, policy)
             if entry.kind == "symlink":
+                _safe_link(target, entry.linkname, workspace, policy)
                 changed |= self._apply_symlink(workspace, entry)
             elif entry.kind == "hardlink":
+                _resolve_target(workspace, entry.linkname, policy)
+                _safe_hardlink(entry.linkname, workspace, policy)
                 changed |= self._apply_hardlink(workspace, entry)
             elif entry.kind == "file":
-                target = workspace / entry.rel
                 if target.is_file() and normalise_mode(
                         target.lstat().st_mode) != entry.mode:
                     os.chmod(target, entry.mode)
                     changed = True
         for rel in deletions:
-            target = workspace / rel
+            target, _ = _resolve_target(workspace, rel, policy)
             if target.is_symlink() or target.is_file():
                 target.unlink()
                 changed = True

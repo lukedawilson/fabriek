@@ -56,6 +56,23 @@ class CleanupCoordinator:
             namespace, self._identity.selector(), "secret")]
         return jobs, pods, secrets
 
+    def _wait_pods_absent(self, deadline: float) -> None:
+        namespace = self._settings.namespace
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BackendCleanupError(
+                    "workload pods did not terminate before the cleanup "
+                    "deadline; preserving the NetworkPolicy and PVC")
+            remaining_pods: list[str] = []
+            for role in ("step", "provision", "transfer"):
+                remaining_pods.extend(
+                    pod.name for pod in self._gateway.list_pods(
+                        namespace, self._identity.selector(role=role)))
+            if not remaining_pods:
+                return
+            time.sleep(min(0.2, remaining))
+
     def plan(self, *, job_started: bool, export_completed: bool,
              abandoned: bool) -> CleanupPlan:
         jobs, pods, secrets = self._resources()
@@ -113,6 +130,7 @@ class CleanupCoordinator:
         _jobs, pods, _secrets = self._resources()
         for pod in pods:
             _step(pod, self._gateway.delete_pod, pod, namespace)
+        self._wait_pods_absent(deadline)
         _jobs, _pods, secrets = self._resources()
         for secret in secrets:
             _step(secret, self._gateway.delete_secret, secret, namespace)
