@@ -111,6 +111,15 @@ If the analysis in step 8 reveals ANY ambiguous answers, you MUST:
 - Include complete approval prompt text
 - Use ISO 8601 timestamp format
 
+### 10a. Record the concurrency surface
+
+Before the Stage Review Gate, add a `## Concurrency surface` section to
+`application-design.md` using `CONC-01` from
+`.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/design/concurrency-tla/concurrency-tla.md`.
+Name the actors, shared mutable state, locks or leases, check-then-act paths,
+external resource lifecycles, a classification of `none` or `present`, and the
+evidence. Do not run TLA+ at this stage.
+
 ### Stage Review Gate
 
 Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.

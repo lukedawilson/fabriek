@@ -348,6 +348,7 @@ This gate is not a workflow stage and does not replace the normal user approval.
 1. **MANDATORY**: Log any user input during this stage in audit.md
 2. Load all steps from `construction/functional-design.md`
 3. Execute functional design for this unit
+3a. **MANDATORY when concurrency is present**: Run the Concurrency/TLA+ gate from `extensions/design/concurrency-tla/concurrency-tla.md` before the stage review. Create `concurrency-analysis.md`, ask the user to run, defer, or mark it not applicable, and invoke `/verify-fsm --advisory --design` when chosen. A FINDING blocks approval; UNVERIFIED blocks unless the user accepts the risk with an owner and follow-up.
 4. **MANDATORY**: Run the Stage Review Gate for Functional Design before presenting the completion message
 5. **MANDATORY**: Present standardized 2-option completion message as defined in functional-design.md - DO NOT use emergent 3-option behavior
 6. **Wait for Explicit Approval**: User must choose between "Request Changes" or "Continue to Next Stage" - DO NOT PROCEED until user confirms

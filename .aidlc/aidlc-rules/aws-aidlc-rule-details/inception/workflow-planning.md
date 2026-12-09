@@ -303,7 +303,7 @@ flowchart TD
     %% to CG.
 ```
 
-**Note**: Replace STATUS placeholders with actual phase status (COMPLETED/SKIP/EXECUTE) and apply appropriate styling. Keep it DRY stays in the path whatever the other stages do. When Functional Design and the NFR stages are skipped, it leads to Infrastructure Design when that stage executes, otherwise Code Generation.
+**Note**: Replace STATUS placeholders with actual phase status (COMPLETED/SKIP/EXECUTE) and apply appropriate styling. Keep it DRY stays in the path whatever the other stages do. When Functional Design and the NFR stages are skipped, it leads to Infrastructure Design when that stage executes, otherwise Code Generation. Functional Design includes the conditional Concurrency/TLA+ gate; it is a gate inside the stage, not a separate stage node.
 
 ## Phases to Execute
 
@@ -321,6 +321,7 @@ flowchart TD
 ### 🟢 CONSTRUCTION PHASE
 - [ ] Functional Design - [EXECUTE/SKIP]
   - **Rationale**: [Why executing or skipping]
+  - **Concurrency/TLA+ gate**: Execute inside Functional Design when concurrency is present (CONC-01..06)
 - [ ] Keep it DRY - EXECUTE (ALWAYS)
   - **Rationale**: Reuse inventory and decisions are required before NFR Requirements and Code Generation
 - [ ] NFR Requirements - [EXECUTE/SKIP]

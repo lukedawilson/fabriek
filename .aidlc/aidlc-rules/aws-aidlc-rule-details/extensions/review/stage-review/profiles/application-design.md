@@ -23,6 +23,7 @@
 - Every adapter boundary has at least one test seam or fake strategy.
 - Every cross-component failure has an owner and a propagation path.
 - No component exists only for a test or a future that is not in scope.
+- The `## Concurrency surface` section exists and names actors, shared state, coordination, check-then-act paths, external resource lifecycles, a `none` or `present` classification, and evidence.
 - The intent ledger delta shows no unapproved capability removal.
 
 ## Blocking findings
@@ -33,6 +34,7 @@
 - A component diagram, method table, and dependency table contradict each other.
 - A requirement has no component owner.
 - A design removes or narrows an intent item without approval.
+- The `## Concurrency surface` section is missing or has no evidence for its classification.
 
 ## Reviewer output
 

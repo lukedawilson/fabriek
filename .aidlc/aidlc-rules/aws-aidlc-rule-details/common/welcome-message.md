@@ -44,6 +44,7 @@ AI-DLC is a structured yet flexible software development process that adapts to 
         +---------------------------------------+
         | * Per-Unit Loop (for each unit):      |
         |   - Functional Design (COND)          |
+        |   - Concurrency/TLA+ gate (COND)      |
         |   - Keep it DRY (ALWAYS)              |
         |   - NFR Requirements Assess (COND)    |
         |   - NFR Design (COND)                 |
