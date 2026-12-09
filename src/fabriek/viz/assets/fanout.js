@@ -84,6 +84,8 @@
   var pollHandle = null;
   var stopped = false;
   var loadSequence = 0;
+  var currentLiveLabel = "graph";
+  var currentShowAnalytics = true;
 
   function setText(id, value) {
     var node = el(id);
@@ -101,6 +103,18 @@
     }
   }
 
+  function setHidden(node, hidden) {
+    if (!node) { return; }
+    node.hidden = !!hidden;
+    if (node.setAttribute) {
+      if (hidden) {
+        node.setAttribute("hidden", "hidden");
+      } else if (node.removeAttribute) {
+        node.removeAttribute("hidden");
+      }
+    }
+  }
+
   function setNotice(text) {
     setText("fanout-notice", text || "");
   }
@@ -115,7 +129,9 @@
 
   function renderTop(snapshot) {
     if (snapshot.fanout_id) { currentId = snapshot.fanout_id; }
-    setText("fanout-heading", "Live " + asText(currentId));
+    var heading = snapshot.title || ("Live " + asText(currentId));
+    setText("fanout-heading", heading);
+    document.title = heading;
     var badge = el("fanout-state");
     if (badge) {
       var state = asText(snapshot.state || "starting");
@@ -127,6 +143,18 @@
     setMetric("summary-runs", summary.runs);
     setMetric("summary-passed", summary.passed);
     setMetric("summary-failed", summary.failed);
+    var labels = snapshot.labels || {};
+    setText("metric-repos", labels.repos || "Repos");
+    setText("metric-runs", labels.runs || "Runs");
+    setText("metric-passed", labels.passed || "Passed");
+    setText("metric-failed", labels.failed || "Failed");
+    if (Object.prototype.hasOwnProperty.call(snapshot, "hint")) {
+      setText("fanout-hint", snapshot.hint);
+    }
+    currentShowAnalytics = snapshot.show_analytics !== false;
+    setHidden(el("analytics-link"), !currentShowAnalytics);
+    setHidden(el("analytics-header"), !currentShowAnalytics);
+    currentLiveLabel = snapshot.live_label || "graph";
     updateHeader(currentId);
   }
 
@@ -181,12 +209,13 @@
     cells[2].textContent = asText(row.branch);
     setStateCell(cells[3], row.state, row.step);
     cells[4].textContent = asText(row.age);
-    setLinkCell(cells[5], row.live, "graph");
+    setLinkCell(cells[5], row.live, currentLiveLabel);
     if (row.source === "(resolving)") {
       cells[6].textContent = "-";
     } else {
       setLinkCell(cells[6], rowAnalyticsUrl(id, row.source), "analytics");
     }
+    setHidden(cells[6], !currentShowAnalytics);
   }
 
   function rowKey(row) {

@@ -459,6 +459,50 @@ function headerLinks() {
     out.badges = body.childNodes.map(function (node) {
       return child(node, 3).getAttribute("class");
     });
+  } else if (scenario === "metadata") {
+    var metaSnap = snapshot("running", [
+      row("alpha", "demo", "running", "http://a")
+    ]);
+    metaSnap.title = "Delivery";
+    metaSnap.labels = { repos: "Stories" };
+    metaSnap.hint = "";
+    metaSnap.live_label = "phase";
+    metaSnap.show_analytics = false;
+    responses.push({ ok: true, payload: metaSnap });
+    boot();
+    await flush();
+    body = els["fanout-body"];
+    out.heading = els["fanout-heading"].textContent;
+    out.docTitle = sandbox.document.title;
+    out.metricRepos = els["metric-repos"].textContent;
+    out.metricRuns = els["metric-runs"].textContent;
+    out.metricPassed = els["metric-passed"].textContent;
+    out.metricFailed = els["metric-failed"].textContent;
+    out.hint = els["fanout-hint"].textContent;
+    out.liveText = child(body.childNodes[0], 5).textContent;
+    out.analyticsHeaderHidden = els["analytics-header"].hidden;
+    out.analyticsLinkHidden = els["analytics-link"].hidden;
+    out.analyticsCellHidden = cell(body.childNodes[0], 6).hidden;
+  } else if (scenario === "defaults") {
+    var hintNode = makeEl("p");
+    hintNode.textContent = "Press ctrl+c in the terminal to stop the run and its live servers.";
+    els["fanout-hint"] = hintNode;
+    responses.push({ ok: true, payload: snapshot("running", [
+      row("alpha", "demo", "running", "http://a")
+    ]) });
+    boot();
+    await flush();
+    body = els["fanout-body"];
+    out.heading = els["fanout-heading"].textContent;
+    out.docTitle = sandbox.document.title;
+    out.metrics = ["metric-repos", "metric-runs", "metric-passed",
+                   "metric-failed"].map(function (id) {
+      return els[id].textContent;
+    });
+    out.hint = els["fanout-hint"].textContent;
+    out.liveText = child(body.childNodes[0], 5).textContent;
+    out.analyticsHeaderHidden = !!els["analytics-header"].hidden;
+    out.analyticsLinkHidden = !!els["analytics-link"].hidden;
   }
   process.stdout.write(JSON.stringify(out));
 })().catch(function (err) {
@@ -606,3 +650,30 @@ def test_running_state_shows_step_and_ignores_it_otherwise(boot):
     assert rows[2]["state"] == "starting"
     assert rows[3]["state"] == "passed"
     assert rows[3]["stateClass"] == "badge status-success"
+
+
+def test_metadata_parameterizes_the_page(boot):
+    out = boot("metadata")
+    assert out["heading"] == "Delivery"
+    assert out["docTitle"] == "Delivery"
+    assert out["metricRepos"] == "Stories"
+    assert out["metricRuns"] == "Runs"
+    assert out["metricPassed"] == "Passed"
+    assert out["metricFailed"] == "Failed"
+    assert out["hint"] == ""
+    assert out["liveText"] == "phase"
+    assert out["analyticsHeaderHidden"] is True
+    assert out["analyticsLinkHidden"] is True
+    assert out["analyticsCellHidden"] is True
+
+
+def test_defaults_keep_the_existing_page(boot):
+    out = boot("defaults")
+    assert out["heading"] == "Live fid"
+    assert out["docTitle"] == "Live fid"
+    assert out["metrics"] == ["Repos", "Runs", "Passed", "Failed"]
+    assert out["hint"] == (
+        "Press ctrl+c in the terminal to stop the run and its live servers.")
+    assert out["liveText"] == "graph"
+    assert out["analyticsHeaderHidden"] is False
+    assert out["analyticsLinkHidden"] is False

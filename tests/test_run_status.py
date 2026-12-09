@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -291,3 +292,102 @@ def test_default_commands_dir_respects_env(monkeypatch):
     from fabriek.engine.run_status import default_commands_dir
     assert default_commands_dir() == (Path.home() / ".config" / "opencode"
                                       / "commands")
+
+
+# --- run-status --json --------------------------------------------------
+
+def _json_stdout(capsys):
+    out = capsys.readouterr()
+    return out.err, json.loads(out.out)
+
+
+def test_json_success_prints_the_run_status_fields(tmp_path, capsys):
+    state_dir = tmp_path / "state"
+    _write_db(state_dir, [
+        ("t1", "c1", _checkpoint(ts="2026-11-08T00:00:00Z", outcome="success",
+                                 step_verdicts={"dev": "pass",
+                                                "review": "APPROVED"})),
+    ])
+    pipeline = _pipeline(tmp_path, state_dir)
+    code = main(["run-status", "--json", str(pipeline)])
+    err, payload = _json_stdout(capsys)
+    assert code == 0
+    assert err == ""
+    assert payload["status"] == "DONE"
+    assert payload["status_text"] == "success"
+    assert payload["current"] == "success"
+    assert payload["thread_id"] == "t1"
+
+
+def test_json_no_run_prints_no_run_object(tmp_path, capsys):
+    pipeline = _pipeline(tmp_path, tmp_path / "state")
+    code = main(["run-status", "--json", str(pipeline)])
+    err, payload = _json_stdout(capsys)
+    assert code == 0
+    assert err == ""
+    assert payload == {"status": "NO_RUN"}
+
+
+def test_json_missing_pipeline_prints_error_on_stdout(tmp_path, capsys):
+    code = main(["run-status", "--json", str(tmp_path / "missing.yaml")])
+    err, payload = _json_stdout(capsys)
+    assert code == 1
+    assert err == ""
+    assert payload["status"] == "ERROR"
+    assert "pipeline not found" in payload["error"]
+
+
+def test_json_invalid_yaml_prints_error_on_stdout(tmp_path, capsys):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("steps: [unclosed\n")
+    code = main(["run-status", "--json", str(bad)])
+    err, payload = _json_stdout(capsys)
+    assert code == 1
+    assert err == ""
+    assert payload["status"] == "ERROR"
+    assert "Traceback" not in err
+
+
+def test_json_validation_error_prints_error_on_stdout(tmp_path, capsys):
+    bad = tmp_path / "invalid.yaml"
+    bad.write_text("name: x\nsteps: []\n")
+    code = main(["run-status", "--json", str(bad)])
+    err, payload = _json_stdout(capsys)
+    assert code == 1
+    assert err == ""
+    assert payload["status"] == "ERROR"
+
+
+def test_json_collect_sqlite_error_prints_error_on_stdout(tmp_path, capsys):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "loop-checkpoints-v2.sqlite").write_bytes(b"not a sqlite db")
+    pipeline = _pipeline(tmp_path, state_dir)
+    code = main(["run-status", "--json", str(pipeline)])
+    err, payload = _json_stdout(capsys)
+    assert code == 1
+    assert err == ""
+    assert payload["status"] == "ERROR"
+
+
+def test_json_collect_latest_error_prints_error_on_stdout(tmp_path,
+                                                          monkeypatch,
+                                                          capsys):
+    runs_root = tmp_path / "runs"
+    (runs_root / "aaaa").mkdir(parents=True)
+    (runs_root / "aaaa" / "loop-checkpoints-v2.sqlite").write_bytes(
+        b"not a sqlite db")
+    monkeypatch.setenv("FABRIEK_RUNS_ROOT", str(runs_root))
+    code = main(["run-status", "--json"])
+    err, payload = _json_stdout(capsys)
+    assert code == 1
+    assert err == ""
+    assert payload["status"] == "ERROR"
+
+
+def test_text_mode_still_reports_errors_on_stderr(tmp_path, capsys):
+    code = main(["run-status", str(tmp_path / "missing.yaml")])
+    out = capsys.readouterr()
+    assert code == 1
+    assert out.out == ""
+    assert "pipeline not found" in out.err

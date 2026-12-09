@@ -37,13 +37,13 @@
         <span id="fanout-state" class="badge status-running">starting</span></div>
       <div class="aggregate-body">
         <div class="metric-grid">
-          <div class="metric-card"><div class="metric-name">Repos</div>
+          <div class="metric-card"><div class="metric-name" id="metric-repos">Repos</div>
             <div class="metric-value" id="summary-repos">-</div></div>
-          <div class="metric-card"><div class="metric-name">Runs</div>
+          <div class="metric-card"><div class="metric-name" id="metric-runs">Runs</div>
             <div class="metric-value" id="summary-runs">-</div></div>
-          <div class="metric-card"><div class="metric-name">Passed</div>
+          <div class="metric-card"><div class="metric-name" id="metric-passed">Passed</div>
             <div class="metric-value" id="summary-passed">-</div></div>
-          <div class="metric-card"><div class="metric-name">Failed</div>
+          <div class="metric-card"><div class="metric-name" id="metric-failed">Failed</div>
             <div class="metric-value" id="summary-failed">-</div></div>
         </div>
       </div>
@@ -62,14 +62,14 @@
               <cds-table-header-cell>Step</cds-table-header-cell>
               <cds-table-header-cell>Age</cds-table-header-cell>
               <cds-table-header-cell>Live</cds-table-header-cell>
-              <cds-table-header-cell>Analytics</cds-table-header-cell>
+              <cds-table-header-cell id="analytics-header">Analytics</cds-table-header-cell>
             </cds-table-header-row>
           </cds-table-head>
           <cds-table-body id="fanout-body"></cds-table-body>
         </cds-table>
       </div>
     </section>
-    <p class="empty">Press ctrl+c in the terminal to stop the run and its live servers.</p>
+    <p class="empty" id="fanout-hint">Press ctrl+c in the terminal to stop the run and its live servers.</p>
   </section>
 </main>
 <script src="fanout.js"></script>

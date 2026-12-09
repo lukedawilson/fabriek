@@ -547,30 +547,6 @@ class TestEntryPoint:
         assert "manifest" in capsys.readouterr().out.lower()
 
 
-class TestHistoryServerLifecycle:
-    def _args(self, **overrides):
-        values = {"no_viz": False, "dry_run": False, "viz_port": 0}
-        values.update(overrides)
-        return type("Args", (), values)()
-
-    def test_live_mode_starts_a_history_server(self):
-        from fabriek.engine.repo_fanout import _start_history
-        httpd, thread = _start_history(self._args())
-        try:
-            assert httpd.server_address[1] > 0
-        finally:
-            httpd.shutdown()
-            thread.join(timeout=5)
-
-    def test_no_viz_starts_no_server(self):
-        from fabriek.engine.repo_fanout import _start_history
-        assert _start_history(self._args(no_viz=True)) is None
-
-    def test_dry_run_starts_no_server(self):
-        from fabriek.engine.repo_fanout import _start_history
-        assert _start_history(self._args(dry_run=True)) is None
-
-
 class TestParentSigterm:
     def test_handler_terminates_children_and_exits_143(self):
         from fabriek.engine.repo_fanout import _make_sigterm_handler
@@ -1276,12 +1252,12 @@ repos:
             order.append("open-end")
             open_done.set()
 
-        real_history = repo_fanout._start_history
+        real_history = repo_fanout.start_history
         real_execute = repo_fanout.execute_repos
 
-        def spy_history(args, progress=None):
+        def spy_history(port, *, fanout=None):
             order.append("serve")
-            return real_history(args, progress)
+            return real_history(port, fanout=fanout)
 
         def spy_execute(*args, **kwargs):
             order.append("execute-start")
@@ -1289,7 +1265,7 @@ repos:
             return real_execute(*args, **kwargs)
 
         monkeypatch.setattr(repo_fanout, "_open_fanout_page", blocking_open)
-        monkeypatch.setattr(repo_fanout, "_start_history", spy_history)
+        monkeypatch.setattr(repo_fanout, "start_history", spy_history)
         monkeypatch.setattr(repo_fanout, "execute_repos", spy_execute)
 
         code = repo_fanout._run_repo_fanout(
@@ -1462,6 +1438,16 @@ def test_repo_keyboard_interrupt_uses_parent_grace(tmp_path, monkeypatch):
         repo_fanout._terminate(procs)
 
 
+def test_unreadable_env_file_keeps_exit_code_one(siblings, capsys):
+    root, api, _web = siblings
+    manifest = _write_manifest(root, "repos:\n  api:\n    path: api\n")
+    env_file = api / "secret.env"
+    env_file.write_text("X=1\n")
+    code = run_repo_fanout([str(manifest), "--env", str(env_file), "--no-viz"])
+    assert code == 1
+    assert "inside the workspace" in capsys.readouterr().err
+
+
 def test_interrupted_run_reaches_summary_and_exit_code(siblings, monkeypatch,
                                                        capsys):
     root, _api, _web = siblings
@@ -1595,3 +1581,380 @@ repos:
     assert len(captured) == 2
     for flags in captured:
         assert flags[flags.index("--viz-port") + 1] == "0"
+
+
+class _ShutdownProc:
+    def __init__(self) -> None:
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        return 0 if (self.terminated or self.killed) else None
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _sleep_repo(tmp_path: Path, name: str) -> ResolvedRepo:
+    path = tmp_path / name
+    path.mkdir(exist_ok=True)
+    return ResolvedRepo(name=name, prefix=name, path=path,
+                        pipeline="fabriek/pipeline.yaml")
+
+
+def _wait_for(predicate, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.02)
+    raise AssertionError("condition not met within the bound")
+
+
+class TestSignalOwnership:
+    def test_install_signal_false_never_calls_signal(self, tmp_path,
+                                                     monkeypatch):
+        repo = _sleep_repo(tmp_path, "api")
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *a, **k: [sys.executable, "-c", "print('hi')"])
+        calls = []
+        monkeypatch.setattr(repo_fanout.signal, "signal",
+                            lambda *a, **k: calls.append(a))
+        runs, code, procs, interrupted = execute_repos(
+            [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+            fanout_id="fid", install_signal=False)
+        try:
+            assert calls == []
+            assert interrupted is False
+        finally:
+            repo_fanout._terminate(procs)
+
+    def test_install_signal_true_from_worker_thread_raises(self, tmp_path):
+        repo = _sleep_repo(tmp_path, "api")
+        holder = {}
+
+        def worker():
+            try:
+                execute_repos([repo], base_ref="HEAD", worktree_root=None,
+                              shared_flags=(), fanout_id="fid")
+            except BaseException as exc:  # noqa: BLE001 - captured
+                holder["exc"] = exc
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=5)
+        assert isinstance(holder.get("exc"), RuntimeError)
+
+    def test_install_signal_true_rejects_worker_even_with_pre_set_cancel(
+            self, tmp_path):
+        repo = _sleep_repo(tmp_path, "api")
+        event = threading.Event()
+        event.set()
+        holder = {}
+
+        def worker():
+            try:
+                execute_repos([repo], base_ref="HEAD", worktree_root=None,
+                              shared_flags=(), fanout_id="fid",
+                              cancel_event=event)
+            except BaseException as exc:  # noqa: BLE001 - captured
+                holder["exc"] = exc
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=5)
+        assert isinstance(holder.get("exc"), RuntimeError)
+
+
+class TestCancellationEvent:
+    def test_pre_set_cancel_spawns_nothing(self, tmp_path, monkeypatch):
+        repo = _sleep_repo(tmp_path, "api")
+        event = threading.Event()
+        event.set()
+
+        def boom(*args, **kwargs):
+            raise AssertionError("Popen must not be called")
+
+        monkeypatch.setattr(repo_fanout.subprocess, "Popen", boom)
+        runs, code, procs, interrupted = execute_repos(
+            [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+            fanout_id="fid", install_signal=False, cancel_event=event)
+        assert procs == []
+        assert interrupted is True
+        assert code == 1
+        assert runs[0].outcome == "FAILURE"
+
+    def test_procs_out_sees_the_child_before_the_pump_finishes(
+            self, tmp_path, monkeypatch):
+        repo = _sleep_repo(tmp_path, "api")
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *a, **k: [sys.executable, "-c",
+                             "import time; time.sleep(30)"])
+        procs: list[subprocess.Popen] = []
+        event = threading.Event()
+        holder = {}
+
+        def run():
+            holder["result"] = execute_repos(
+                [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+                fanout_id="fid", install_signal=False, procs_out=procs,
+                cancel_event=event)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        _wait_for(lambda: bool(procs))
+        assert procs[0].poll() is None
+        event.set()
+        thread.join(timeout=10)
+        runs, code, out_procs, interrupted = holder["result"]
+        assert out_procs is procs
+        assert interrupted is True
+        assert code == 1
+
+    def test_cancel_event_during_wait_terminates_and_returns_one(
+            self, tmp_path, monkeypatch):
+        repo = _sleep_repo(tmp_path, "api")
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *a, **k: [sys.executable, "-c",
+                             "import time; time.sleep(30)"])
+        event = threading.Event()
+        procs: list[subprocess.Popen] = []
+        holder = {}
+
+        def run():
+            holder["result"] = execute_repos(
+                [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+                fanout_id="fid", install_signal=False, procs_out=procs,
+                cancel_event=event)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        _wait_for(lambda: bool(procs))
+        event.set()
+        thread.join(timeout=10)
+        _runs, code, out_procs, interrupted = holder["result"]
+        assert interrupted is True
+        assert code == 1
+        assert all(proc.poll() is not None for proc in out_procs)
+
+    def test_cancel_after_all_pumps_reported_returns_interrupted(
+            self, tmp_path, monkeypatch):
+        repo = _sleep_repo(tmp_path, "api")
+        script = (
+            "import json, os\n"
+            "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+            "print('FABRIEK_FANOUT_PLANNED:' + tok + ':' + json.dumps("
+            "{'slug': 'a', 'label': 'a', 'branch': 'b'}), flush=True)\n"
+            "entry = {'slug': 'a', 'label': 'a', 'branch': 'b', "
+            "'worktree': 'w', 'viz_url': '', 'outcome': 'PASSED', "
+            "'started_at': 's', 'finished_at': 'f'}\n"
+            "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps(entry), "
+            "flush=True)\n"
+            "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
+            "flush=True)\n")
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *a, **k: [sys.executable, "-c", script])
+        event = threading.Event()
+        real_thread = threading.Thread
+
+        class _ArmingThread(real_thread):
+            def is_alive(self):
+                alive = super().is_alive()
+                if not alive:
+                    event.set()
+                return alive
+
+        class _Shim:
+            Thread = _ArmingThread
+
+            def __getattr__(self, name):
+                return getattr(threading, name)
+
+        monkeypatch.setattr(repo_fanout, "threading", _Shim())
+        runs, code, procs, interrupted = execute_repos(
+            [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+            fanout_id="fid", install_signal=False, cancel_event=event)
+        try:
+            assert interrupted is True
+            assert code == 1
+            assert runs[0].outcome == "SUCCESS"
+            assert "Exit 1." in render_summary(runs, code)
+            assert all(proc.poll() is not None for proc in procs)
+        finally:
+            repo_fanout._terminate(procs)
+
+    def test_post_append_cancel_terminates_child_and_stops_spawning(
+            self, tmp_path, monkeypatch):
+        api = _sleep_repo(tmp_path, "api")
+        web = _sleep_repo(tmp_path, "web")
+        event = threading.Event()
+        monkeypatch.setattr(
+            repo_fanout, "build_child_argv",
+            lambda *a, **k: [sys.executable, "-c",
+                             "import time; time.sleep(30)"])
+        progress = FanoutProgress("fid", [ProgressRepo("api"),
+                                          ProgressRepo("web")])
+        started = []
+        original = progress.repo_started
+
+        def repo_started(name):
+            started.append(name)
+            event.set()
+            original(name)
+
+        progress.repo_started = repo_started
+        runs, code, procs, interrupted = execute_repos(
+            [api, web], base_ref="HEAD", worktree_root=None, shared_flags=(),
+            fanout_id="fid", install_signal=False, progress=progress,
+            cancel_event=event)
+        try:
+            assert interrupted is True
+            assert code == 1
+            assert started == ["api"]
+            assert len(procs) == 1
+            assert procs[0].poll() is not None
+            assert [r.outcome for r in runs] == ["FAILURE", "FAILURE"]
+        finally:
+            repo_fanout._terminate(procs)
+
+
+class TestLauncherPassThrough:
+    def test_run_shares_the_process_list_and_forwards_cancel_args(
+            self, monkeypatch):
+        captured = {}
+
+        def fake_execute(repos, **kwargs):
+            captured.update(kwargs)
+            proc = _ShutdownProc()
+            kwargs["procs_out"].append(proc)
+            captured["proc"] = proc
+            return [], 0, kwargs["procs_out"], False
+
+        monkeypatch.setattr(repo_fanout, "execute_repos", fake_execute)
+        launcher = repo_fanout.LocalFanoutLauncher()
+        event = threading.Event()
+        rows, code, interrupted = launcher.run(
+            [], base_ref="HEAD", worktree_root=None, shared_flags=(),
+            fanout_id="fid", out=io.StringIO(), install_signal=False,
+            cancel_event=event, landing_url="http://x", auto_open=True)
+        assert rows == [] and code == 0 and interrupted is False
+        assert launcher.procs == captured["procs_out"]
+        assert len(launcher.procs) == 1
+        assert captured["install_signal"] is False
+        assert captured["cancel_event"] is event
+        assert captured["landing_url"] == "http://x"
+        assert captured["auto_open"] is True
+        launcher.cancel("shutdown")
+        assert captured["proc"].terminated is True
+
+    def test_cancel_reaches_an_in_flight_child(self, monkeypatch):
+        def fake_execute(repos, **kwargs):
+            kwargs["procs_out"].append(_ShutdownProc())
+            return [], 0, kwargs["procs_out"], False
+
+        monkeypatch.setattr(repo_fanout, "execute_repos", fake_execute)
+        launcher = repo_fanout.LocalFanoutLauncher()
+        launcher.run([], base_ref="HEAD", worktree_root=None, shared_flags=(),
+                     fanout_id="fid", install_signal=False)
+        launcher.cancel("stop")
+        assert launcher.procs[0].terminated is True
+
+
+def test_shared_flags_for_options_forwards_all_five_flags(tmp_path):
+    options = type("Options", (), {
+        "max_attempts": 3,
+        "env_file": tmp_path / "e.env",
+        "start_page": False,
+        "viz_port": 0,
+    })()
+    flags = repo_fanout._shared_flags_for_options(options, "local")
+    assert flags[flags.index("--max-attempts") + 1] == "3"
+    assert flags[flags.index("--env") + 1] == str(
+        (tmp_path / "e.env").expanduser().resolve())
+    assert "--no-viz" in flags
+    assert flags[flags.index("--viz-port") + 1] == "0"
+    assert flags[flags.index("--backend") + 1] == "local"
+
+
+def test_shared_flags_for_options_omits_no_viz_when_page_active(tmp_path):
+    options = type("Options", (), {
+        "max_attempts": None,
+        "env_file": None,
+        "start_page": True,
+        "viz_port": 8321,
+    })()
+    selected = "doc" + "ker"
+    flags = repo_fanout._child_flags(
+        list(repo_fanout._shared_flags_for_options(options, selected)),
+        page_active=True, backend=selected)
+    assert "--no-viz" not in flags
+    assert flags[flags.index("--viz-port") + 1] == "0"
+
+
+def test_cancel_sigterm_handler_calls_run_cancel_and_exits_143():
+    class _Run:
+        def __init__(self):
+            self.reasons = []
+
+        def cancel(self, reason):
+            self.reasons.append(reason)
+
+    run = _Run()
+    handler = repo_fanout._make_cancel_sigterm_handler(run)
+    with pytest.raises(SystemExit) as exc:
+        handler(signal.SIGTERM, None)
+    assert exc.value.code == 143
+    assert run.reasons == ["SIGTERM"]
+
+
+def test_cli_fanout_id_keeps_the_stamp_pid_shape(siblings, monkeypatch,
+                                                capsys):
+    root, _api, _web = siblings
+    manifest = _write_manifest(root, "repos:\n  api:\n    path: api\n"
+                                     "  web:\n    path: web\n")
+    monkeypatch.setattr(
+        repo_fanout, "execute_repos",
+        lambda *a, **k: ([], 0, [], False))
+    monkeypatch.setattr(repo_fanout, "_wait_for_interrupt", lambda: None)
+    monkeypatch.setattr(repo_fanout, "_start_fanout_browser",
+                        lambda url: None)
+    code = repo_fanout._run_repo_fanout([str(manifest), "--viz-port", "0"])
+    assert code == 0
+    out = capsys.readouterr().out
+    url = [line for line in out.splitlines()
+           if line.startswith("Fanout:")][0].split("Fanout: ", 1)[1]
+    fanout_id = url.rsplit("/", 1)[1]
+    assert fanout_id.count("-") == 1
+    stamp, pid = fanout_id.split("-")
+    assert len(stamp) == 16 and stamp.endswith("Z")
+    assert pid.isdigit()
+
+
+def test_terminate_reaps_after_kill():
+    class WaitProc:
+        def __init__(self):
+            self.waited = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            self.waited = True
+            return 0
+
+    proc = WaitProc()
+    repo_fanout._terminate([proc], grace=0.01)
+    assert proc.waited is True

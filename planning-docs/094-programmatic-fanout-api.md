@@ -1,6 +1,6 @@
 # Programmatic Cross-Repo Fanout API - Plan
 
-> **Status: READY**
+> **Status: COMPLETED**
 
 **Goal:** Expose a public Python handle for one cross-repo fanout phase and a
 public progress-board primitive for one external meta page, while preserving

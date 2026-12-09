@@ -148,3 +148,18 @@ def test_hand_edit_to_generated_fanout_output_fails_check(build_tool,
     page_path = tmp_path / "page.py"
     page_path.write_text(page_path.read_text() + "\n# hand edit\n")
     assert build_tool.main(["--check"]) == 1
+
+
+def test_generated_page_contains_every_new_html_id():
+    from fabriek.viz.page import FANOUT_PAGE
+    for element_id in ("metric-repos", "metric-runs", "metric-passed",
+                       "metric-failed", "fanout-hint", "analytics-header"):
+        assert f'id="{element_id}"' in FANOUT_PAGE
+
+
+def test_generated_page_keeps_the_default_seven_cell_table():
+    from fabriek.viz.page import FANOUT_PAGE
+    assert FANOUT_PAGE.count("<cds-table-header-cell") == 7
+    for name in ("Repos", "Runs", "Passed", "Failed"):
+        assert f">{name}<" in FANOUT_PAGE
+    assert "Press ctrl+c in the terminal" in FANOUT_PAGE
