@@ -27,3 +27,30 @@ Before removing any loop container:
 A run started over a dirty worktree skips its auto-commit by design (the
 human commits); restarting over a killed run's uncommitted changes is
 expected to skip the commit step.
+
+## Fanout worktree missing a late-committed plan
+
+`fabriek <pipeline> --plan <path>` creates one worktree per plan and
+re-roots the `--plan` path into that worktree. An existing worktree is
+reused, not recreated. If the worktree was created before the plan file
+was committed, the parent still accepts the path because it exists in the
+current checkout, but the child reads the re-rooted path from the older
+worktree and aborts with:
+
+```text
+Plan doc not found: <worktree>/<plan path>
+```
+
+The child opens the backend before it resolves the plan, so the failed
+run can still start and close a sandbox before exiting.
+
+To recover, commit the plan first, then either fast-forward the existing
+worktree to the current base:
+
+```text
+git -C <worktree> merge --ff-only <base branch>
+```
+
+or remove the worktree and its branch, then rerun the fanout. The preflight
+does not currently prove that a document is tracked in the base commit or
+present in a reused worktree.
