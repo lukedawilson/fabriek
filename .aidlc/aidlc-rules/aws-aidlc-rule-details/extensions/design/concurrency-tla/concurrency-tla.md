@@ -85,7 +85,7 @@ decision.
 5. If the user chooses to run, invoke:
 
    ```text
-   /verify-fsm --advisory --design <domain-entities.md> <business-rules.md> <business-logic-model.md>
+   /verify-fsm --advisory --design <domain-entities.md> <business-rules.md> <business-logic-model.md> <concurrency-analysis.md>
    ```
 
    Record the command, input files, output directory, verdict, distinct state
@@ -164,8 +164,8 @@ in `aidlc-docs/audit.md`.
 ### CONC-04: TLA+ invocation and verdict
 
 If the decision is run, invoke `/verify-fsm --advisory --design` on the
-Functional Design documents and record the structured verdict, state count,
-invariants, and findings.
+Functional Design documents and `concurrency-analysis.md`, and record the
+structured verdict, state count, invariants, and findings.
 
 Verification: the analysis contains the command, inputs, output directory, and
 a `PASS`, `FINDING`, or `UNVERIFIED` verdict.

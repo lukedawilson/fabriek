@@ -141,7 +141,7 @@ reason, so the dev agent does not re-litigate them.
 
 ## Concurrency model
 Present only when the plan introduces or changes concurrency. Otherwise write
-`None: <evidence>`. Name the actors, shared mutable state, locks or leases,
+`Concurrency: none - <evidence>`. Name the actors, shared mutable state, locks or leases,
 the state machine, check-then-act and TOCTOU paths, and the invariants that
 must hold.
 
@@ -257,6 +257,10 @@ Severity and stop rule:
 - Apply fixes to the plan, record every finding (severity, what changed, or
   why rejected) in Review findings, then re-review only if the last round had
   Critical or Important findings.
+- If an applied review fix changes the concurrency model (actors, shared
+  state, locks or leases, guards, transitions, or resource lifecycle),
+  invalidate the TLA+ result and re-run the gate before the next review round
+  or handover. Record the new verdict; a PASS from before the change is stale.
 - Stop when a round returns no Critical or Important findings, or after 3
   rounds. At 3 rounds with findings remaining, stop and report to the user
   instead of patching further; the plan likely needs scope renegotiation.
@@ -265,6 +269,10 @@ The loop is plain conversation orchestration: no state file beyond the plan's
 own Review findings section.
 
 ## 6. Hand over
+
+Before handover, confirm the TLA+ verdict is current for the final plan. If a
+review fix changed the concurrency model, re-run the gate and record the new
+verdict.
 
 Present the validated plan to the user. Do not run the fabriek, do
 not implement, do not commit; the user decides the next step.
