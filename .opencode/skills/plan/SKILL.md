@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Use for writing planning docs under planning-docs/ (frontend, backend, or full-stack) with an exact file list, a dead-code removal section, and a two-subagent plan-review loop before the doc is handed over.
+description: Use for writing planning docs under planning-docs/ (frontend, backend, or full-stack) with an exact file list, a dead-code removal section, a concurrency/TLA+ check when the work touches concurrency, and a two-subagent plan-review loop before the doc is handed over.
 ---
 
 # Plan
@@ -80,6 +80,25 @@ smallest version, delete the extra scope rather than carrying it forward.
 A plan that turns a simple-sounding request into a house of cards is a planning
 failure, not thoroughness.
 
+### 3b. Concurrency check
+
+During research, decide whether the plan introduces or changes concurrency.
+Treat any of these as present:
+
+- more than one actor, process, thread, worker, or service;
+- shared mutable state, locks, leases, semaphores, leader election, or other
+  coordination;
+- a check-then-act sequence on an external resource;
+- retries, cancellation, timeouts, orphan recovery, or idempotency that change
+  observable state;
+- a queue, scheduler, background worker, fan-out, or reconciliation loop;
+- a resource lifecycle with create, reference, drain, delete, or recovery
+  phases;
+- a state machine whose transitions are not strictly serialized by one caller.
+
+If none, the plan records `Concurrency: none` with evidence. If present, the
+plan must include a `## Concurrency model` section. Do not ask the user whether to run TLA+. The check is automatic and one part.
+
 ## 4. Write the plan
 
 - Location: `planning-docs/<tier>/<NNN>-<slug>.md` where NNN is the highest
@@ -119,6 +138,12 @@ What was observed that motivates this unit, with file:line or probe citations.
 ## Design
 Numbered sections, one per decision. Rejected alternatives stated with the
 reason, so the dev agent does not re-litigate them.
+
+## Concurrency model
+Present only when the plan introduces or changes concurrency. Otherwise write
+`None: <evidence>`. Name the actors, shared mutable state, locks or leases,
+the state machine, check-then-act and TOCTOU paths, and the invariants that
+must hold.
 
 ## Dead code to remove
 Present only when the unit removes something. First paragraph:
@@ -161,6 +186,24 @@ Filled in by the review loop below.
 ```
 
 ## 5. Review loop
+
+Before dispatching the two reviewers, run the concurrency gate:
+
+- If the plan records `Concurrency: none` with evidence, record `TLA+: N/A` in
+  `## Review findings` and continue.
+- Otherwise run `/verify-fsm --advisory --design <plan-file>` automatically.
+  Do not ask the user whether to run it.
+- `PASS`: record the verdict, state count, and invariants in
+  `## Review findings`; continue.
+- `FINDING (blocking)`: stop before the review loop. Present the counterexample
+  and the candidate fix location once. Revise the plan after the user's design
+  decision, then re-run.
+- `UNVERIFIED`: stop before the review loop. Surface the reason once and ask
+  whether to accept the risk or stop. Do not silently continue.
+
+Only surface a TLA+ result that is a genuine finding, a missing prerequisite,
+or an ambiguity that changes the design. A clean pass is recorded and does not
+require a user prompt.
 
 Dispatch two subagents in parallel (the Task tool or the session's subagent
 tool), both under the strongest available model (deepseek-v4-pro here), each

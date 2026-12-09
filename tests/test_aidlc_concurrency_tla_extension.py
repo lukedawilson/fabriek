@@ -70,3 +70,12 @@ def test_state_records_the_extension():
     state = _read(ROOT / "aidlc-docs" / "aidlc-state.md")
     assert "Concurrency/TLA+ Gate" in state
     assert "2026-12-09" in state
+
+
+def test_plan_skill_runs_the_concurrency_gate_without_asking():
+    skill = _read(ROOT / ".opencode" / "skills" / "plan" / "SKILL.md")
+    assert "3b. Concurrency check" in skill
+    assert "/verify-fsm --advisory --design" in skill
+    assert "Do not ask the user whether to run TLA+" in skill
+    assert "Concurrency: none" in skill
+    assert "TLA+: N/A" in skill
