@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0rc4] - 2026-12-10
+
+### Added
+
+- A public programmatic API under `fabriek.api` for one cross-repo fanout phase and one progress board: `ManifestFanoutRun`, `ManifestFanoutOptions`, `FanoutResult`, `FanoutRow`, and `ProgressBoard`. Consumer code can start a phase, reuse the live phase page and child run graphs, read rows and per-repo outcomes, and close the page without shelling out to the CLI.
+- `fabriek run-status --json` prints run status as one JSON object on stdout; a missing run prints `{"status": "NO_RUN"}` and an error prints `{"status": "ERROR", "error": "<message>"}` with exit 1.
+
+### Changed
+
+- The fanout page accepts optional title, metric labels, analytics visibility, hint, and live-link label metadata. Defaults preserve the existing page.
+- Backend providers receive the checkpoint thread ID as the stable `BackendOpenRequest.run_id` for the life of a run, including `--resume`. The engine may open multiple sessions for the same run ID, so provider lifecycle resource names must include a per-open component and must not use `run_id` alone.
+
 ## [2.0.0rc3] - 2026-12-07
 
 ### Added
