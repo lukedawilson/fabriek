@@ -538,10 +538,12 @@ class ProgressBoard:
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
         httpd, _thread = self._history
-        httpd.shutdown()
-        httpd.server_close()
+        try:
+            httpd.shutdown()
+        finally:
+            httpd.server_close()
+        self._closed = True
 
     def __enter__(self) -> "ProgressBoard":
         return self

@@ -883,6 +883,42 @@ def test_progress_board_serves_rows_and_lifecycle():
     board.close()
 
 
+class _InterruptingServer:
+    def __init__(self):
+        self.shutdowns = 0
+        self.closes = 0
+        self.interrupt = True
+
+    def shutdown(self):
+        self.shutdowns += 1
+        if self.interrupt:
+            self.interrupt = False
+            raise KeyboardInterrupt
+
+    def server_close(self):
+        self.closes += 1
+
+
+def test_progress_board_close_retries_after_interrupted_shutdown():
+    board = object.__new__(ProgressBoard)
+    board._closed = False
+    server = _InterruptingServer()
+    board._history = (server, None)
+
+    with pytest.raises(KeyboardInterrupt):
+        board.close()
+
+    assert server.shutdowns == 1
+    assert server.closes == 1
+    assert board._closed is False
+
+    board.close()
+
+    assert server.shutdowns == 2
+    assert server.closes == 2
+    assert board._closed is True
+
+
 def test_progress_board_guards():
     board = ProgressBoard(repos=["alpha"], port=0)
     try:
