@@ -115,3 +115,17 @@ def test_doc_documents_the_workspace_policy_metadata():
     assert "never seeded" in flat
     assert "created during the run" in flat
     assert "run_conformance` does not send" in flat
+
+
+def test_doc_defines_run_id_as_the_stable_run_identity():
+    text = DOC.read_text(encoding="utf-8")
+    lower = text.lower()
+    flat = " ".join(lower.split())
+    assert "a provider opens one run-scoped session" not in lower
+    assert "stable identity of the run" in flat
+    assert "checkpoint thread id" in flat
+    assert "reuses it unchanged on `--resume`" in flat
+    assert "per-open" in flat
+    assert "never delete a resource" in flat
+    assert "`conformance`" in text
+    assert "sessions are never shared across runs or fanout entries" in flat

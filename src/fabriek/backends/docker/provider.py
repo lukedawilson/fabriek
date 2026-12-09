@@ -33,7 +33,7 @@ def build_peer_backend(open_request: BackendOpenRequest) -> object:
     cfg = load_config(cfg_path)
     return startup_sandbox(
         cfg, workspace=Path(open_request.workspace),
-        state_dir=open_request.state_dir)
+        state_dir=open_request.state_dir, run_id=open_request.run_id)
 
 
 class DockerBackendProvider:

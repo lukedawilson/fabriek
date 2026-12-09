@@ -119,9 +119,18 @@ class _RecordingProvider:
         return self.session
 
 
-def _args(max_attempts=None) -> argparse.Namespace:
-    return argparse.Namespace(plan=None, resume=None,
+def _args(max_attempts=None, resume=None) -> argparse.Namespace:
+    return argparse.Namespace(plan=None, resume=resume,
                               max_attempts=max_attempts, no_viz=True)
+
+
+def _checkpoint_thread(state_dir, thread_id):
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    from fabriek.engine.graph import CHECKPOINT_DB
+    db = Path(state_dir) / CHECKPOINT_DB
+    with SqliteSaver.from_conn_string(str(db)) as saver:
+        return saver.get_tuple({"configurable": {"thread_id": thread_id}})
 
 
 def test_run_pipeline_selects_backend_and_drives_one_session(tmp_path,
@@ -268,10 +277,13 @@ def test_run_pipeline_bare_sandbox_leaves_the_hook_unset_and_fails_loudly(
 
     ok, _attempts = _run_pipeline(
         cfg, repo, _marked_registry(events), state_dir, 2, _args(), None,
-        SimpleNamespace(export_root=None), {}, [], None)
+        SimpleNamespace(export_root=None), {}, [], "direct-thread", None)
 
     assert ok is False
     assert events == []
+    checkpoint = _checkpoint_thread(state_dir, "direct-thread")
+    assert checkpoint is not None
+    assert checkpoint.checkpoint["channel_values"]["thread_id"] == "direct-thread"
 
 
 def test_run_pipeline_checkpoint_contains_step_attempts(tmp_path, monkeypatch):
@@ -443,3 +455,103 @@ def test_run_pipeline_wraps_provider_open_failure(tmp_path, monkeypatch):
                      backend_providers=[_BoomOpenProvider()])
     assert "open failed" in str(excinfo.value)
     assert "socket exploded" in str(excinfo.value)
+
+
+def _host_repo(tmp_path, monkeypatch, yaml_text=HOST_YAML):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pipeline.yaml").write_text(yaml_text)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("TEST_LLM_KEY", "sk-test")
+    return repo
+
+
+def test_fresh_run_passes_the_checkpoint_thread_id_to_the_backend(
+        tmp_path, monkeypatch):
+    _host_repo(tmp_path, monkeypatch)
+    provider = _RecordingProvider()
+    ok, _ = run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                         backend_providers=[provider])
+
+    assert ok is True
+    request = provider.request
+    assert request is not None
+    assert len(request.run_id) == 32
+    assert _checkpoint_thread(request.state_dir, request.run_id) is not None
+
+
+def test_resume_passes_the_supplied_thread_id_to_the_backend(tmp_path,
+                                                              monkeypatch):
+    _host_repo(tmp_path, monkeypatch)
+    provider = _RecordingProvider()
+    assert run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                        backend_providers=[provider])[0] is True
+    first = provider.request.run_id
+
+    provider.request = None
+    provider.session = None
+    assert run_pipeline("pipeline.yaml", _args(resume=first),
+                        backend_name="host",
+                        backend_providers=[provider])[0] is True
+
+    assert provider.request is not None
+    assert provider.request.run_id == first
+
+
+def test_a_resume_without_a_checkpoint_does_not_open_the_backend(
+        tmp_path, monkeypatch):
+    repo = _host_repo(tmp_path, monkeypatch)
+    provider = _RecordingProvider()
+
+    with pytest.raises(ValueError, match="No checkpoint found"):
+        run_pipeline("pipeline.yaml", _args(resume="missing-thread"),
+                     backend_name="host", backend_providers=[provider])
+
+    assert provider.request is None
+    assert not (repo / ".pr").exists()
+    assert not (repo / ".pr" / "loop-checkpoints-v2.sqlite").exists()
+
+
+def test_a_resume_with_a_state_dir_but_no_checkpoint_does_not_create_the_db(
+        tmp_path, monkeypatch):
+    repo = _host_repo(tmp_path, monkeypatch)
+    (repo / ".pr").mkdir()
+    provider = _RecordingProvider()
+
+    with pytest.raises(ValueError, match="No checkpoint found"):
+        run_pipeline("pipeline.yaml", _args(resume="missing-thread"),
+                     backend_name="host", backend_providers=[provider])
+
+    assert provider.request is None
+    assert not (repo / ".pr" / "loop-checkpoints-v2.sqlite").exists()
+
+
+def test_a_resume_with_an_existing_db_but_unknown_thread_does_not_open_the_backend(
+        tmp_path, monkeypatch):
+    _host_repo(tmp_path, monkeypatch)
+    provider = _RecordingProvider()
+    assert run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                        backend_providers=[provider])[0] is True
+
+    provider.request = None
+    provider.session = None
+    with pytest.raises(ValueError, match="No checkpoint found"):
+        run_pipeline("pipeline.yaml", _args(resume="missing-thread"),
+                     backend_name="host", backend_providers=[provider])
+
+    assert provider.request is None
+
+
+def test_the_later_unknown_thread_check_remains(tmp_path, monkeypatch):
+    repo = _host_repo(tmp_path, monkeypatch)
+    provider = _RecordingProvider()
+    assert run_pipeline("pipeline.yaml", _args(), backend_name="host",
+                        backend_providers=[provider])[0] is True
+
+    cfg = load_config("pipeline.yaml")
+    state_dir = repo / ".pr"
+    with pytest.raises(ValueError, match="No checkpoint found"):
+        _run_pipeline(
+            cfg, repo, Registry(), state_dir, 2, _args(resume="missing-thread"),
+            None, SimpleNamespace(export_root=None), {}, [], "missing-thread",
+            None)
