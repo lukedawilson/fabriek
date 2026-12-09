@@ -1154,3 +1154,131 @@ def test_progress_board_honors_explicit_started_at():
         assert board.snapshot["rows"][0]["age"] != "<1m"
     finally:
         board.close()
+
+
+# -- per-run environment -------------------------------------------------
+
+def _env_child_script(var: str) -> str:
+    return (
+        "import json, os\n"
+        "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+        f"value = os.environ.get({var!r}, '<missing>')\n"
+        "print('FABRIEK_FANOUT_PLANNED:' + tok + ':' + json.dumps("
+        "{'slug': value, 'label': value, 'branch': 'b'}), flush=True)\n"
+        "entry = {'slug': value, 'label': value, 'branch': 'b', "
+        "'worktree': 'w', 'viz_url': '', 'outcome': 'PASSED', "
+        "'started_at': 's', 'finished_at': 'f'}\n"
+        "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps(entry), "
+        "flush=True)\n"
+        "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
+        "flush=True)\n")
+
+
+def _grandchild_script(var: str) -> str:
+    inner = f"import os; print(os.environ.get({var!r}, '<missing>'))"
+    return (
+        "import json, os, subprocess, sys\n"
+        "from fabriek.engine.fanout import _child_env\n"
+        f"code = {inner!r}\n"
+        "child = subprocess.run([sys.executable, '-c', code], "
+        "env=_child_env('grandtok'), capture_output=True, text=True)\n"
+        "value = child.stdout.strip()\n"
+        "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+        "entry = {'slug': value, 'label': value, 'branch': 'b', "
+        "'worktree': 'w', 'viz_url': '', 'outcome': 'PASSED', "
+        "'started_at': 's', 'finished_at': 'f'}\n"
+        "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps(entry), "
+        "flush=True)\n"
+        "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
+        "flush=True)\n")
+
+
+def test_manifest_fanout_options_default_env_is_none():
+    options = ManifestFanoutOptions(manifest="x.yaml")
+    assert options.env is None
+
+
+@pytest.mark.parametrize("reserved", sorted(repo_fanout.RESERVED_CHILD_ENV))
+def test_manifest_fanout_options_reject_reserved_env_keys(reserved):
+    with pytest.raises(ValueError):
+        ManifestFanoutOptions(manifest="x", env={reserved: "x"})
+
+
+def test_manifest_fanout_options_store_env_read_only():
+    source = {"K": "V"}
+    options = ManifestFanoutOptions(manifest="x", env=source)
+    source["K"] = "changed"
+    assert dict(options.env) == {"K": "V"}
+    with pytest.raises(TypeError):
+        options.env["OTHER"] = "x"  # type: ignore[index]
+
+
+@pytest.mark.parametrize("env", [{1: "v"}, {"k": 1}, {b"k": "v"},
+                                 {"k": None}])
+def test_manifest_fanout_options_reject_non_string_env(env):
+    with pytest.raises(ValueError):
+        ManifestFanoutOptions(manifest="x", env=env)
+
+
+def test_manifest_fanout_options_normalize_empty_env():
+    options = ManifestFanoutOptions(manifest="x", env={})
+    assert options.env is None
+
+
+def test_manifest_fanout_options_positional_construction_through_fanout_id():
+    options = ManifestFanoutOptions(
+        "x.yaml", "HEAD", None, None, None, None, 8321, True, False, False,
+        "fid", {"K": "V"})
+    assert options.fanout_id == "fid"
+    assert dict(options.env) == {"K": "V"}
+
+
+def test_per_run_env_does_not_mutate_process_environment(workspace, child,
+                                                        monkeypatch):
+    var = "FABRIEK_API_TEST_DOC_ROOT"
+    monkeypatch.delenv(var, raising=False)
+    child(_env_child_script(var))
+    run = ManifestFanoutRun(_options(
+        _manifest(workspace), start_page=False, env={var: "root-a"}))
+    run.start()
+    run.wait(timeout=15)
+    assert var not in os.environ
+
+
+def test_per_run_env_overrides_inherited_value_but_not_protocol(
+        workspace, child, monkeypatch):
+    var = "FABRIEK_API_TEST_DOC_ROOT"
+    monkeypatch.setenv(var, "inherited")
+    child(_env_child_script(var))
+    run = ManifestFanoutRun(_options(
+        _manifest(workspace), start_page=False, env={var: "per-run"}))
+    run.start()
+    result = run.wait(timeout=15)
+    assert result.rows[0]["source"] == "per-run"
+    with pytest.raises(ValueError):
+        ManifestFanoutOptions(manifest="x", env={"FABRIEK_FANOUT_ID": "x"})
+
+
+def test_per_run_env_reaches_only_its_own_children(workspace, child):
+    var = "FABRIEK_API_TEST_DOC_ROOT"
+    child(_env_child_script(var))
+    run_a = ManifestFanoutRun(_options(
+        _manifest(workspace), start_page=False, env={var: "root-a"}))
+    run_b = ManifestFanoutRun(_options(
+        _manifest(workspace), start_page=False, env={var: "root-b"}))
+    run_a.start()
+    run_b.start()
+    result_a = run_a.wait(timeout=15)
+    result_b = run_b.wait(timeout=15)
+    assert result_a.rows[0]["source"] == "root-a"
+    assert result_b.rows[0]["source"] == "root-b"
+
+
+def test_per_run_env_reaches_entry_grandchild(workspace, child):
+    var = "FABRIEK_API_TEST_DOC_ROOT"
+    child(_grandchild_script(var))
+    run = ManifestFanoutRun(_options(
+        _manifest(workspace), start_page=False, env={var: "root-a"}))
+    run.start()
+    result = run.wait(timeout=15)
+    assert result.rows[0]["source"] == "root-a"
