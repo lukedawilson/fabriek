@@ -127,7 +127,7 @@ flowchart TD
 - Units Generation: Decompose into units of work (CONDITIONAL)
 
 **🟢 CONSTRUCTION PHASE** - Design, Implementation, Build and Test
-- Functional Design: Detailed business logic design per unit (CONDITIONAL, per-unit)
+- Functional Design: Detailed business logic design per unit (CONDITIONAL, per-unit). Includes the conditional Concurrency/TLA+ gate before approval.
 - Keep it DRY: Capability inventory and reuse decisions per unit (ALWAYS, per-unit)
 - NFR Requirements: Determine NFRs and select tech stack (CONDITIONAL, per-unit)
 - NFR Design: Incorporate NFR patterns and logical components (CONDITIONAL, per-unit)

@@ -76,6 +76,23 @@ Design detailed business logic for the unit, technology-agnostic and focused pur
   - Form validation rules
   - API integration points (which backend endpoints each component uses)
 
+### 6a. Run the Concurrency/TLA+ gate
+
+Before the Stage Review Gate, run the blocking Concurrency/TLA+ gate defined by `CONC-01` to
+`CONC-06` in
+`.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/design/concurrency-tla/concurrency-tla.md`.
+Create `aidlc-docs/construction/<unit-name>/concurrency-analysis.md` from
+`aidlc-docs/construction/concurrency-analysis-template.md`. Start from the
+Application Design `## Concurrency surface` when that stage executed; when it
+was skipped, derive the surface from the approved requirements and intent. If the surface is
+`present`, ask the user to run TLA+, defer with owner, reason, and follow-up,
+or mark it not applicable with a reason. A `none` classification records
+`Decision: not applicable` with evidence. If the user chooses to run, invoke
+`/verify-fsm --advisory --design` on the Functional Design documents and record
+the verdict. A `FINDING` is blocking. An `UNVERIFIED` result is blocking unless
+the user accepts the risk with an owner and follow-up. A missing analysis or a
+stale analysis after a design change is blocking.
+
 ### Stage Review Gate
 
 Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.

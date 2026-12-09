@@ -18,11 +18,16 @@
 
 ## Mandatory checks
 
+- Applicability: read the unit's Concurrency/TLA+ record. If it is `N/A - Concurrency/TLA+ Gate not applicable (pre-extension unit)`, skip the concurrency-specific checks and blockers below.
+
 - Every entity has identity, ownership, lifecycle, and relationship rules.
 - Every state has an allowed transition table and a terminal-state rule.
 - Every business rule has an enforcement point and a test.
 - Every user journey has success, failure, empty, and interruption behavior.
 - Every requirement maps to a rule, flow, or journey.
+- The `concurrency-analysis.md` artifact exists, records the surface classification and decision, and contains the `/verify-fsm` verdict when a run was chosen.
+- Every FINDING is resolved and every UNVERIFIED result has an accepted risk owner and follow-up.
+- Any concurrency-relevant design change has been followed by a re-run or refreshed analysis.
 - The ledger delta matches the design changes.
 
 ## Blocking findings
@@ -33,6 +38,8 @@
 - A business rule that contradicts the intent or an approved requirement.
 - A removed or narrowed capability without explicit approval.
 - An entity relationship that cannot support the required lifecycle.
+- The concurrency analysis is missing, stale, or contradicts the Functional Design.
+- A concurrency/TLA+ finding or unaccepted UNVERIFIED result is unresolved.
 
 ## Reviewer output
 

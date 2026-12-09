@@ -190,3 +190,13 @@ Files tracking workflow progress and status.
 - **UOW**: Unit of Work
 - **API**: Application Programming Interface
 - **CDK**: Cloud Development Kit (AWS)
+
+
+## Concurrency terms
+
+- **Concurrency surface**: the actors, shared mutable state, locks or leases,
+  check-then-act paths, and external resource lifecycles recorded in the
+  Application Design artifact.
+- **Concurrency/TLA+ gate**: the blocking Functional Design gate that creates
+  `concurrency-analysis.md`, asks for an explicit run, defer, or not-applicable
+  decision, and records the `/verify-fsm` verdict when a run is chosen.

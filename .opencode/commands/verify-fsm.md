@@ -1,6 +1,6 @@
 ---
-description: Extract a concurrency FSM from source and verify it with TLA+/TLC for deadlocks, TOCTOU, and safety violations. Usage: /verify-fsm <source-file>... [output-dir] [--advisory]
-argument-hint: "<source-file>... [output-dir] [--advisory]"
+description: Extract a concurrency FSM from source code or design Markdown and verify it with TLA+/TLC for deadlocks, TOCTOU, and safety violations. Usage: /verify-fsm <source-file-or-design.md>... [output-dir] [--advisory] [--design]
+argument-hint: "<source-file-or-design.md>... [output-dir] [--advisory] [--design]"
 agent: builder
 ---
 
@@ -12,8 +12,10 @@ verification in this session. Do not commit the generated `.fsm/` artifacts.
 Parse `$ARGUMENTS`.
 
 - `--advisory` enables advisory review mode.
-- A token ending in `.py`, `.ts`, `.js`, `.go`, `.cs`, `.java`, or `.rs` is a
-  source file.
+- `--design` marks the inputs as design documents. Use it when the FSM is
+extracted from Functional Design Markdown instead of implementation source.
+- A token ending in `.py`, `.ts`, `.js`, `.go`, `.cs`, `.java`, `.rs`, or
+  `.md` is a source file. With `--design`, a `.md` token is a design document.
 - A remaining non-option token that is not a source file is the output
   directory. Accept a bare relative directory such as `models`; do not require
   a slash. If several non-source tokens remain, treat the last whitespace-free
@@ -22,7 +24,7 @@ Parse `$ARGUMENTS`.
 - No source files: ask the user with the `question` tool which files contain
   the concurrent code. Stop until answered.
 
-Verify every source file exists. If one is missing, stop and name it.
+Verify every source or design file exists. If one is missing, stop and name it.
 
 Advisory mode has no user questions. Interactive mode may ask the questions
 below.
@@ -61,13 +63,19 @@ Interactive mode: ask the user with the `question` tool:
 
 Advisory mode: derive the property from any protocol description in the
 caller's prompt, otherwise from the state names, guards, and lock usage in the
-source. Do not ask.
+source or design. Do not ask.
 
 The invariant must be a state predicate. It must not use temporal operators.
 
-## Step 1 - Read the source and extract the FSM
+## Step 1 - Read the source or design and extract the FSM
 
-Read every source file in full. Identify:
+Read every input file in full. With `--design`, read the design documents as
+the authority: use state names, guards, invariants, actor descriptions, lock or
+lease rules, and Mermaid diagrams. Do not expect implementation code, and cite
+the heading or diagram where each extracted fact appears. Without `--design`,
+read source files as implementation code.
+
+Identify:
 
 - shared locks: mutexes, semaphores, named locks, distributed lock keys, leases;
 - state machines: status enums, state variables, guard conditions;
@@ -290,7 +298,7 @@ candidate fix location.
 ## Advisory verdict
 
 Advisory mode runs extraction, TLA+, and TLC exactly once. Do not pause for
-confirmation. Do not edit source files. Return one of:
+confirmation. Do not edit source or design files. Return one of:
 
 ```text
 VERDICT: PASS
