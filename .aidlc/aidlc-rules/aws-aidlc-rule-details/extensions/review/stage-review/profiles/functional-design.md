@@ -18,14 +18,16 @@
 
 ## Mandatory checks
 
+- Applicability: read the unit's Concurrency/TLA+ record. If it is `N/A - Concurrency/TLA+ Gate not applicable (pre-extension unit)`, skip the concurrency-specific checks and blockers below.
+
 - Every entity has identity, ownership, lifecycle, and relationship rules.
 - Every state has an allowed transition table and a terminal-state rule.
 - Every business rule has an enforcement point and a test.
 - Every user journey has success, failure, empty, and interruption behavior.
 - Every requirement maps to a rule, flow, or journey.
 - The `concurrency-analysis.md` artifact exists, records the surface classification and decision, and contains the `/verify-fsm` verdict when a run was chosen.
-- A FINDING is unresolved or an UNVERIFIED result has no accepted risk owner and follow-up.
-- A concurrency-relevant design change has not re-run or refreshed the analysis.
+- Every FINDING is resolved and every UNVERIFIED result has an accepted risk owner and follow-up.
+- Any concurrency-relevant design change has been followed by a re-run or refreshed analysis.
 - The ledger delta matches the design changes.
 
 ## Blocking findings

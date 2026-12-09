@@ -18,6 +18,8 @@
 
 ## Mandatory checks
 
+- Applicability: read the unit's Concurrency/TLA+ record. If it is `N/A - Concurrency/TLA+ Gate not applicable (pre-extension unit)`, skip the concurrency-specific checks and blockers below.
+
 - Every requirement maps to a component and a public operation.
 - Every dependency arrow has a direction that matches the allowed dependency matrix.
 - Every adapter boundary has at least one test seam or fake strategy.

@@ -22,7 +22,9 @@ documents, writes TLA+, and runs TLC. It does not need implementation source.
 ## When this extension applies
 
 The gate applies to every unit from 2026-12-09 onward that executes
-Application Design and Functional Design.
+Functional Design. When Application Design was skipped, derive the
+concurrency surface during Functional Design from the approved requirements
+and intent; do not require the skipped Application Design artifact.
 
 Classify the unit as `present` when any of these is true:
 
@@ -72,7 +74,9 @@ review and approval:
    `aidlc-docs/construction/concurrency-analysis-template.md`.
 2. Re-evaluate the concurrency surface against the domain entities, business
    rules, and business logic model. Record the evidence.
-3. If the classification is `none`, record the evidence and continue.
+3. If the classification is `none`, record the evidence, set Decision to
+   `not applicable`, and continue. A `none` classification is not a missing
+decision.
 4. If the classification is `present`, ask the user with the `question` tool:
    - **Run TLA+ now (recommended)**
    - **Defer with an owner, reason, and follow-up**
@@ -126,7 +130,8 @@ then re-run the relevant check. Record the resolution in `aidlc-docs/audit.md`.
 - The Stage Review Gate must be `PASS` or `PASS WITH MINOR`. A `CHANGES
   REQUIRED` result offers only Request Changes.
 - A pre-extension unit records `N/A - Concurrency/TLA+ Gate not applicable
-  (pre-extension unit)` and is not retrofitted.
+  (pre-extension unit)` and is not retrofitted. The stage review profiles skip
+  only the concurrency-specific checks and blockers for that unit.
 
 ## Rules
 
