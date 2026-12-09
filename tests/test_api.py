@@ -371,6 +371,99 @@ def test_concurrent_wait_and_close_leave_no_child_or_page(workspace, child):
     _assert_port_closed(port)
 
 
+class _InterruptingCloseWorker:
+    def __init__(self):
+        self.alive = True
+        self.joins = 0
+
+    def is_alive(self):
+        return self.alive
+
+    def join(self, timeout=None):
+        self.joins += 1
+        if self.joins == 1:
+            raise KeyboardInterrupt
+        self.alive = False
+
+
+class _RecordingLauncher:
+    def __init__(self):
+        self.cancels = 0
+
+    def cancel(self, reason):
+        self.cancels += 1
+
+
+class _RecordingServer:
+    def __init__(self):
+        self.shutdowns = 0
+        self.closes = 0
+
+    def shutdown(self):
+        self.shutdowns += 1
+
+    def server_close(self):
+        self.closes += 1
+
+
+class _BlockingLauncher:
+    def __init__(self):
+        self.cancels = 0
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def cancel(self, reason):
+        self.cancels += 1
+        if self.cancels == 1:
+            self.started.set()
+            self.release.wait(timeout=5)
+
+
+def test_close_interrupted_during_join_cleans_up_and_can_retry():
+    run = ManifestFanoutRun(ManifestFanoutOptions(manifest="x.yaml"))
+    worker = _InterruptingCloseWorker()
+    launcher = _RecordingLauncher()
+    server = _RecordingServer()
+    run._worker = worker
+    run._launcher = launcher
+    run._history = (server, None)
+
+    with pytest.raises(KeyboardInterrupt):
+        run.close()
+
+    assert run.closed is False
+    assert launcher.cancels == 1
+    assert server.shutdowns == 1
+    assert server.closes == 1
+
+    run.close()
+
+    assert run.closed is True
+    assert launcher.cancels == 2
+    assert server.shutdowns == 2
+    assert server.closes == 2
+
+
+def test_concurrent_close_tears_down_once():
+    run = ManifestFanoutRun(ManifestFanoutOptions(manifest="x.yaml"))
+    launcher = _BlockingLauncher()
+    run._launcher = launcher
+    first = threading.Thread(target=run.close)
+    second = threading.Thread(target=run.close)
+
+    first.start()
+    assert launcher.started.wait(timeout=5)
+    second.start()
+    launcher.release.set()
+    first.join(timeout=5)
+    second.join(timeout=5)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert launcher.cancels == 1
+    assert run.closed is True
+
+
 def test_keep_alive_false_reaps_children_and_releases_port(workspace, child):
     child(_script(sleep=30))
     run = ManifestFanoutRun(_options(_manifest(workspace)))

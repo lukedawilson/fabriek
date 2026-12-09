@@ -105,6 +105,7 @@ class ManifestFanoutRun:
         self._cancel_event = threading.Event()
         self._close_requested = threading.Event()
         self._lifecycle = threading.Lock()
+        self._close_lock = threading.Lock()
         self._fanout_id = options.fanout_id or unique_fanout_id()
         self._started = False
         self._closed = False
@@ -340,37 +341,52 @@ class ManifestFanoutRun:
 
     def close(self) -> None:
         self._close_requested.set()
-        with self._lifecycle:
-            if self._closed:
-                return
-            self._closed = True
-            worker = self._worker
-            launcher = self._launcher
-            history = self._history
-            if worker is not None and worker.is_alive():
-                self._cancel_event.set()
+        # Serialize teardown. A retry after an interrupted close must be able
+        # to finish, but two callers must not tear down the same resources at
+        # once.
+        with self._close_lock:
+            with self._lifecycle:
+                if self._closed:
+                    return
+                worker = self._worker
+                launcher = self._launcher
+                history = self._history
+                if worker is not None and worker.is_alive():
+                    self._cancel_event.set()
 
-        timed_out = False
-        if worker is not None and worker.is_alive():
-            worker.join(timeout=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
-            timed_out = worker.is_alive()
+            timed_out = False
+            launcher_cancelled = False
+            try:
+                if worker is not None and worker.is_alive():
+                    worker.join(
+                        timeout=repo_fanout.PARENT_SIGTERM_GRACE_SECONDS)
+                    timed_out = worker.is_alive()
+                if timed_out:
+                    if launcher is not None:
+                        launcher.cancel("shutdown")
+                        launcher_cancelled = True
+                    if worker is not None:
+                        worker.join(timeout=1.0)
+                        timed_out = worker.is_alive()
+            finally:
+                try:
+                    if launcher is not None and not launcher_cancelled:
+                        launcher.cancel("shutdown")
+                finally:
+                    if history is not None:
+                        httpd, _thread = history
+                        try:
+                            httpd.shutdown()
+                        finally:
+                            httpd.server_close()
 
-        try:
-            if launcher is not None:
-                launcher.cancel("shutdown")
-            if timed_out and worker is not None:
-                worker.join(timeout=1.0)
-                timed_out = worker.is_alive()
-        finally:
-            if history is not None:
-                httpd, _thread = history
-                httpd.shutdown()
-                httpd.server_close()
+            with self._lifecycle:
+                self._closed = True
 
-        if timed_out:
-            raise RuntimeError(
-                "fanout worker is still running after the termination grace; "
-                "its children and page were shut down")
+            if timed_out:
+                raise RuntimeError(
+                    "fanout worker is still running after the termination "
+                    "grace; its children and page were shut down")
 
     def __enter__(self) -> "ManifestFanoutRun":
         return self
