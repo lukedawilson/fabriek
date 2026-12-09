@@ -301,7 +301,11 @@ class ManifestFanoutRun:
         runs = self._runs
         interrupted = bool(self._interrupted or keyboard_interrupted)
         exit_code = 1 if interrupted else self._exit_code
-        self._progress.finish(exit_code, interrupted)
+        # The worker records the natural completion time. Only a
+        # KeyboardInterrupt override needs to replace it; re-finishing here
+        # would inflate elapsed time when wait() is called late.
+        if keyboard_interrupted:
+            self._progress.finish(exit_code, interrupted)
         snapshot = self._progress.snapshot()
         rows = [dict(row) for row in repo_fanout.flat_rows(runs)]
         result = FanoutResult(

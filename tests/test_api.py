@@ -642,6 +642,69 @@ def test_keyboard_interrupt_during_wait_returns_interrupted_result():
     run.close()
 
 
+class _FinishedWorker:
+    def join(self, timeout=None):
+        return None
+
+    def is_alive(self):
+        return False
+
+
+class _RecordingProgress:
+    def __init__(self):
+        self.finishes = []
+
+    def finish(self, exit_code=0, interrupted=False):
+        self.finishes.append((exit_code, interrupted))
+
+    def snapshot(self):
+        return {}
+
+
+def test_wait_does_not_overwrite_worker_completion_timestamp():
+    run = ManifestFanoutRun(
+        ManifestFanoutOptions(manifest="x.yaml", keep_alive=True))
+    run._started = True
+    run._worker = _FinishedWorker()
+    run._runs = []
+    run._exit_code = 0
+    progress = _RecordingProgress()
+    progress.finish(0, False)
+    run._progress = progress
+
+    run.wait()
+
+    assert progress.finishes == [(0, False)]
+
+
+def test_wait_finishes_progress_for_keyboard_interrupt_override():
+    class _InterruptWorker:
+        def __init__(self):
+            self.raised = False
+
+        def join(self, timeout=None):
+            if not self.raised:
+                self.raised = True
+                raise KeyboardInterrupt
+
+        def is_alive(self):
+            return False
+
+    run = ManifestFanoutRun(
+        ManifestFanoutOptions(manifest="x.yaml", keep_alive=True))
+    run._started = True
+    run._worker = _InterruptWorker()
+    run._runs = []
+    run._exit_code = 0
+    progress = _RecordingProgress()
+    run._progress = progress
+
+    result = run.wait()
+
+    assert result.interrupted is True
+    assert progress.finishes == [(1, True)]
+
+
 def test_repo_outcomes_reports_failure_with_all_rows_passed(workspace, child):
     child(_script(state="PASSED", repo_outcome="FAILURE"))
     run = ManifestFanoutRun(_options(_manifest(workspace)))
