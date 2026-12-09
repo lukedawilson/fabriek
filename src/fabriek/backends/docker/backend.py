@@ -514,14 +514,16 @@ def docker_provision_payload(*, run_id: str, image: str, export_root: str,
                              setup_cmd: str,
                              cache_mounts: list[tuple[str, str, str]]
                              | None = None,
-                             env: dict[str, str] | None = None) -> list[str]:
+                             env: dict[str, str] | None = None,
+                             name: str | None = None) -> list[str]:
     """Exact ``docker run --rm`` argv for the one-shot provision container
     (052). Network ON (default bridge), rw rootfs, --cap-drop ALL, mount the
     export root rw + the host-side cache bind-mounts; workdir = export root;
     the declaring step's env block is injected so cache/registry env vars
     resolve during setup; --user host uid:gid (AE-SBX-009) with HOME=/tmp."""
     payload = [
-        "docker", "run", "--rm", "--name", provision_container_name(run_id),
+        "docker", "run", "--rm", "--name",
+        name or provision_container_name(run_id),
         "--network", "bridge", "--cap-drop", "ALL",
         "--memory", DEFAULT_PROVISION_MEMORY, "--cpus", str(DEFAULT_PROVISION_CPUS),
     ]
@@ -582,23 +584,30 @@ class DockerBackend(Sandbox):
                  cache_mounts: list[tuple[str, str, str]] | None = None,
                  sync_excludes: list[str] | None = None,
                  ignored: frozenset[str] | set[str] = frozenset(),
-                 dial_rewrites: dict[str, str] | None = None):
+                 dial_rewrites: dict[str, str] | None = None,
+                 run_id: str | None = None):
         self._image = image
         self._workspace = workspace
         self._iso_state_dir = Path(iso_state_dir)  # host-only (audit)
         self._profile = profile
         self._runner = runner or _default_runner
-        self._run_id = uuid.uuid4().hex
-        self._container = exec_container_name(self._run_id, network=False)
-        self._network_container = exec_container_name(self._run_id, network=True)
+        self._run_id = run_id or uuid.uuid4().hex
+        # 093: lifecycle names use a per-session id so two sessions of the
+        # same run cannot collide or delete each other's resources; the
+        # stable run id stays the label and registry correlation value.
+        self._resource_id = (uuid.uuid4().hex if run_id is not None
+                             else self._run_id)
+        self._container = exec_container_name(self._resource_id, network=False)
+        self._network_container = exec_container_name(self._resource_id,
+                                                      network=True)
         self._network_enabled = network
         # 038: per-run internal network + containerized per-policy proxies.
-        self._run_net = run_network_name(self._run_id)
+        self._run_net = run_network_name(self._resource_id)
         self._network_created = False
         self._proxy_containers: list[str] = []
         self._proxy_ips: dict[str, str] = {}
         self._egress_events_path = egress_events_path(self._iso_state_dir,
-                                                      self._run_id)
+                                                      self._resource_id)
         self._seccomp_profile = seccomp_profile  # 023 userns allowlist (opt-in)
         # unit-5: the .git-free export + its cache bind-mounts (BR-2/BR-3).
         # None keeps the legacy workspace-mount model (integration tests).
@@ -631,7 +640,7 @@ class DockerBackend(Sandbox):
         self._stop = threading.Event()
         self._provision_lock = threading.Lock()
         self._provision_active = False
-        self._provision_container = provision_container_name(self._run_id)
+        self._provision_container = provision_container_name(self._resource_id)
 
     @property
     def export_root(self) -> str | None:
@@ -689,7 +698,8 @@ class DockerBackend(Sandbox):
         payload = docker_create_payload(
             run_id=self._run_id, image=self._image, profile=self._profile,
             workspace=self._workspace, network=False,
-                        seccomp_profile=self._seccomp_profile)
+                        seccomp_profile=self._seccomp_profile,
+            name=self._container)
         self._register_container(self._container)
         res = self._runner.run(payload, timeout=60)
         if res.exit_code != 0:
@@ -708,7 +718,8 @@ class DockerBackend(Sandbox):
             run_id=self._run_id, image=self._image, profile=self._profile,
             workspace=self._workspace, network=True,
             network_name=self._run_net,
-                        seccomp_profile=self._seccomp_profile)
+                        seccomp_profile=self._seccomp_profile,
+            name=self._network_container)
         self._register_container(self._network_container)
         net_res = self._runner.run(net_payload, timeout=60)
         if net_res.exit_code != 0:
@@ -751,6 +762,7 @@ class DockerBackend(Sandbox):
         create never happened gets a no-op rm and a pruned entry)."""
         _append_registry_record(self._iso_state_dir, {
             "run_id": self._run_id,
+            "resource_id": self._resource_id,
             "name": name,
             "kind": "network",
             "pid": os.getpid(),
@@ -766,7 +778,7 @@ class DockerBackend(Sandbox):
             workspace=self._workspace, network=False,
                         seccomp_profile=self._seccomp_profile,
             mount_set=base, export_root=self._export_root,
-            cache_mounts=self._cache_mounts)
+            cache_mounts=self._cache_mounts, name=self._container)
         self._register_container(self._container)
         res = self._runner.run(payload, timeout=60)
         if res.exit_code != 0:
@@ -796,7 +808,8 @@ class DockerBackend(Sandbox):
                 "before setup (BR-2)")
         payload = docker_provision_payload(
             run_id=self._run_id, image=self._image, export_root=self._export_root,
-            setup_cmd=setup_cmd, cache_mounts=self._cache_mounts, env=env)
+            setup_cmd=setup_cmd, cache_mounts=self._cache_mounts, env=env,
+            name=self._provision_container)
         with self._provision_lock:
             if self._stop.is_set():
                 raise SandboxError(
@@ -941,13 +954,13 @@ class DockerBackend(Sandbox):
                        ) -> _ProfileContainer:
         """Create one profile container (D-1). A network-enabled profile gets
         its containerized per-policy egress proxy on both networks (038, D2)."""
-        name = f"{self._run_id}-exec-{key[0][:16]}"
+        name = f"{self._resource_id}-exec-{key[0][:16]}"
         if network:
             name += "-net"
         proxy_name: str | None = None
         proxy_url_value: str | None = None
         if network and self._export_root is not None:
-            proxy_name = proxy_container_name(self._run_id, key[0][:16])
+            proxy_name = proxy_container_name(self._resource_id, key[0][:16])
             proxy_ip = self._start_proxy_container(proxy_name, policy,
                                                     self._dial_rewrites)
             proxy_url_value = proxy_url(proxy_ip)
@@ -1235,6 +1248,7 @@ class DockerBackend(Sandbox):
         whose create never happened gets a no-op rm and a pruned entry)."""
         _append_registry_record(self._iso_state_dir, {
             "run_id": self._run_id,
+            "resource_id": self._resource_id,
             "name": name,
             "pid": os.getpid(),
             "process_start": process_start(os.getpid()),
@@ -1246,25 +1260,29 @@ class DockerBackend(Sandbox):
         the object is gone (042 D2). A surviving object (daemon down, rm
         failure) keeps its entry so the next startup reaper retries. Never
         raises."""
-        entries = _read_registry(self._iso_state_dir)
-        if not entries:
-            return
-        remaining: list[dict] = []
-        for entry in entries:
-            if entry.get("run_id") != self._run_id:
-                remaining.append(entry)
-                continue
-            name = entry.get("name")
-            if not isinstance(name, str):
-                remaining.append(entry)
-                continue
-            if entry.get("kind") == "network":
-                gone = self._network_gone(name)
-            else:
-                gone = self._container_gone(name)
-            if not gone:
-                remaining.append(entry)
-        _write_registry(self._iso_state_dir, remaining)
+        registry = self._iso_state_dir / CONTAINER_REGISTRY
+        with _file_lock(registry):
+            entries = _read_registry(self._iso_state_dir)
+            if not entries:
+                return
+            remaining: list[dict] = []
+            for entry in entries:
+                # 093: only this session owns its entries. Legacy entries
+                # without a resource_id are left to the name-keyed reaper.
+                if entry.get("resource_id") != self._resource_id:
+                    remaining.append(entry)
+                    continue
+                name = entry.get("name")
+                if not isinstance(name, str):
+                    remaining.append(entry)
+                    continue
+                if entry.get("kind") == "network":
+                    gone = self._network_gone(name)
+                else:
+                    gone = self._container_gone(name)
+                if not gone:
+                    remaining.append(entry)
+            _write_registry(self._iso_state_dir, remaining)
 
     def _container_gone(self, name: str) -> bool:
         """Thin delegation to the module-level confirm helper (050 D2)."""
@@ -1612,7 +1630,8 @@ def _announce(msg: str) -> None:
 def startup_sandbox(cfg: PipelineConfig, *, workspace: Path,
                     state_dir: str | Path,
                     runner: CommandRunner | None = None,
-                    dial_rewrites: dict[str, str] | None = None) -> Sandbox:
+                    dial_rewrites: dict[str, str] | None = None,
+                    run_id: str | None = None) -> Sandbox:
     """Startup sequence (052): probe -> image -> reap -> resolve gitignored
     paths -> materialise export -> create host-side caches -> backend ->
     ensure_image -> create+start exec container. No setup runs here: each step
@@ -1662,7 +1681,7 @@ def startup_sandbox(cfg: PipelineConfig, *, workspace: Path,
         export_root=export_root, cache_mounts=cache_mounts,
         sync_excludes=list(cfg.sync_excludes),
         ignored=ignored,
-        dial_rewrites=dial_rewrites)
+        dial_rewrites=dial_rewrites, run_id=run_id)
     try:
         _announce(f"preparing sandbox image {image} (first pull can take a while)")
         backend.ensure_image()

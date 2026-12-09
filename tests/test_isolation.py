@@ -737,6 +737,34 @@ class TestStartupSandbox:
         finally:
             sandbox.close()
 
+    def test_startup_sandbox_forwards_the_run_id(self, tmp_path, monkeypatch):
+        from fabriek.backends.docker.backend import startup_sandbox
+
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        cfg = self._cfg(tmp_path)
+        monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
+                            lambda *a: "/usr/bin/docker")
+        monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
+        runner = FakeRunner(
+            ok("1.54"),
+            ok("linux"),
+            ok(""),
+            ok(""),
+            ok("true"),
+        )
+        sandbox = startup_sandbox(cfg, workspace=ws,
+                                  state_dir=tmp_path / "run-state",
+                                  runner=runner, run_id="run-1")
+        try:
+            assert sandbox._run_id == "run-1"
+            assert len(sandbox._resource_id) == 32
+            assert sandbox._resource_id != "run-1"
+            assert all(char in "0123456789abcdef"
+                       for char in sandbox._resource_id)
+        finally:
+            sandbox.close()
+
     def test_state_dir_required(self, tmp_path, monkeypatch):
         """The run state_dir is mandatory: the runtime always resolves a
         mount set for steps, so enforcement needs the materialised export
@@ -1707,9 +1735,12 @@ class TestReaper:
         backend = _backend(tmp_path, runner)
         backend._container = "c1"
         backend._started = True
-        own = {"run_id": backend._run_id, "name": f"{'f' * 32}-exec",
+        own = {"run_id": backend._run_id,
+               "resource_id": backend._resource_id,
+               "name": f"{'f' * 32}-exec",
                "pid": os.getpid(), "process_start": None, "created_at": "now"}
-        other = {"run_id": "other-run", "name": f"{'a' * 32}-exec",
+        other = {"run_id": "other-run", "resource_id": "b" * 32,
+                 "name": f"{'a' * 32}-exec",
                  "pid": os.getpid(), "process_start": None, "created_at": "now"}
         self._write(tmp_path / "state", [own, other])
         backend.close()
@@ -1937,7 +1968,7 @@ class TestRegisterBeforeCreate:
         with pytest.raises(SandboxError, match="AE-SBX-010"):
             backend._start_profile((key, False), MountSet(), EgressPolicy(),
                                    False)
-        expected = f"{backend._run_id}-exec-{key[:16]}"
+        expected = f"{backend._resource_id}-exec-{key[:16]}"
         assert any(e["name"] == expected
                    for e in self._entries(tmp_path / "state"))
 
@@ -1969,27 +2000,29 @@ class TestCloseVerification:
 
     def test_close_keeps_entry_when_rm_fails_and_container_survives(self, tmp_path):
         name = f"{'a' * 32}-exec"
-        entry = {"run_id": "r", "name": name, "pid": os.getpid(),
-                 "process_start": None, "created_at": "now"}
-        self._write(tmp_path / "state", entry)
         runner = FakeRunner(ok(""), fail(1, "boom"), ok(name + "\n"))
         backend = _backend(tmp_path, runner)
         backend._run_id = "r"
         backend._container = name
         backend._started = True
+        entry = {"run_id": "r", "resource_id": backend._resource_id,
+                 "name": name, "pid": os.getpid(),
+                 "process_start": None, "created_at": "now"}
+        self._write(tmp_path / "state", entry)
         backend.close()
         assert self._read(tmp_path / "state") == [entry]
 
     def test_close_prunes_entry_after_verified_removal(self, tmp_path):
         name = f"{'b' * 32}-exec"
-        entry = {"run_id": "r", "name": name, "pid": os.getpid(),
-                 "process_start": None, "created_at": "now"}
-        self._write(tmp_path / "state", entry)
         runner = FakeRunner(ok(""), ok(""), ok(""))
         backend = _backend(tmp_path, runner)
         backend._run_id = "r"
         backend._container = name
         backend._started = True
+        entry = {"run_id": "r", "resource_id": backend._resource_id,
+                 "name": name, "pid": os.getpid(),
+                 "process_start": None, "created_at": "now"}
+        self._write(tmp_path / "state", entry)
         backend.close()
         assert self._read(tmp_path / "state") == []
 

@@ -303,6 +303,25 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
         state_dir = base / state_dir
     emit_legacy_warning(state_dir)
 
+    # 093: the checkpoint thread ID is the single run identity. Compute it
+    # once, before the backend opens, so the backend session, the Run
+    # aggregate, and the checkpoint agree. A resume reuses the supplied ID.
+    resume = getattr(args, "resume", None)
+    thread_id = resume or uuid.uuid4().hex
+    if resume:
+        db_path = state_dir / CHECKPOINT_DB
+        if not db_path.is_file():
+            raise ValueError(
+                f"No checkpoint found for thread {thread_id!r} in {db_path} - "
+                f"nothing to resume.")
+        with SqliteSaver.from_conn_string(str(db_path)) as preflight:
+            found = preflight.get_tuple(
+                {"configurable": {"thread_id": thread_id}})
+        if found is None:
+            raise ValueError(
+                f"No checkpoint found for thread {thread_id!r} in {db_path} - "
+                f"nothing to resume.")
+
     # 076: resolve companions after state_dir and before any container starts,
     # so a bad companion fails before the container backend starts. Never at load time -
     # run-status and doctor must keep working without a checkout.
@@ -332,7 +351,7 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
         workspace_policy = workspace_policy_json(
             cfg, workspace=Path.cwd(), state_dir=state_dir)
         session = provider.open(BackendOpenRequest(
-            run_id=uuid.uuid4().hex, workspace=str(Path.cwd()),
+            run_id=thread_id, workspace=str(Path.cwd()),
             state_dir=str(state_dir),
             config=PluginConfig(dict(getattr(cfg, "backend_config", {}) or {})),
             metadata={"pipeline_path": str(cfg_path),
@@ -349,7 +368,7 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
                                     state_dir=str(state_dir)))
         return _run_pipeline(cfg, base, registry, state_dir, max_attempts,
                              args, viz_bus, live, resolved_secrets,
-                             tooling_paths, companions)
+                             tooling_paths, thread_id, companions)
     finally:
         try:
             report = live.export()
@@ -370,7 +389,7 @@ def _build_profile_llms(cfg) -> dict:
 
 
 def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
-                  sandbox, resolved_secrets, tooling_paths,
+                  sandbox, resolved_secrets, tooling_paths, thread_id,
                   companions=None) -> tuple[bool, int]:
     export_root = getattr(sandbox, "export_root", None)
     engine_allowlist = resolve_engine_allowlist(registry, args)
@@ -391,7 +410,6 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
     state_dir.mkdir(parents=True, exist_ok=True)
 
     resume = getattr(args, "resume", None)
-    thread_id = resume or uuid.uuid4().hex
     config = {"configurable": {"thread_id": thread_id}}
     db = str(state_dir / CHECKPOINT_DB)
     if resume:

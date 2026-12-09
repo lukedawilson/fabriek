@@ -181,8 +181,18 @@ unreadable document path). `fabriek` maps it to exit code 2 with one
 
 ## Lifecycle
 
-A provider opens one run-scoped session. Sessions are never shared across runs
-or fanout entries.
+`BackendOpenRequest.run_id` is the stable identity of the run: the checkpoint
+thread ID for real pipeline runs. The engine generates it once for a fresh run
+and reuses it unchanged on `--resume`, so a provider can key its own records
+(for example a ledger or run lease) by it. The engine may open a session for
+the same `run_id` more than once over the life of a run. A backend must not use
+`run_id` alone as a unique lifecycle resource name: include a per-open
+component in every lifecycle resource name, or adopt an existing resource, and
+never delete a resource the session does not own. `run_conformance` passes the
+fixed value `conformance`, so the checkpoint-thread-ID statement applies to
+real pipeline runs. Sessions are never shared across runs or fanout entries:
+repeated opens are sequential or separately named sessions, never one session
+shared by two runs.
 
 ```python
 class MyProvider:

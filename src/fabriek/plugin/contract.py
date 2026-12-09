@@ -142,7 +142,17 @@ class PluginConfig(Mapping[str, JsonValue]):
 
 @dataclass(frozen=True)
 class BackendOpenRequest:
-    """Identity for opening one run-scoped session."""
+    """Open inputs for a run session.
+
+    ``run_id`` is the stable identity of the run: the checkpoint thread ID for
+    real pipeline runs. The engine generates it once for a fresh run and
+    reuses it unchanged on ``--resume``, and may open a session for the same
+    ``run_id`` more than once over the life of the run. A backend must not use
+    ``run_id`` alone as a unique lifecycle resource name: include a per-open
+    component in every name, or adopt an existing resource, and never delete a
+    resource the session does not own. Sessions are never shared across runs
+    or fanout entries.
+    """
 
     run_id: str
     workspace: str
