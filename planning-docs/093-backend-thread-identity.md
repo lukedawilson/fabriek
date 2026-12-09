@@ -1,6 +1,6 @@
 # Backend run identity from checkpoint thread ID - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Make the checkpoint thread ID the single run identity passed to the backend, so fresh runs, `--resume`, the Run aggregate, the checkpoint, and the production backend path (the built-in Docker backend and external plugins) agree on one identity. The Docker backend uses the stable identity for labels and registry correlation, and a per-session resource identity for lifecycle names, so repeated opens cannot collide with or delete a live session's resources.
 
