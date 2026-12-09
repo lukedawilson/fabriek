@@ -235,6 +235,7 @@ def test_cancel_before_start_returns_interrupted_without_spawning(
     result = run.wait(timeout=10)
     assert result.interrupted is True
     assert result.exit_code == 1
+    assert result.snapshot["interrupted"] is True
     assert run._launcher.procs == []
 
 
@@ -931,3 +932,33 @@ def test_wait_after_close_with_a_finished_worker_raises(workspace, child):
     run.close()
     with pytest.raises(RuntimeError):
         run.wait()
+
+
+def test_options_reject_unsafe_fanout_id():
+    with pytest.raises(ValueError):
+        ManifestFanoutOptions(manifest="x", fanout_id="phase/1")
+
+
+def test_progress_board_rejects_empty_and_duplicate_repos():
+    with pytest.raises(ValueError):
+        ProgressBoard(repos=[])
+    with pytest.raises(ValueError):
+        ProgressBoard(repos=["alpha", "alpha"])
+
+
+def test_progress_board_rejects_unsafe_fanout_id():
+    with pytest.raises(ValueError):
+        ProgressBoard(repos=["alpha"], fanout_id="phase/1")
+
+
+def test_progress_board_honors_explicit_started_at():
+    board = ProgressBoard(repos=["alpha"], port=0)
+    try:
+        board.entry_planned("alpha", "phase")
+        board.entry_final(
+            "alpha", "phase", state="passed",
+            started_at="2020-01-01T00:00:00Z",
+            finished_at="2020-01-01T00:01:00Z")
+        assert board.snapshot["rows"][0]["age"] != "<1m"
+    finally:
+        board.close()

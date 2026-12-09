@@ -424,6 +424,12 @@ def _terminate(procs: list[subprocess.Popen], *,
                 proc.kill()
             except OSError:
                 pass
+        wait = getattr(proc, "wait", None)
+        if wait is not None:
+            try:
+                wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 class LocalFanoutLauncher:
@@ -534,7 +540,7 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
             if progress is not None:
                 progress.repo_started(run.repo.name)
             if cancel_event is not None and cancel_event.is_set():
-                _terminate([proc], grace=SIGTERM_GRACE_SECONDS)
+                _terminate([proc], grace=PARENT_SIGTERM_GRACE_SECONDS)
                 break
             thread = threading.Thread(
                 target=_pump_repo, args=(proc, run, out, progress),

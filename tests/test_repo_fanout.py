@@ -1935,3 +1935,26 @@ def test_cli_fanout_id_keeps_the_stamp_pid_shape(siblings, monkeypatch,
     stamp, pid = fanout_id.split("-")
     assert len(stamp) == 16 and stamp.endswith("Z")
     assert pid.isdigit()
+
+
+def test_terminate_reaps_after_kill():
+    class WaitProc:
+        def __init__(self):
+            self.waited = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            self.waited = True
+            return 0
+
+    proc = WaitProc()
+    repo_fanout._terminate([proc], grace=0.01)
+    assert proc.waited is True

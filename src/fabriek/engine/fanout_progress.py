@@ -210,9 +210,11 @@ class FanoutProgress:
             entry.viz_url = str(payload.get("viz_url", "")) or entry.viz_url
             entry.finished_at = (str(payload.get("finished_at", ""))
                                  or _utc_now())
-            if not entry.started_at:
-                entry.started_at = (str(payload.get("started_at", ""))
-                                    or _utc_now())
+            started_at = str(payload.get("started_at", ""))
+            if started_at:
+                entry.started_at = started_at
+            elif not entry.started_at:
+                entry.started_at = _utc_now()
 
     def repo_outcome(self, repo: str, outcome: str) -> None:
         with self._lock:

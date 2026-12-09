@@ -10,6 +10,7 @@ and history server rather than adding a new page or route.
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ from .engine.fanout_progress import (
     ProgressRepo,
     unique_fanout_id,
 )
+
+_FANOUT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 FanoutUsageError = repo_fanout.RepoFanoutUsageError
 
@@ -59,6 +62,11 @@ class ManifestFanoutOptions:
     open_browser: bool | None = False
     keep_alive: bool = False
     fanout_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.fanout_id is not None
+                and not _FANOUT_ID_RE.fullmatch(self.fanout_id)):
+            raise ValueError("fanout_id must be a single URL-safe segment")
 
 
 @dataclass(frozen=True)
@@ -293,6 +301,7 @@ class ManifestFanoutRun:
         runs = self._runs
         interrupted = bool(self._interrupted or keyboard_interrupted)
         exit_code = 1 if interrupted else self._exit_code
+        self._progress.finish(exit_code, interrupted)
         snapshot = self._progress.snapshot()
         rows = [dict(row) for row in repo_fanout.flat_rows(runs)]
         result = FanoutResult(
@@ -345,6 +354,9 @@ class ManifestFanoutRun:
         try:
             if launcher is not None:
                 launcher.cancel("shutdown")
+            if timed_out and worker is not None:
+                worker.join(timeout=1.0)
+                timed_out = worker.is_alive()
         finally:
             if history is not None:
                 httpd, _thread = history
@@ -393,6 +405,12 @@ class ProgressBoard:
                  live_label: str = "phase",
                  port: int = 0) -> None:
         self._repos = [str(name) for name in repos]
+        if not self._repos:
+            raise ValueError("repos must not be empty")
+        if len(set(self._repos)) != len(self._repos):
+            raise ValueError("repos must be unique")
+        if fanout_id is not None and not _FANOUT_ID_RE.fullmatch(fanout_id):
+            raise ValueError("fanout_id must be a single URL-safe segment")
         self._fanout_id = fanout_id or unique_fanout_id()
         self._closed = False
         aggregate = repo_fanout.Fanout.plan(
