@@ -106,7 +106,15 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 
 
 class RepoFanoutUsageError(Exception):
-    """A loud manifest or invocation usage error - exit code 2."""
+    """A loud manifest or invocation usage error.
+
+    Carries the CLI exit code: 2 for a bad invocation or manifest, 1 for an
+    unreadable env file (preserving the pre-existing run path exit code).
+    """
+
+    def __init__(self, message: str = "", *, exit_code: int = 2) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 class _RepoSpec(BaseModel):
@@ -431,12 +439,14 @@ class LocalFanoutLauncher:
 
     def run(self, repos, *, base_ref: str, worktree_root: Path | None,
             shared_flags: tuple[str, ...], fanout_id: str, progress=None,
-            landing_url: str | None = None, auto_open: bool = False):
-        rows, exit_code, children, interrupted = execute_repos(
+            landing_url: str | None = None, auto_open: bool = False,
+            out=None, install_signal: bool = True, cancel_event=None):
+        rows, exit_code, _children, interrupted = execute_repos(
             repos, base_ref=base_ref, worktree_root=worktree_root,
             shared_flags=shared_flags, fanout_id=fanout_id,
-            progress=progress, landing_url=landing_url, auto_open=auto_open)
-        self.procs.extend(children)
+            out=out, progress=progress, landing_url=landing_url,
+            auto_open=auto_open, install_signal=install_signal,
+            procs_out=self.procs, cancel_event=cancel_event)
         return rows, exit_code, interrupted
 
     def cancel(self, reason: str) -> None:
@@ -459,17 +469,46 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                   progress: FanoutProgress | None = None,
                   landing_url: str | None = None,
                   auto_open: bool = False,
+                  install_signal: bool = True,
+                  procs_out: list[subprocess.Popen] | None = None,
+                  cancel_event: threading.Event | None = None,
                   ) -> tuple[list[RepoRun], int, list[subprocess.Popen], bool]:
-    """Spawn every repo child concurrently and consume its machine lines."""
+    """Spawn every repo child concurrently and consume its machine lines.
+
+    ``install_signal=True`` (the default for direct callers) installs a
+    SIGTERM handler and therefore requires the main thread. ``False`` never
+    touches signal handlers, so a worker thread may call this. ``procs_out``
+    lets a caller share its process list so cancellation sees each child the
+    moment it is spawned; ``cancel_event`` stops new spawns and terminates
+    in-flight children.
+    """
     out = out or sys.stdout
     runs = [RepoRun(repo=repo, token=uuid.uuid4().hex) for repo in repos]
-    procs: list[subprocess.Popen] = []
+    procs: list[subprocess.Popen] = procs_out if procs_out is not None else []
     threads: list[threading.Thread] = []
-    previous = signal.signal(
-        signal.SIGTERM,
-        _make_sigterm_handler(procs, grace=PARENT_SIGTERM_GRACE_SECONDS))
+
+    if install_signal and threading.current_thread() is not threading.main_thread():
+        raise RuntimeError(
+            "execute_repos(install_signal=True) must run on the main thread; "
+            "pass install_signal=False from a worker")
+
+    if cancel_event is not None and cancel_event.is_set():
+        for run in runs:
+            run.outcome = "FAILURE"
+            run.finished_at = _utc_now()
+            if progress is not None:
+                progress.repo_outcome(run.repo.name, "FAILURE")
+        return runs, 1, procs, True
+
+    previous = None
+    if install_signal:
+        previous = signal.signal(
+            signal.SIGTERM,
+            _make_sigterm_handler(procs, grace=PARENT_SIGTERM_GRACE_SECONDS))
     try:
         for run in runs:
+            if cancel_event is not None and cancel_event.is_set():
+                break
             argv = build_child_argv(run.repo, base_ref=base_ref,
                                     worktree_root=worktree_root,
                                     shared_flags=shared_flags)
@@ -494,6 +533,9 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
             procs.append(proc)
             if progress is not None:
                 progress.repo_started(run.repo.name)
+            if cancel_event is not None and cancel_event.is_set():
+                _terminate([proc], grace=SIGTERM_GRACE_SECONDS)
+                break
             thread = threading.Thread(
                 target=_pump_repo, args=(proc, run, out, progress),
                 daemon=True)
@@ -503,8 +545,20 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
         interrupted = False
         try:
             while any(thread.is_alive() for thread in threads):
+                if cancel_event is not None and cancel_event.is_set():
+                    interrupted = True
+                    _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
+                    for thread in threads:
+                        thread.join(timeout=PARENT_SIGTERM_GRACE_SECONDS)
+                    break
                 time.sleep(0.05)
         except KeyboardInterrupt:
+            interrupted = True
+            _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
+            for thread in threads:
+                thread.join(timeout=PARENT_SIGTERM_GRACE_SECONDS)
+
+        if cancel_event is not None and cancel_event.is_set():
             interrupted = True
             _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
             for thread in threads:
@@ -517,12 +571,16 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                 if progress is not None:
                     progress.repo_outcome(run.repo.name, "FAILURE")
             rows.append(run)
-        return rows, _aggregate_repo_exit(rows), procs, interrupted
+        exit_code = _aggregate_repo_exit(rows)
+        if interrupted:
+            exit_code = 1
+        return rows, exit_code, procs, interrupted
     except BaseException:
         _terminate(procs, grace=PARENT_SIGTERM_GRACE_SECONDS)
         raise
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        if install_signal:
+            signal.signal(signal.SIGTERM, previous)
 
 
 def _aggregate_repo_exit(runs: list[RepoRun]) -> int:
@@ -655,16 +713,15 @@ def _shared_flags(args: argparse.Namespace) -> tuple[str, ...]:
     return fanout_shared_flags(args)
 
 
-def _child_shared_flags(args: argparse.Namespace, *,
-                        page_active: bool,
-                        backend: str | None = None) -> tuple[str, ...]:
-    """The flags forwarded to every repo child.
+def _child_flags(flags: list[str], *, page_active: bool,
+                 backend: str | None = None) -> tuple[str, ...]:
+    """Transform shared child flags for a page-active parent.
 
     A page-active parent hands each child ``--viz-port 0`` so the child graph
     server takes an ephemeral port instead of colliding with the parent's
     history server or falling back through the listener sweep.
     """
-    flags = list(_shared_flags(args))
+    flags = list(flags)
     if backend and backend != "docker" and "--backend" not in flags:
         flags.extend(["--backend", backend])
     if not page_active:
@@ -679,6 +736,34 @@ def _child_shared_flags(args: argparse.Namespace, *,
         index += 1
     stripped.extend(["--viz-port", "0"])
     return tuple(stripped)
+
+
+def _child_shared_flags(args: argparse.Namespace, *,
+                        page_active: bool,
+                        backend: str | None = None) -> tuple[str, ...]:
+    """The flags forwarded to every repo child, built from parsed CLI args."""
+    return _child_flags(list(_shared_flags(args)),
+                        page_active=page_active, backend=backend)
+
+
+def _shared_flags_for_options(options, backend: str) -> tuple[str, ...]:
+    """Build the child flags from API options through the CLI flag builder.
+
+    Reusing ``fanout._shared_flags`` keeps the five forwarded flags in one
+    place so the API and CLI paths cannot drift. ``no_viz`` mirrors
+    ``start_page`` so a caller that disabled the phase page also disables the
+    child graph servers.
+    """
+    from .fanout import _shared_flags as fanout_shared_flags
+    namespace = argparse.Namespace(
+        max_attempts=getattr(options, "max_attempts", None),
+        env=(str(options.env_file)
+             if getattr(options, "env_file", None) is not None else None),
+        no_viz=not getattr(options, "start_page", True),
+        viz_port=getattr(options, "viz_port", None),
+        backend=backend,
+    )
+    return fanout_shared_flags(namespace)
 
 
 def _pipeline_default_backend(path: Path) -> str:
@@ -739,13 +824,6 @@ def _manifest_entry_count(repos: list[ResolvedRepo]) -> int:
     return sum(len(repo.runs) if repo.runs else 1 for repo in repos)
 
 
-def _start_history(args: argparse.Namespace,
-                   progress: FanoutProgress | None = None) -> tuple | None:
-    if args.no_viz or args.dry_run:
-        return None
-    return start_history(args.viz_port, fanout=progress)
-
-
 def _start_fanout_browser(url: str) -> threading.Thread:
     return start_fanout_browser(url, opener=_open_fanout_page)
 
@@ -759,10 +837,18 @@ def run_repo_fanout(argv: list[str]) -> int:
         return _run_repo_fanout(list(argv))
     except RepoFanoutUsageError as exc:
         print(f"fabriek: {exc}", file=sys.stderr)
-        return 2
+        return exc.exit_code
     except CompanionError as exc:
         print(f"fabriek: {exc}", file=sys.stderr)
         return 2
+
+
+def _make_cancel_sigterm_handler(run):
+    """Cancel a live handle and exit like a SIGTERM (the CLI owns signals)."""
+    def handler(signum, frame):
+        run.cancel("SIGTERM")
+        raise SystemExit(143)
+    return handler
 
 
 def _run_repo_fanout(argv: list[str]) -> int:
@@ -770,72 +856,62 @@ def _run_repo_fanout(argv: list[str]) -> int:
         _parser().print_help()
         return 0
     args = _parser().parse_args(argv)
-    repos = load_manifest(args.manifest)
-    if args.env is not None:
-        from .cli import _load_env_file
-        error = _load_env_file(
-            Path(args.env), workspaces=[repo.path for repo in repos])
-        if error is not None:
-            print(f"fabriek: {error}", file=sys.stderr)
-            return 1
-    worktree_root = (Path(args.worktree_root).expanduser().resolve()
-                     if args.worktree_root is not None else None)
-    page_active = not args.dry_run and not args.no_viz
-    backend = _resolve_repo_backend(repos, args.backend)
-    shared = _child_shared_flags(args, page_active=page_active,
-                                 backend=backend)
 
     if args.dry_run:
+        repos = load_manifest(args.manifest)
+        if args.env is not None:
+            from .cli import _load_env_file
+            error = _load_env_file(
+                Path(args.env), workspaces=[repo.path for repo in repos])
+            if error is not None:
+                raise RepoFanoutUsageError(error, exit_code=1)
+        worktree_root = (Path(args.worktree_root).expanduser().resolve()
+                         if args.worktree_root is not None else None)
+        backend = _resolve_repo_backend(repos, args.backend)
+        shared = _child_shared_flags(args, page_active=False, backend=backend)
         return _dry_run(repos, base_ref=args.base_ref,
                         worktree_root=worktree_root, shared_flags=shared,
                         out=sys.stdout, err=sys.stderr)
 
-    auto_open = _manifest_entry_count(repos) == 1
-    fanout_id = new_fanout_id()
-    aggregate = Fanout.plan(
-        [], backend_name=backend, fanout_id=fanout_id)
-    progress = FanoutProgress(
-        fanout_id, [ProgressRepo(repo.name, repo.path) for repo in repos],
-        aggregate=aggregate)
-    launcher = LocalFanoutLauncher()
-    procs: list[subprocess.Popen] = launcher.procs
-    history = None
-    fanout_url = None
-    previous = signal.signal(
-        signal.SIGTERM,
-        _make_sigterm_handler(procs, grace=PARENT_SIGTERM_GRACE_SECONDS))
-    try:
-        history = _start_history(args, progress)
-        if history is not None:
-            httpd, _thread = history
-            port = httpd.server_address[1]
-            fanout_url = f"http://127.0.0.1:{port}/fanout/{fanout_id}"
-            print(f"Fanout: {fanout_url}")
-            print(f"Analytics: http://127.0.0.1:{port}/history?fanout={fanout_id}")
-            if not auto_open:
-                _start_fanout_browser(fanout_url)
+    from ..api import ManifestFanoutOptions, ManifestFanoutRun
 
-        runs, exit_code, interrupted = launcher.run(
-            repos, base_ref=args.base_ref, worktree_root=worktree_root,
-            shared_flags=shared, fanout_id=fanout_id, progress=progress,
-            landing_url=fanout_url, auto_open=auto_open)
-        progress.finish(exit_code, interrupted)
-        rows = flat_rows(runs)
+    options = ManifestFanoutOptions(
+        manifest=args.manifest,
+        base_ref=args.base_ref,
+        worktree_root=args.worktree_root,
+        env_file=Path(args.env) if args.env is not None else None,
+        backend=args.backend,
+        max_attempts=args.max_attempts,
+        viz_port=args.viz_port,
+        start_page=not args.no_viz,
+        open_browser=None,
+        keep_alive=not args.no_viz,
+        fanout_id=new_fanout_id(),
+    )
+    run = ManifestFanoutRun(options)
+    previous = signal.signal(
+        signal.SIGTERM, _make_cancel_sigterm_handler(run))
+    try:
+        def on_ready(viz_url, analytics_url):
+            print(f"Fanout: {viz_url}")
+            print(f"Analytics: {analytics_url}")
+
+        run.start(on_ready=on_ready)
+        result = run.wait()
         print(flush=True)
-        print(render_table(rows), end="", flush=True)
+        print(render_table([dict(row) for row in result.rows]), end="",
+              flush=True)
         print(flush=True)
-        print(render_summary(runs, exit_code), flush=True)
-        if not interrupted and history is not None and not args.no_viz:
+        print(result.summary, flush=True)
+        if not result.interrupted and not args.no_viz:
             print("Fanout finished: press ctrl+c to exit", flush=True)
             try:
                 _wait_for_interrupt()
             except KeyboardInterrupt:
                 pass
-        return exit_code
+        return result.exit_code
     finally:
-        launcher.cancel("shutdown")
-        if history is not None:
-            history[0].shutdown()
+        run.close()
         signal.signal(signal.SIGTERM, previous)
 
 

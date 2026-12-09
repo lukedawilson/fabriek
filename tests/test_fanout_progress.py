@@ -28,6 +28,7 @@ from fabriek.engine.fanout_progress import (
     new_fanout_id,
     open_fanout_page,
     start_fanout_browser,
+    unique_fanout_id,
 )
 
 
@@ -351,3 +352,65 @@ class TestProgressEntryStep:
     def test_snapshot_row_exposes_the_step_key(self):
         row = self._running().snapshot()["rows"][0]
         assert "step" in row and row["step"] == ""
+
+
+class TestSnapshotMetadata:
+    def test_default_snapshot_has_no_optional_metadata(self):
+        snapshot = _progress("api").snapshot()
+        assert "title" not in snapshot
+        assert "labels" not in snapshot
+        assert "hint" not in snapshot
+        assert "live_label" not in snapshot
+        assert snapshot["show_analytics"] is True
+
+    def test_metadata_round_trips_and_keeps_row_and_summary_shape(self):
+        progress = FanoutProgress(
+            "fid", [ProgressRepo("api")], title="Delivery",
+            labels={"repos": "Stories", "runs": "Phases"},
+            show_analytics=False, hint="", live_label="phase")
+        snapshot = progress.snapshot()
+        assert snapshot["title"] == "Delivery"
+        assert snapshot["labels"] == {"repos": "Stories", "runs": "Phases"}
+        assert snapshot["show_analytics"] is False
+        assert snapshot["hint"] == ""
+        assert snapshot["live_label"] == "phase"
+        assert snapshot["summary"]["repos"] == 1
+        assert snapshot["rows"][0]["source"] == "(resolving)"
+
+    def test_clear_link_clears_a_planned_row_only(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {"slug": "a", "label": "a",
+                                       "branch": "b"})
+        progress.entry_started("api", {"slug": "a",
+                                       "viz_url": "http://x"})
+        assert progress.clear_link("api", "a") is True
+        assert progress.snapshot()["rows"][0]["live"] == ""
+        assert progress.clear_link("api", "ghost") is False
+        assert progress.clear_link("api", "(resolving)") is False
+
+    def test_replan_resets_a_terminal_row(self):
+        progress = _progress("api")
+        progress.entry_planned("api", {"slug": "a", "label": "a",
+                                       "branch": "b"})
+        progress.entry_started("api", {"slug": "a", "viz_url": "http://x"})
+        progress.entry_final("api", {"slug": "a", "outcome": PASSED,
+                                     "viz_url": "http://x"})
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == "passed"
+        progress.entry_planned("api", {"slug": "a", "label": "a2",
+                                       "branch": "b"})
+        row = progress.snapshot()["rows"][0]
+        assert row["state"] == "starting"
+        assert row["live"] == ""
+
+
+class TestUniqueFanoutId:
+    def test_two_same_second_ids_differ_and_keep_the_base_prefix(self):
+        first = unique_fanout_id()
+        second = unique_fanout_id()
+        assert first != second
+        base = new_fanout_id()
+        assert first.startswith(base + "-")
+        suffix = first.rsplit("-", 1)[1]
+        assert len(suffix) == 4
+        int(suffix, 16)

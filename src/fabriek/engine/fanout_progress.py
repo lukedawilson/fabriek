@@ -15,8 +15,9 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import uuid
 import webbrowser
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,10 +79,20 @@ class FanoutProgress:
 
     def __init__(self, fanout_id: str,
                  repos: Sequence[ProgressRepo], *,
-                 aggregate: Fanout | None = None) -> None:
+                 aggregate: Fanout | None = None,
+                 title: str | None = None,
+                 labels: Mapping[str, str] | None = None,
+                 show_analytics: bool = True,
+                 hint: str | None = None,
+                 live_label: str = "graph") -> None:
         self.fanout_id = fanout_id
         self.repos = list(repos)
         self._lock = threading.Lock()
+        self._title = title
+        self._labels = dict(labels) if labels else {}
+        self._show_analytics = bool(show_analytics)
+        self._hint = hint
+        self._live_label = live_label
         now = _utc_now()
         self._created_at = now
         self._started_at = now
@@ -130,6 +141,11 @@ class FanoutProgress:
                     existing.label = str(payload["label"])
                 if payload.get("branch"):
                     existing.branch = str(payload["branch"])
+                existing.state = FanoutEntryState.STARTING
+                existing.step = ""
+                existing.viz_url = ""
+                existing.finished_at = ""
+                existing.started_at = _utc_now()
                 return
             entry = FanoutEntry(
                 repo=repo,
@@ -158,6 +174,14 @@ class FanoutProgress:
             if entry is None:
                 return False
             return entry.mark_step(str(payload.get("step", "")))
+
+    def clear_link(self, repo: str, slug: str) -> bool:
+        with self._lock:
+            entry = self._find(repo, slug)
+            if entry is None or entry.slug == _PLACEHOLDER:
+                return False
+            entry.viz_url = ""
+            return True
 
     def entry_final(self, repo: str, payload: dict[str, str]) -> None:
         with self._lock:
@@ -255,12 +279,13 @@ class FanoutProgress:
             elapsed = 0
             if start is not None and end is not None:
                 elapsed = int(max((end - start).total_seconds(), 0.0))
-            return {
+            snapshot: dict[str, object] = {
                 "fanout_id": self.fanout_id,
                 "state": self._state,
                 "started_at": self._started_at,
                 "finished_at": self._finished_at,
                 "interrupted": self._interrupted,
+                "show_analytics": self._show_analytics,
                 "summary": {
                     "repos": len(self.repos),
                     "runs": runs_count,
@@ -270,12 +295,31 @@ class FanoutProgress:
                 },
                 "rows": rows_out,
             }
+            if self._title is not None:
+                snapshot["title"] = self._title
+            if self._labels:
+                snapshot["labels"] = dict(self._labels)
+            if self._hint is not None:
+                snapshot["hint"] = self._hint
+            if self._live_label != "graph":
+                snapshot["live_label"] = self._live_label
+            return snapshot
 
 
 def new_fanout_id(now: datetime | None = None, pid: int | None = None) -> str:
     """A per-invocation id: ``<UTC timestamp>-<parent pid>``."""
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     return f"{stamp}-{os.getpid() if pid is None else pid}"
+
+
+def unique_fanout_id() -> str:
+    """A process-unique-ish id: ``new_fanout_id()`` plus 4 random hex digits.
+
+    Two phases started in the same process second are very unlikely to share a
+    ``FANOUT_ID`` and history filter. The suffix is not a uniqueness
+    guarantee, and the id stays immutable input to the state machine.
+    """
+    return f"{new_fanout_id()}-{uuid.uuid4().hex[:4]}"
 
 
 def start_history(port: int, *, fanout: FanoutProgress | None = None

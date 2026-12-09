@@ -60,7 +60,11 @@ Usage errors keep exit `2`.
 - `fabriek run-status <pipeline>` renders the latest run as a
   mermaid flowchart with the current step highlighted, reading the run-state
   checkpoint database directly. `run-status --install` installs the bundled
-  `/run-status` command into OpenCode.
+  `/run-status` command into OpenCode. `run-status --json` prints the same
+  status as one JSON object on stdout; a missing run prints
+  `{"status": "NO_RUN"}`, and an error prints
+  `{"status": "ERROR", "error": "<message>"}` and still exits `1` with no
+  traceback.
 - `fabriek report` serves the **historical runs view** in the
   browser (default port 8321, falling back to a free port when busy; blocks
   until ctrl+c and prints the URL). It reads the same run records as the

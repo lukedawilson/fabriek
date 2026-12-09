@@ -16,10 +16,11 @@ topology with the current step highlighted) and ``===SUMMARY===`` (bullets).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from importlib.resources import files
 from pathlib import Path
 
@@ -332,6 +333,11 @@ def _run_status_parser() -> argparse.ArgumentParser:
         help="install the /run-status OpenCode command into the consumer "
         "commands directory and exit",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the run status (or a JSON error object) to stdout",
+    )
     return parser
 
 
@@ -342,6 +348,9 @@ def _run_status(argv: list[str]) -> int:
         target = install_command()
         print(f"installed {target}")
         return 0
+
+    if args.json:
+        return _run_status_json(args)
 
     if args.pipeline is None:
         try:
@@ -364,3 +373,33 @@ def _run_status(argv: list[str]) -> int:
 
     sys.stdout.write(format_output(rs))
     return 0
+
+
+def _emit_json_error(message: str) -> int:
+    print(json.dumps({"status": "ERROR", "error": message}, sort_keys=True))
+    return 1
+
+
+def _run_status_json(args: argparse.Namespace) -> int:
+    try:
+        if args.pipeline is None:
+            try:
+                rs = collect_latest()
+            except NoRunError:
+                print(json.dumps({"status": "NO_RUN"}, sort_keys=True))
+                return 0
+        else:
+            try:
+                cfg = load_config(args.pipeline)
+            except FileNotFoundError:
+                return _emit_json_error(
+                    f"pipeline not found: {args.pipeline}")
+            try:
+                rs = collect(cfg)
+            except NoRunError:
+                print(json.dumps({"status": "NO_RUN"}, sort_keys=True))
+                return 0
+        print(json.dumps(asdict(rs), sort_keys=True))
+        return 0
+    except Exception as exc:  # noqa: BLE001 - every JSON error is one object
+        return _emit_json_error(str(exc))
