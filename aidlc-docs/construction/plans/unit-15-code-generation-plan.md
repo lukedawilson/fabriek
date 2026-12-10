@@ -372,9 +372,10 @@ Lease and reference ordering:
   proxy configuration. Ensure returns it; activation records it; prune
   compares the reference generation with the current stack generation and
   preserves a stack that a new run is preparing.
-- The run reference is marked draining on close, cancel, or final export,
-  and on no other transition. An export taken during execute does not drain
-  it.
+- The run reference stays active for every export, including pre-host-action
+  exports and the end-of-run export. It is marked draining on cancel or
+  close only, because the public export contract carries no final-export
+  signal.
 
 Ledger and recovery:
 
