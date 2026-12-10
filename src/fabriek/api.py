@@ -74,6 +74,11 @@ class ManifestFanoutOptions:
             for key, value in env.items():
                 if not isinstance(key, str) or not isinstance(value, str):
                     raise ValueError("env keys and values must be strings")
+                if "=" in key or "\x00" in key:
+                    raise ValueError(
+                        "env names must not contain '=' or NUL")
+                if "\x00" in value:
+                    raise ValueError("env values must not contain NUL")
             reserved = repo_fanout.RESERVED_CHILD_ENV.intersection(env)
             if reserved:
                 names = ", ".join(sorted(reserved))

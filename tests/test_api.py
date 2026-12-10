@@ -1126,6 +1126,46 @@ def test_wait_after_close_with_a_finished_worker_raises(workspace, child):
         run.wait()
 
 
+@pytest.mark.parametrize("env", [
+    {"A=B": "value"},
+    {"A": "value\x00"},
+    {"A\x00B": "value"},
+])
+def test_manifest_fanout_options_reject_unusable_env(env):
+    with pytest.raises(ValueError):
+        ManifestFanoutOptions(manifest="x.yaml", env=env)
+
+
+def test_shared_flags_omit_child_env_when_per_run_env_is_set(tmp_path):
+    env_file = tmp_path / "shared.env"
+    env_file.write_text("PROBE=file-value\n", encoding="utf-8")
+    manifest = tmp_path / "fanout.yaml"
+    manifest.write_text("repos:\n  api:\n    path: api\n",
+                        encoding="utf-8")
+
+    with_override = ManifestFanoutOptions(
+        manifest=manifest, env_file=env_file, env={"PROBE": ""})
+    flags = repo_fanout._shared_flags_for_options(with_override, "docker")
+    assert "--env" not in flags
+
+    without_override = ManifestFanoutOptions(
+        manifest=manifest, env_file=env_file)
+    flags = repo_fanout._shared_flags_for_options(
+        without_override, "docker")
+    assert "--env" in flags
+    assert str(env_file) in flags
+
+
+def test_explicit_empty_per_run_env_reaches_a_real_child():
+    environment = dict(os.environ)
+    environment["FABRIEK_API_EMPTY_PROBE"] = ""
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import os; print(os.environ.get('FABRIEK_API_EMPTY_PROBE'))"],
+        env=environment, capture_output=True, text=True, check=True)
+    assert result.stdout == "\n"
+
+
 def test_options_reject_unsafe_fanout_id():
     with pytest.raises(ValueError):
         ManifestFanoutOptions(manifest="x", fanout_id="phase/1")
