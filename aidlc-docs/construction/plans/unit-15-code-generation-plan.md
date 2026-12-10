@@ -138,14 +138,15 @@ Create:
 
 `ClusterGateway` is the only module importing `kubernetes`. It exposes typed
 operations for namespace facts, PVCs, Jobs, pods, logs, exec streams,
-NetworkPolicies, Services, Deployments, ConfigMaps, Secrets, Leases, and
-list/delete by label. Lease and ConfigMap updates use `resourceVersion`
+NetworkPolicies, Services, Deployments, ConfigMaps, Secrets, and Leases,
+plus list/delete by label, including Lease list for held-lease detection.
+Lease and ConfigMap updates use `resourceVersion`
 compare-and-swap. It creates no Namespace or cluster-scoped RBAC. A fake client
 is injected in tests; the real client is built from `ClusterCredentials`.
 
 Tests: `tests/test_unit15_gateway.py` uses fake clients and asserts no
 cluster-scoped create/update/delete call, label-scoped list and delete,
-log and exec stream decoding, Lease create/get/update/delete with
+log and exec stream decoding, Lease create/get/list/update/delete with
 `resourceVersion`, ConfigMap get/patch with `resourceVersion`, API errors
 mapped to the public taxonomy, and redacted credential errors.
 
@@ -428,11 +429,12 @@ Modify:
 - `workspace/export.py`: reject an incomplete or empty policy before
   replacing the local workspace, except for the explicit empty conformance
   workspace; preserve the remote copy on failure.
-- `cluster/gateway.py`: add Lease and ConfigMap operations, reference
-  listing, and partial-list and timeout controls.
+- `cluster/gateway.py`: add Lease and ConfigMap operations, Lease and
+  reference listing, and partial-list and timeout controls.
 - `manifests.py`: render Lease and run-reference RBAC and names.
-- `security.py`: grant leases create/get/update/patch/delete and ConfigMaps
-  create/get/list/patch/update/delete; no public Service or Ingress change.
+- `security.py`: grant leases create/get/list/update/patch/delete and
+  ConfigMaps create/get/list/patch/update/delete; no public Service or
+  Ingress change.
 - `identity.py`: use the checkpoint thread ID for labels; remove the scope
   label and workspace hash; normalize all names and labels.
 - `settings.py`: add lease duration, renewal, acquire, reference TTL,
