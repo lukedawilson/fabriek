@@ -198,11 +198,14 @@ authoritative.
   exec stream. It does not proxy application traffic.
 - Supports a fake implementation for unit and conformance tests. The fake is a
   test asset, not a production mode.
-- Lease and ConfigMap operations accept and return `resourceVersion`.
-  `LeaseGuard` uses create, update, and delete with compare-and-swap;
-  `RunReferenceStore` uses labeled list, get, and patch with compare-and-swap.
-  A stale write is a typed conflict, not an overwrite.
-- `list_config_maps(namespace, selector)` lists run references and profile
+- Lease operations return `LeaseState` carrying holder, renewal deadline,
+  duration, labels, and `resourceVersion`; ConfigMap reads return
+  `ConfigMapState` carrying data, labels, and `resourceVersion`. `LeaseGuard`
+  uses create, update, and delete with compare-and-swap; `RunReferenceStore`
+  uses labeled list, get, and patch with compare-and-swap. A stale write is a
+  typed conflict, not an overwrite.
+- `list_leases(namespace, selector)` lists held Leases by label.
+  `list_config_maps(namespace, selector)` lists run references and profile
   resources by label. No raw client or watch is exposed.
 
 ### C9 WorkspaceArchive
