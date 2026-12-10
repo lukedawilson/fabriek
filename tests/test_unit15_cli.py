@@ -206,3 +206,117 @@ def test_reset_refuses_a_preserved_run_without_export(tmp_path, capsys):
     assert "FAIL" in out and "run-1" in out
     assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
     assert ledger.load("run-1") is not None
+
+
+class _LeaseRecording(FakeClusterGateway):
+    def __init__(self):
+        super().__init__()
+        self.lease_manifests = []
+
+    def create_lease(self, manifest):
+        self.lease_manifests.append(manifest)
+        return super().create_lease(manifest)
+
+
+def test_maintenance_commands_label_and_stop_the_run_lease(tmp_path, capsys,
+                                                          monkeypatch):
+    from fabriek_kubernetes.concurrency.maintenance import LeaseHeartbeat
+
+    started = []
+    original_start = LeaseHeartbeat.start
+
+    def recording_start(self):
+        started.append(self)
+        return original_start(self)
+
+    monkeypatch.setattr(LeaseHeartbeat, "start", recording_start)
+    gateway = _LeaseRecording()
+    _seed_ledger(tmp_path, gateway)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "abandon",
+                     "--run", "run-1"])
+    assert code == 0
+    assert gateway.lease_manifests, "the command takes the run Lease"
+    labels = gateway.lease_manifests[0]["metadata"]["labels"]
+    assert labels["fabriek.io/run"] == "run-1"
+    assert labels["fabriek.io/profile"] == "work"
+    assert started, "the command renews the run Lease on a heartbeat"
+    for heartbeat in started:
+        assert (heartbeat._thread is None
+                or not heartbeat._thread.is_alive()), (
+            "the heartbeat is stopped and joined before release")
+
+
+def test_export_acquires_the_lease_before_loading_the_ledger(
+        tmp_path, monkeypatch, capsys):
+    gateway = _LeaseRecording()
+    _seed_ledger(tmp_path, gateway)
+    observed = []
+    original = RecoveryLedger.load_verified
+
+    def probe(self, run_id, cluster_id, settings_hash):
+        observed.append(bool(gateway.leases))
+        return original(self, run_id, cluster_id, settings_hash)
+
+    monkeypatch.setattr(RecoveryLedger, "load_verified", probe)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    assert code == 0
+    assert observed == [True], "the Lease is held before the ledger is read"
+
+
+def test_lost_lease_prints_fail_and_returns_one(tmp_path, capsys):
+    from fabriek_kubernetes.cluster.gateway import LeaseState
+
+    class _LeaseStolen(FakeClusterGateway):
+        def get_lease(self, name, namespace):
+            state = super().get_lease(name, namespace)
+            if state is None:
+                return None
+            return LeaseState(
+                name=state.name, resource_version=state.resource_version,
+                holder_identity="intruder", renew_time=state.renew_time,
+                lease_duration_seconds=state.lease_duration_seconds,
+                labels=state.labels, annotations=state.annotations)
+
+    gateway = _LeaseStolen()
+    _seed_ledger(tmp_path, gateway)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FAIL:" in out
+    assert "exported run" not in out
+
+
+def test_quarantined_run_prints_the_reset_instruction(tmp_path, capsys):
+    gateway = FakeClusterGateway()
+    entry, _workspace, ledger = _seed_ledger(tmp_path, gateway)
+    entry.quarantine = True
+    ledger.save(entry)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "workspace reset --run run-1" in out
+
+
+def test_reset_lock_lives_under_the_state_dir(tmp_path):
+    import fcntl
+
+    gateway = FakeClusterGateway()
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    state = tmp_path / "state"
+    lock = cli._reset_lock(str(state))
+    try:
+        assert (state / "fabriek-kubernetes" / "locks" / "reset.lock").is_file()
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()

@@ -24,7 +24,9 @@ from fabriek.plugin import (
 )
 
 from .cluster.gateway import ClusterGateway
-from .identity import ResourceIdentity
+from .concurrency.maintenance import Fence
+from .errors import LeaseLostError
+from .identity import ResourceIdentity, normalize
 from .settings import KubernetesSettings
 
 _LEDGER_DIR = "fabriek-kubernetes/ledger"
@@ -52,6 +54,10 @@ class LedgerEntry:
     active_job: dict = field(default_factory=dict)
     export_completed: bool = False
     abandoned: bool = False
+    adopted: bool = False
+    prepared: bool | None = None
+    prepared_generation: int = 0
+    quarantine: bool = False
     created_at: str = ""
     updated_at: str = ""
 
@@ -142,17 +148,31 @@ class RecoveryLedger:
 class OrphanReaper:
     def __init__(self, gateway: ClusterGateway, identity: ResourceIdentity,
                  ledger: RecoveryLedger,
-                 settings: KubernetesSettings) -> None:
+                 settings: KubernetesSettings,
+                 fence: Fence | None = None) -> None:
         self._gateway = gateway
         self._identity = identity
         self._ledger = ledger
         self._settings = settings
+        self._fence = fence
 
-    def recover(self, *, entry: LedgerEntry | None = None) -> OrphanReport:
+    def _check_fence(self) -> None:
+        if self._fence is not None:
+            self._fence()
+
+    def recover(self, *, entry: LedgerEntry | None = None,
+                own_claim: bool = False) -> OrphanReport:
         if entry is None:
             entry = self._ledger.load(self._identity.run)
         if entry is None:
             return self._recover_unledgered()
+        if entry.run and entry.run != self._identity.run and not own_claim:
+            raise BackendConfigurationError(
+                f"recovery ledger for run {entry.run!r} does not match the "
+                f"requested run {self._identity.run!r}")
+        if entry.quarantine:
+            return OrphanReport(preserved=tuple(
+                entry.resources.get("all", ()) or (entry.pvc_name,)))
         active = dict(entry.active_job or {})
         name = active.get("name")
         if name:
@@ -165,13 +185,17 @@ class OrphanReaper:
         return OrphanReport(preserved=resources)
 
     def _recover_unledgered(self) -> OrphanReport:
-        """List run-scoped leftovers with no ledger and preserve them.
+        """Record an unledgered PVC as a quarantined prior claim.
 
-        The gateway exposes no creation timestamp, so age cannot be proven
-        here. Preservation is the safe outcome: a ledger-less resource may
-        hold unexported workspace changes and is never deleted by this path.
+        The PVC labels say which run and session own it, so a prior-session
+        claim is recorded rather than silently ignored; ``reset --run`` can
+        then find it. Other PVCs for the same run are preserved, never deleted.
         """
         selector = self._identity.run_selector()
+        try:
+            pvcs = self._gateway.list_pvcs(self._identity.namespace, selector)
+        except Exception as exc:
+            return OrphanReport(failed=(str(exc),))
         found: list[str] = []
         try:
             for lister in (self._gateway.list_jobs, self._gateway.list_pods,
@@ -180,17 +204,45 @@ class OrphanReaper:
                     found.append(state.name)
         except Exception as exc:
             return OrphanReport(failed=(str(exc),))
-        if found:
+        if not pvcs:
             return OrphanReport(preserved=tuple(sorted(set(found))))
-        return OrphanReport()
+
+        def session_of(pvc) -> str:
+            return (pvc.labels or {}).get("fabriek.io/session", "")
+
+        wanted = normalize(self._identity.session)
+        matching = [pvc for pvc in pvcs if session_of(pvc) == wanted]
+        chosen = matching[0] if matching else sorted(
+            pvcs, key=lambda pvc: pvc.name)[0]
+        labels = chosen.labels or {}
+        entry = LedgerEntry(
+            cluster_id=self._gateway.cluster_identity(),
+            settings_hash=self._settings.settings_hash(),
+            run=labels.get("fabriek.io/run") or self._identity.run,
+            session=labels.get("fabriek.io/session", ""),
+            entry=labels.get("fabriek.io/entry", ""),
+            namespace=chosen.namespace,
+            pvc_name=chosen.name,
+            prepared=False,
+            prepared_generation=0,
+            quarantine=True,
+            resources={"all": [chosen.name]},
+        )
+        self._ledger.save(entry)
+        found.extend(pvc.name for pvc in pvcs)
+        return OrphanReport(preserved=tuple(sorted(set(found))))
 
     def reap(self, *, abandon: bool,
              entry: LedgerEntry | None = None) -> OrphanReport:
+        if self._fence is None:
+            raise BackendConfigurationError(
+                "refusing to reap without a live Lease fence")
         if entry is None:
             entry = self._ledger.load(self._identity.run)
         if entry is None:
             return OrphanReport()
-        if not (abandon or entry.export_completed or entry.abandoned):
+        if not (abandon or entry.export_completed or entry.abandoned
+                or entry.quarantine):
             return OrphanReport(preserved=tuple(
                 entry.resources.get("all", ())))
         deadline = time.monotonic() + float(
@@ -203,25 +255,30 @@ class OrphanReaper:
         try:
             for job in self._gateway.list_jobs(entry.namespace, selector):
                 self._guard(deadline)
+                self._check_fence()
                 self._gateway.delete_job(job.name, entry.namespace)
                 reaped.append(job.name)
             for pod in self._gateway.list_pods(entry.namespace, selector):
                 self._guard(deadline)
+                self._check_fence()
                 self._gateway.delete_pod(pod.name, entry.namespace)
                 reaped.append(pod.name)
             for secret in self._gateway.list_secrets(
                     entry.namespace, selector):
                 self._guard(deadline)
+                self._check_fence()
                 self._gateway.delete_secret(secret.name, entry.namespace)
                 reaped.append(secret.name)
             self._guard(deadline)
+            self._check_fence()
             self._gateway.delete_network_policy(
                 run_identity.name("netpol"), entry.namespace)
             if entry.pvc_name:
                 self._guard(deadline)
+                self._check_fence()
                 self._gateway.delete_pvc(entry.pvc_name, entry.namespace)
                 reaped.append(entry.pvc_name)
-        except BackendTimeoutError:
+        except (LeaseLostError, BackendTimeoutError):
             raise
         except Exception as exc:
             return OrphanReport(failed=tuple(entry.resources.get("all", ()))

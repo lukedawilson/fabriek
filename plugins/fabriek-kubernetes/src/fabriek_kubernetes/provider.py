@@ -43,8 +43,8 @@ class KubernetesBackendProvider:
 
     def __init__(self, client_factory: ClientFactory | None = None) -> None:
         if client_factory is None:
-            from .cluster.gateway import KubernetesClientFactory
-            client_factory = KubernetesClientFactory()
+            from .cluster.gateway import RealClientFactory
+            client_factory = RealClientFactory()
         self._client_factory = client_factory
 
     def check_version(self) -> None:
@@ -62,7 +62,8 @@ class KubernetesBackendProvider:
         self.check_version()
         settings = SettingsResolver().resolve(request.config)
         resolver = CredentialResolver(self._client_factory)
-        gateway = resolver.resolve(settings)
+        gateway_factory = resolver.gateway_factory(settings)
+        gateway = gateway_factory.create()
         policy = WorkspacePolicyDecoder().decode(
             request.metadata, request.workspace)
         session_id = uuid.uuid4().hex[:16]
@@ -71,7 +72,8 @@ class KubernetesBackendProvider:
         logs = LogStreamer()
         logs.redact(self._credential_material(settings))
         return KubernetesBackendSession(
-            request, settings, gateway, identity, policy, logs)
+            request, settings, gateway, identity, policy, logs,
+            gateway_factory=gateway_factory)
 
     @staticmethod
     def _credential_material(settings) -> tuple[str, ...]:

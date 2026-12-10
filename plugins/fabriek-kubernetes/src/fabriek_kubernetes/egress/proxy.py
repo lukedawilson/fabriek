@@ -91,8 +91,10 @@ class EgressProxyInstaller:
     def prune(self) -> tuple[str, ...]:
         namespace = self._identity.namespace
         # A held run Lease means a run is in flight even if its reference is
-        # momentarily missing; keep every profile stack in that case.
-        if self._gateway.list_leases(namespace, ""):
+        # momentarily missing; keep every profile stack in that case. The
+        # profile Lease carries no run label, so it never self-matches here.
+        if [lease for lease in self._gateway.list_leases(namespace, "")
+                if lease.labels.get("fabriek.io/role") != "profile-lease"]:
             return ()
         live = self.live_profile_names()
         pruned: list[str] = []

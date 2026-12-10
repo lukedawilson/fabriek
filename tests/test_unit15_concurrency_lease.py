@@ -86,3 +86,63 @@ def test_resource_version_conflict_surfaces():
     with pytest.raises(BackendExecutionError):
         gateway.update_lease("fk-lock-run-x", "fabriek",
                              guard._manifest(), "stale-version")
+
+
+def _state(renew_time, duration=30, holder="holder-1"):
+    return LeaseState(name="l", resource_version="1", holder_identity=holder,
+                      renew_time=renew_time, lease_duration_seconds=duration)
+
+
+def test_parse_renew_time_returns_none_for_empty_or_malformed():
+    from fabriek_kubernetes.concurrency.lease import parse_renew_time
+    assert parse_renew_time("") is None
+    assert parse_renew_time("   ") is None
+    assert parse_renew_time("not-a-timestamp") is None
+    assert parse_renew_time("2026-12-10T22:00:00.000000Z") is not None
+
+
+def test_lease_live_treats_malformed_or_zero_duration_as_live():
+    from fabriek_kubernetes.concurrency.lease import lease_live
+    now = time.time()
+    assert lease_live(_state(""), _settings(), now) is True
+    assert lease_live(_state("garbage"), _settings(), now) is True
+    assert lease_live(_state("2000-01-01T00:00:00.000000Z", duration=0),
+                      _settings(), now) is True
+    assert lease_live(_state("2000-01-01T00:00:00.000000Z"), _settings(),
+                      now) is False
+
+
+def test_malformed_lease_is_not_taken_over():
+    from fabriek_kubernetes.concurrency.lease import LeaseGuard
+    gateway = FakeClusterGateway()
+    gateway.leases["fk-lock-run-x"] = {"manifest": {}, "state": _state(
+        "garbage", holder="other")}
+    guard = LeaseGuard(gateway, "fabriek", "fk-lock-run-x", "holder-1",
+                       _settings(acquire=1))
+    with pytest.raises(BackendTimeoutError):
+        guard.acquire()
+
+
+def test_check_raises_after_takeover():
+    from fabriek_kubernetes.concurrency.lease import LeaseGuard
+    from fabriek_kubernetes.errors import LeaseLostError
+    gateway = FakeClusterGateway()
+    guard = LeaseGuard(gateway, "fabriek", "fk-lock-run-x", "holder-1",
+                       _settings())
+    guard.acquire()
+    _install_held(gateway, holder="intruder")
+    with pytest.raises(LeaseLostError):
+        guard.check()
+
+
+def test_renew_after_expiry_fails_with_lease_lost():
+    from fabriek_kubernetes.concurrency.lease import LeaseGuard
+    from fabriek_kubernetes.errors import LeaseLostError
+    gateway = FakeClusterGateway()
+    guard = LeaseGuard(gateway, "fabriek", "fk-lock-run-x", "holder-1",
+                       _settings())
+    guard.acquire()
+    gateway.leases["fk-lock-run-x"] = {"manifest": {}, "state": _state(
+        "2000-01-01T00:00:00.000000Z")}
+    with pytest.raises(LeaseLostError):
+        guard.renew()

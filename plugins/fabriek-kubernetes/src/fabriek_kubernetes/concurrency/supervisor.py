@@ -1,20 +1,36 @@
-"""Command serialization and background Lease/reference renewal.
+"""Command serialization, heartbeat lifetimes, and profile-Lease ownership.
 
 ``CommandQueue`` serializes the session lifecycle operations. The queue is
 loop-aware: production runs every operation on one persistent loop, while a
 test may drive each operation on a fresh loop; a new loop resets the worker.
-``RunSupervisor`` renews the run Lease and the run reference independently of
-the command queue, so a long execute keeps both alive. Lease loss is surfaced
-to the session, which refuses further mutation.
+
+``RunSupervisor`` owns the command queue and the lifetimes of the two daemon
+heartbeats. It no longer renews anything itself: a synchronous archive or
+transfer on the asyncio loop can no longer starve renewal. ``ProfileSupervisor``
+is the single owner of the profile Lease.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
-from .lease import LeaseGuard
+from fabriek.plugin import BackendConfigurationError
+
+from ..cluster.gateway import ClusterGateway
+from ..errors import LeaseLostError
+from ..settings import KubernetesSettings
+from .keys import ProfileKey
+from .lease import LeaseGuard, new_holder
+from .maintenance import (
+    Fence,
+    GatewayFactory,
+    LeaseHeartbeat,
+    ProfileLeaseHandle,
+    ReferenceHeartbeat,
+)
 from .references import RunReferenceStore
 
 
@@ -79,74 +95,119 @@ class CommandQueue:
 
 @dataclass
 class RunSupervisor:
-    lease: LeaseGuard
-    reference: RunReferenceStore
-    renew_seconds: float
-    _tasks: list[asyncio.Task] = field(default_factory=list)
-    lease_lost: bool = False
-    reference_lost: bool = False
+    queue: CommandQueue
+    lease_heartbeat: LeaseHeartbeat
+    reference_heartbeat: ReferenceHeartbeat | None
+    lease_lost: threading.Event
+    reference_lost: threading.Event
 
-    def start(self) -> None:
-        self.lease_lost = False
-        self.reference_lost = False
-        self._tasks = [
-            asyncio.create_task(self._renew_lease()),
-            asyncio.create_task(self._renew_reference()),
-        ]
+    def __post_init__(self) -> None:
+        # A run-Lease loss stops the reference heartbeat immediately: the
+        # reference is no longer backed by a current holder.
+        self.lease_heartbeat.on_lost = self._on_lease_lost
 
-    async def _renew_lease(self) -> None:
-        while True:
-            await asyncio.sleep(self.renew_seconds)
-            try:
-                self.lease.renew()
-            except Exception:
-                self.lease_lost = True
-                return
+    def _on_lease_lost(self) -> None:
+        try:
+            self.stop_reference_heartbeat()
+        except Exception:
+            pass
 
-    async def _renew_reference(self) -> None:
-        while True:
-            await asyncio.sleep(self.renew_seconds)
-            try:
-                self.reference.renew()
-            except Exception:
-                try:
-                    self.reference.recreate()
-                except Exception:
-                    self.reference_lost = True
-                    return
+    def start_lease_heartbeat(self) -> None:
+        self.lease_heartbeat.start()
+
+    def start_reference_heartbeat(self) -> None:
+        if self.reference_heartbeat is not None:
+            self.reference_heartbeat.start()
+
+    def stop_reference_heartbeat(self) -> None:
+        if self.reference_heartbeat is not None:
+            self.reference_heartbeat.stop()
+
+    def stop_lease_heartbeat(self) -> None:
+        self.lease_heartbeat.stop()
+
+    def stop(self) -> None:
+        self.stop_reference_heartbeat()
+        self.stop_lease_heartbeat()
 
     @property
     def lost(self) -> bool:
-        return self.lease_lost
-
-    async def stop(self) -> None:
-        for task in self._tasks:
-            task.cancel()
-        for task in self._tasks:
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
-        self._tasks = []
+        return self.lease_lost.is_set()
 
 
 @dataclass
 class ProfileSupervisor:
-    lease: LeaseGuard
-    _held: bool = False
+    """The single owner of the egress profile Lease.
 
-    def acquire(self) -> None:
-        self.lease.acquire()
-        self._held = True
+    ``ensure`` is the prepare-time path and requires a run fence; ``hold`` is
+    the no-run maintenance path and returns a ``ProfileLeaseHandle`` whose
+    ``assert_live`` a caller checks before each delete.
+    """
 
-    def release(self) -> None:
-        if not self._held:
-            return
+    proxy: object
+    settings: KubernetesSettings
+    factory: GatewayFactory
+    run_fence: Fence | None = None
+    _check_generation_hook: Callable[[object, object], None] | None = field(
+        default=None, repr=False)
+
+    def _labels(self, profile_label: str) -> dict:
+        return {
+            "fabriek.io/profile": profile_label,
+            "fabriek.io/role": "profile-lease",
+        }
+
+    def hold(self, profile_label: str) -> ProfileLeaseHandle:
+        gateway = self.factory.create()
+        key = ProfileKey(cluster_id="", namespace=self.settings.namespace,
+                         profile_label=profile_label)
+        guard = LeaseGuard(
+            gateway, self.settings.namespace, key.lease_name(),
+            new_holder("profile"), self.settings.leases,
+            labels=self._labels(profile_label))
+        guard.acquire()
+        lost = threading.Event()
+        heartbeat = LeaseHeartbeat(guard, self.settings.leases.renew_seconds,
+                                   lost)
+        heartbeat.start()
+        return ProfileLeaseHandle(guard, heartbeat, lost)
+
+    def ensure(self, profile, reference: RunReferenceStore) -> bool:
+        if self.run_fence is None:
+            raise BackendConfigurationError(
+                "ProfileSupervisor.ensure requires a run fence")
+        if not getattr(profile, "targets", ()):
+            # A no-target profile publishes no reference and runs no proxy.
+            return False
+        handle = self.hold(profile.name)
+        published = False
         try:
-            self.lease.release()
+            self.run_fence()
+            self.proxy.ensure(profile)
+            handle.assert_live()
+            self.run_fence()
+            reference.publish()
+            published = True
+            self.run_fence()
+            reference.set_generation(profile.digest)
+            self.run_fence()
+            self._check_generation(profile, reference)
+            handle.assert_live()
+            self.run_fence()
+            reference.activate()
+            return True
+        except BaseException:
+            if published:
+                try:
+                    reference.drain()
+                    reference.delete()
+                except Exception:
+                    pass
+            raise
         finally:
-            self._held = False
+            handle.__exit__(None, None, None)
 
-    @property
-    def held(self) -> bool:
-        return self._held
+    def _check_generation(self, profile, reference) -> None:
+        hook = getattr(self.proxy, "check_generation", None)
+        if hook is not None:
+            hook(profile)

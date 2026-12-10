@@ -21,6 +21,7 @@ from fabriek.plugin import (
 )
 
 from ..credentials import ClusterCredentials
+from ..errors import LeaseConflictError, ReferenceConflictError
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ class LeaseState:
     renew_time: str
     lease_duration_seconds: int
     labels: Mapping[str, str] = field(default_factory=dict)
+    annotations: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,9 @@ class PvcState:
     bound_size: str | None = None
     phase: str = "Pending"
     storage_class: str = ""
+    uid: str = ""
+    labels: Mapping[str, str] = field(default_factory=dict)
+    annotations: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -117,8 +122,13 @@ class ClusterGateway(Protocol):
     ) -> tuple[PermissionResult, ...]: ...
     def create_pvc(self, manifest: Mapping[str, object]) -> PvcState: ...
     def get_pvc(self, name: str, namespace: str) -> PvcState | None: ...
+    def list_pvcs(self, namespace: str,
+                  selector: str) -> tuple[PvcState, ...]: ...
     def patch_pvc_size(self, name: str, namespace: str,
                        size: str) -> PvcState: ...
+    def patch_pvc_metadata(self, name: str, namespace: str,
+                           annotations: Mapping[str, str],
+                           resource_version: str | None = None) -> PvcState: ...
     def delete_pvc(self, name: str, namespace: str) -> None: ...
     def storage_class_allows_expansion(self, name: str) -> bool | None: ...
     def create_job(self, manifest: Mapping[str, object]) -> None: ...
@@ -195,57 +205,80 @@ def _translate(exc: Exception) -> Exception:
         f"Kubernetes API call failed: {type(exc).__name__}")
 
 
-class KubernetesClientFactory:
-    """Build a real gateway from resolved credentials (lazy client import)."""
+def build_real_gateway(credentials: ClusterCredentials) -> "RealClusterGateway":
+    """Build a real gateway with a fresh, isolated client configuration.
+
+    Each call constructs its own ``client.Configuration`` and ``ApiClient`` and
+    injects the ``ApiClient`` into every API class. The global Kubernetes
+    configuration is never loaded, copied, or mutated, so a heartbeat thread
+    can hold its own gateway without racing the session.
+    """
+    try:
+        from kubernetes import client, config  # type: ignore
+    except Exception as exc:  # pragma: no cover - client not installed
+        raise BackendAuthenticationError(
+            "the Kubernetes client is not installed") from exc
+    configuration = client.Configuration()
+    try:
+        if credentials.kubeconfig_content:
+            import tempfile
+            from pathlib import Path
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".kubeconfig", delete=False) as handle:
+                handle.write(credentials.kubeconfig_content)
+                path = handle.name
+            try:
+                config.load_kube_config(
+                    client_configuration=configuration, config_file=path,
+                    context=credentials.context)
+            finally:
+                Path(path).unlink(missing_ok=True)
+        else:
+            config.load_kube_config(
+                client_configuration=configuration,
+                config_file=credentials.kubeconfig_path,
+                context=credentials.context)
+    except BackendAuthenticationError:
+        raise
+    except Exception as exc:
+        raise BackendAuthenticationError(
+            "could not load the supplied kubeconfig") from exc
+    api_client = client.ApiClient(configuration=configuration)
+    return RealClusterGateway(client, context=credentials.context,
+                              configuration=configuration,
+                              api_client=api_client)
+
+
+class RealClientFactory:
+    """A ClientFactory that builds one isolated real gateway per call."""
 
     def create(self, credentials: ClusterCredentials) -> "RealClusterGateway":
-        try:
-            from kubernetes import client, config  # type: ignore
-        except Exception as exc:  # pragma: no cover - client not installed
-            raise BackendAuthenticationError(
-                "the Kubernetes client is not installed") from exc
-        try:
-            if credentials.kubeconfig_content:
-                import tempfile
-                from pathlib import Path
-                with tempfile.NamedTemporaryFile(
-                        "w", suffix=".kubeconfig", delete=False) as handle:
-                    handle.write(credentials.kubeconfig_content)
-                    path = handle.name
-                config.load_kube_config(config_file=path,
-                                        context=credentials.context)
-                Path(path).unlink(missing_ok=True)
-            else:
-                config.load_kube_config(
-                    config_file=credentials.kubeconfig_path,
-                    context=credentials.context)
-        except Exception as exc:
-            raise BackendAuthenticationError(
-                "could not load the supplied kubeconfig") from exc
-        try:
-            configuration = client.Configuration.get_default_copy()
-        except Exception:
-            configuration = None
-        return RealClusterGateway(client, context=credentials.context,
-                                  configuration=configuration)
+        return build_real_gateway(credentials)
 
 
 class RealClusterGateway:
     """Thin typed wrapper around the Kubernetes API client."""
 
     def __init__(self, client_module, *, context=None,
-                 configuration=None) -> None:
+                 configuration=None, api_client=None) -> None:
         self._client = client_module
         self._context = context
         self._configuration = configuration
-        self._core = client_module.CoreV1Api()
-        self._batch = client_module.BatchV1Api()
-        self._networking = client_module.NetworkingV1Api()
-        self._apps = client_module.AppsV1Api()
-        self._coordination = client_module.CoordinationV1Api()
-        self._auth = client_module.AuthorizationV1Api()
+        self._api_client = api_client
+
+        def api(cls):
+            if api_client is not None:
+                return cls(api_client=api_client)
+            return cls()
+
+        self._core = api(client_module.CoreV1Api)
+        self._batch = api(client_module.BatchV1Api)
+        self._networking = api(client_module.NetworkingV1Api)
+        self._apps = api(client_module.AppsV1Api)
+        self._coordination = api(client_module.CoordinationV1Api)
+        self._auth = api(client_module.AuthorizationV1Api)
         try:
-            self._storage = client_module.StorageV1Api()
+            self._storage = api(client_module.StorageV1Api)
         except Exception:  # pragma: no cover - defensive
             self._storage = None
 
@@ -319,8 +352,29 @@ class RealClusterGateway:
             raise _translate(exc) from exc
         return self._pvc_state(obj)
 
+    def list_pvcs(self, namespace, selector):
+        try:
+            objs = self._core.list_namespaced_persistent_volume_claim(
+                namespace, label_selector=selector)
+        except Exception as exc:
+            raise _translate(exc) from exc
+        return tuple(self._pvc_state(obj) for obj in objs.items)
+
     def patch_pvc_size(self, name, namespace, size) -> PvcState:
         body = {"spec": {"resources": {"requests": {"storage": size}}}}
+        try:
+            obj = self._core.patch_namespaced_persistent_volume_claim(
+                name, namespace, body)
+        except Exception as exc:
+            raise _translate(exc) from exc
+        return self._pvc_state(obj)
+
+    def patch_pvc_metadata(self, name, namespace, annotations,
+                           resource_version=None) -> PvcState:
+        metadata = {"annotations": dict(annotations)}
+        if resource_version:
+            metadata["resourceVersion"] = resource_version
+        body = {"metadata": metadata}
         try:
             obj = self._core.patch_namespaced_persistent_volume_claim(
                 name, namespace, body)
@@ -332,6 +386,8 @@ class RealClusterGateway:
         try:
             self._core.delete_namespaced_persistent_volume_claim(name, namespace)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
             raise _translate(exc) from exc
 
     def storage_class_allows_expansion(self, name) -> bool | None:
@@ -355,6 +411,9 @@ class RealClusterGateway:
             bound_size=getattr(obj.status, "capacity", {}).get("storage"),
             phase=obj.status.phase or "Pending",
             storage_class=spec.storage_class_name or "",
+            uid=obj.metadata.uid or "",
+            labels=dict(obj.metadata.labels or {}),
+            annotations=dict(obj.metadata.annotations or {}),
         )
 
     def create_job(self, manifest) -> None:
@@ -399,6 +458,8 @@ class RealClusterGateway:
         try:
             self._batch.delete_namespaced_job(name, namespace, body=body)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
             raise _translate(exc) from exc
 
     def create_pod(self, manifest) -> None:
@@ -445,6 +506,8 @@ class RealClusterGateway:
         try:
             self._core.delete_namespaced_pod(name, namespace)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
             raise _translate(exc) from exc
 
     def read_pod_log(self, name, namespace, *, container=None, follow=True,
@@ -527,6 +590,8 @@ class RealClusterGateway:
         try:
             self._networking.delete_namespaced_network_policy(name, namespace)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
             raise _translate(exc) from exc
 
     def apply_config_map(self, manifest) -> None:
@@ -561,6 +626,9 @@ class RealClusterGateway:
         try:
             obj = self._core.patch_namespaced_config_map(name, namespace, body)
         except Exception as exc:
+            if getattr(exc, "status", None) == 409:
+                raise ReferenceConflictError(
+                    "run-reference ConfigMap patch conflict") from exc
             raise _translate(exc) from exc
         return ConfigMapState(
             name=obj.metadata.name,
@@ -578,6 +646,11 @@ class RealClusterGateway:
         try:
             self._core.delete_namespaced_config_map(name, namespace, body=body)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
+            if getattr(exc, "status", None) == 409:
+                raise ReferenceConflictError(
+                    "run-reference ConfigMap delete conflict") from exc
             raise _translate(exc) from exc
 
     def list_config_maps(self, namespace, selector):
@@ -664,6 +737,8 @@ class RealClusterGateway:
         try:
             self._core.delete_namespaced_secret(name, namespace)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
             raise _translate(exc) from exc
 
     def _lease_state(self, obj) -> LeaseState:
@@ -675,6 +750,7 @@ class RealClusterGateway:
             renew_time=str(spec.renew_time) if spec.renew_time else "",
             lease_duration_seconds=int(spec.lease_duration_seconds or 0),
             labels=dict(obj.metadata.labels or {}),
+            annotations=dict(obj.metadata.annotations or {}),
         )
 
     def create_lease(self, manifest) -> LeaseState:
@@ -682,6 +758,9 @@ class RealClusterGateway:
             obj = self._coordination.create_namespaced_lease(
                 manifest["metadata"]["namespace"], manifest)
         except Exception as exc:
+            if getattr(exc, "status", None) == 409:
+                raise LeaseConflictError(
+                    "Kubernetes Lease create conflict") from exc
             raise _translate(exc) from exc
         return self._lease_state(obj)
 
@@ -703,6 +782,9 @@ class RealClusterGateway:
             obj = self._coordination.replace_namespaced_lease(
                 name, namespace, manifest)
         except Exception as exc:
+            if getattr(exc, "status", None) == 409:
+                raise LeaseConflictError(
+                    "Kubernetes Lease update conflict") from exc
             raise _translate(exc) from exc
         return self._lease_state(obj)
 
@@ -714,6 +796,11 @@ class RealClusterGateway:
             self._coordination.delete_namespaced_lease(
                 name, namespace, body=body)
         except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return
+            if getattr(exc, "status", None) == 409:
+                raise LeaseConflictError(
+                    "Kubernetes Lease delete conflict") from exc
             raise _translate(exc) from exc
 
     def list_leases(self, namespace, selector):

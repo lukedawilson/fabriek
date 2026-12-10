@@ -1,33 +1,47 @@
 """Plugin-owned operator CLI.
 
 Local terminal commands only: ``doctor``, ``orphans list``,
-``workspace export``, ``workspace abandon``, ``egress prune``, and ``reset``. The CLI is
-not registered with Fabriek and prints no credential values. Every maintenance
-command that touches a run takes the same run Lease the session uses.
+``workspace export``, ``workspace abandon``, ``egress prune``, and ``reset``.
+The CLI is not registered with Fabriek and prints no credential values. Every
+maintenance command that touches a run takes the same run Lease the session
+uses, renews it on a heartbeat, and fences before each destructive call.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import sys
+import threading
+import time
 from collections.abc import Sequence
 
 from fabriek.plugin import BackendConfigurationError, BackendError, PluginConfig
 
-from .cluster.gateway import KubernetesClientFactory
-from .concurrency.keys import RunKey
-from .concurrency.lease import LeaseGuard
+from .cluster.gateway import RealClientFactory
+from .concurrency.keys import ProfileKey, RunKey
+from .concurrency.lease import LeaseGuard, new_holder
+from .concurrency.maintenance import (
+    Fence,
+    LeaseHeartbeat,
+    ReferenceHeartbeat,
+)
+from .concurrency.supervisor import ProfileSupervisor
 from .credentials import CredentialResolver
 from .egress.profiles import EgressProfileCatalog
 from .egress.proxy import EgressProxyInstaller
-from .identity import ResourceIdentity
-from .recovery import OrphanReaper, RecoveryLedger
+from .errors import LeaseLostError
+from .identity import ResourceIdentity, normalize
+from .recovery import LedgerEntry, OrphanReaper, RecoveryLedger
 from .settings import SettingsResolver
 from .workspace.export import ExportMirror
 from .workspace.policy import WorkspacePolicyDecoder
 from .workspace.transfer import WorkspaceTransfer
+
+_RESET_LOCK_TIMEOUT = 30.0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,9 +87,9 @@ class OperatorCli:
 
     def _open(self, config: PluginConfig):
         settings = SettingsResolver().resolve(config)
-        factory = self._gateway_factory or KubernetesClientFactory()
-        gateway = CredentialResolver(factory).resolve(settings)
-        return settings, gateway
+        factory = self._gateway_factory or RealClientFactory()
+        gateway_factory = CredentialResolver(factory).gateway_factory(settings)
+        return settings, gateway_factory.create(), gateway_factory
 
     def _state_dir(self, args) -> str:
         value = getattr(args, "state_dir", None)
@@ -107,9 +121,35 @@ class OperatorCli:
             return 1
         return 0
 
+    @contextlib.contextmanager
+    def _run_lease(self, settings, gateway, run_id, gateway_factory):
+        key = RunKey(cluster_id=gateway.cluster_identity(),
+                     namespace=settings.namespace, run_id=run_id)
+        labels = {
+            "fabriek.io/run": normalize(run_id),
+            "fabriek.io/profile": settings.egress_profile,
+        }
+        guard = LeaseGuard(
+            gateway, settings.namespace, key.lease_name(),
+            new_holder("operator"), settings.leases, labels=labels)
+        guard.acquire()
+        lost = threading.Event()
+        heartbeat = LeaseHeartbeat(
+            guard, settings.leases.renew_seconds, lost)
+        heartbeat.start()
+        fence = Fence(lost, guard.check)
+        try:
+            yield guard, fence
+        finally:
+            heartbeat.stop()
+            try:
+                guard.release()
+            except LeaseLostError:
+                pass
+
     def doctor(self, args) -> int:
         config = _load_config(args.config)
-        settings, gateway = self._open(config)
+        settings, gateway, _factory = self._open(config)
         failures = 0
 
         def report(name: str, ok: bool, detail: str) -> None:
@@ -173,7 +213,7 @@ class OperatorCli:
 
     def list_orphans(self, args) -> int:
         config = _load_config(args.config)
-        settings, gateway = self._open(config)
+        settings, gateway, _factory = self._open(config)
         ledger = RecoveryLedger(self._state_dir(args))
         entries = ledger.entries()
         if not entries:
@@ -185,7 +225,8 @@ class OperatorCli:
                 namespace=entry.namespace)
             print(f"run {entry.run} pvc {entry.pvc_name} "
                   f"export_completed={entry.export_completed} "
-                  f"abandoned={entry.abandoned}")
+                  f"abandoned={entry.abandoned} "
+                  f"quarantine={entry.quarantine}")
             if entry.active_job:
                 print(f"  active-job {entry.active_job.get('name')}")
             try:
@@ -196,36 +237,45 @@ class OperatorCli:
                 print(f"  listing failed: {exc}")
         return 0
 
-    def _preserved(self, args):
-        config = _load_config(args.config)
-        settings, gateway = self._open(config)
-        ledger = RecoveryLedger(self._state_dir(args))
-        entry = ledger.load_verified(args.run, gateway.cluster_identity(),
+    def _load_entry(self, ledger, gateway, settings, run_id):
+        entry = ledger.load_verified(run_id, gateway.cluster_identity(),
                                      settings.settings_hash())
         if entry is None:
             raise BackendConfigurationError(
-                f"no recovery ledger for run {args.run!r}")
-        return settings, gateway, ledger, entry
+                f"no recovery ledger for run {run_id!r}")
+        if entry.run != run_id:
+            raise BackendConfigurationError(
+                f"the recovery ledger for {run_id!r} records run "
+                f"{entry.run!r}; refusing to act on a different claim")
+        return entry
 
-    def _lease(self, settings, gateway, entry) -> LeaseGuard:
-        key = RunKey(cluster_id=gateway.cluster_identity(),
-                     namespace=settings.namespace, run_id=entry.run)
-        guard = LeaseGuard(gateway, settings.namespace, key.lease_name(),
-                           f"operator:{os.getpid()}", settings.leases)
-        guard.acquire()
-        return guard
+    def _print_failures(self, report) -> int:
+        failures = 0
+        for reason in report.failed:
+            print(f"FAIL: {reason}")
+            failures += 1
+        return failures
 
     def export_workspace(self, args) -> int:
-        settings, gateway, ledger, entry = self._preserved(args)
-        lease = self._lease(settings, gateway, entry)
-        try:
+        config = _load_config(args.config)
+        settings, gateway, factory = self._open(config)
+        ledger = RecoveryLedger(self._state_dir(args))
+        with self._run_lease(settings, gateway, args.run, factory) as (
+                _guard, fence):
+            entry = self._load_entry(ledger, gateway, settings, args.run)
+            if entry.quarantine:
+                print(f"FAIL: the workspace PVC for run {args.run!r} is "
+                      f"quarantined after a failed seed; run 'workspace "
+                      f"reset --run {args.run}' to delete it")
+                return 1
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
             policy = WorkspacePolicyDecoder().from_document(
                 entry.policy or {}, entry.workspace)
-            archive = WorkspaceTransfer(
-                gateway, settings, identity).export(policy)
+            fence()
+            archive = WorkspaceTransfer(gateway, settings, identity).export(
+                policy)
             if archive.size_bytes == 0:
                 report_exported = False
             else:
@@ -234,82 +284,128 @@ class OperatorCli:
                     policy).exported
             entry.export_completed = True
             ledger.save(entry)
-            OrphanReaper(gateway, identity, ledger, settings).reap(
-                abandon=False, entry=entry)
-        finally:
-            lease.release()
+            fence()
+            report = OrphanReaper(gateway, identity, ledger, settings,
+                                 fence=fence).reap(abandon=False, entry=entry)
+            if self._print_failures(report):
+                return 1
         print(f"exported run {args.run}: exported={report_exported}")
         return 0
 
     def abandon_workspace(self, args) -> int:
-        settings, gateway, ledger, entry = self._preserved(args)
-        lease = self._lease(settings, gateway, entry)
-        try:
+        config = _load_config(args.config)
+        settings, gateway, factory = self._open(config)
+        ledger = RecoveryLedger(self._state_dir(args))
+        with self._run_lease(settings, gateway, args.run, factory) as (
+                _guard, fence):
+            entry = self._load_entry(ledger, gateway, settings, args.run)
+            if entry.quarantine:
+                print(f"FAIL: the workspace PVC for run {args.run!r} is "
+                      f"quarantined after a failed seed; run 'workspace "
+                      f"reset --run {args.run}' to delete it")
+                return 1
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
             entry.abandoned = True
             ledger.save(entry)
-            OrphanReaper(gateway, identity, ledger, settings).reap(
-                abandon=True, entry=entry)
-        finally:
-            lease.release()
+            fence()
+            report = OrphanReaper(gateway, identity, ledger, settings,
+                                 fence=fence).reap(abandon=True, entry=entry)
+            if self._print_failures(report):
+                return 1
         print(f"abandoned run {args.run}")
         return 0
 
-    def reset(self, args) -> int:
-        config = _load_config(args.config)
-        settings, gateway = self._open(config)
-        ledger = RecoveryLedger(self._state_dir(args))
-        run_id = getattr(args, "run", None)
-        if run_id:
-            entry = ledger.load(run_id)
+    @staticmethod
+    def _reset_eligible(entry: LedgerEntry) -> bool:
+        return bool(entry.quarantine or entry.export_completed
+                    or entry.abandoned)
+
+    def _reset_one(self, settings, gateway, factory, ledger, *,
+                   entry=None, run_id=None) -> int:
+        lease_run = entry.run if entry is not None else run_id
+        with self._run_lease(settings, gateway, lease_run, factory) as (
+                _guard, fence):
             if entry is None:
-                raise BackendConfigurationError(
-                    f"no recovery ledger for run {run_id!r}")
-            entries = (entry,)
-        else:
-            entries = ledger.entries()
-        failures = 0
-        for entry in entries:
+                entry = self._load_entry(ledger, gateway, settings, run_id)
             if (entry.cluster_id
                     and entry.cluster_id != gateway.cluster_identity()):
                 print(f"FAIL: run {entry.run!r} belongs to a different "
                       "cluster; refusing to delete")
-                failures += 1
-                continue
+                return 1
             if (entry.settings_hash
                     and entry.settings_hash != settings.settings_hash()):
                 print(f"FAIL: run {entry.run!r} was written with a different "
                       "settings hash; refusing to delete")
-                failures += 1
-                continue
-            if not (entry.export_completed or entry.abandoned):
-                print(f"FAIL: run {entry.run!r} has no successful export or "
-                      "recorded abandonment; refusing to delete")
-                failures += 1
-                continue
+                return 1
+            if not self._reset_eligible(entry):
+                print(f"FAIL: run {entry.run!r} has no successful export, "
+                      "recorded abandonment, or quarantine; refusing to "
+                      "delete")
+                return 1
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
-            lease = self._lease(settings, gateway, entry)
+            report = OrphanReaper(gateway, identity, ledger, settings,
+                                 fence=fence).reap(
+                abandon=entry.abandoned, entry=entry)
+            if self._print_failures(report):
+                return 1
+        print(f"reset run {entry.run}")
+        return 0
+
+    def _reset_lock(self, state_dir: str):
+        from pathlib import Path
+        path = Path(state_dir) / "fabriek-kubernetes" / "locks" / "reset.lock"
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        handle = os.fdopen(descriptor, "r+")
+        deadline = time.monotonic() + _RESET_LOCK_TIMEOUT
+        while True:
             try:
-                OrphanReaper(gateway, identity, ledger, settings).reap(
-                    abandon=entry.abandoned, entry=entry)
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return handle
+            except OSError:
+                if time.monotonic() >= deadline:
+                    handle.close()
+                    raise BackendConfigurationError(
+                        "timed out waiting for the reset lock")
+                time.sleep(0.05)
+
+    def reset(self, args) -> int:
+        config = _load_config(args.config)
+        settings, gateway, factory = self._open(config)
+        ledger = RecoveryLedger(self._state_dir(args))
+        run_id = getattr(args, "run", None)
+        failures = 0
+        if run_id:
+            return self._reset_one(settings, gateway, factory, ledger,
+                                   run_id=run_id)
+        lock = self._reset_lock(self._state_dir(args))
+        try:
+            for entry in ledger.entries():
+                failures += self._reset_one(
+                    settings, gateway, factory, ledger, entry=entry)
+        finally:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             finally:
-                lease.release()
-            print(f"reset run {entry.run}")
+                lock.close()
         return 0 if failures == 0 else 1
 
     def prune_egress(self, args) -> int:
         config = _load_config(args.config)
-        settings, gateway = self._open(config)
+        settings, gateway, factory = self._open(config)
         identity = ResourceIdentity(
             run="operator", session="operator", entry="operator",
             namespace=settings.namespace)
-        catalog = EgressProfileCatalog.from_settings(settings)
         installer = EgressProxyInstaller(gateway, settings, identity)
-        pruned = installer.prune()
+        supervisor = ProfileSupervisor(installer, settings, factory,
+                                       run_fence=None)
+        with supervisor.hold(settings.egress_profile) as handle:
+            handle.assert_live()
+            pruned = installer.prune()
         if pruned:
             print("pruned profiles: " + ", ".join(pruned))
         else:

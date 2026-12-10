@@ -10,8 +10,12 @@ from fabriek.plugin import BackendCleanupError, BackendExecutionError, PluginCon
 from fabriek_kubernetes.cleanup import CleanupCoordinator
 from fabriek_kubernetes.concurrency.keys import RunKey
 from fabriek_kubernetes.concurrency.lease import LeaseGuard
+from fabriek_kubernetes.concurrency.maintenance import (
+    LeaseHeartbeat,
+    ReferenceHeartbeat,
+)
 from fabriek_kubernetes.concurrency.references import RunReferenceStore
-from fabriek_kubernetes.concurrency.supervisor import RunSupervisor
+from fabriek_kubernetes.concurrency.supervisor import CommandQueue, RunSupervisor
 from fabriek_kubernetes.identity import ResourceIdentity
 from fabriek_kubernetes.manifests import ManifestRenderer
 from fabriek_kubernetes.settings import LeaseSettings, SettingsResolver
@@ -72,7 +76,8 @@ def test_cleanup_failure_aggregates_listing_error():
     assert "secrets" in str(exc.value)
 
 
-def test_supervisor_recreates_deleted_reference():
+def test_supervisor_does_not_recreate_deleted_reference():
+    import threading
     settings = LeaseSettings(duration_seconds=30, renew_seconds=0.05,
                              acquire_timeout_seconds=5)
 
@@ -86,16 +91,152 @@ def test_supervisor_recreates_deleted_reference():
                                       settings)
         reference.publish()
         reference.activate()
-        supervisor = RunSupervisor(lease, reference,
-                                   settings.renew_seconds)
-        supervisor.start()
+        lease_lost = threading.Event()
+        reference_lost = threading.Event()
+        supervisor = RunSupervisor(
+            CommandQueue(),
+            LeaseHeartbeat(lease, settings.renew_seconds, lease_lost),
+            ReferenceHeartbeat(reference, settings.renew_seconds,
+                               reference_lost),
+            lease_lost, reference_lost)
+        supervisor.start_lease_heartbeat()
+        supervisor.start_reference_heartbeat()
         gateway.config_maps.clear()
         await asyncio.sleep(0.2)
-        recreated = gateway.get_config_map(reference._name(), "fabriek")
-        await supervisor.stop()
-        return recreated, supervisor.reference_lost
+        supervisor.stop()
+        return (gateway.get_config_map(reference._name(), "fabriek"),
+                reference_lost.is_set(), lease_lost.is_set())
 
-    recreated, lost = asyncio.run(scenario())
-    assert recreated is not None
-    assert recreated.data["state"] == "active"
-    assert lost is False
+    recreated, reference_lost, lease_lost = asyncio.run(scenario())
+    # The reference heartbeat never recreates a missing ConfigMap; it marks the
+    # reference lost instead, and never raises a Lease loss.
+    assert recreated is None
+    assert reference_lost is True
+    assert lease_lost is False
+
+
+def _losing_session(tmp_path):
+    import json
+    from fabriek.plugin import BackendOpenRequest, PrepareRequest
+    from fabriek_kubernetes.provider import KubernetesBackendProvider
+    from tests.support.unit15_fake_gateway import FakeClusterGateway as _Fake
+
+    gateway = _Fake()
+    workspace = tmp_path / "ws"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "src" / "app.py").write_text("initial\n")
+    image = "registry.example/step@sha256:" + "a" * 64
+
+    class _Factory:
+        def create(self, credentials):
+            return gateway
+
+    config = PluginConfig({
+        "kubeconfig_content": "clusters: []\ncontexts: []\n",
+        "namespace": "fabriek", "storage_class": "standard",
+        "image": image, "transfer_image": image})
+    policy = json.dumps({
+        "format": 1, "state_dir": "/state", "exclude_paths": [".git"],
+        "cache_paths": [], "write_paths": ["."],
+        "steps": {"dev": {"mounts": [{"path": ".", "mode": "rw"}]}}})
+    session = KubernetesBackendProvider(client_factory=_Factory()).open(
+        BackendOpenRequest(run_id="ws", workspace=str(workspace),
+                           state_dir=str(tmp_path), config=config,
+                           metadata={"workspace_policy": policy}))
+    asyncio.run(session.prepare(PrepareRequest(
+        workspace=str(workspace), state_dir=str(tmp_path))))
+    return gateway, workspace, session
+
+
+def test_lease_loss_during_a_long_transfer_is_detected_at_the_next_fence(
+        tmp_path):
+    from fabriek.plugin import ExportRequest
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.manifests import ManifestRenderer
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    import io
+    import tarfile
+
+    gateway, workspace, session = _losing_session(tmp_path)
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        data = b"changed\n"
+        info = tarfile.TarInfo("src/app.py")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    gateway.export_archive = buffer.getvalue()
+    original = session._transfer
+
+    class _Losing(original.__class__):
+        def export(self, policy):
+            archive = super().export(policy)
+            session._lease_lost.set()
+            return archive
+
+    session._transfer = _Losing(
+        session._gateway, session._settings, session._resource_identity,
+        ManifestRenderer())
+    with pytest.raises(LeaseLostError):
+        asyncio.run(session.export(ExportRequest()))
+    entry = RecoveryLedger(str(tmp_path)).load("ws")
+    assert entry is not None and entry.export_completed is False
+    try:
+        session._supervisor.stop()
+        session._lease.release()
+        session._guard.release()
+    except Exception:
+        pass
+
+
+def test_failed_seed_is_quarantined_and_never_reseeded(tmp_path):
+    import json
+    from fabriek.plugin import BackendOpenRequest, PrepareRequest
+    from fabriek_kubernetes.errors import WorkspaceQuarantineError
+    from fabriek_kubernetes.provider import KubernetesBackendProvider
+    from tests.support.unit15_fake_gateway import FakeClusterGateway as _Fake
+
+    class _SeedFails(_Fake):
+        def exec_stream(self, pod, namespace, *, container, command,
+                        stdin=None, stdout=None, timeout=60):
+            if stdin is not None:
+                raise BackendExecutionError("seed upload broke")
+            return super().exec_stream(
+                pod, namespace, container=container, command=command,
+                stdin=stdin, stdout=stdout, timeout=timeout)
+
+    gateway = _SeedFails()
+    workspace = tmp_path / "ws"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "src" / "app.py").write_text("initial\n")
+    image = "registry.example/step@sha256:" + "a" * 64
+
+    class _Factory:
+        def create(self, credentials):
+            return gateway
+
+    config = PluginConfig({
+        "kubeconfig_content": "clusters: []\ncontexts: []\n",
+        "namespace": "fabriek", "storage_class": "standard",
+        "image": image, "transfer_image": image})
+    policy = json.dumps({
+        "format": 1, "state_dir": "/state", "exclude_paths": [".git"],
+        "cache_paths": [], "write_paths": ["."], "steps": {}})
+
+    def open_session():
+        return KubernetesBackendProvider(client_factory=_Factory()).open(
+            BackendOpenRequest(run_id="ws", workspace=str(workspace),
+                               state_dir=str(tmp_path), config=config,
+                               metadata={"workspace_policy": policy}))
+
+    session = open_session()
+    with pytest.raises(BackendExecutionError):
+        asyncio.run(session.prepare(PrepareRequest(
+            workspace=str(workspace), state_dir=str(tmp_path))))
+    seeded = gateway.seeded
+    retry = open_session()
+    with pytest.raises(WorkspaceQuarantineError):
+        asyncio.run(retry.prepare(PrepareRequest(
+            workspace=str(workspace), state_dir=str(tmp_path))))
+    assert gateway.seeded == seeded, "a quarantined PVC is never re-seeded"
+    assert gateway.pvcs

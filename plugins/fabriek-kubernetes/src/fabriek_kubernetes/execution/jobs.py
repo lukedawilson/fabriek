@@ -24,6 +24,8 @@ from fabriek.plugin import (
 )
 
 from ..cluster.gateway import ClusterGateway
+from ..concurrency.maintenance import Fence
+from ..errors import LeaseLostError
 from ..identity import ResourceIdentity
 from ..manifests import ManifestRenderer
 from ..settings import KubernetesSettings
@@ -75,8 +77,11 @@ class StepJobRunner:
                  logs: LogStreamer,
                  renderer: ManifestRenderer | None = None,
                  on_started: Callable[[JobHandle], None] | None = None,
-                 on_finished: Callable[[], None] | None = None) -> None:
+                 on_finished: Callable[[], None] | None = None,
+                 fence: Fence | None = None,
+                 log_gateway: ClusterGateway | None = None) -> None:
         self._gateway = gateway
+        self._log_gateway = log_gateway or gateway
         self._settings = settings
         self._identity = identity
         self._volume = volume
@@ -84,10 +89,12 @@ class StepJobRunner:
         self._renderer = renderer or ManifestRenderer()
         self._on_started = on_started
         self._on_finished = on_finished
+        self._fence = fence
         self._execution = 0
         self._active: JobHandle | None = None
         self._active_secret: str | None = None
         self._cancel = asyncio.Event()
+        self._cancelled = False
         self._adopted: dict | None = None
 
     @property
@@ -97,6 +104,10 @@ class StepJobRunner:
     def next_execution(self) -> int:
         self._execution += 1
         return self._execution
+
+    def _check_fence(self) -> None:
+        if self._fence is not None:
+            self._fence()
 
     def adopt(self, active: Mapping[str, object] | None) -> None:
         """Attach to an active Job recorded in the recovery ledger."""
@@ -129,6 +140,7 @@ class StepJobRunner:
             egress_profile=spec.egress_profile, labels=spec.labels)
         started = time.monotonic()
         if adopted is None:
+            self._check_fence()
             await self._create(spec, name, execution)
         self._volume.mark_workspace_changed()
         self._active = handle
@@ -136,6 +148,7 @@ class StepJobRunner:
             self._on_started(handle)
         self._logs.emit(f"job_created {name}", step=spec.step,
                         payload={"job": name, "role": spec.role})
+        self._check_fence()
         bound = spec.timeout_seconds or self._settings.timeouts.job_seconds
         deadline = started + float(bound)
         pod = await self._wait_for_pod(spec, deadline)
@@ -183,6 +196,7 @@ class StepJobRunner:
             duration_seconds=time.monotonic() - started, timed_out=False,
             wrote_workspace=self._wrote_workspace(spec), job_name=name,
             pod_name=pod)
+        self._check_fence()
         if self._on_finished is not None:
             self._on_finished()
         return outcome
@@ -224,6 +238,9 @@ class StepJobRunner:
     async def _wait_for_pod(self, spec: JobSpec,
                             deadline: float) -> str | None:
         while True:
+            if self._cancelled:
+                raise BackendCancelledError(
+                    "the execution was cancelled before its pod started")
             pod = self._find_pod(spec)
             if pod is not None:
                 return pod
@@ -245,7 +262,7 @@ class StepJobRunner:
 
         def pump() -> None:
             try:
-                for line in self._gateway.read_pod_log(
+                for line in self._log_gateway.read_pod_log(
                         pod, self._identity.namespace, follow=True):
                     lines.append(line)
                     self._logs.emit(line, step=step)
@@ -307,36 +324,37 @@ class StepJobRunner:
     def _delete_active(self) -> None:
         if self._active is None:
             return
+        self._check_fence()
         try:
             self._gateway.delete_job(self._active.name,
                                      self._identity.namespace)
         except Exception:
-            pass
+            # A failed delete preserves the handle so the reaper can still see
+            # the Job; only a successful delete clears it and fires once.
+            return
+        self._active = None
         if self._on_finished is not None:
             self._on_finished()
 
     async def cancel_active(self, reason: str) -> None:
+        self._cancelled = True
         self._cancel.set()
-        handle = self._active
-        if handle is not None:
-            try:
-                self._gateway.delete_job(handle.name, self._identity.namespace)
-            except Exception as exc:
-                raise BackendExecutionError(
-                    f"could not delete the active Job: {exc}") from exc
+        self._delete_active()
         self._logs.emit(f"cancel_requested {reason}", level="warning")
 
     def cleanup(self) -> None:
-        selector = self._identity.selector()
         try:
+            self._check_fence()
+            selector = self._identity.selector()
             for job in self._gateway.list_jobs(self._identity.namespace,
                                                selector):
+                self._check_fence()
                 self._gateway.delete_job(job.name, self._identity.namespace)
-        except Exception:
-            pass
-        if self._active_secret:
-            try:
+            if self._active_secret:
+                self._check_fence()
                 self._gateway.delete_secret(self._active_secret,
                                             self._identity.namespace)
-            except Exception:
-                pass
+        except LeaseLostError:
+            raise
+        except Exception:
+            pass

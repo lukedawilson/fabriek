@@ -113,11 +113,21 @@ class KubernetesSettings:
             "workspace_mount_path": self.workspace_mount_path,
             "service_account": self.service_account,
             "egress_profile": self.egress_profile,
+            "egress_profiles": _canonical(self.egress_profiles),
             "proxy_image": self.proxy_image,
             "proxy_port": self.proxy_port,
             "commit_archive": self.commit_archive,
         }, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _canonical(value: object) -> object:
+    """Recursively normalise a mapping so key order never affects the hash."""
+    if isinstance(value, Mapping):
+        return {str(key): _canonical(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(item) for item in value]
+    return value
 
 
 def validate_image(reference: object, *, key: str) -> str:

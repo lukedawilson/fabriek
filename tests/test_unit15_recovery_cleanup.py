@@ -13,6 +13,12 @@ from fabriek_kubernetes.settings import SettingsResolver
 from fabriek_kubernetes.workspace.volume import RunVolume
 from tests.support.unit15_fake_gateway import FakeClusterGateway
 
+
+def _noop_fence():
+    import threading
+    from fabriek_kubernetes.concurrency.maintenance import Fence
+    return Fence(threading.Event(), lambda: None)
+
 _IMAGE = "registry.example/step@sha256:" + "a" * 64
 
 
@@ -116,7 +122,8 @@ def test_reap_preserves_without_export_or_abandonment(tmp_path):
                         pvc_name=volume.pvc_name,
                         resources={"all": [volume.pvc_name]})
     ledger.save(entry)
-    reaper = OrphanReaper(gateway, _identity(), ledger, _settings())
+    reaper = OrphanReaper(
+        gateway, _identity(), ledger, _settings(), fence=_noop_fence())
     report = reaper.reap(abandon=False, entry=entry)
     assert report.preserved
     assert gateway.get_pvc(volume.pvc_name, "fabriek") is not None
@@ -161,3 +168,99 @@ def test_no_ledger_lists_and_preserves_run_scoped_resources(tmp_path):
     report = reaper.recover()
     assert name in report.preserved
     assert name in gateway.pods, "a ledger-less resource is never deleted"
+
+
+def _counted_fence(limit=None):
+    import threading
+    from fabriek_kubernetes.concurrency.maintenance import Fence
+    from fabriek_kubernetes.errors import LeaseLostError
+
+    calls = {"n": 0}
+
+    def check():
+        calls["n"] += 1
+        if limit is not None and calls["n"] > limit:
+            raise LeaseLostError("lost")
+
+    return Fence(threading.Event(), check), calls
+
+
+def test_cleanup_fences_before_every_delete():
+    gateway = FakeClusterGateway()
+    volume = _volume(gateway)
+    volume.ensure(0)
+    volume.mark_workspace_changed()
+    volume.record_export_completed()
+    fence, calls = _counted_fence()
+    coordinator = CleanupCoordinator(gateway, _identity(), volume, _settings(),
+                                     fence=fence)
+    coordinator.execute(coordinator.plan(
+        export_completed=True, abandoned=False, workspace_unique=True))
+    deletes = sum(1 for call, _ in gateway.calls
+                  if call in ("delete_job", "delete_secret", "delete_pod",
+                              "delete_network_policy", "delete_pvc"))
+    assert calls["n"] >= deletes >= 1
+
+
+def test_cleanup_fence_failure_leaves_the_remaining_resources():
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.manifests import ManifestRenderer
+
+    gateway = FakeClusterGateway()
+    volume = _volume(gateway)
+    volume.ensure(0)
+    volume.mark_workspace_changed()
+    volume.record_export_completed()
+    identity = _identity()
+    gateway.create_secret(ManifestRenderer().step_secret(
+        identity, _settings(), 1, {"TOKEN": "x"}))
+    fence, _calls = _counted_fence(limit=2)
+    coordinator = CleanupCoordinator(gateway, identity, volume, _settings(),
+                                     fence=fence)
+    with pytest.raises(LeaseLostError):
+        coordinator.execute(coordinator.plan(
+            export_completed=True, abandoned=False, workspace_unique=True))
+    assert gateway.secrets, "the remaining resources are preserved"
+    assert gateway.get_pvc(volume.pvc_name, "fabriek") is not None
+
+
+def test_reaper_reraises_a_lease_loss_instead_of_reporting_failure(tmp_path):
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.recovery import LedgerEntry, OrphanReaper
+
+    gateway = FakeClusterGateway()
+    identity = _identity()
+    from fabriek_kubernetes.manifests import ManifestRenderer
+    gateway.create_job(ManifestRenderer().job(
+        identity, _settings(), __import__(
+            "fabriek_kubernetes.execution.jobs",
+            fromlist=["JobSpec"]).JobSpec(role="step", command="sleep 30",
+                                          step="dev")))
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = LedgerEntry(run="run-abc", session="sess", entry="run-abc",
+                        namespace="fabriek", export_completed=True,
+                        resources={"all": []})
+    ledger.save(entry)
+    fence, _calls = _counted_fence(limit=0)
+    reaper = OrphanReaper(gateway, identity, ledger, _settings(), fence=fence)
+    with pytest.raises(LeaseLostError):
+        reaper.reap(abandon=True, entry=entry)
+    assert gateway.jobs, "the Job is preserved after a lost Lease"
+
+
+def test_reaper_reports_non_lease_failures(tmp_path):
+    from fabriek_kubernetes.recovery import LedgerEntry, OrphanReaper
+
+    class _ListFails(FakeClusterGateway):
+        def list_jobs(self, namespace, selector):
+            raise RuntimeError("listing broke")
+
+    gateway = _ListFails()
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = LedgerEntry(run="run-abc", session="sess", entry="run-abc",
+                        namespace="fabriek", export_completed=True,
+                        resources={"all": ["pvc-x"]})
+    ledger.save(entry)
+    report = OrphanReaper(gateway, _identity(), ledger, _settings(),
+                          fence=_noop_fence()).reap(abandon=True, entry=entry)
+    assert report.failed, "a non-Lease failure returns OrphanReport.failed"

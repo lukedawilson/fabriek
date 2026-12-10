@@ -164,3 +164,38 @@ def test_plan_commit_requires_a_clean_public_repo(tmp_path):
     policy = WorkspacePolicyDecoder().decode(
         {"workspace_policy": _policy_doc()}, str(tmp_path))
     assert WorkspaceArchive().plan_commit(str(tmp_path), policy) is None
+
+
+def test_volume_state_carries_uid_and_prepared_marker(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import PvcState
+    from fabriek_kubernetes.workspace.volume import RunVolume
+
+    pvc = PvcState(name="pvc", namespace="fabriek", requested_size="1Gi",
+                   uid="uid-123", labels={"fabriek.io/run": "run"},
+                   annotations={"fabriek.io/prepared": "0"})
+    state = RunVolume.volume_state(pvc)
+    assert state.uid == "uid-123"
+    assert state.prepared is True, "the annotation presence marks prepared"
+    assert state.generation == 0, "generation 0 is the legacy marker"
+    assert state.quarantine is False
+
+
+def test_quarantine_wins_over_prepared_in_the_volume_state():
+    from fabriek_kubernetes.cluster.gateway import PvcState
+    from fabriek_kubernetes.workspace.volume import RunVolume
+
+    pvc = PvcState(name="pvc", namespace="fabriek", requested_size="1Gi",
+                   uid="uid-1",
+                   annotations={"fabriek.io/prepared": "1",
+                                "fabriek.io/quarantine": "run"})
+    state = RunVolume.volume_state(pvc)
+    assert state.prepared is True
+    assert state.quarantine is True
+
+
+def test_mark_prepared_writes_the_generation_annotation(tmp_path):
+    volume = _volume(tmp_path)
+    volume.ensure(0)
+    pvc = volume.mark_prepared(3)
+    assert pvc.annotations["fabriek.io/prepared"] == "3"
+    assert volume.state is pvc

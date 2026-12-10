@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 from fabriek.plugin import BackendExecutionError
 
+from ..errors import ReferenceConflictError
+
 from ..cluster.gateway import ClusterGateway
 from ..settings import LeaseSettings
 from .keys import RunKey
@@ -64,8 +66,8 @@ class RunReferenceStore:
             self._manifest(RunReferenceState.PREPARING.value))
 
     def set_generation(self, generation: str) -> None:
-        self.profile_generation = generation
         self._patch({"data": {"profileGeneration": generation}})
+        self.profile_generation = generation
 
     def _current_state(self) -> RunReferenceState:
         state = self.gateway.get_config_map(self._name(), self.key.namespace)
@@ -88,10 +90,6 @@ class RunReferenceStore:
     def renew(self) -> None:
         self._patch({"data": {"expiresAt": self._expires_at()}})
 
-    def recreate(self) -> None:
-        self.publish()
-        self.activate()
-
     def drain(self) -> None:
         current = self._current_state()
         if current is RunReferenceState.PREPARING:
@@ -104,19 +102,35 @@ class RunReferenceStore:
         self._patch({"data": {"state": target.value}})
 
     def delete(self) -> None:
-        state = self.gateway.get_config_map(self._name(), self.key.namespace)
-        if state is None:
-            return
-        self.gateway.delete_config_map(self._name(), self.key.namespace,
-                                       state.resource_version)
+        for attempt in range(2):
+            state = self.gateway.get_config_map(
+                self._name(), self.key.namespace)
+            if state is None:
+                return
+            try:
+                self.gateway.delete_config_map(
+                    self._name(), self.key.namespace,
+                    state.resource_version)
+                return
+            except ReferenceConflictError:
+                if attempt == 1:
+                    raise
 
     def _patch(self, patch: dict) -> None:
-        state = self.gateway.get_config_map(self._name(), self.key.namespace)
-        if state is None:
-            raise BackendExecutionError(
-                f"run reference {self._name()!r} disappeared")
-        self.gateway.patch_config_map(
-            self._name(), self.key.namespace, patch, state.resource_version)
+        for attempt in range(2):
+            state = self.gateway.get_config_map(
+                self._name(), self.key.namespace)
+            if state is None:
+                raise BackendExecutionError(
+                    f"run reference {self._name()!r} disappeared")
+            try:
+                self.gateway.patch_config_map(
+                    self._name(), self.key.namespace, patch,
+                    state.resource_version)
+                return
+            except ReferenceConflictError:
+                if attempt == 1:
+                    raise
 
     def is_live(self) -> bool:
         state = self.gateway.get_config_map(self._name(), self.key.namespace)

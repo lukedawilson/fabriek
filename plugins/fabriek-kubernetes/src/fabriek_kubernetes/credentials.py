@@ -40,6 +40,23 @@ class ClientFactory(Protocol):
     def create(self, credentials: ClusterCredentials): ...
 
 
+class _BoundGatewayFactory:
+    """A ``GatewayFactory`` bound to one validated credential set.
+
+    Each ``create()`` builds a fresh gateway through the injected client
+    factory. The real client factory constructs its own configuration and API
+    client per call, so heartbeat threads and the session never share state.
+    """
+
+    def __init__(self, credentials: ClusterCredentials,
+                 client_factory: ClientFactory) -> None:
+        self._credentials = credentials
+        self._client_factory = client_factory
+
+    def create(self):
+        return self._client_factory.create(self._credentials)
+
+
 def _expand(path: str) -> str:
     return os.path.expanduser(path)
 
@@ -51,15 +68,12 @@ class CredentialResolver:
         self._client_factory = client_factory
 
     def resolve(self, settings: KubernetesSettings):
+        return self.gateway_factory(settings).create()
+
+    def gateway_factory(self, settings: KubernetesSettings):
+        """Validate credentials once and return a bound ``GatewayFactory``."""
         credentials = self.credentials(settings)
-        try:
-            return self._client_factory.create(credentials)
-        except BackendAuthenticationError:
-            raise
-        except Exception as exc:  # factory failures are auth failures
-            raise BackendAuthenticationError(
-                "could not build a Kubernetes client from the supplied "
-                "kubeconfig") from exc
+        return _BoundGatewayFactory(credentials, self._client_factory)
 
     def credentials(self, settings: KubernetesSettings) -> ClusterCredentials:
         if settings.kubeconfig_path and settings.kubeconfig_content:

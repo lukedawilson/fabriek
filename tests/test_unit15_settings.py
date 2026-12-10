@@ -122,3 +122,44 @@ def test_operator_labels_are_validated():
     assert dict(resolved.labels) == {"team": "platform"}
     with pytest.raises(BackendConfigurationError):
         SettingsResolver().resolve(_base(labels={"team": ""}))
+
+
+def _profiles(targets):
+    return {"work": {"targets": list(targets)}}
+
+
+def test_settings_hash_changes_when_an_egress_profile_target_is_added():
+    base = SettingsResolver().resolve(_base(egress_profiles=_profiles(
+        ["a.example.com"])))
+    changed = SettingsResolver().resolve(_base(egress_profiles=_profiles(
+        ["a.example.com", "b.example.com"])))
+    assert base.settings_hash() != changed.settings_hash()
+
+
+def test_settings_hash_is_stable_for_an_unchanged_config():
+    first = SettingsResolver().resolve(_base(egress_profiles=_profiles(
+        ["a.example.com"])))
+    second = SettingsResolver().resolve(_base(egress_profiles=_profiles(
+        ["a.example.com"])))
+    assert first.settings_hash() == second.settings_hash()
+
+
+def test_settings_hash_includes_proxy_image_and_port():
+    base = SettingsResolver().resolve(_base(egress_profiles=_profiles(
+        ["a.example.com"])))
+    image = SettingsResolver().resolve(_base(
+        egress_profiles=_profiles(["a.example.com"]), proxy_image=_IMAGE))
+    port = SettingsResolver().resolve(_base(
+        egress_profiles=_profiles(["a.example.com"]), proxy_port=9999))
+    assert len({base.settings_hash(), image.settings_hash(),
+                port.settings_hash()}) == 3
+
+
+def test_settings_hash_is_stable_across_mapping_order():
+    left = SettingsResolver().resolve(_base(egress_profiles={
+        "work": {"targets": ["a.example.com"]},
+        "other": {"targets": ["b.example.com"]}}))
+    right = SettingsResolver().resolve(_base(egress_profiles={
+        "other": {"targets": ["b.example.com"]},
+        "work": {"targets": ["a.example.com"]}}))
+    assert left.settings_hash() == right.settings_hash()

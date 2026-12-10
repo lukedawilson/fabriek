@@ -63,6 +63,13 @@ serialized through one command queue, so at most one Job is active. There is no
 workspace scope hash, no `run_scope`, and no `fabriek.io/scope` label. The full
 model is in `CONCURRENCY.md`.
 
+The local workspace guard uses the canonical (realpath) workspace path and
+writes no PID. Its lock lives in `FABRIEK_LOCK_DIR` when that environment
+variable is set (an absolute path), otherwise `~/.cache/fabriek/locks`. The
+directory is created mode 0700, lock files are mode 0600, and the directory is
+never removed automatically; a stale lock file is harmless because the lock is
+`fcntl.flock` on the open descriptor. The guard is a same-machine guard only.
+
 ## Workspace lifecycle
 
 `prepare` seeds one ReadWriteOnce PVC from a filtered local archive and applies
@@ -74,7 +81,11 @@ otherwise the full run resource set is preserved and recorded in the ledger.
 ## Recovery
 
 The plugin keeps a small JSON ledger under the state dir, keyed by run ID and
-guarded by the cluster identity and a settings hash. A later attempt adopts an
+guarded by the cluster identity and a settings hash. The hash covers the
+namespace, images, storage, retention, and the resolved `egress_profiles`
+target sets, so changing any of them refuses a preserved run: export or
+abandon preserved runs under the old configuration before changing it. A later
+attempt adopts an
 active Job for the same work instead of creating a second one, or reaps
 full-identity resources within the bounded orphan timeout when a successful
 export or explicit abandonment is recorded. `workspace export` re-adopts a

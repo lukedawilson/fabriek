@@ -28,29 +28,49 @@ The run Lease is a `coordination.k8s.io/v1` Lease in the operator namespace and
 is the cross-machine authority. `LeaseGuard` acquires it, renews it, and
 releases it:
 
-- `holderIdentity` is the session ID plus a random nonce, never the run ID.
-- Acquire treats a 409 conflict as "someone else holds it" and takes over an
-  expired Lease only after `renewTime + leaseDurationSeconds` plus a bounded
-  five second skew.
-- Renew and release use `resourceVersion` compare-and-swap. Release happens
-  only while the holder token still matches.
-- A lost Lease sets `LeaseGuard.lost`; the session refuses further mutation,
-  preserves the PVC and ledger, and fails with a retryable error.
+- `holderIdentity` is a fresh nonce (`new_holder("run")`), never a PID and
+  never the run ID alone.
+- Acquire treats a 409 or a stale `resourceVersion` as a conflict to retry,
+  bounded by `lease_acquire_timeout_seconds` with bounded exponential backoff
+  and jitter capped at one second.
+- Takeover is allowed only when the Lease is provably dead. A malformed
+  `renewTime` reads as live, so a corrupt Lease is never taken over.
+- The Lease carries `fabriek.io/epoch` in `metadata.annotations`. A create is
+  epoch 1; a takeover writes the stored epoch plus one; a same-holder,
+  unexpired acquire keeps the stored epoch; renew never increments.
+- Renew and release use `resourceVersion` compare-and-swap and retry a stale
+  version once before failing with `LeaseLostError`. Release happens only while
+  the holder token still matches; an absent Lease is success.
+- A lost Lease sets `LeaseGuard.lost` and raises `LeaseLostError`; the session
+  refuses further mutation, preserves the PVC and ledger, and fails with a
+  retryable error.
 - Defaults: 30 second duration, 10 second renewal, 75 second acquire timeout.
 
 The Lease is held from `prepare` through `close`.
 
 ## Profile Lease (ProfileSupervisor)
 
-The profile Lease serializes proxy ensure, run-reference publication, run
-reference activation, and proxy prune for one egress profile. It is held only
-for those bounded steps, never for the length of a run. `profileGeneration` is
-a hash of the profile settings, the proxy image, and the proxy configuration.
-`EgressProxyInstaller.check_generation` rejects a generation change while a
-live run reference still names the current stack, with a retryable error.
+`ProfileSupervisor` is the only owner of the profile Lease. It serializes proxy
+ensure, run-reference publication, run-reference generation, and activation
+for one egress profile. It is held only for those bounded steps, never for the
+length of a run. `profileGeneration` is a hash of the profile settings, the
+proxy image, and the proxy configuration. `EgressProxyInstaller.check_generation`
+rejects a generation change while a live run reference still names the current
+stack, with a retryable error.
 
-Prune takes the profile Lease and deletes a proxy stack only when no live
-reference names the profile and no run Lease is held. It never prunes from a
+`ensure(profile, reference)` requires a run fence and runs the pinned sequence:
+proxy ensure, `assert_live()`, publish, set generation, check generation,
+`assert_live()`, activate. The profile heartbeat runs through proxy readiness,
+so a profile Lease that expires during a long readiness wait raises
+`LeaseLostError` before publish or activate. On any failure it drains and
+deletes only a published reference, stops the heartbeat, releases the profile
+Lease, and re-raises.
+
+`hold(profile_label)` takes no run fence and returns a `ProfileLeaseHandle`
+whose `assert_live()` a caller checks before each delete. Prune takes the
+profile Lease this way and deletes a proxy stack only when no live reference
+names the profile and no run Lease is held. The profile Lease carries no
+`fabriek.io/run` label, so prune never self-matches. It never prunes from a
 configured-profile snapshot, and it deletes the profile NetworkPolicy last.
 
 ## Run references (RunReferenceStore)
@@ -62,9 +82,12 @@ profile. It is labelled for role, run, session, and profile. Data carries
 seconds. Reference states are `preparing`, `active`, `draining`, and `deleted`;
 every state change goes through `transition()`, which rejects an invalid move.
 
-A reference is not a lock. A 404 or 409 on renewal means the reference was
-deleted or replaced; the run re-acquires the profile Lease, recreates the
-reference, and rechecks the stack generation.
+A reference is not a lock. A 409 on a patch or delete is retried once by
+re-reading the ConfigMap and retrying with the fresh `resourceVersion`. The
+`ReferenceHeartbeat` renews only `expiresAt`; it never recreates a missing
+ConfigMap. A renewal failure marks the reference lost only after `is_live()`
+confirms the reference is gone, and a later prepare re-publishes it under the
+profile Lease. A reference loss never raises `LeaseLostError`.
 
 ## Command serialization (CommandQueue)
 
@@ -75,14 +98,28 @@ an overlapping `execute` is refused loudly rather than creating a second active
 Job. `cancel` is a priority command that bypasses the queue: it deletes the
 active Job and the in-flight `execute` raises `BackendCancelledError`.
 
-`RunSupervisor` starts background renewal tasks for the run Lease and the run
-reference after the Lease is acquired and the reference is published, before the
-PVC and seed work. Renewal is independent of the command queue, so an execute
-longer than the Lease duration keeps both alive.
+`RunSupervisor` owns the command queue and the lifetimes of two daemon
+heartbeat threads. `LeaseHeartbeat` renews the run Lease on its own thread and
+its own gateway; a renewal failure calls `check()` once, so a transient failure
+does not mark the Lease lost while a definitive loss does. `ReferenceHeartbeat`
+renews only the run-reference ConfigMap. Renewal is independent of the command
+queue and the asyncio loop, so a long synchronous archive or transfer cannot
+starve it.
+
+A live `Fence` checks the shared lost event and calls `lease.check()` immediately
+before every destructive call. The fence is a best-effort guard, not a
+distributed transaction: a holder can pass the fence and then lose the Lease
+before the API call lands. A stale holder can delete an adopted active Job or,
+through `reset`, a PVC; those losses are real and the reaper does not repair
+them. Other deletes are re-creatable and are label-scoped to the run/session.
 
 `LocalWorkspaceGuard` is the local workspace guard: a same-machine advisory
-lock keyed by the resolved workspace path, held from `prepare` through `close`. It stops two local
-processes from mutating one checkout. It is not the cross-machine authority.
+lock keyed by the resolved (realpath) workspace path, held from `prepare`
+through `close`. It stops two local processes from mutating one checkout. It is
+not the cross-machine authority and writes no PID. The lock lives in
+`FABRIEK_LOCK_DIR` when set, otherwise `~/.cache/fabriek/locks`; the directory
+is created mode 0700 and lock files are mode 0600. A stale lock file is
+harmless because the lock is `fcntl.flock` on the open descriptor.
 
 ## Cancellation reconciliation
 
@@ -98,9 +135,19 @@ observed.
 
 The ledger is keyed by run ID and records `schema_version`, `cluster_id`,
 `settings_hash`, namespace, session, entry, PVC name, workspace, the full
-workspace policy, resource names, the active Job, export state, and
-abandonment. It records no credential, token, kubeconfig body, command text, or
-step environment value. The ledger is recovery state, not a lock.
+workspace policy, resource names, the active Job, export state, abandonment,
+and the prepared/quarantine markers. It records no credential, token,
+kubeconfig body, command text, or step environment value. The ledger is
+recovery state, not a lock.
+
+The ledger is saved with `prepared=False` before seeding; after a successful
+seed the PVC annotation `fabriek.io/prepared` is written and only then is the
+ledger saved with `prepared=True`. A seed or annotation failure writes
+`fabriek.io/quarantine=<run>` best effort and saves `quarantine=True`. The
+annotation wins over every prepared signal, and a legacy `prepared=None` entry
+is unknown, never reset-eligible on the strength of `False`. A quarantined PVC
+is preserved; only `workspace reset --run` deletes it, and the error names that
+command.
 
 A ledger from another cluster or with a different settings hash is refused for
 cleanup and export. Recovery takes the run Lease first, then:
@@ -118,7 +165,25 @@ returns an empty tuple.
 ## Reset
 
 Reset is manual and preservation-aware. Enumerate each old run resource set,
-require a successful export or a recorded abandonment before deleting it,
-delete resources in cleanup order, and remove the old ledger last. A run with a
-preserved PVC and no export or abandonment blocks reset loudly. Old scope
-ledgers are not migrated automatically.
+require a successful export, a recorded abandonment, or an explicit quarantine
+marker before deleting it, delete resources in cleanup order, and remove the
+old ledger last. A run with a preserved PVC and no export, abandonment, or
+quarantine blocks reset loudly. `reset` without `--run` takes an exclusive
+`reset.lock` at `<state_dir>/fabriek-kubernetes/locks/reset.lock` (not the
+local-guard lock directory) and scans the ledger directory, one entry at a
+time, so there is no persistent index to go stale. A fence is checked before
+every delete, and a missing fence refuses to delete at all.
+
+## Concurrency model (TLA+)
+
+`tests/tla/LeaseContention.tla` and `.cfg` model one run Lease, two contenders,
+a conflict counter, expiry, a per-actor `fenced` set, prepare/execute/export,
+a profile Lease, and a destructive delete. Invariants: `TypeOK`,
+`AtMostOneRunHolder`, `NoSuccessAfterActualLeaseLoss`,
+`NoDeleteWithoutObservedFence`, and `ProfileSerialized`. The model shows that
+a delete is preceded by an observed fence by some actor; it does not prove the
+deleting actor is the current holder, and it accepts the residual window. It is
+single-run: it does not model cross-run profile contention, profile expiry, or
+the no-run prune holder. Profile expiry is unit-tested. Verify with the TLA+
+tools jar (not the TLC 2.15 `tlacli` jar); the cfg keeps
+`CHECK_DEADLOCK FALSE`.

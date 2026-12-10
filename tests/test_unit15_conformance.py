@@ -25,12 +25,10 @@ def _config(tmp_path) -> PluginConfig:
 
 class _Factory:
     def __init__(self) -> None:
-        self.gateways: list[FakeClusterGateway] = []
+        self.gateways: list[FakeClusterGateway] = [FakeClusterGateway()]
 
     def create(self, credentials):
-        gateway = FakeClusterGateway()
-        self.gateways.append(gateway)
-        return gateway
+        return self.gateways[0]
 
 
 def test_provider_passes_public_conformance(tmp_path):

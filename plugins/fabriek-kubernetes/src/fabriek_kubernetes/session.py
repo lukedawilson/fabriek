@@ -4,19 +4,22 @@ One session per run or fanout entry. It returns execution facts only: the
 plugin never owns traversal, retries, verdicts, attempt accounting, or the run
 store. ``prepare`` and ``close`` are idempotent; ``logs`` is mandatory.
 Lifecycle operations are serialized through one command queue, while
-``cancel`` is a priority command that interrupts the in-flight execute.
+``cancel`` sets a sticky flag and deletes the active Job once.
+
+The run Lease is the cross-machine authority. A live ``Fence`` checks it
+immediately before every destructive call; the fence is a best-effort guard,
+not a distributed transaction.
 """
 
 from __future__ import annotations
 
-import hashlib
 import os
-import time
+import threading
 import uuid
 from collections.abc import AsyncIterator, Mapping
 
 from fabriek.plugin import (
-    BackendCancelledError,
+    BackendConfigurationError,
     BackendError,
     BackendExecutionError,
     BackendOpenRequest,
@@ -32,8 +35,13 @@ from fabriek.plugin import (
 from .cleanup import CleanupCoordinator
 from .cluster.gateway import ClusterGateway
 from .concurrency.keys import ProfileKey, RunKey
-from .concurrency.lease import LeaseGuard
+from .concurrency.lease import LeaseGuard, new_holder
 from .concurrency.local_guard import LocalWorkspaceGuard
+from .concurrency.maintenance import (
+    Fence,
+    LeaseHeartbeat,
+    ReferenceHeartbeat,
+)
 from .concurrency.references import RunReferenceStore
 from .concurrency.supervisor import (
     CommandQueue,
@@ -43,9 +51,10 @@ from .concurrency.supervisor import (
 from .egress.network_policy import NetworkPolicyFactory
 from .egress.profiles import EgressProfileCatalog
 from .egress.proxy import EgressProxyInstaller
+from .errors import LeaseLostError, WorkspaceQuarantineError
 from .execution.jobs import JobHandle, JobSpec, StepJobRunner
 from .execution.logs import LogStreamer
-from .identity import ResourceIdentity
+from .identity import ResourceIdentity, normalize
 from .recovery import LedgerEntry, OrphanReaper, RecoveryLedger
 from .settings import KubernetesSettings
 from .workspace.archive import WorkspaceArchive
@@ -53,6 +62,22 @@ from .workspace.export import ExportMirror
 from .workspace.policy import MountDeclaration, WorkspacePolicy
 from .workspace.transfer import WorkspaceTransfer
 from .workspace.volume import RunVolume
+
+
+class _SameGatewayFactory:
+    """Fallback factory used when a caller supplies a single gateway."""
+
+    def __init__(self, gateway: ClusterGateway) -> None:
+        self._gateway = gateway
+
+    def create(self) -> ClusterGateway:
+        return self._gateway
+
+
+def _quarantine_message(run: str) -> str:
+    return (
+        f"the workspace PVC for run {run!r} is quarantined after a failed "
+        f"seed; run 'workspace reset --run {run}' to delete it")
 
 
 class KubernetesBackendSession:
@@ -63,11 +88,14 @@ class KubernetesBackendSession:
                  gateway: ClusterGateway,
                  identity: ResourceIdentity,
                  policy: WorkspacePolicy,
-                 logs: LogStreamer) -> None:
+                 logs: LogStreamer,
+                 gateway_factory=None) -> None:
         self._open_request = open_request
         self._settings = settings
         self._gateway = gateway
+        self._gateway_factory = gateway_factory or _SameGatewayFactory(gateway)
         self._identity = identity
+        self._resource_identity = identity
         self._policy = policy
         self._logs = logs
         self._workspace = open_request.workspace
@@ -79,51 +107,61 @@ class KubernetesBackendSession:
         self._prepare_inflight = False
         self._execute_inflight = False
         self._prepared_workspace: PreparedWorkspace | None = None
+        self._prepared_generation = 0
+        self._prepared_epoch: int | None = None
+        self._adopted = False
+        self._reference_published = False
+        self._quarantined = False
         self._active_job_entry: dict = {}
-        self._queue = CommandQueue()
         self._renderer = _renderer()
         self._archive = WorkspaceArchive()
         self._mirror = ExportMirror()
         self._catalog = EgressProfileCatalog.from_settings(settings)
-        self._resource_identity = identity
-        self._reconfigure(identity)
         self._ledger = RecoveryLedger(open_request.state_dir)
-        self._reaper = OrphanReaper(gateway, identity, self._ledger, settings)
-        self._guard = LocalWorkspaceGuard(open_request.state_dir,
-                                          self._workspace)
         self._cluster_id = gateway.cluster_identity()
         self._settings_hash = settings.settings_hash()
         self._run_key = RunKey(cluster_id=self._cluster_id,
                                namespace=settings.namespace,
                                run_id=identity.run)
-        holder = f"{identity.session}:{uuid.uuid4().hex[:8]}"
-        labels = {"fabriek.io/run": identity.labels("x")["fabriek.io/run"]}
+        self._holder = new_holder("run")
+        self._lease_lost = threading.Event()
+        self._reference_lost = threading.Event()
         self._lease = LeaseGuard(
-            gateway, settings.namespace, self._run_key.lease_name(), holder,
-            settings.leases, labels=labels)
+            gateway, settings.namespace, self._run_key.lease_name(),
+            self._holder, settings.leases, labels=self._lease_labels(identity))
+        self._fence = Fence(self._lease_lost, self._lease.check)
+        self._log_gateway = self._build_log_gateway()
         self._profile_key = ProfileKey(
             cluster_id=self._cluster_id, namespace=settings.namespace,
             profile_label=settings.egress_profile)
-        self._profile_lease = LeaseGuard(
-            gateway, settings.namespace, self._profile_key.lease_name(),
-            holder, settings.leases,
-            labels={"fabriek.io/profile": settings.egress_profile})
-        self._profile_supervisor = ProfileSupervisor(self._profile_lease)
-        self._reference = RunReferenceStore(
-            gateway, self._run_key, identity.session, holder, settings.leases,
-            profile_label=settings.egress_profile)
-        self._supervisor = RunSupervisor(
-            self._lease, self._reference, settings.leases.renew_seconds)
         self._profile = None
+        self._cancel_lock = threading.Lock()
+        self._ledger_prepared: bool | None = None
+        self._ledger_generation = 0
+        self._ledger_quarantine = False
+        self._bind_claim(identity)
+        self._queue = CommandQueue()
+        self._bind_supervisor(self._queue)
+        self._guard = LocalWorkspaceGuard(open_request.state_dir,
+                                          self._workspace)
 
-    def _reconfigure(self, identity: ResourceIdentity) -> None:
-        """(Re)build the claim-scoped collaborators for one identity.
+    def _lease_labels(self, identity: ResourceIdentity) -> dict:
+        return {
+            "fabriek.io/run": normalize(identity.run),
+            "fabriek.io/profile": self._settings.egress_profile,
+        }
 
-        On a fresh run this uses the session's own identity. On the adoption
-        path it uses the ledger's recorded run and session identity, so the
-        PVC, selectors, transfer, Jobs, export, and cleanup all address the
-        adopted resource set and never a second claim.
-        """
+    def _build_log_gateway(self) -> ClusterGateway:
+        try:
+            return self._gateway_factory.create()
+        except Exception:
+            return self._gateway
+
+    def _bind_claim(self, identity: ResourceIdentity) -> None:
+        """(Re)build every claim-scoped collaborator for one identity."""
+        self._resource_identity = identity
+        run_key = RunKey(cluster_id=self._cluster_id,
+                         namespace=identity.namespace, run_id=identity.run)
         self._volume = RunVolume(
             self._gateway, self._settings, identity, self._renderer)
         self._transfer = WorkspaceTransfer(
@@ -131,28 +169,69 @@ class KubernetesBackendSession:
         self._jobs = StepJobRunner(
             self._gateway, self._settings, identity, self._volume, self._logs,
             self._renderer, on_started=self._record_active_job,
-            on_finished=self._clear_active_job)
+            on_finished=self._clear_active_job, fence=self._fence,
+            log_gateway=self._log_gateway)
         self._proxy = EgressProxyInstaller(
             self._gateway, self._settings, identity, self._renderer)
         self._netpol = NetworkPolicyFactory(
             self._gateway, self._settings, identity, self._renderer)
         self._cleanup = CleanupCoordinator(
-            self._gateway, identity, self._volume, self._settings, self._logs)
+            self._gateway, identity, self._volume, self._settings, self._logs,
+            fence=self._fence)
+        self._reference = RunReferenceStore(
+            self._gateway, run_key, identity.session, self._holder,
+            self._settings.leases,
+            profile_label=self._settings.egress_profile)
+        self._reaper = OrphanReaper(
+            self._gateway, identity, self._ledger, self._settings,
+            fence=self._fence)
+        self._profile_supervisor = ProfileSupervisor(
+            self._proxy, self._settings, self._gateway_factory,
+            run_fence=self._fence)
+
+    def _bind_supervisor(self, queue: CommandQueue) -> None:
+        old = getattr(self, "_supervisor", None)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+        lease_gateway = self._gateway_factory.create()
+        run_key = RunKey(cluster_id=self._cluster_id,
+                         namespace=self._settings.namespace,
+                         run_id=self._resource_identity.run)
+        heartbeat_guard = LeaseGuard(
+            lease_gateway, self._settings.namespace, run_key.lease_name(),
+            self._holder, self._settings.leases,
+            labels=self._lease_labels(self._resource_identity))
+        reference_gateway = self._gateway_factory.create()
+        heartbeat_reference = RunReferenceStore(
+            reference_gateway, run_key, self._resource_identity.session,
+            self._holder, self._settings.leases,
+            profile_label=self._settings.egress_profile)
+        self._supervisor = RunSupervisor(
+            queue,
+            LeaseHeartbeat(heartbeat_guard,
+                           self._settings.leases.renew_seconds,
+                           self._lease_lost),
+            ReferenceHeartbeat(heartbeat_reference,
+                               self._settings.leases.reference_renew_seconds,
+                               self._reference_lost),
+            self._lease_lost, self._reference_lost)
 
     def _adopt_prior(self, prior: LedgerEntry) -> None:
-        """Attach to a prior attempt's recorded identity and claim.
-
-        The new process never relabels the adopted resources: the claim name,
-        the full identity selectors, the export transfer, and the cleanup set
-        all come from the ledger's recorded run and session.
-        """
+        """Attach to a prior attempt's recorded identity and claim."""
         adopted = ResourceIdentity(
             run=prior.run or self._identity.run,
             session=prior.session or self._identity.session,
             entry=prior.entry or self._identity.entry,
             namespace=prior.namespace or self._identity.namespace)
-        self._resource_identity = adopted
-        self._reconfigure(adopted)
+        self._bind_claim(adopted)
+        self._bind_supervisor(self._queue)
+        self._adopted = True
+        self._ledger_prepared = prior.prepared
+        self._ledger_generation = prior.prepared_generation
+        self._ledger_quarantine = prior.quarantine
         self._volume.pvc_name = prior.pvc_name or self._volume.pvc_name
         existing = self._gateway.get_pvc(
             self._volume.pvc_name, self._volume.identity.namespace)
@@ -182,10 +261,7 @@ class KubernetesBackendSession:
                 f"{operation} requires a successful prepare")
 
     def _check_lease(self) -> None:
-        if self._lease.lost or self._supervisor.lease_lost:
-            raise BackendExecutionError(
-                "the run Lease was lost; refusing further mutation "
-                "(retryable)")
+        self._fence()
 
     async def prepare(self, request: PrepareRequest) -> PreparedWorkspace:
         if self._prepare_inflight:
@@ -198,52 +274,152 @@ class KubernetesBackendSession:
         finally:
             self._prepare_inflight = False
 
-    async def _do_prepare(self, request: PrepareRequest) -> PreparedWorkspace:
-        if self._prepared and self._prepared_workspace is not None:
-            return self._prepared_workspace
+    def _do_prepare(self, request: PrepareRequest) -> PreparedWorkspace:
         self._logs.emit("prepare_started")
         self._guard.acquire()
-        self._lease.acquire()
+        if self._lease_lost.is_set() or self._lease.lost:
+            self._reacquire()
+        result = self._lease.acquire()
+        self._supervisor.start_lease_heartbeat()
+        self._fence()
+        try:
+            return self._prepare_locked(request, result)
+        except BaseException:
+            self._abort_prepare()
+            raise
+
+    def _reacquire(self) -> None:
+        """Take a fresh holder after a lost Lease and rebuild the guard chain.
+
+        The old heartbeats are stopped and joined, a new holder token and
+        ``LeaseGuard`` replace the stale ones, and every object that captured
+        the fence or the holder is rebuilt. Only in-memory prepare state is
+        cleared; the PVC and ledger are left for the normal reconciliation.
+        """
+        try:
+            self._supervisor.stop()
+        except Exception:
+            pass
+        try:
+            self._lease.release()
+        except LeaseLostError:
+            pass
+        except Exception:
+            pass
+        identity = self._resource_identity
+        self._holder = new_holder("run")
+        self._lease_lost = threading.Event()
+        self._reference_lost = threading.Event()
+        run_key = RunKey(cluster_id=self._cluster_id,
+                         namespace=identity.namespace, run_id=identity.run)
+        self._lease = LeaseGuard(
+            self._gateway, identity.namespace, run_key.lease_name(),
+            self._holder, self._settings.leases,
+            labels=self._lease_labels(identity))
+        self._fence = Fence(self._lease_lost, self._lease.check)
+        self._prepared = False
+        self._prepared_workspace = None
+        self._prepared_generation = 0
+        self._prepared_epoch = None
+        self._adopted = False
+        self._reference_published = False
+        self._bind_claim(identity)
+        self._bind_supervisor(self._queue)
+
+    def _prepare_locked(self, request: PrepareRequest,
+                        acquired) -> PreparedWorkspace:
+        identity = self._identity
         prior = self._ledger.load_verified(
-            self._identity.run, self._cluster_id, self._settings_hash)
-        report = self._reaper.recover(entry=prior)
+            identity.run, self._cluster_id, self._settings_hash)
+        if prior is not None and prior.run and prior.run != identity.run:
+            raise BackendConfigurationError(
+                f"the recovery ledger records run {prior.run!r}, not "
+                f"{identity.run!r}; refusing to adopt a different claim")
+        own_claim = prior is not None and prior.run == identity.run
+        report = self._reaper.recover(entry=prior, own_claim=own_claim)
+        self._fence()
         if report.failed:
             raise BackendExecutionError(
                 "orphan recovery failed; preserving resources: "
                 + ", ".join(report.failed))
-        if report.preserved and not report.adopted:
+        if prior is None:
+            prior = self._ledger.load(identity.run)
+            own_claim = prior is not None and prior.run == identity.run
+        if prior is not None:
+            self._ledger_prepared = prior.prepared
+            self._ledger_generation = prior.prepared_generation
+            self._ledger_quarantine = prior.quarantine
+            if prior.pvc_name:
+                self._volume.pvc_name = prior.pvc_name
+        if prior is not None and prior.quarantine:
+            self._quarantined = True
+            raise WorkspaceQuarantineError(_quarantine_message(identity.run))
+        job_adopt = bool(report.adopted)
+        claim_adopt = own_claim and self._existing_claim(prior)
+        if report.preserved and not job_adopt and not own_claim:
             raise BackendExecutionError(
                 "a preserved workspace exists for this run; run "
                 "'workspace export' or 'workspace abandon' first")
-        adopt = bool(report.adopted) and prior is not None
-        if adopt:
+        if (job_adopt or claim_adopt) and prior is not None and \
+                self._different_claim(prior):
             self._adopt_prior(prior)
+        if job_adopt or claim_adopt:
+            self._supervisor.start_lease_heartbeat()
+            self._fence()
+        if (self._prepared and self._prepared_workspace is not None
+                and self._prepared_epoch == acquired.epoch):
+            return self._prepared_workspace
         workspace = request.workspace or self._workspace
+        if job_adopt and prior is not None:
+            self._ensure_profile_and_policy()
+            self._jobs.adopt(prior.active_job)
+            self._logs.emit("seed_complete",
+                            payload={"entries": 0, "adopted": True})
+            self._prepared = True
+            self._prepared_epoch = acquired.epoch
+            self._status = "prepared"
+            self._prepared_workspace = PreparedWorkspace(root=workspace)
+            self._persist_ledger()
+            self._fence()
+            return self._prepared_workspace
+        return self._seed(request, workspace, prior, acquired.epoch)
+
+    def _different_claim(self, prior: LedgerEntry) -> bool:
+        current = self._resource_identity
+        return (
+            (prior.run or "") != current.run
+            or (prior.session or "") != current.session
+            or (prior.entry or "") != current.entry
+            or (prior.namespace or self._settings.namespace)
+            != current.namespace)
+
+    def _ensure_profile_and_policy(self) -> bool:
+        """Ensure the profile proxy and reference, then apply the policy."""
         self._profile = self._catalog.get(self._settings.egress_profile)
-        self._profile_supervisor.acquire()
-        try:
-            self._reference.publish()
-            self._proxy.ensure(self._profile)
-            self._reference.set_generation(self._profile.digest)
-            self._reference.activate()
-        finally:
-            self._profile_supervisor.release()
-        self._supervisor.start()
+        self._fence()
+        published = self._profile_supervisor.ensure(self._profile,
+                                                    self._reference)
+        self._fence()
         self._netpol.apply(self._profile)
         self._logs.emit("network_policy_applied")
         self._logs.emit("proxy_ready",
                         payload={"profile": self._profile.name})
         self._logs.emit("workspace_policy_decoded",
                         payload={"write_paths": list(self._policy.write_paths)})
-        if adopt:
-            self._jobs.adopt(prior.active_job)
-            self._logs.emit("seed_complete",
-                            payload={"entries": 0, "adopted": True})
-            self._prepared = True
-            self._status = "prepared"
-            self._prepared_workspace = PreparedWorkspace(root=workspace)
-            self._persist_ledger()
-            return self._prepared_workspace
+        if published:
+            self._reference_published = True
+            self._supervisor.start_reference_heartbeat()
+        return bool(published)
+
+    def _existing_claim(self, prior: LedgerEntry | None) -> bool:
+        if prior is None or not prior.pvc_name:
+            return False
+        namespace = prior.namespace or self._settings.namespace
+        return self._gateway.get_pvc(prior.pvc_name, namespace) is not None
+
+    def _seed(self, request: PrepareRequest, workspace: str,
+              prior: LedgerEntry | None,
+              epoch: int) -> PreparedWorkspace:
         plan = None
         source = "local"
         if self._settings.commit_archive:
@@ -255,18 +431,164 @@ class KubernetesBackendSession:
                         payload={"source": source,
                                  "commit_archive": self._settings.commit_archive})
         estimate = self._archive.estimate_bytes(plan)
-        self._volume.ensure(estimate)
+        preexisting = self._gateway.get_pvc(
+            self._volume.pvc_name, self._volume.identity.namespace) is not None
+        self._fence()
+        state = self._volume.ensure(estimate)
         self._logs.emit("pvc_ready", payload={"pvc": self._volume.pvc_name})
-        self._check_lease()
+        self._fence()
+        decision = self._prepared_decision(prior, state, preexisting)
+        if decision == "prepared":
+            self._ensure_profile_and_policy()
+            self._prepared = True
+            self._prepared_epoch = epoch
+            self._status = "prepared"
+            self._prepared_workspace = PreparedWorkspace(root=workspace)
+            return self._prepared_workspace
+        self._ledger_prepared = False
+        self._ledger_generation = 0
+        self._ledger_quarantine = False
+        self._persist_ledger()
+        self._ensure_profile_and_policy()
         stream = self._archive.open_seed_stream(plan)
-        self._transfer.seed(plan, stream)
+        try:
+            self._fence()
+            self._transfer.seed(plan, stream)
+        except LeaseLostError:
+            raise
+        except Exception:
+            self._enter_quarantine()
+            raise
+        try:
+            self._volume.mark_prepared(1)
+        except Exception:
+            self._enter_quarantine()
+            raise
+        self._ledger_prepared = True
+        self._ledger_generation = 1
+        self._ledger_quarantine = False
+        self._prepared_generation = 1
         self._logs.emit("seed_complete",
                         payload={"entries": len(plan.entries)})
         self._prepared = True
+        self._prepared_epoch = epoch
         self._status = "prepared"
         self._prepared_workspace = PreparedWorkspace(root=workspace)
         self._persist_ledger()
+        self._fence()
         return self._prepared_workspace
+
+    def _enter_quarantine(self) -> None:
+        self._fence()
+        self._volume.mark_quarantine(self._resource_identity.run)
+        self._ledger_prepared = False
+        self._ledger_generation = 0
+        self._ledger_quarantine = True
+        self._quarantined = True
+        self._persist_ledger()
+
+    def _prepared_decision(self, prior: LedgerEntry | None, state,
+                           preexisting: bool) -> str:
+        labels = self._volume.state.labels if self._volume.state else {}
+        run_ok = labels.get("fabriek.io/run") == normalize(
+            self._resource_identity.run)
+        session_ok = labels.get("fabriek.io/session") == normalize(
+            self._resource_identity.session)
+        matches = run_ok and session_ok
+        if state.quarantine:
+            self._quarantined = True
+            raise WorkspaceQuarantineError(
+                _quarantine_message(self._resource_identity.run))
+        if prior is None:
+            if preexisting and not matches:
+                self._enter_quarantine()
+                raise WorkspaceQuarantineError(
+                    _quarantine_message(self._resource_identity.run))
+            if preexisting:
+                return "seed"
+            return "seed"
+        if prior.prepared is True:
+            if not preexisting:
+                raise BackendConfigurationError(
+                    f"the ledger records a prepared PVC for run "
+                    f"{prior.run!r} that is missing; refusing to create a "
+                    "fresh claim over it")
+            if state.prepared and state.generation == prior.prepared_generation:
+                self._ledger_prepared = True
+                self._ledger_generation = state.generation
+                self._prepared_generation = state.generation
+                return "prepared"
+            self._enter_quarantine()
+            raise WorkspaceQuarantineError(
+                _quarantine_message(self._resource_identity.run))
+        if prior.prepared is False:
+            if state.prepared:
+                self._ledger_prepared = True
+                self._ledger_generation = state.generation
+                self._prepared_generation = state.generation
+                self._persist_ledger()
+                return "prepared"
+            if preexisting:
+                if matches and self._baseline_complete():
+                    self._volume.mark_prepared(1)
+                    self._ledger_prepared = True
+                    self._ledger_generation = 1
+                    self._prepared_generation = 1
+                    self._persist_ledger()
+                    return "prepared"
+                self._enter_quarantine()
+                raise WorkspaceQuarantineError(
+                    _quarantine_message(self._resource_identity.run))
+            return "seed"
+        # prior.prepared is None: a schema-v1 entry.
+        if preexisting:
+            if not matches:
+                self._enter_quarantine()
+                raise WorkspaceQuarantineError(
+                    _quarantine_message(self._resource_identity.run))
+            if not state.prepared:
+                self._volume.mark_prepared(0)
+            self._ledger_prepared = True
+            self._ledger_generation = state.generation
+            self._prepared_generation = state.generation
+            self._persist_ledger()
+            return "prepared"
+        return "seed"
+
+    def _baseline_complete(self) -> bool:
+        state = self._volume.state
+        if state is None:
+            return False
+        annotations = state.annotations or {}
+        if annotations.get("fabriek.io/baseline") != "complete":
+            return False
+        labels = state.labels or {}
+        return (
+            labels.get("fabriek.io/run")
+            == normalize(self._resource_identity.run)
+            and labels.get("fabriek.io/session")
+            == normalize(self._resource_identity.session))
+
+    def _abort_prepare(self) -> None:
+        try:
+            self._supervisor.stop()
+        except Exception:
+            pass
+        if self._reference_published:
+            self._reference_published = False
+            try:
+                self._reference.drain()
+                self._reference.delete()
+            except Exception:
+                pass
+        try:
+            self._lease.release()
+        except Exception:
+            pass
+        try:
+            self._guard.release()
+        except Exception:
+            pass
 
     def _record_active_job(self, handle: JobHandle) -> None:
         self._active_job_entry = {
@@ -281,7 +603,7 @@ class KubernetesBackendSession:
             self._persist_ledger()
 
     def _persist_ledger(self) -> None:
-        entry = self._ledger.load(self._identity.run) or LedgerEntry()
+        entry = self._ledger.load(self._resource_identity.run) or LedgerEntry()
         entry.cluster_id = self._cluster_id
         entry.settings_hash = self._settings_hash
         entry.run = self._resource_identity.run
@@ -292,7 +614,11 @@ class KubernetesBackendSession:
         entry.workspace = self._workspace
         entry.export_completed = self._volume.export_completed
         entry.abandoned = self._volume.abandoned
+        entry.adopted = self._adopted
         entry.active_job = dict(self._active_job_entry)
+        entry.prepared = self._ledger_prepared
+        entry.prepared_generation = self._ledger_generation
+        entry.quarantine = self._ledger_quarantine
         entry.policy = {
             "format": self._policy.format,
             "state_dir": self._policy.state_dir,
@@ -306,7 +632,7 @@ class KubernetesBackendSession:
                 for name, entry_steps in self._policy.steps.items()},
         }
         entry.resources = {"all": [self._volume.pvc_name]}
-        entry.updated_at = f"{time.time():.6f}"
+        entry.updated_at = f"{_now():.6f}"
         if not entry.created_at:
             entry.created_at = entry.updated_at
         self._ledger.save(entry)
@@ -321,7 +647,7 @@ class KubernetesBackendSession:
     async def _do_provision(self, command: str,
                             env: Mapping[str, str]) -> None:
         self._require_prepared("provision")
-        self._check_lease()
+        self._fence()
         self._logs.emit("provision_started")
         spec = JobSpec(
             role="provision", command=command, env=dict(env),
@@ -349,7 +675,10 @@ class KubernetesBackendSession:
 
     async def _do_execute(self, request: ExecutionRequest) -> BackendResult:
         self._require_prepared("execute")
-        self._check_lease()
+        if self._cancelled:
+            from fabriek.plugin import BackendCancelledError
+            raise BackendCancelledError("the session was cancelled")
+        self._fence()
         self._status = "executing"
         self._executing = True
         profile = self._catalog.resolve_for_request(
@@ -363,9 +692,13 @@ class KubernetesBackendSession:
             labels={"fabriek.io/profile": profile.name})
         try:
             outcome = await self._jobs.run(spec)
+            if self._cancelled:
+                from fabriek.plugin import BackendCancelledError
+                raise BackendCancelledError("the session was cancelled")
         finally:
             self._executing = False
             self._status = "cancelled" if self._cancelled else "prepared"
+        self._fence()
         return BackendResult(
             exit_code=outcome.exit_code,
             stdout=outcome.stdout,
@@ -410,16 +743,22 @@ class KubernetesBackendSession:
         if not self._prepared:
             return ExportReport(exported=False,
                                 detail="no prepared remote workspace")
-        self._check_lease()
+        self._fence()
         self._logs.emit("export_started")
-        archive = self._transfer.export(self._policy)
-        if archive.size_bytes == 0:
-            self._volume.record_export_completed()
-            self._persist_ledger()
-            self._logs.emit("export_complete", payload={"exported": False})
-            return ExportReport(exported=False, detail="no declared changes")
-        plan = self._mirror.plan(self._workspace, self._policy)
-        report = self._mirror.apply(archive, plan, self._policy)
+        try:
+            archive = self._transfer.export(self._policy)
+            if archive.size_bytes == 0:
+                self._fence()
+                self._volume.record_export_completed()
+                self._persist_ledger()
+                self._logs.emit("export_complete", payload={"exported": False})
+                return ExportReport(exported=False,
+                                    detail="no declared changes")
+            plan = self._mirror.plan(self._workspace, self._policy)
+            report = self._mirror.apply(archive, plan, self._policy)
+        except LeaseLostError:
+            raise
+        self._fence()
         self._volume.record_export_completed()
         self._persist_ledger()
         self._logs.emit("export_complete",
@@ -427,14 +766,17 @@ class KubernetesBackendSession:
         return report
 
     async def cancel(self, reason: str) -> None:
-        self._cancelled = True
-        if self._prepared:
-            try:
-                self._reference.drain()
-            except BackendError:
-                pass
-            await self._jobs.cancel_active(reason)
-        self._status = "cancelled"
+        with self._cancel_lock:
+            self._cancelled = True
+            if self._prepared:
+                try:
+                    self._reference.drain()
+                except LeaseLostError:
+                    raise
+                except BackendError:
+                    pass
+                await self._jobs.cancel_active(reason)
+            self._status = "cancelled"
 
     async def close(self) -> None:
         if self._closed:
@@ -447,8 +789,10 @@ class KubernetesBackendSession:
 
     async def _do_close(self) -> None:
         self._logs.emit("cleanup_started")
+        primary: BaseException | None = None
         try:
             if self._prepared:
+                self._fence()
                 plan = self._cleanup.plan(
                     export_completed=self._volume.export_completed,
                     abandoned=self._volume.abandoned,
@@ -456,6 +800,9 @@ class KubernetesBackendSession:
                     retain=self._settings.workspace_retention == "keep")
                 try:
                     report = self._cleanup.execute(plan)
+                except LeaseLostError:
+                    self._persist_ledger()
+                    raise
                 except BackendError:
                     self._persist_ledger()
                     raise
@@ -470,31 +817,51 @@ class KubernetesBackendSession:
                         "cleanup_complete",
                         payload={"deleted": list(report.deleted)})
             self._status = "closed"
+        except BaseException as exc:
+            primary = exc
+            raise
         finally:
-            try:
-                await self._supervisor.stop()
-            except Exception:
-                pass
+            self._teardown(primary)
+
+    def _teardown(self, primary: BaseException | None) -> None:
+        try:
+            self._supervisor.stop_reference_heartbeat()
+        except Exception:
+            pass
+        lost: LeaseLostError | None = None
+        if self._prepared and self._reference_published:
+            self._reference_published = False
             try:
                 self._reference.drain()
                 self._reference.delete()
+            except LeaseLostError as exc:
+                lost = lost or exc
             except Exception:
                 pass
-            try:
-                self._lease.release()
-            except Exception:
-                pass
-            try:
-                self._profile_supervisor.release()
-            except Exception:
-                pass
-            try:
-                self._guard.release()
-            except Exception:
-                pass
-            self._logs.finish()
+        try:
+            self._supervisor.stop_lease_heartbeat()
+        except Exception:
+            pass
+        try:
+            self._lease.release()
+        except LeaseLostError as exc:
+            lost = lost or exc
+        except Exception:
+            pass
+        try:
+            self._guard.release()
+        except Exception:
+            pass
+        self._logs.finish()
+        if primary is None and lost is not None:
+            raise lost
 
 
 def _renderer():
     from .manifests import ManifestRenderer
     return ManifestRenderer()
+
+
+def _now() -> float:
+    import time
+    return time.time()

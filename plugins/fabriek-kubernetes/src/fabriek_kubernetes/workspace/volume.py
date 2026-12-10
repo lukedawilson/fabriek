@@ -1,7 +1,15 @@
-"""The one per-run ReadWriteOnce claim and its preservation state."""
+"""The one per-run ReadWriteOnce claim and its preservation state.
+
+The claim carries the durable prepared marker and quarantine marker as
+annotations. The ledger is the durable decision record and the annotations are
+the durable marker; the session cross-checks them. ``ensure`` returns a
+``VolumeState`` describing what the annotations say so the prepare path can
+reconcile a crash between the two writes.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from fabriek.plugin import BackendConfigurationError
@@ -13,10 +21,30 @@ from ..settings import KubernetesSettings, validate_workspace_size
 
 _HEADROOM = 256 * 1024 * 1024
 _HEADROOM_FRACTION = 0.25
+_PREPARED = "fabriek.io/prepared"
+_QUARANTINE = "fabriek.io/quarantine"
 
 
 def _parse_quantity(size: str) -> int:
     return validate_workspace_size(size)
+
+
+def _generation(value: str | None) -> int:
+    if value is None:
+        return 0
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+@dataclass(frozen=True)
+class VolumeState:
+    created: bool
+    prepared: bool
+    quarantine: bool
+    generation: int
+    uid: str
 
 
 @dataclass
@@ -37,6 +65,19 @@ class RunVolume:
         if not self.pvc_name:
             self.pvc_name = self.identity.name("pvc")
 
+    @staticmethod
+    def volume_state(pvc: PvcState) -> VolumeState:
+        annotations = pvc.annotations or {}
+        quarantine = _QUARANTINE in annotations
+        prepared = _PREPARED in annotations
+        return VolumeState(
+            created=True,
+            prepared=prepared,
+            quarantine=quarantine,
+            generation=_generation(annotations.get(_PREPARED)),
+            uid=pvc.uid,
+        )
+
     def plan_size(self, estimated_bytes: int) -> str:
         needed = int(estimated_bytes * (1 + _HEADROOM_FRACTION)) + _HEADROOM
         explicit = self.settings.workspace_size
@@ -51,7 +92,7 @@ class RunVolume:
         mib = (needed + (1024 * 1024 - 1)) // (1024 * 1024)
         return f"{max(mib, 1)}Mi"
 
-    def ensure(self, estimated_bytes: int) -> PvcState:
+    def ensure(self, estimated_bytes: int) -> VolumeState:
         size = self.plan_size(estimated_bytes)
         existing = self.gateway.get_pvc(self.pvc_name, self.identity.namespace)
         if existing is not None:
@@ -68,10 +109,24 @@ class RunVolume:
                 self.state = self.gateway.patch_pvc_size(
                     self.pvc_name, self.identity.namespace, size)
             self.phase = "created"
-            return self.state
+            return self.volume_state(self.state)
         manifest = self.renderer.pvc(self.identity, self.settings, size)
         self.state = self.gateway.create_pvc(manifest)
         self.phase = "created"
+        return self.volume_state(self.state)
+
+    def mark_prepared(self, generation: int = 1) -> PvcState:
+        self.state = self.gateway.patch_pvc_metadata(
+            self.pvc_name, self.identity.namespace,
+            {_PREPARED: str(generation)})
+        return self.state
+
+    def mark_quarantine(self, run_id: str) -> PvcState | None:
+        try:
+            self.state = self.gateway.patch_pvc_metadata(
+                self.pvc_name, self.identity.namespace, {_QUARANTINE: run_id})
+        except Exception:
+            return self.state
         return self.state
 
     def mark_workspace_changed(self) -> None:

@@ -13,7 +13,9 @@ from types import MappingProxyType
 
 from fabriek.plugin import BackendCleanupError
 
+from .concurrency.maintenance import Fence
 from .cluster.gateway import ClusterGateway
+from .errors import LeaseLostError
 from .identity import ResourceIdentity
 from .settings import KubernetesSettings
 from .workspace.volume import RunVolume
@@ -40,12 +42,18 @@ class CleanupCoordinator:
                  identity: ResourceIdentity,
                  volume: RunVolume,
                  settings: KubernetesSettings,
-                 logs=None) -> None:
+                 logs=None,
+                 fence: Fence | None = None) -> None:
         self._gateway = gateway
         self._identity = identity
         self._volume = volume
         self._settings = settings
         self._logs = logs
+        self._fence = fence
+
+    def _check_fence(self) -> None:
+        if self._fence is not None:
+            self._fence()
 
     def plan(self, *, export_completed: bool, abandoned: bool,
              workspace_unique: bool, retain: bool = False) -> CleanupPlan:
@@ -83,8 +91,11 @@ class CleanupCoordinator:
         )
         for name, fn in steps:
             try:
+                self._check_fence()
                 fn()
                 deleted.append(name)
+            except LeaseLostError:
+                raise
             except Exception as exc:
                 failures[name] = str(exc)
         if failures:
@@ -97,23 +108,28 @@ class CleanupCoordinator:
     def _delete_jobs(self) -> None:
         selector = self._identity.selector()
         for job in self._gateway.list_jobs(self._identity.namespace, selector):
+            self._check_fence()
             self._gateway.delete_job(job.name, self._identity.namespace)
 
     def _delete_secrets(self) -> None:
         selector = self._identity.selector(role="secret")
         for state in self._gateway.list_secrets(
                 self._identity.namespace, selector):
+            self._check_fence()
             self._gateway.delete_secret(state.name, self._identity.namespace)
 
     def _delete_transfer(self) -> None:
         selector = self._identity.selector(role="transfer")
         for state in self._gateway.list_pods(
                 self._identity.namespace, selector):
+            self._check_fence()
             self._gateway.delete_pod(state.name, self._identity.namespace)
 
     def _delete_network_policy(self) -> None:
+        self._check_fence()
         self._gateway.delete_network_policy(
             self._identity.name("netpol"), self._identity.namespace)
 
     def _delete_pvc(self) -> None:
+        self._check_fence()
         self._volume.delete()

@@ -49,7 +49,7 @@ def test_drain_from_preparing_is_terminal():
         "deleted"
 
 
-def test_renewal_after_delete_recreates():
+def test_renewal_after_delete_does_not_recreate():
     gateway = FakeClusterGateway()
     store = _store(gateway)
     store.publish()
@@ -57,9 +57,9 @@ def test_renewal_after_delete_recreates():
     store.delete()
     with pytest.raises(BackendExecutionError):
         store.renew()
-    store.recreate()
-    assert gateway.get_config_map(store._name(), "fabriek").data["state"] == \
-        "active"
+    # The reference heartbeat must never recreate a missing ConfigMap; a later
+    # prepare re-publishes it under the profile Lease instead.
+    assert gateway.get_config_map(store._name(), "fabriek") is None
 
 
 def test_ttl_expiry_is_not_live():

@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 
+from fabriek_kubernetes.errors import LeaseConflictError, ReferenceConflictError
 from fabriek_kubernetes.cluster.gateway import (
     ConfigMapState,
     ContainerStatus,
@@ -24,6 +25,17 @@ from fabriek_kubernetes.cluster.gateway import (
     PodState,
     ResourceState,
 )
+
+
+def _locked(method):
+    """Serialize a gateway method against the heartbeat threads."""
+
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    wrapper.__name__ = getattr(method, "__name__", "locked")
+    return wrapper
 
 
 def _matches(labels: dict, selector: str) -> bool:
@@ -111,6 +123,7 @@ class FakeClusterGateway:
         self.storage_class_expandable = True
         self.calls: list[tuple[str, tuple]] = []
         self.namespace = "fabriek"
+        self._lock = threading.RLock()
 
     def _record(self, name, *args):
         self.calls.append((name, args))
@@ -142,14 +155,34 @@ class FakeClusterGateway:
     def create_pvc(self, manifest):
         name = manifest["metadata"]["name"]
         spec = manifest["spec"]
+        meta = manifest["metadata"]
         state = PvcState(
-            name=name, namespace=manifest["metadata"]["namespace"],
+            name=name, namespace=meta["namespace"],
             requested_size=spec["resources"]["requests"]["storage"],
             bound_size=spec["resources"]["requests"]["storage"],
-            phase="Bound", storage_class=spec.get("storageClassName", ""))
+            phase="Bound", storage_class=spec.get("storageClassName", ""),
+            uid=f"uid-{name}", labels=dict(meta.get("labels", {})),
+            annotations=dict(meta.get("annotations", {})))
         self.pvcs[name] = state
         self._record("create_pvc", name)
         return state
+
+    def list_pvcs(self, namespace, selector):
+        return tuple(state for state in self.pvcs.values()
+                     if _matches(dict(state.labels), selector))
+
+    def patch_pvc_metadata(self, name, namespace, annotations,
+                           resource_version=None):
+        state = self.pvcs[name]
+        updated = PvcState(
+            name=state.name, namespace=state.namespace,
+            requested_size=state.requested_size, bound_size=state.bound_size,
+            phase=state.phase, storage_class=state.storage_class,
+            uid=state.uid, labels=dict(state.labels),
+            annotations={**dict(state.annotations), **dict(annotations)})
+        self.pvcs[name] = updated
+        self._record("patch_pvc_metadata", name)
+        return updated
 
     def get_pvc(self, name, namespace):
         return self.pvcs.get(name)
@@ -158,7 +191,9 @@ class FakeClusterGateway:
         state = self.pvcs[name]
         updated = PvcState(name=state.name, namespace=state.namespace,
                            requested_size=size, bound_size=size,
-                           phase="Bound", storage_class=state.storage_class)
+                           phase="Bound", storage_class=state.storage_class,
+                           uid=state.uid, labels=dict(state.labels),
+                           annotations=dict(state.annotations))
         self.pvcs[name] = updated
         return updated
 
@@ -180,6 +215,7 @@ class FakeClusterGateway:
             name=job.pod_name, namespace=job.namespace, phase="Running")
         self._record("create_job", name, command)
 
+    @_locked
     def get_job(self, name, namespace):
         job = self.jobs.get(name)
         if job is None:
@@ -193,6 +229,7 @@ class FakeClusterGateway:
                         succeeded=succeeded, failed=failed,
                         pod_name=job.pod_name)
 
+    @_locked
     def list_jobs(self, namespace, selector):
         out = []
         for job in self.jobs.values():
@@ -202,6 +239,7 @@ class FakeClusterGateway:
                     out.append(state)
         return tuple(out)
 
+    @_locked
     def delete_job(self, name, namespace, *, propagation="Foreground"):
         job = self.jobs.pop(name, None)
         if job is not None:
@@ -229,6 +267,7 @@ class FakeClusterGateway:
                     reason=None if job.exit_code == 0 else "Error"),))
         return self.pods.get(name)
 
+    @_locked
     def list_pods(self, namespace, selector):
         out = []
         for name, state in self.pods.items():
@@ -241,6 +280,7 @@ class FakeClusterGateway:
                 out.append(self.get_pod(name, namespace) or state)
         return tuple(out)
 
+    @_locked
     def delete_pod(self, name, namespace):
         self.pods.pop(name, None)
         self.pod_labels.pop(name, None)
@@ -274,6 +314,7 @@ class FakeClusterGateway:
         self.network_policies.pop(name, None)
         self._record("delete_network_policy", name)
 
+    @_locked
     def apply_config_map(self, manifest):
         meta = manifest["metadata"]
         self.config_maps[meta["name"]] = ConfigMapState(
@@ -281,18 +322,25 @@ class FakeClusterGateway:
             data=dict(manifest.get("data", {})),
             labels=dict(meta.get("labels", {})))
 
+    @_locked
     def get_config_map(self, name, namespace):
         return self.config_maps.get(name)
 
+    @_locked
     def patch_config_map(self, name, namespace, patch, resource_version):
         state = self.config_maps[name]
+        if resource_version is not None and \
+                state.resource_version != resource_version:
+            raise ReferenceConflictError("configmap resourceVersion conflict")
         data = dict(state.data)
         data.update(patch.get("data", {}))
-        updated = ConfigMapState(name=name, resource_version="2", data=data,
-                                 labels=state.labels)
+        updated = ConfigMapState(
+            name=name, resource_version=str(int(state.resource_version) + 1),
+            data=data, labels=state.labels)
         self.config_maps[name] = updated
         return updated
 
+    @_locked
     def delete_config_map(self, name, namespace, resource_version=None):
         self.config_maps.pop(name, None)
 
@@ -325,6 +373,7 @@ class FakeClusterGateway:
         self.secrets[manifest["metadata"]["name"]] = manifest
         self._record("create_secret", manifest["metadata"]["name"])
 
+    @_locked
     def list_secrets(self, namespace, selector):
         out = []
         for name, manifest in self.secrets.items():
@@ -334,33 +383,39 @@ class FakeClusterGateway:
                                          labels=labels))
         return tuple(out)
 
+    @_locked
     def delete_secret(self, name, namespace):
         self.secrets.pop(name, None)
         self._record("delete_secret", name)
 
     # leases
+    @_locked
     def create_lease(self, manifest):
         name = manifest["metadata"]["name"]
+        if name in self.leases:
+            raise LeaseConflictError("lease already exists")
         spec = manifest["spec"]
         state = LeaseState(
             name=name, resource_version="1",
             holder_identity=spec.get("holderIdentity", ""),
             renew_time=str(spec.get("renewTime", "")),
             lease_duration_seconds=int(spec.get("leaseDurationSeconds", 0)),
-            labels=dict(manifest["metadata"].get("labels", {})))
+            labels=dict(manifest["metadata"].get("labels", {})),
+            annotations=dict(manifest["metadata"].get("annotations", {})))
         self.leases[name] = {"state": state, "manifest": manifest}
         self._record("create_lease", name)
         return state
 
+    @_locked
     def get_lease(self, name, namespace):
         entry = self.leases.get(name)
         return entry["state"] if entry else None
 
+    @_locked
     def update_lease(self, name, namespace, manifest, resource_version):
         entry = self.leases.get(name)
         if entry is None or entry["state"].resource_version != resource_version:
-            from fabriek.plugin import BackendExecutionError
-            raise BackendExecutionError("lease resourceVersion conflict")
+            raise LeaseConflictError("lease resourceVersion conflict")
         spec = manifest["spec"]
         state = LeaseState(
             name=name,
@@ -368,10 +423,12 @@ class FakeClusterGateway:
             holder_identity=spec.get("holderIdentity", ""),
             renew_time=str(spec.get("renewTime", "")),
             lease_duration_seconds=int(spec.get("leaseDurationSeconds", 0)),
-            labels=dict(manifest["metadata"].get("labels", {})))
+            labels=dict(manifest["metadata"].get("labels", {})),
+            annotations=dict(manifest["metadata"].get("annotations", {})))
         self.leases[name] = {"state": state, "manifest": manifest}
         return state
 
+    @_locked
     def delete_lease(self, name, namespace, resource_version):
         entry = self.leases.get(name)
         if entry and entry["state"].resource_version == resource_version:

@@ -7,6 +7,10 @@ import time
 
 from fabriek_kubernetes.concurrency.keys import RunKey
 from fabriek_kubernetes.concurrency.lease import LeaseGuard
+from fabriek_kubernetes.concurrency.maintenance import (
+    LeaseHeartbeat,
+    ReferenceHeartbeat,
+)
 from fabriek_kubernetes.concurrency.references import RunReferenceStore
 from fabriek_kubernetes.concurrency.supervisor import CommandQueue, RunSupervisor
 from fabriek_kubernetes.settings import LeaseSettings
@@ -56,6 +60,7 @@ def test_command_queue_surfaces_failure():
 
 
 def test_long_operation_keeps_lease_and_reference_alive():
+    import threading
     settings = LeaseSettings(duration_seconds=30, renew_seconds=0.05,
                              acquire_timeout_seconds=5)
 
@@ -69,14 +74,21 @@ def test_long_operation_keeps_lease_and_reference_alive():
                                       settings)
         reference.publish()
         reference.activate()
-        supervisor = RunSupervisor(lease, reference,
-                                   settings.renew_seconds)
-        supervisor.start()
+        lease_lost = threading.Event()
+        reference_lost = threading.Event()
+        supervisor = RunSupervisor(
+            CommandQueue(),
+            LeaseHeartbeat(lease, settings.renew_seconds, lease_lost),
+            ReferenceHeartbeat(reference, settings.renew_seconds,
+                               reference_lost),
+            lease_lost, reference_lost)
+        supervisor.start_lease_heartbeat()
+        supervisor.start_reference_heartbeat()
         before = gateway.get_lease(key.lease_name(), "fabriek").renew_time
         await asyncio.sleep(0.25)
         after = gateway.get_lease(key.lease_name(), "fabriek").renew_time
-        await supervisor.stop()
-        return before, after, supervisor.lease_lost
+        supervisor.stop()
+        return before, after, lease_lost.is_set()
 
     before, after, lost = asyncio.run(scenario())
     assert lost is False
