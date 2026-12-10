@@ -1,6 +1,6 @@
 # Per-run fanout environment - Plan
 
-> **Status: READY**
+> **Status: COMPLETED**
 
 **Goal:** Add an immutable per-run environment mapping to the public fanout API so concurrent meta-orchestrator phases can give each child its own document root and other consumer-specific values without mutating the fabriek process environment.
 
