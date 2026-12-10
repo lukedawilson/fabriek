@@ -76,10 +76,12 @@ Text alternative:
 8. `open` decodes `metadata["workspace_policy"]`. A non-empty workspace with no
    policy or a malformed policy fails with `BackendConfigurationError`. Only the
    empty conformance workspace resolves to an empty policy.
-9. `open` builds `ResourceIdentity` from the workspace, pipeline path,
-   namespace, optional `run_scope`, and fresh run and session identifiers.
-10. `open` reads the recovery ledger for the scope without creating, adopting,
-    or deleting resources. Adoption and reaping happen under the scope lock in
+9. `open` builds `ResourceIdentity` from the run ID (the checkpoint thread ID
+   from `BackendOpenRequest.run_id`), the namespace, a fresh session identifier,
+   and the entry identity. The workspace path and pipeline path are not lock
+   keys; a resumed run reuses the run ID.
+10. `open` reads the recovery ledger by run ID without creating, adopting, or
+    deleting resources. Adoption and reaping happen under the run Lease in
     `prepare`.
 11. The session exposes its ordered log stream immediately. Fabriek checks the
     stream before prepare or execute; a session without it fails loudly.
@@ -95,8 +97,8 @@ seed over the adopted claim. It never uses a second plugin-owned exclusion list.
 flowchart TD
     P0[prepare] --> P1{Already prepared in this session}
     P1 -- Yes --> P2[Return the same PreparedWorkspace]
-    P1 -- No --> P3[Acquire scope lock and refresh ledger]
-    P3 --> P4{Prior ledger state for the scope}
+    P1 -- No --> P3[Acquire run Lease and refresh ledger]
+    P3 --> P4{Prior ledger state for the run}
     P4 -- Active Job for the same work --> P5[Attach to the existing Job and do not create a second]
     P4 -- Preserved PVC without an active Job --> P5a[Fail loudly, preserve the PVC, direct the operator to export or abandon]
     P4 -- Export completed or abandoned, cleanup pending --> P4b[Reap full identity resources within the orphan bound]
@@ -124,12 +126,15 @@ Text alternative:
 1. A repeated `prepare` on the same session returns the same
    `PreparedWorkspace` with the local workspace as its root, without creating a
    second PVC or seeding twice.
-2. The session acquires the scope lock. A live process holding the same scope
-   fails loudly rather than sharing it. The lock is a persistent POSIX advisory
-   lock (`fcntl.flock`) held by an open descriptor; the OS releases it when the
-   process exits, so no dead-owner reclamation is needed and the file is never
-   unlinked.
-3. If the ledger records an active Job for the same scope, step, and job role,
+2. The session acquires the run Lease and the local workspace guard. A live
+   process holding the same run ID fails loudly rather than sharing it. The
+   Lease is a `coordination.k8s.io/v1` Lease in the operator namespace. A
+   holder that stops renewing is not cleared or deleted by the API;
+   `LeaseGuard` detects expiry from `renewTime` plus `leaseDurationSeconds`
+   and takes over with a `resourceVersion` compare-and-swap. The local
+   workspace guard is a same-machine advisory lock keyed by the workspace path;
+   it prevents two local processes from mutating one checkout.
+3. If the ledger records an active Job for the same run, step, and job role,
    the session attaches to that Job using the ledger's recorded run and session
    identity, keeps its PVC and policy, and does not create a second Job or
    relabel adopted resources. Any other mismatch fails loudly and preserves.
@@ -163,9 +168,10 @@ Text alternative:
 9. The session applies one per-run NetworkPolicy. Ingress is deny-all. Egress
    denies by default, allows DNS to the cluster DNS pods, and allows only the
    selected profile's proxy and port.
-10. The session ensures one trusted egress proxy Deployment, Service, and
-    ConfigMap for the selected profile. Proxy resources are profile-scoped and
-    are not owned by the run.
+10. Under the profile Lease, the session publishes the run reference and
+    ensures one trusted egress proxy Deployment, Service, and ConfigMap for the
+    selected profile. Proxy resources are profile-scoped and are not owned by
+    the run; prune checks live references, held run Leases, and active Jobs.
 11. The session creates one transfer pod with `role=transfer`, the restricted
     security context, and no service-account token. It streams the tar archive to
     `tar -x` inside the pod.
@@ -402,10 +408,10 @@ Text alternative:
    3. Transfer pods.
    4. Run NetworkPolicy.
    5. PVC.
-   Every deletion uses the full scope, run, session, and role selector. For an
+   Every deletion uses the full run, session, and role selector. For an
    adopted set, the selector is the ledger identity; for resources created by
    this session, it is the current identity. The two full selectors are never
-   combined into a scope-only selector.
+   combined into a label-only selector.
 6. When deletion is not allowed, the session preserves the entire run resource
    set: PVC, Jobs, pods, per-execution Secrets, transfer pods, and the run
    NetworkPolicy. It records the preservation, PVC name, workspace policy, and
@@ -416,10 +422,11 @@ Text alternative:
    resource and reason. The original run failure or success is not overwritten.
 9. Proxy resources are excluded from the close plan because they are
    profile-scoped and may be shared by other runs.
-10. The session releases the scope lock after recording cleanup or preservation,
+10. The session marks its run reference draining, releases the local workspace
+    guard, and releases the run Lease after recording cleanup or preservation,
     including when cleanup fails. A preserved resource set remains discoverable
     through the ledger, and a later operator export or abandonment reacquires
-    the lock.
+    the Lease.
 
 ## Cancellation Flow
 
@@ -454,7 +461,7 @@ Text alternative:
 5. If the local process survives, Fabriek runs the final export and then
    `close`. A successful export permits cleanup; a failed or absent export
    preserves the run resource set.
-6. If the local process is killed, the next attempt in the same scope reads the
+6. If the local process is killed, the next attempt with the same run ID reads the
    ledger and uses the orphan path. The preserved PVC is never deleted merely
    because no process is currently attached.
 
@@ -465,10 +472,10 @@ is already active.
 
 ```mermaid
 flowchart TD
-    R0[New attempt in the same scope] --> R1{Scope lock held by a live process}
-    R1 -- Yes --> R2[Fail loudly and do not share the scope]
+    R0[New attempt with the same run ID] --> R1{Run Lease held by a live process}
+    R1 -- Yes --> R2[Fail loudly and do not share the run ID]
     R1 -- No --> R3[Read the recovery ledger]
-    R3 --> R4{Ledger entry for this scope}
+    R3 --> R4{Ledger entry for this run}
     R4 -- Yes --> R5[Adopt the recorded identity, PVC, policy, and active Job]
     R4 -- No --> R6[List full identity resources older than the grace period]
     R5 --> R7{Same work already active}
@@ -483,11 +490,15 @@ flowchart TD
 
 Text alternative:
 
-1. A new attempt computes the same scope from workspace, pipeline path,
-   namespace, and optional `run_scope`.
-2. If a live process holds the scope lock, the new attempt fails loudly. It does
-   not share the scope or delete the other process's resources.
-3. The attempt reads the plugin-local ledger. If an entry exists, it adopts the
+1. A new attempt uses the run ID from `BackendOpenRequest.run_id` (the
+   checkpoint thread ID). A resumed run reuses the same run ID; a fresh run gets
+   a new thread ID.
+2. If a live process holds the run Lease, the new attempt fails loudly. The
+   Kubernetes Lease is the cross-machine authority. A same-machine local
+   workspace guard keyed by the workspace path prevents two local processes from
+   mutating one checkout; it is not the cross-machine authority. The new attempt
+   does not delete the other process's resources.
+3. The attempt reads the plugin-local ledger by run ID. If an entry exists, it adopts the
    recorded resource identity, PVC, workspace policy, resource names, and active
    Job. Adopted resources keep the ledger's run and session labels; the new
    attempt never relabels them.
@@ -503,7 +514,7 @@ Text alternative:
 7. Without a successful export or abandonment, the attempt preserves the PVC
    and the run resource set. It records the preservation and exposes the
    operator export and abandon commands.
-8. Without a ledger, the reaper lists only resources matching the full scope,
+8. Without a ledger, the reaper lists only resources matching the full run,
    run, session, and management labels, older than the orphan grace period. It
    may reap resources that cannot hold workspace state, but it preserves the PVC
    and any resource whose export state is unknown. It never deletes a PVC that
@@ -522,7 +533,7 @@ local parent and local view model remain authoritative.
 ```mermaid
 flowchart TD
     F0[Local fanout invocation] --> F1[Resolve one backend for the invocation]
-    F1 --> F2[Local parent creates entry worktrees and child processes]
+    F1 --> F2[Local parent creates or reuses entry worktrees and child processes]
     F2 --> F3[Child entry A]
     F2 --> F4[Child entry B]
     F3 --> F5[Session A with own run, PVC, Jobs, logs, cleanup]
@@ -543,10 +554,9 @@ Text alternative:
 1. The local fanout parent resolves one backend selection for the whole
    invocation and passes the same selection to every child. Mixed-backend
    fanout is out of scope.
-2. The parent creates one worktree and one child process per entry.
+2. The parent creates or reuses one worktree and one child process per entry.
 3. Each child opens exactly one session. Each entry has its own run id, session
-   id, scope, PVC, labelled Jobs, log stream, retry accounting, and cleanup
-   scope.
+   id, PVC, labelled Jobs, log stream, retry accounting, and cleanup set.
 4. One child failure does not stop sibling entries. The parent aggregates the
    per-entry facts and continues the siblings unless the operator cancels the
    fanout.
@@ -555,7 +565,7 @@ Text alternative:
    cancellation and close rules.
 6. The local fanout aggregate and landing page remain the view. There is no
    cluster fanout parent, cluster run store, or cluster-served page.
-7. Because entry scopes differ, cleanup for one entry can never match another
+7. Because entry run IDs differ, cleanup for one entry can never match another
    entry's resources.
 
 ## Egress Apply Flow
@@ -620,7 +630,7 @@ Text alternative:
 | Prepare | PVC too small or storage class cannot expand | `BackendConfigurationError` | Claim deleted if no Job started; local workspace untouched |
 | Prepare | NetworkPolicy or proxy cannot be applied | `BackendConfigurationError` or `BackendExecutionError` | Pre-Job run resources deleted where safe; local workspace untouched |
 | Prepare | Seed transfer fails or archive is invalid | `BackendExecutionError` | Transfer pod and half seed deleted; PVC copy deleted if no Job started |
-| Prepare | Preserved PVC with no active Job for the scope | `BackendExecutionError` naming export and abandon | Preserved claim and labelled resources untouched; final export reports no prepared workspace |
+| Prepare | Preserved PVC with no active Job for the run | `BackendExecutionError` naming export and abandon | Preserved claim and labelled resources untouched; final export reports no prepared workspace |
 | Provision | Setup Job fails or deadline expires | `BackendExecutionError` | Job and Secret remain labelled; preservation applies at close |
 | Execute | Command exits nonzero | `BackendResult` with the nonzero exit code | PVC preserved; engine decides retry or fail |
 | Execute | Job deadline | `BackendResult(exit_code=None, timed_out=True)` | PVC preserved; engine fails the step |
@@ -705,7 +715,7 @@ starts a second UI.
 5. A Job start always resets the successful-export record, regardless of
    whether the Job later succeeds, fails, times out, or is cancelled.
 6. Fanout entries never share a session, claim, gateway, log stream, or cleanup
-   scope.
+   set.
 
 ## Interpretation Notes
 
@@ -729,8 +739,8 @@ starts a second UI.
 4. **Cross-process re-adoption uses two identities.** A later process has fresh
    run and session ids. When it adopts an active Job, it uses the ledger's
    recorded identity for that adopted resource set and its own identity for any
-   new resources. Cleanup tracks both full identity sets and never matches by
-   scope alone. A new process never relabels adopted resources.
+   new resources. Cleanup tracks both full identity sets and never matches by a
+   shared label alone. A new process never relabels adopted resources.
 5. **Partial local writes.** The mirror validates the whole archive into staging
    before applying any file. Per-file writes are atomic. If a later write fails,
    the export raises and never reports success; already-replaced files remain

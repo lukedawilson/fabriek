@@ -94,7 +94,7 @@
 
 ### Scope boundary
 
-- **FR-15.43** The first release shall be topology B only: local operator, local fanout parent, local viz, local run store authoritative, and a single operator.
+- **FR-15.43** The first release shall be topology B only: local operator, local fanout parent, local viz, local run store authoritative, and a single operator role across one or more machines. The run Lease is the cross-machine authority; the local workspace guard is same-machine only.
 - **FR-15.44** Cloud fanout, cloud-served viz, a hosted service, multi-tenancy, topology A, and a remote durable queue are out of scope for this unit.
 - **FR-15.45** The existing Docker default journey, pipeline format, local fanout, and local viz behavior shall remain unchanged.
 

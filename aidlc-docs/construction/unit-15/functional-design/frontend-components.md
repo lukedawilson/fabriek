@@ -136,10 +136,10 @@ components and are not registered with Fabriek.
 | Command | Purpose | Surface |
 |---|---|---|
 | `doctor` | Check kubeconfig, namespace, PSA labels, service account, storage class, NetworkPolicy capability, image pull access, and version matrix | Terminal pass or fail lines |
-| `orphans list` | List labelled resources from an interrupted scope | Terminal table |
+| `orphans list` | List labelled resources from an interrupted run or fanout entry | Terminal table |
 | `workspace export` | Re-adopt a preserved PVC, export it, then delete the preserved run resources | Terminal progress and result |
 | `workspace abandon` | Record explicit abandonment and delete the preserved run resources without an export | Terminal confirmation and result |
-| `egress prune` | Remove proxy resources no configured profile references | Terminal result |
+| `egress prune` | Remove a proxy only when no live run reference names the profile and no run Lease is held | Terminal result |
 
 The CLI reports resource names, namespaces, and reasons. It never prints a
 kubeconfig body, token, certificate, key, command text, or step environment

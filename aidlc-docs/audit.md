@@ -2880,3 +2880,25 @@ Created `aidlc-docs/construction/unit-15/nfr-requirements/nfr-requirements.md` a
 **User input**: "Triage the review comments behind https://github.com/lukedawilson/fabriek/pull/48#pullrequestreview-6238270687 --auto, present the findings and a recommendation for each, then fix what the user approves. Push the fixes to the PR branch, reply to every processed thread, and resolve Copilot threads only."
 
 **Decision**: Applied all ten review findings. The Stage Review Gate now covers Reverse Engineering, Requirements Analysis, User Stories, Workflow Planning, Application Design, Units Generation, Functional Design, NFR Requirements, NFR Design, Infrastructure Design, Code Generation, and Build and Test. Critical and High risk use separate domain and adversarial review artifacts. Requirements Analysis uses draft requirements and a provisional risk. Pre-extension units record an explicit N/A applicability decision instead of being blocked. Keep it DRY performs the common gate checks in its existing reuse review. The root-cause-analysis command adds a Phase 4 approval checkpoint for investigation-only requests. The unit-15 code generation plan moves kind integration into a separate credential-free CI job while keeping AKS and fanout as manual release evidence. The unit-15 functional design makes the provision mount policy explicit: every non-empty setup Job mounts the run PVC read-write because the public provision contract carries no mount declaration. The S-15-01 spike no longer claims external egress denial without a baseline. No code, commit, push, or merge was performed by this audit step.
+
+## AIDLC Concurrency/TLA+ Gate extension
+
+- **Timestamp**: 2026-12-09
+- **User input**: "agree with all three recommendations, stack it on the PR"
+- **Decision**: added a two-stage concurrency/TLA+ gate. Application Design records a `## Concurrency surface` section. Functional Design creates `concurrency-analysis.md`, requires an explicit run, defer, or not-applicable decision, and invokes `/verify-fsm --advisory --design` when run is chosen. FINDING is blocking; UNVERIFIED is blocking unless the user accepts the risk with an owner and follow-up. The `/verify-fsm` command now accepts `.md` design documents and `--design`.
+- **Files**: `extensions/design/concurrency-tla/concurrency-tla.md`, `aidlc-docs/construction/concurrency-analysis-template.md`, application-design and functional-design stage rules, core workflow, process overview, terminology, welcome message, workflow planning, stage-review profiles, `aidlc-docs/aidlc-state.md`, `.opencode/commands/verify-fsm.md`, and the contract test.
+- **Status**: implemented; no production code changed.
+
+## Unit-15 code generation plan amendment - thread-ID concurrency model
+
+**Timestamp**: 2026-12-10T00:00:00Z
+**User input**: "Now continue with the k8s planning"
+
+**Decision**: Amended the unit-15 code-generation plan to the checkpoint thread ID from `BackendOpenRequest.run_id`. The run Lease key is `(cluster_id, namespace, run_id)`; the profile Lease key is `(cluster_id, namespace, profile_label)`; the local workspace guard is same-machine only; run references are ConfigMaps with a TTL and background renewal; prune checks live references, held run Leases, and active Jobs. Removed `run_scope`, `compute_scope`, `workspace_hash`, `fabriek.io/scope`, `active_profiles`, `owner_pid`, and the local scope-lock authority. Folded the refactor into Step 10A and removed `planning-docs/096-unit-15-concurrency-model.md`. The no-local-lock TLA model passed at 183 states generated, 102 distinct, depth 28. The amended plan records that Step 10A requires explicit approval before generation. No plugin code, commit, push, or merge was performed.
+
+## Unit-15 Code Generation Part 2 plan approval - Step 10A
+
+**Timestamp**: 2026-12-10T00:00:00Z
+**User input**: "Approve Step 10A (Recommended)"
+
+**Decision**: The amended unit-15 code-generation plan, including Step 10A concurrency and lifecycle refactor, is approved for Code Generation Part 2. Step 10A is the next implementation step. Implementation remains delegated to the Fabriek dev loop. No plugin code, commit, push, or merge was performed by this approval step.

@@ -115,7 +115,7 @@ provider/session contract.
 `KubernetesBackendProvider` is the only provider. It opens one
 `KubernetesBackendSession` for each run. The session owns the Kubernetes client,
 namespace, PVC, Jobs, transfer handles, log stream, export state, recovery
-ledger entry, and cleanup scope. The shared engine owns traversal, retries,
+ledger entry, and cleanup set. The shared engine owns traversal, retries,
 verdicts, routing, run state, fanout grouping, and the view model. The session
 never decides whether a step passed or whether to retry.
 
@@ -126,8 +126,8 @@ never decides whether a step passed or whether to retry.
 `storage_class`, `image`, and `transfer_image`. Optional keys cover context,
 workspace size, workspace mount path, service account, image pull secrets,
 resource requests and limits, timeout bounds, egress profile and profiles,
-proxy image and port, workspace retention, commit archive, run scope, and
-labels.
+proxy image and port, workspace retention, commit archive, and labels. The
+run identity is the engine checkpoint thread ID, not a `backend_config` key.
 
 The plugin validates the configuration, loads the Kubernetes client, and owns
 authentication and credential lifetime. It never merges `os.environ`, never
@@ -256,19 +256,21 @@ emission.
 the workspace. The subsequent close applies the preservation rule: when the
 workspace may hold unique changes and no export has completed, the run resource
 set is preserved until export or abandonment. Every Job, pod, PVC,
-NetworkPolicy, proxy, Secret, transfer pod, and ConfigMap carries scope, run,
-session, entry, and role labels.
+NetworkPolicy, proxy, Secret, transfer pod, and ConfigMap carries run, session,
+entry, and role labels.
 
-The plugin keeps a small recovery ledger under the state dir, keyed by a stable
-scope hash of workspace, pipeline, namespace, and optional operator run scope.
-The ledger records resource names, the PVC, the workspace policy, export state,
-abandonment state, and the owning process. A scope lock prevents two concurrent
-runs from sharing a scope. A later attempt adopts an active Job instead of
-creating a second one, reaps completed resources, and preserves a PVC until
-export or abandonment.
+The plugin keeps a small recovery ledger under the state dir, keyed by the run
+ID (the checkpoint thread ID from `BackendOpenRequest.run_id`). The ledger
+records schema version, cluster identity, settings hash, resource names, the
+PVC, the workspace policy, export state, and abandonment state. A Kubernetes
+run Lease prevents two concurrent processes from executing the same run ID; a
+same-machine local workspace guard keyed by the workspace path prevents two
+local processes from mutating one checkout. A later attempt adopts an active
+Job instead of creating a second one, reaps completed resources, and preserves
+a PVC until export or abandonment.
 
-Cleanup deletes only resources matching the full scope, run, and session
-identity. A scope-only selector is never used for deletion. Cleanup failures
+Cleanup deletes only resources matching the full run and session
+identity. A label-only selector is never used for deletion. Cleanup failures
 are aggregated into `BackendCleanupError` without overwriting the original run
 outcome.
 
@@ -277,7 +279,7 @@ outcome.
 The local fanout parent selects one backend for the whole invocation and passes
 it to every child. Each child process opens exactly one
 `KubernetesBackendSession`; each entry has its own run, session, PVC, Jobs, log
-stream, retry accounting, and cleanup scope. One child failure does not stop
+stream, retry accounting, and cleanup set. One child failure does not stop
 siblings unless the operator cancels the fanout. The local fanout aggregate and
 landing page remain the view. There is no cluster fanout parent and no
 cluster-served page.
@@ -331,7 +333,7 @@ Rules:
 
 | Public call | Kubernetes work | Result |
 |---|---|---|
-| `prepare` | Lock scope, ensure PVC, apply NetworkPolicy, ensure proxy, seed PVC | `PreparedWorkspace(root=<local workspace>)` |
+| `prepare` | Acquire run Lease and local workspace guard, ensure PVC, apply NetworkPolicy, publish run reference under profile Lease, ensure proxy, seed PVC | `PreparedWorkspace(root=<local workspace>)` |
 | `provision` | One setup Job on the PVC, run egress profile, bounded wait | `None` or a loud failure |
 | `execute` | One Job, log pump, terminal wait, pod result | `BackendResult` with exit code, output, duration, timeout, workspace flag |
 | `export` | Transfer pod, tar out, validate, mirror declared paths | `ExportReport(exported=...)` |
@@ -425,9 +427,9 @@ deployment.
    NetworkPolicy remain for recovery.
 4. The recovery ledger keeps the resource names, PVC name, and workspace
    policy.
-5. A later attempt in the same scope reads the ledger. It adopts an active Job
-   for the same work instead of creating a second one.
-6. Without a ledger, the reaper lists only full-scope resources older than the
+5. A later attempt with the same run ID reads the ledger. It adopts an active
+   Job for the same work instead of creating a second one.
+6. Without a ledger, the reaper lists only full run resources older than the
    orphan grace period and never deletes a PVC that may hold unexported
    changes.
 7. `close` deletes run resources only when `RunVolume.can_delete` is true: no
@@ -444,7 +446,7 @@ deployment.
 - One backend for the whole fanout invocation. The local parent resolves the
   backend once and passes `--backend kubernetes` to each child.
 - One child process per entry. Each child opens one session with its own run id,
-  session id, scope, PVC, Jobs, logs, retry accounting, and cleanup.
+  session id, PVC, Jobs, logs, retry accounting, and cleanup.
 - Entry failure does not stop siblings unless the operator cancels the fanout.
 - Mixed-backend fanout is out of scope.
 - The local fanout aggregate and landing page are the view. No cluster fanout
@@ -482,8 +484,8 @@ loudly and names its supported Fabriek range.
 | What does `close` do when `workspace_export` is absent? | It preserves the run resource set because no export can have completed. | D8, FR-15.12 |
 | Why is `PreparedWorkspace.root` the local workspace? | The engine uses it as the sandbox cwd. The plugin maps any path under it to the PVC mount, so step commands and agent terminal calls resolve correctly. | D4, execution model |
 | How are step environment values kept out of Job manifests? | A per-execution Secret is referenced with `envFrom` and deleted with the Job. Command text is container args, never a label or annotation. | D7, security boundary |
-| Are egress proxy resources deleted by a run close? | No. They are profile-scoped and shared by runs using the same profile. The CLI prunes unused profiles. | D10, FR-15.33 |
-| How is a fanout entry's session separated? | Each entry is a separate child process with its own worktree, scope hash, run id, session id, PVC, and labels. | D13, FR-15.34 |
+| Are egress proxy resources deleted by a run close? | No. They are profile-scoped and shared by runs using the same profile. The CLI prunes a profile only when no live run reference names it and no run Lease is held, checking references, held run Leases, and active Jobs. | D10, FR-15.33 |
+| How is a fanout entry's session separated? | Each entry is a separate child process with its own run id, session id, PVC, and labels; fanout creates or reuses a worktree for the entry. | D13, FR-15.34 |
 | What happens when the conformance seam runs on an empty workspace? | The empty workspace has no files to seed, so an absent policy resolves to an empty policy. This is the only allowed empty case; a non-empty workspace without a policy fails loudly. | D9, conformance |
 
 ## Verification and release
