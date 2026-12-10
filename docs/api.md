@@ -54,6 +54,7 @@ run.close()
 | `open_browser` | `False` | Browser behaviour (see below). |
 | `keep_alive` | `False` | Keep the phase page serving until `close()`. |
 | `fanout_id` | `None` | Explicit id; `None` allocates a process-unique id. |
+| `env` | `None` | Immutable per-run environment applied to this phase's child processes only. |
 
 `open_browser` has three behaviours:
 
@@ -110,6 +111,30 @@ installs a SIGTERM handler that cancels the run and exits like a SIGTERM.
 different env files in one process are therefore unsupported: use one env
 file per process. A later phase with a different file does not replace values
 that are already set.
+
+## Per-run environment
+
+`env` gives one phase its own environment mapping for the child processes it
+spawns. Keys and values must be strings, an empty mapping normalizes to
+`None`, and the mapping is frozen at construction, so a later change to the
+caller's dict does not affect the phase. It never writes `os.environ`, so
+concurrent phases in one process can each carry different values.
+
+- **Child-only.** Values reach each repo child process and, through it, the
+  entry grandchildren that child spawns. They do not reach fabriek's own
+  process environment. The mapping is not consulted by manifest `${VAR}`
+  expansion, which reads `os.environ` before any child starts.
+- **Precedence.** A child's environment starts from the parent environment,
+  then applies `env`, then sets the fanout protocol variables. The protocol
+  variables always win, and a mapping that names one (`FABRIEK_FANOUT_*`) is
+  rejected at construction.
+- **Absolute paths.** Each child runs with its repo root as the working
+  directory, so a path value must be absolute to resolve to the same target
+  in every repo.
+- **Concurrency.** Two phases with different `env` mappings never see each
+  other's values when neither phase uses `env_file`. `env_file` remains
+  process-global, so concurrent phases with different env files still need
+  separate processes.
 
 ## Progress boards
 

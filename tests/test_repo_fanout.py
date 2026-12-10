@@ -1958,3 +1958,68 @@ def test_terminate_reaps_after_kill():
     proc = WaitProc()
     repo_fanout._terminate([proc], grace=0.01)
     assert proc.waited is True
+
+
+# -- per-run child environment -------------------------------------------
+
+def test_build_child_env_applies_extra_env(tmp_path, monkeypatch):
+    repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                        pipeline="fabriek/pipeline.yaml")
+    var = "FABRIEK_FANOUT_TEST_DOC_ROOT"
+    monkeypatch.delenv(var, raising=False)
+    extra = {var: "/tmp/story-a"}
+    env = build_child_env(repo, fanout_id="id", token="tok", extra_env=extra)
+    assert env[var] == "/tmp/story-a"
+    assert var not in os.environ
+    assert extra == {var: "/tmp/story-a"}
+
+
+@pytest.mark.parametrize("reserved", sorted(repo_fanout.RESERVED_CHILD_ENV))
+def test_build_child_env_rejects_reserved_extra_env(tmp_path, reserved):
+    repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                        pipeline="fabriek/pipeline.yaml")
+    with pytest.raises(RepoFanoutUsageError) as exc:
+        build_child_env(repo, fanout_id="id", token="tok",
+                        extra_env={reserved: "x"})
+    assert reserved in str(exc.value)
+
+
+def test_execute_repos_passes_extra_env(tmp_path, monkeypatch):
+    repo = ResolvedRepo(name="api", prefix="api", path=tmp_path,
+                        pipeline="fabriek/pipeline.yaml")
+    var = "FABRIEK_FANOUT_TEST_DOC_ROOT"
+    script = (
+        "import json, os\n"
+        "tok = os.environ['FABRIEK_FANOUT_PARENT_TOKEN']\n"
+        "value = os.environ.get(" + repr(var) + ", '<missing>')\n"
+        "print('FABRIEK_FANOUT_ENTRY:' + tok + ':' + json.dumps("
+        "{'slug': value, 'label': value, 'branch': 'b', 'worktree': 'w', "
+        "'viz_url': '', 'outcome': 'PASSED', 'started_at': 's', "
+        "'finished_at': 'f'}), flush=True)\n"
+        "print('FABRIEK_FANOUT_REPO_OUTCOME:' + tok + ':SUCCESS', "
+        "flush=True)\n")
+    monkeypatch.setattr(
+        repo_fanout, "build_child_argv",
+        lambda *args, **kwargs: [sys.executable, "-c", script])
+    runs, code, procs, interrupted = execute_repos(
+        [repo], base_ref="HEAD", worktree_root=None, shared_flags=(),
+        fanout_id="fid", extra_env={var: "/tmp/story-a"})
+    try:
+        assert code == 0
+        assert runs[0].entries[0].label == "/tmp/story-a"
+    finally:
+        repo_fanout._terminate(procs)
+
+
+def test_local_launcher_forwards_extra_env(monkeypatch):
+    captured = {}
+
+    def spy(repos, **kwargs):
+        captured.update(kwargs)
+        return [], 0, [], False
+
+    monkeypatch.setattr(repo_fanout, "execute_repos", spy)
+    launcher = repo_fanout.LocalFanoutLauncher()
+    launcher.run([], base_ref="HEAD", worktree_root=None, shared_flags=(),
+                 fanout_id="fid", extra_env={"X": "y"})
+    assert captured["extra_env"] == {"X": "y"}

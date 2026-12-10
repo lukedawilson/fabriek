@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -36,10 +37,12 @@ from .fanout import (
     ENTRY_PREFIX,
     ENTRY_STARTED_PREFIX,
     FANOUT_AUTO_OPEN_ENV,
+    FANOUT_BRANCH_ENV,
     FANOUT_ID_ENV,
     FANOUT_LANDING_ENV,
     FANOUT_REPO_ENV,
     FANOUT_REPO_ID_ENV,
+    FANOUT_SLUG_ENV,
     FAILED,
     PARENT_TOKEN_ENV,
     PASSED,
@@ -67,6 +70,12 @@ from fabriek.core.fanout import (
     Fanout,
     FanoutEntry,
 )
+
+RESERVED_CHILD_ENV = frozenset({
+    TOKEN_ENV, PARENT_TOKEN_ENV, RUNS_ENV, FANOUT_ID_ENV, FANOUT_LANDING_ENV,
+    FANOUT_AUTO_OPEN_ENV, FANOUT_REPO_ENV, FANOUT_REPO_ID_ENV,
+    FANOUT_BRANCH_ENV, FANOUT_SLUG_ENV,
+})
 
 SIGTERM_GRACE_SECONDS = 10.0
 # The parent outwaits its repo orchestrator: the orchestrator starts later and
@@ -284,8 +293,17 @@ def build_child_argv(repo: ResolvedRepo, *, base_ref: str,
 def build_child_env(repo: ResolvedRepo, *, fanout_id: str,
                     token: str,
                     landing_url: str | None = None,
-                    auto_open: bool = False) -> dict[str, str]:
+                    auto_open: bool = False,
+                    extra_env: Mapping[str, str] | None = None,
+                    ) -> dict[str, str]:
+    reserved = RESERVED_CHILD_ENV.intersection(extra_env or ())
+    if reserved:
+        names = ", ".join(sorted(reserved))
+        raise RepoFanoutUsageError(
+            f"extra_env may not set reserved fanout protocol variables: {names}")
     env = {**os.environ}
+    if extra_env:
+        env.update(extra_env)
     env.pop(TOKEN_ENV, None)
     env[PARENT_TOKEN_ENV] = token
     env[FANOUT_ID_ENV] = fanout_id
@@ -446,13 +464,15 @@ class LocalFanoutLauncher:
     def run(self, repos, *, base_ref: str, worktree_root: Path | None,
             shared_flags: tuple[str, ...], fanout_id: str, progress=None,
             landing_url: str | None = None, auto_open: bool = False,
-            out=None, install_signal: bool = True, cancel_event=None):
+            out=None, install_signal: bool = True, cancel_event=None,
+            extra_env: Mapping[str, str] | None = None):
         rows, exit_code, _children, interrupted = execute_repos(
             repos, base_ref=base_ref, worktree_root=worktree_root,
             shared_flags=shared_flags, fanout_id=fanout_id,
             out=out, progress=progress, landing_url=landing_url,
             auto_open=auto_open, install_signal=install_signal,
-            procs_out=self.procs, cancel_event=cancel_event)
+            procs_out=self.procs, cancel_event=cancel_event,
+            extra_env=extra_env)
         return rows, exit_code, interrupted
 
     def cancel(self, reason: str) -> None:
@@ -478,6 +498,7 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
                   install_signal: bool = True,
                   procs_out: list[subprocess.Popen] | None = None,
                   cancel_event: threading.Event | None = None,
+                  extra_env: Mapping[str, str] | None = None,
                   ) -> tuple[list[RepoRun], int, list[subprocess.Popen], bool]:
     """Spawn every repo child concurrently and consume its machine lines.
 
@@ -521,7 +542,8 @@ def execute_repos(repos: list[ResolvedRepo], *, base_ref: str,
             env = build_child_env(run.repo, fanout_id=fanout_id,
                                   token=run.token,
                                   landing_url=landing_url,
-                                  auto_open=auto_open)
+                                  auto_open=auto_open,
+                                  extra_env=extra_env)
             run.started_at = _utc_now()
             try:
                 proc = subprocess.Popen(
@@ -761,10 +783,13 @@ def _shared_flags_for_options(options, backend: str) -> tuple[str, ...]:
     child graph servers.
     """
     from .fanout import _shared_flags as fanout_shared_flags
+    env_file = None
+    if (getattr(options, "env", None) is None
+            and getattr(options, "env_file", None) is not None):
+        env_file = str(options.env_file)
     namespace = argparse.Namespace(
         max_attempts=getattr(options, "max_attempts", None),
-        env=(str(options.env_file)
-             if getattr(options, "env_file", None) is not None else None),
+        env=env_file,
         no_viz=not getattr(options, "start_page", True),
         viz_port=getattr(options, "viz_port", None),
         backend=backend,

@@ -15,6 +15,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import TextIO, TypedDict
 
 from .engine import repo_fanout
@@ -62,11 +63,31 @@ class ManifestFanoutOptions:
     open_browser: bool | None = False
     keep_alive: bool = False
     fanout_id: str | None = None
+    env: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         if (self.fanout_id is not None
                 and not _FANOUT_ID_RE.fullmatch(self.fanout_id)):
             raise ValueError("fanout_id must be a single URL-safe segment")
+        if self.env is not None:
+            env = dict(self.env)
+            for key, value in env.items():
+                if not isinstance(key, str) or not isinstance(value, str):
+                    raise ValueError("env keys and values must be strings")
+                if "=" in key or "\x00" in key:
+                    raise ValueError(
+                        "env names must not contain '=' or NUL")
+                if "\x00" in value:
+                    raise ValueError("env values must not contain NUL")
+            reserved = repo_fanout.RESERVED_CHILD_ENV.intersection(env)
+            if reserved:
+                names = ", ".join(sorted(reserved))
+                raise ValueError(
+                    "env may not set reserved fanout protocol variables: "
+                    f"{names}")
+            object.__setattr__(
+                self, "env",
+                MappingProxyType(env) if env else None)
 
 
 @dataclass(frozen=True)
@@ -107,6 +128,7 @@ class ManifestFanoutRun:
         self._lifecycle = threading.Lock()
         self._close_lock = threading.Lock()
         self._fanout_id = options.fanout_id or unique_fanout_id()
+        self._extra_env = options.env
         self._started = False
         self._closed = False
         self._worker: threading.Thread | None = None
@@ -254,7 +276,8 @@ class ManifestFanoutRun:
                 shared_flags=self._shared_flags, fanout_id=self._fanout_id,
                 progress=self._progress, landing_url=self._viz_url,
                 auto_open=self._child_auto_open, out=self._out,
-                install_signal=False, cancel_event=self._cancel_event)
+                install_signal=False, cancel_event=self._cancel_event,
+                extra_env=self._extra_env)
             self._runs = list(runs)
             self._exit_code = exit_code
             self._interrupted = interrupted

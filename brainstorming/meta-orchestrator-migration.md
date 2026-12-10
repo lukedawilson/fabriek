@@ -204,16 +204,23 @@ temporary docs root per story, common files symlinked, only that story's
 backlog copied real, and that root passed to the story's fanout. Keep that
 shape.
 
-The current `ManifestFanoutOptions.env_file` is loaded into the process
-environment, so two concurrent phases that need different document roots
-cannot both use the docs-directory environment variable in one process.
-Choose one:
+Pass each story's docs root through `ManifestFanoutOptions.env` rather than
+the process environment, so every concurrent phase in one process carries its
+own value. For example the consumer's docs-directory variable:
 
-- run each story in its own process with its own environment;
-- add a per-run environment mapping to the fabriek API before running stories
-  concurrently in one process; or
-- pass absolute per-story document paths through the fanout manifest or
-  pipeline and avoid a shared docs environment variable.
+```python
+ManifestFanoutOptions(
+    manifest=manifest,
+    env={"CONSUMER_DOCS_ROOT": str(story.docs_root)},
+)
+```
+
+`env` values are passed verbatim to the phase's child processes only. They do
+not change the orchestrator's own environment and are not consulted by
+manifest `${VAR}` expansion. Use absolute paths, because each child runs with
+its repo root as the working directory. `env_file` remains process-global and
+is not a concurrency isolation path: concurrent phases that need different
+document roots must use `env`, not `env_file`.
 
 Validate containment: every task path must resolve inside its story's docs
 root. Do not rely on symlink shadowing for isolation.
