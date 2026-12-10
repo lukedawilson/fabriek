@@ -387,8 +387,12 @@ Ledger and recovery:
   refused; cleanup and export refuse to act on a mismatched ledger.
 - Recovery acquires the run Lease before adopting or reaping a prior attempt
   and never touches another run.
-- Reset is manual: delete the old scope ledger and old `fabriek.io/scope`
-  resources, then run. There is no automatic migration of old scope ledgers.
+- Reset is manual and preservation-aware: enumerate each old scope resource
+  set, require a successful export or recorded abandonment before deleting
+  it, delete resources in cleanup order, and remove the old ledger only
+  after its resources are gone. A run with a preserved PVC and no export or
+  abandonment blocks reset loudly. There is no automatic migration of old
+  scope ledgers.
 - Conformance keeps the fixed `"conformance"` run ID; it is serialized per
   namespace and documented as retryable.
 
@@ -428,8 +432,9 @@ Modify:
   reference renewal, drain, and command timeouts; remove `run_scope`; reject
   unknown keys.
 - `cli.py`: maintenance commands acquire the same run and profile Leases by
-  run ID and profile label; add the manual reset command for the old scope
-  ledger and old `fabriek.io/scope` resources.
+  run ID and profile label; add the manual reset command for old scope
+  resources. Reset requires a successful export or recorded abandonment for
+  each run and retains that run's ledger until its resources are gone.
 - `README.md`: document the run key, local workspace guard, Lease protocol,
   run references, recovery, and the absence of a scope lock.
 - `tests/support/unit15_fake_gateway.py`: model Leases, run references,
@@ -475,7 +480,8 @@ Tests:
   rejected with a clear unknown-key error.
 - `tests/test_unit15_recovery_cleanup.py`: a ledger from another cluster or
   with a different settings hash is refused for cleanup and export; the
-  reset proof confirms a new run does not adopt an old scope entry.
+  reset proof refuses deletion without export or abandonment and confirms a
+  new run does not adopt an old scope entry.
 - `tests/test_unit15_concurrency_kind_e2e.py` and
   `tests/test_unit15_concurrency_aks_e2e.py`: opt-in end-to-end evidence for
   two sessions with the same run ID where one waits, holder kill and
@@ -568,8 +574,9 @@ Run, in order:
 8. Manual multi-process and reset proof: two plain runs from one checkout
    leave one refused by the local guard; two sessions with the same run ID
    leave one waiting on the Lease; killing the holder demonstrates takeover;
-   the old scope ledger and old `fabriek.io/scope` resources are deleted and
-   a new run does not adopt the old entry.
+   a run with a preserved PVC and no export or abandonment blocks reset; an
+   exported or abandoned old run is deleted in order, its ledger is removed
+   last, and a new run does not adopt the old entry.
 
 The code generation step is complete only when the focused suite is green,
 the full non-Docker suite is green, the plugin has passed conformance, the
