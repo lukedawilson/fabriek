@@ -196,7 +196,8 @@ when the workspace is safe.
   retained. There is no metrics, tracing, or alerting service in unit 15.
 - `doctor` reports configuration checks as pass or fail lines. The operator
   CLI can list orphans, export a preserved workspace, abandon a preserved
-  workspace, and prune profile proxy resources.
+  workspace, and prune a proxy only when no live run reference names the
+  profile and no run Lease is held.
 - Orphaned run resources are labelled with run, session, entry, and role. The
   reaper uses a bounded timeout and never touches resources outside its scope.
 - Cost is cluster consumption only: Job pod time, PVC storage, proxy replicas,

@@ -117,7 +117,6 @@ class KubernetesSettings:
     proxy_port: int
     workspace_retention: str
     commit_archive: bool
-    run_scope: str | None
     labels: Mapping[str, str]
 
 
@@ -215,7 +214,6 @@ the emptiness check.
 ```text
 @dataclass(frozen=True)
 class ResourceIdentity:
-    scope: str
     run: str
     session: str
     entry: str
@@ -232,7 +230,7 @@ class ResourceIdentity:
 ```
 
 `name` returns a DNS-safe value of at most 63 characters. `selector` always
-includes `app.kubernetes.io/managed-by`, `fabriek.io/scope`,
+includes `app.kubernetes.io/managed-by`,
 `fabriek.io/run`, and `fabriek.io/session`; `role` narrows it. A selector
 without the run and session labels is never exposed for deletion.
 
@@ -340,6 +338,20 @@ class ClusterGateway(Protocol):
     def apply_deployment(manifest: Mapping[str, object]) -> None: ...
     def create_secret(manifest: Mapping[str, object]) -> None: ...
     def delete_secret(name: str, namespace: str) -> None: ...
+
+    # leases and run references
+    def create_lease(manifest: Mapping[str, object]) -> ResourceState: ...
+    def get_lease(name: str, namespace: str) -> ResourceState | None: ...
+    def update_lease(name: str, namespace: str,
+                     manifest: Mapping[str, object],
+                     resource_version: str) -> ResourceState: ...
+    def delete_lease(name: str, namespace: str,
+                     resource_version: str) -> None: ...
+    def get_config_map(name: str, namespace: str) -> ResourceState | None: ...
+    def patch_config_map(name: str, namespace: str,
+                         patch: Mapping[str, object],
+                         resource_version: str) -> ResourceState: ...
+    def list_config_maps(namespace: str, selector: str) -> tuple[ResourceState, ...]: ...
 
     # recovery
     def list_by_role(namespace: str, selector: str,
@@ -599,7 +611,7 @@ class EgressProxyInstaller:
                  renderer: ManifestRenderer) -> None: ...
     def ensure(profile: EgressProfile) -> EgressProxyHandle: ...
     def health(profile: EgressProfile) -> bool: ...
-    def prune(active_profiles: set[str]) -> tuple[str, ...]: ...
+    def prune() -> tuple[str, ...]: ...
 
 
 class NetworkPolicyFactory:
@@ -651,7 +663,9 @@ Every renderer is pure. The same inputs produce byte-identical manifests.
 ```text
 @dataclass
 class LedgerEntry:
-    scope: str
+    schema_version: int
+    cluster_id: str
+    settings_hash: str
     run: str
     session: str
     entry: str
@@ -664,15 +678,12 @@ class LedgerEntry:
     abandoned: bool
     created_at: str
     updated_at: str
-    owner_pid: int
 
 
 class RecoveryLedger:
-    def load(scope: str) -> LedgerEntry | None: ...
+    def load(run_id: str) -> LedgerEntry | None: ...
     def save(entry: LedgerEntry) -> None: ...
-    def clear(scope: str) -> None: ...
-    def acquire_scope(scope: str) -> None: ...
-    def release_scope(scope: str) -> None: ...
+    def clear(run_id: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -794,8 +805,9 @@ Fabriek                         Plugin session
   |                                  |
   |-- open(BackendOpenRequest) ----->|  provider validates settings and client
   |                                  |  provider resolves identity and policy
-  |-- prepare(PrepareRequest) ------>|  ledger lock, PVC, network policy,
-  |                                  |  proxy, seed, prepared workspace
+  |-- prepare(PrepareRequest) ------>|  run Lease, local workspace guard,
+  |                                  |  PVC, network policy, proxy, seed,
+  |                                  |  prepared workspace
   |-- provision(command, env) ------>|  one setup Job, bounded
   |-- execute(ExecutionRequest) ---->|  one Job, logs, terminal facts
   |   ... repeated per step ...      |

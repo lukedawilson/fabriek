@@ -41,6 +41,8 @@ queue, no scheduler, no durable run store, and no long-lived process.
 | Group a fanout and track entries | Shared fanout aggregate and local parent | `fabriek.core.fanout`, `fabriek.engine.fanout_progress`, `fabriek.engine.repo_fanout` | One backend for the whole invocation; each child is an independent run. |
 | Render graph, stage, history, fanout pages | Shared view and viz | `fabriek.core.view`, `fabriek.viz` | No cluster UI is added. Backend lines reach the existing console capture. |
 | Open one run-scoped backend session | Plugin provider | `fabriek_kubernetes/provider.py` | A factory, not a service. No shared state between runs. |
+| Serialize one run's lifecycle | Plugin run supervisor | `fabriek_kubernetes/concurrency/supervisor.py` | One command queue per session, not a durable queue or service. |
+| Serialize one profile's ensure and prune | Plugin profile supervisor | `fabriek_kubernetes/concurrency/supervisor.py` | One Lease per profile, not an egress service. |
 | Authenticate to Kubernetes | Plugin credential resolver | `fabriek_kubernetes/credentials.py` | An adapter concern. Fabriek never holds cloud credentials. |
 | Create and size the run PVC | Plugin run volume | `fabriek_kubernetes/workspace/volume.py` | Run-scoped resource lifecycle. No independent persistence API. |
 | Seed and export the workspace | Plugin archive, transfer, and export mirror | `fabriek_kubernetes/workspace/` | Execution mechanics behind the public `prepare` and `export` calls. |
@@ -59,8 +61,9 @@ without a caller that needs it.
 
 - There is no cluster-side API, so there is no request routing or
   authentication service to own.
-- There is no durable queue, so there is no worker claim, lease, or scheduler
-  service to own.
+- There is no durable queue, so there is no worker claim service or scheduler
+  service to own. The Kubernetes Lease is a coordination primitive, not a
+  service.
 - There is no remote run store, so there is no repository abstraction to
   introduce.
 - The session already scopes every operation to one run. A service object would
@@ -95,9 +98,9 @@ plugin.
    `registry.add_backend` with `KubernetesBackendProvider`.
 4. Composition resolves the one backend selection for the run or whole fanout.
 5. The provider opens one `KubernetesBackendSession`.
-6. Fabriek calls `prepare`. The session locks the scope, ensures the PVC and
-   network boundary, streams the filtered archive, and returns the local
-   workspace as the prepared root.
+6. Fabriek calls `prepare`. The session acquires the run Lease and the local
+   workspace guard, ensures the PVC and network boundary, streams the filtered
+   archive, and returns the local workspace as the prepared root.
 7. Each step calls `provision` and `execute`. Each execute creates one labelled
    Job, streams logs, waits for a terminal state, and returns facts.
 8. The engine records the attempt, decides the verdict, routes, and retries as
@@ -109,8 +112,9 @@ plugin.
     explicit abandonment.
 11. On interruption, `cancel` deletes the active Job. The engine records the
     cancelled run. The run resource set is preserved for a later export.
-12. A later attempt in the same scope reads the ledger, adopts or reaps matching
-    resources, and never creates a second Job for the same work.
+12. A later attempt with the same run ID acquires the run Lease, reads the
+    ledger, adopts or reaps matching resources, and never creates a second Job
+    for the same work.
 
 ## Ownership matrix
 
