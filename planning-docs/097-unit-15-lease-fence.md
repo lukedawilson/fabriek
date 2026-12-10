@@ -1,6 +1,6 @@
 # Unit 15 Lease protocol and live fence - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** Replace the plugin's ad-hoc Lease acquisition, asyncio renewal, and lagging `lost` flag with a contested-holder Lease protocol, independent heartbeats, a live `get_lease` fence immediately before every destructive call, and a prepared-PVC marker. The run Lease is the cross-machine authority; the local guard is a same-machine guard; the profile Lease serialises proxy ensure and activation for one egress profile. The fence is a best-effort guard, not a distributed transaction. The plan accepts the residual window between the fence check and the API call and states its worst outcomes explicitly: a stale holder can delete an adopted active Job or, through `reset`, a PVC, and those losses are not repaired by the reaper.
 

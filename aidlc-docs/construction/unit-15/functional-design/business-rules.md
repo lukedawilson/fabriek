@@ -41,9 +41,14 @@ Where rules interact, the following precedence applies:
   and the labelled cleanup set. It is not persisted and owns no run store,
   pipeline graph, verdict, retry count, or view model.
   (FR-15.9, FR-15.10)
-- **BR-SESS-04** `prepare` is idempotent for the same session. A repeated call
-  returns the same prepared workspace without creating a second PVC, applying a
-  second NetworkPolicy, or seeding the claim twice. (FR-15.12, NFR-15.8)
+- **BR-SESS-04** `prepare` is idempotent for the same session, but only after
+  it acquires the local guard and the run Lease and passes the live fence. A
+  repeated call returns the prepared workspace only when the observed Lease
+  epoch matches the epoch at which the claim was prepared and the prepared PVC
+  marker is present; it never seeds twice or starts a second heartbeat. A
+  prepare after a Lease loss reacquires with a new holder and epoch, re-ensures
+  the profile and NetworkPolicy, and never re-seeds an existing PVC.
+  (FR-15.12, NFR-15.8)
 - **BR-SESS-05** `provision` and `execute` fail loudly with
   `BackendExecutionError` when called before a successful `prepare`. On the
   normal run path, `export` before `prepare` returns
@@ -143,6 +148,15 @@ Where rules interact, the following precedence applies:
 - **BR-WS-18** `.git` never enters the seed archive, is never present in an
   export archive, and is never written by the export mirror.
   (FR-15.16, FR-15.20, NFR-15.7)
+
+- **BR-WS-20** A prepared PVC carries the durable marker
+  `fabriek.io/prepared=<generation>`; a failed seed writes
+  `fabriek.io/quarantine=<run>`. The ledger is saved with `prepared=False`
+  before seeding and `prepared=True` only after the marker is written. A
+  quarantine annotation wins over every prepared signal, and a quarantined PVC
+  is preserved: only `workspace reset --run` deletes it, and retry, export, and
+  abandon name that command. A legacy `prepared=None` entry is unknown and is
+  never reset-eligible on the strength of `False`. (`prepare`, `reset`)
 
 ## Job Execution (BR-JOB)
 
@@ -284,9 +298,11 @@ Where rules interact, the following precedence applies:
   two full identity sets, the ledger set and its own, and never mixes them into a
   label-only selector. (FR-15.12, FR-15.33)
 - **BR-CANCEL-12** `close` is idempotent. A second close performs no additional
-  deletion and does not change the recorded outcome. It releases the run Lease
-  after recording cleanup or preservation; a preserved set remains discoverable
-  through the ledger for a later operator export or abandonment.
+  deletion and does not change the recorded outcome. It stops the reference
+  heartbeat, drains and deletes the reference, stops the run heartbeat, then
+  releases the run Lease and the local guard. Every delete is fenced
+  immediately before the call; a failed fence preserves the resource set for
+  the reaper. A quarantined PVC is preserved, never deleted by close.
   (FR-15.12)
 - **BR-CANCEL-13** Cleanup failures are aggregated into one
   `BackendCleanupError` naming each resource and reason. The original run
@@ -299,7 +315,11 @@ Where rules interact, the following precedence applies:
 - **BR-CANCEL-15** `OperatorCli workspace export` re-adopts a preserved PVC,
   exports it, and then deletes the preserved run resources.
   `OperatorCli workspace abandon` records explicit abandonment and deletes them
-  without an export. Both paths use the full identity selector.
+  without an export. Both acquire the run Lease and start a heartbeat before
+  loading the ledger, call `load_verified` after acquisition, assert the entry
+  run matches `--run`, fence before each delete, refuse a quarantined ledger
+  with the `workspace reset --run` instruction, and treat an `OrphanReport`
+  failure as `FAIL:` with exit 1. Both paths use the full identity selector.
   (FR-15.32)
 
 ## Fanout (BR-FAN)
