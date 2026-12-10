@@ -371,7 +371,10 @@ Lease and reference ordering:
 - `profileGeneration` is a hash of the profile settings, proxy image, and
   proxy configuration. Ensure returns it; activation records it; prune
   compares the reference generation with the current stack generation and
-  preserves a stack that a new run is preparing.
+  preserves a stack that a new run is preparing. Under the profile Lease, a
+  generation change is rejected while any live reference uses the current
+  stack generation; the existing stack is never updated in place under an
+  active run.
 - The run reference stays active for every export, including pre-host-action
   exports and the end-of-run export. It is marked draining on cancel or
   close only, because the public export contract carries no final-export
@@ -404,8 +407,9 @@ Modify:
   `close`.
 - `egress/proxy.py`: use the profile supervisor and profile Lease; replace
   the `active_profiles` snapshot with live references, held run Leases, and
-  active Jobs; update the stack in place when the profile digest changes;
-  delete the profile NetworkPolicy last.
+  active Jobs; update the stack in place only when no live reference uses
+  the current generation, otherwise reject the generation change with a
+  retryable error naming the profile; delete the profile NetworkPolicy last.
 - `cleanup.py`: call the structured teardown and supervisor; never delete
   the PVC before a successful export or explicit abandonment.
 - `recovery.py`: key the ledger by run ID; record cluster and settings hash;

@@ -344,8 +344,9 @@ authoritative.
 - `OperatorCli egress prune` removes a proxy only when no live run reference
   names its profile and no run Lease is held. It checks live run
   references, held run Leases, and active Jobs, never a configured-profile
-  snapshot. The installer updates a proxy in place when the profile digest
-  changes.
+  snapshot. The installer updates a proxy in place only when no live
+  reference uses the current generation; otherwise it rejects the generation
+  change with a retryable error naming the profile.
 
 ### C17 NetworkPolicyFactory
 
