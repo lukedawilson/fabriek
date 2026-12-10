@@ -783,10 +783,13 @@ def _shared_flags_for_options(options, backend: str) -> tuple[str, ...]:
     child graph servers.
     """
     from .fanout import _shared_flags as fanout_shared_flags
+    env_file = None
+    if (getattr(options, "env", None) is None
+            and getattr(options, "env_file", None) is not None):
+        env_file = str(options.env_file)
     namespace = argparse.Namespace(
         max_attempts=getattr(options, "max_attempts", None),
-        env=(str(options.env_file)
-             if getattr(options, "env_file", None) is not None else None),
+        env=env_file,
         no_viz=not getattr(options, "start_page", True),
         viz_port=getattr(options, "viz_port", None),
         backend=backend,
