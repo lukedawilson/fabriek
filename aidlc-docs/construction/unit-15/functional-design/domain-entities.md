@@ -325,8 +325,10 @@ Invariants:
   `<state_dir>/fabriek-kubernetes/ledger/<run_id>.json`.
 - The ledger is recovery state, not a lock. The run Lease is acquired through
   `LeaseGuard` and prevents two concurrent processes from executing the same
-  run ID. It is a `coordination.k8s.io/v1` Lease in the operator namespace; the
-  Kubernetes API releases it when the holder stops renewing.
+  run ID. It is a `coordination.k8s.io/v1` Lease in the operator namespace.
+  A holder that stops renewing is not cleared or deleted by the API;
+  `LeaseGuard` detects expiry from `renewTime` plus `leaseDurationSeconds` and
+  takes over with a `resourceVersion` compare-and-swap.
 - The local workspace guard is a same-machine guard keyed by the local
   workspace path. It prevents two local processes from mutating one checkout;
   it is not the cross-machine run authority.

@@ -128,8 +128,10 @@ Text alternative:
    second PVC or seeding twice.
 2. The session acquires the run Lease and the local workspace guard. A live
    process holding the same run ID fails loudly rather than sharing it. The
-   Lease is a `coordination.k8s.io/v1` Lease in the operator namespace; the
-   Kubernetes API releases it when the holder stops renewing. The local
+   Lease is a `coordination.k8s.io/v1` Lease in the operator namespace. A
+   holder that stops renewing is not cleared or deleted by the API;
+   `LeaseGuard` detects expiry from `renewTime` plus `leaseDurationSeconds`
+   and takes over with a `resourceVersion` compare-and-swap. The local
    workspace guard is a same-machine advisory lock keyed by the workspace path;
    it prevents two local processes from mutating one checkout.
 3. If the ledger records an active Job for the same run, step, and job role,

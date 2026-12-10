@@ -395,8 +395,10 @@ authoritative.
   cleanup and export.
 - The ledger is recovery state, not a lock. The run Lease is acquired through
   `LeaseGuard`, a `coordination.k8s.io/v1` Lease in the operator namespace; it
-  prevents two concurrent processes from executing the same run ID, and the
-  Kubernetes API releases it when the holder stops renewing.
+  prevents two concurrent processes from executing the same run ID. A holder
+  that stops renewing is not cleared or deleted by the API; `LeaseGuard`
+  detects expiry from `renewTime` plus `leaseDurationSeconds` and takes over
+  with a `resourceVersion` compare-and-swap.
 - On open, a prior ledger entry is adopted: an active Job for the same step is
   attached to instead of recreated, completed Jobs are collected, and a
   preserved PVC becomes visible to `export` and `abandon`.
