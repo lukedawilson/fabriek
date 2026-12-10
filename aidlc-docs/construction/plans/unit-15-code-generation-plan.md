@@ -420,11 +420,14 @@ Modify:
   session, role, and entry identity; a label-only selector that omits the run
   is forbidden.
 - `workspace/policy.py`: strict versioned decoder; require schema version,
-  `format`, and `state_dir`; reject unknown keys; no default-to-empty policy.
+  `format`, and `state_dir` for ordinary workspaces; reject unknown keys;
+  accept the explicit, validated empty conformance workspace with no policy
+  metadata; no default-to-empty policy for any other workspace.
 - `workspace/archive.py`: fail on walk errors, reject non-regular entries,
   preserve backslash names, and compare the local and commit inventories.
 - `workspace/export.py`: reject an incomplete or empty policy before
-  replacing the local workspace; preserve the remote copy on failure.
+  replacing the local workspace, except for the explicit empty conformance
+  workspace; preserve the remote copy on failure.
 - `cluster/gateway.py`: add Lease and ConfigMap operations, reference
   listing, and partial-list and timeout controls.
 - `manifests.py`: render Lease and run-reference RBAC and names.
