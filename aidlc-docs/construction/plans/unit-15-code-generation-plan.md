@@ -430,7 +430,8 @@ Modify:
   replacing the local workspace, except for the explicit empty conformance
   workspace; preserve the remote copy on failure.
 - `cluster/gateway.py`: add Lease and ConfigMap operations, Lease and
-  reference listing, and partial-list and timeout controls.
+  reference listing, conditional ConfigMap delete for reference pruning, and
+  partial-list and timeout controls.
 - `manifests.py`: render Lease and run-reference RBAC and names.
 - `security.py`: grant leases create/get/list/update/patch/delete and
   ConfigMaps create/get/list/patch/update/delete; no public Service or

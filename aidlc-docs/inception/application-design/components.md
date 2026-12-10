@@ -206,7 +206,9 @@ authoritative.
   typed conflict, not an overwrite.
 - `list_leases(namespace, selector)` lists held Leases by label.
   `list_config_maps(namespace, selector)` lists run references and profile
-  resources by label. No raw client or watch is exposed.
+  resources by label. Run-reference pruning deletes a ConfigMap only with the
+  listed `resourceVersion`; a None value is only for non-reference cleanup.
+  No raw client or watch is exposed.
 
 ### C9 WorkspaceArchive
 
