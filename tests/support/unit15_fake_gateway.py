@@ -1,0 +1,409 @@
+"""In-memory ClusterGateway for unit-15 tests.
+
+This is a test asset: production code never imports it. It models PVCs, Jobs,
+pods, pod logs, exec streams, NetworkPolicies, Services, Deployments,
+ConfigMaps, Secrets, and Leases. Jobs actually run their shell command in a
+background thread so the conformance seam can exercise real execution facts
+without a cluster.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import threading
+import time
+
+from fabriek_kubernetes.cluster.gateway import (
+    ConfigMapState,
+    ContainerStatus,
+    JobState,
+    LeaseState,
+    NamespaceFacts,
+    PvcState,
+    PodState,
+    ResourceState,
+)
+
+
+def _matches(labels: dict, selector: str) -> bool:
+    if not selector:
+        return True
+    for term in selector.split(","):
+        if not term:
+            continue
+        key, _, value = term.partition("=")
+        if labels.get(key) != value:
+            return False
+    return True
+
+
+class _FakeJob:
+    def __init__(self, name, namespace, command, labels, deadline):
+        self.name = name
+        self.namespace = namespace
+        self.command = command
+        self.labels = labels
+        self.deadline = deadline
+        self.process: subprocess.Popen | None = None
+        self.lines: list[str] = []
+        self.output = ""
+        self.exit_code: int | None = None
+        self.running = True
+        self.finished = False
+        self.timed_out = False
+        self.started = time.monotonic()
+        self.pod_name = f"{name}-pod"
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        try:
+            self.process = subprocess.Popen(
+                ["/bin/sh", "-c", self.command],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                bufsize=1)
+            limit = self.started + float(self.deadline)
+            while True:
+                line = self.process.stdout.readline()
+                if line:
+                    self.lines.append(line.rstrip("\n"))
+                    continue
+                if self.process.poll() is not None:
+                    break
+                if time.monotonic() > limit:
+                    self.process.kill()
+                    self.timed_out = True
+                    break
+                time.sleep(0.005)
+            returncode = self.process.wait()
+            self.exit_code = 124 if self.timed_out else returncode
+            self.output = "\n".join(self.lines)
+        except Exception as exc:  # pragma: no cover - defensive
+            self.output = f"fake-gateway error: {exc}"
+            self.exit_code = 1
+        finally:
+            self.finished = True
+            self.running = False
+
+    def terminate(self):
+        if self.process is not None and self.process.poll() is None:
+            try:
+                self.process.terminate()
+            except Exception:
+                pass
+
+
+class FakeClusterGateway:
+    def __init__(self, export_archive: bytes = b"") -> None:
+        self.pvcs: dict[str, PvcState] = {}
+        self.jobs: dict[str, _FakeJob] = {}
+        self.pods: dict[str, PodState] = {}
+        self.pod_labels: dict[str, dict] = {}
+        self.secrets: dict[str, dict] = {}
+        self.network_policies: dict[str, dict] = {}
+        self.config_maps: dict[str, ConfigMapState] = {}
+        self.services: dict[str, dict] = {}
+        self.deployments: dict[str, dict] = {}
+        self.leases: dict[str, dict] = {}
+        self.export_archive = export_archive
+        self.seeded = b""
+        self.storage_class_expandable = True
+        self.calls: list[tuple[str, tuple]] = []
+        self.namespace = "fabriek"
+
+    def _record(self, name, *args):
+        self.calls.append((name, args))
+
+    def called(self, name: str) -> bool:
+        return any(call == name for call, _ in self.calls)
+
+    # namespace and discovery
+    def server_version(self) -> str:
+        return "v1.36.0-fake"
+
+    def cluster_identity(self) -> str:
+        return hashlib.sha256(
+            f"fake|{self.namespace}".encode("utf-8")).hexdigest()[:16]
+
+    def storage_class_allows_expansion(self, name: str) -> bool | None:
+        return self.storage_class_expandable
+
+    def namespace_facts(self, namespace: str) -> NamespaceFacts:
+        return NamespaceFacts(name=namespace, labels={
+            "pod-security.kubernetes.io/enforce": "restricted",
+        }, psa_enforced="restricted")
+
+    def check_permissions(self, checks):
+        from fabriek_kubernetes.cluster.gateway import PermissionResult
+        return tuple(PermissionResult(check, True, "fake") for check in checks)
+
+    # pvc
+    def create_pvc(self, manifest):
+        name = manifest["metadata"]["name"]
+        spec = manifest["spec"]
+        state = PvcState(
+            name=name, namespace=manifest["metadata"]["namespace"],
+            requested_size=spec["resources"]["requests"]["storage"],
+            bound_size=spec["resources"]["requests"]["storage"],
+            phase="Bound", storage_class=spec.get("storageClassName", ""))
+        self.pvcs[name] = state
+        self._record("create_pvc", name)
+        return state
+
+    def get_pvc(self, name, namespace):
+        return self.pvcs.get(name)
+
+    def patch_pvc_size(self, name, namespace, size):
+        state = self.pvcs[name]
+        updated = PvcState(name=state.name, namespace=state.namespace,
+                           requested_size=size, bound_size=size,
+                           phase="Bound", storage_class=state.storage_class)
+        self.pvcs[name] = updated
+        return updated
+
+    def delete_pvc(self, name, namespace):
+        self.pvcs.pop(name, None)
+        self._record("delete_pvc", name)
+
+    # jobs
+    def create_job(self, manifest):
+        name = manifest["metadata"]["name"]
+        container = manifest["spec"]["template"]["spec"]["containers"][0]
+        command = container.get("args", ["-c", ""])[-1]
+        labels = dict(manifest["spec"]["template"]["metadata"]["labels"])
+        deadline = manifest["spec"].get("activeDeadlineSeconds", 60)
+        job = _FakeJob(name, manifest["metadata"]["namespace"], command,
+                       labels, min(float(deadline), 60.0))
+        self.jobs[name] = job
+        self.pods[job.pod_name] = PodState(
+            name=job.pod_name, namespace=job.namespace, phase="Running")
+        self._record("create_job", name, command)
+
+    def get_job(self, name, namespace):
+        job = self.jobs.get(name)
+        if job is None:
+            return None
+        if job.running:
+            return JobState(name=name, namespace=namespace, active=True,
+                            pod_name=job.pod_name)
+        succeeded = 1 if job.exit_code == 0 else 0
+        failed = 0 if job.exit_code == 0 else 1
+        return JobState(name=name, namespace=namespace, active=False,
+                        succeeded=succeeded, failed=failed,
+                        pod_name=job.pod_name)
+
+    def list_jobs(self, namespace, selector):
+        out = []
+        for job in self.jobs.values():
+            if _matches(job.labels, selector):
+                state = self.get_job(job.name, job.namespace)
+                if state:
+                    out.append(state)
+        return tuple(out)
+
+    def delete_job(self, name, namespace, *, propagation="Foreground"):
+        job = self.jobs.pop(name, None)
+        if job is not None:
+            job.terminate()
+            self.pods.pop(job.pod_name, None)
+        self._record("delete_job", name)
+
+    def create_pod(self, manifest):
+        name = manifest["metadata"]["name"]
+        labels = dict(manifest["metadata"].get("labels", {}))
+        self.pods[name] = PodState(name=name,
+                                   namespace=manifest["metadata"]["namespace"],
+                                   phase="Running")
+        self.pod_labels[name] = labels
+        self._record("create_pod", name)
+
+    def get_pod(self, name, namespace):
+        job = next((j for j in self.jobs.values() if j.pod_name == name), None)
+        if job is not None and not job.running:
+            return PodState(
+                name=name, namespace=namespace, phase="Succeeded"
+                if job.exit_code == 0 else "Failed",
+                container_statuses=(ContainerStatus(
+                    name="step", exit_code=job.exit_code,
+                    reason=None if job.exit_code == 0 else "Error"),))
+        return self.pods.get(name)
+
+    def list_pods(self, namespace, selector):
+        out = []
+        for name, state in self.pods.items():
+            labels = dict(self.pod_labels.get(name, {}))
+            job = next((j for j in self.jobs.values()
+                        if j.pod_name == name), None)
+            if job is not None:
+                labels = job.labels
+            if _matches(labels, selector):
+                out.append(self.get_pod(name, namespace) or state)
+        return tuple(out)
+
+    def delete_pod(self, name, namespace):
+        self.pods.pop(name, None)
+        self.pod_labels.pop(name, None)
+        self._record("delete_pod", name)
+
+    def read_pod_log(self, name, namespace, *, container=None, follow=True,
+                     tail_lines=None):
+        job = next((j for j in self.jobs.values() if j.pod_name == name), None)
+        if job is None:
+            return iter(())
+        return _follow(job, follow)
+
+    def exec_stream(self, pod, namespace, *, container, command, stdin=None,
+                    stdout=None, timeout=60):
+        self._record("exec_stream", pod, tuple(command))
+        if stdin is not None:
+            data = stdin.read()
+            if isinstance(data, str):
+                data = data.encode()
+            self.seeded += data
+        if stdout is not None and "tar" in command:
+            stdout.write(self.export_archive)
+        return 0
+
+    # policy and support resources
+    def apply_network_policy(self, manifest):
+        self.network_policies[manifest["metadata"]["name"]] = manifest
+        self._record("apply_network_policy", manifest["metadata"]["name"])
+
+    def delete_network_policy(self, name, namespace):
+        self.network_policies.pop(name, None)
+        self._record("delete_network_policy", name)
+
+    def apply_config_map(self, manifest):
+        meta = manifest["metadata"]
+        self.config_maps[meta["name"]] = ConfigMapState(
+            name=meta["name"], resource_version="1",
+            data=dict(manifest.get("data", {})),
+            labels=dict(meta.get("labels", {})))
+
+    def get_config_map(self, name, namespace):
+        return self.config_maps.get(name)
+
+    def patch_config_map(self, name, namespace, patch, resource_version):
+        state = self.config_maps[name]
+        data = dict(state.data)
+        data.update(patch.get("data", {}))
+        updated = ConfigMapState(name=name, resource_version="2", data=data,
+                                 labels=state.labels)
+        self.config_maps[name] = updated
+        return updated
+
+    def delete_config_map(self, name, namespace, resource_version=None):
+        self.config_maps.pop(name, None)
+
+    def list_config_maps(self, namespace, selector):
+        return tuple(cm for cm in self.config_maps.values()
+                     if _matches(dict(cm.labels), selector))
+
+    def apply_service(self, manifest):
+        self.services[manifest["metadata"]["name"]] = manifest
+
+    def delete_service(self, name, namespace):
+        self.services.pop(name, None)
+
+    def apply_deployment(self, manifest):
+        self.deployments[manifest["metadata"]["name"]] = manifest
+
+    def list_deployments(self, namespace, selector):
+        out = []
+        for name, manifest in self.deployments.items():
+            labels = dict(manifest.get("metadata", {}).get("labels", {}))
+            if _matches(labels, selector):
+                out.append(ResourceState(kind="Deployment", name=name,
+                                         labels=labels))
+        return tuple(out)
+
+    def delete_deployment(self, name, namespace):
+        self.deployments.pop(name, None)
+
+    def create_secret(self, manifest):
+        self.secrets[manifest["metadata"]["name"]] = manifest
+        self._record("create_secret", manifest["metadata"]["name"])
+
+    def list_secrets(self, namespace, selector):
+        out = []
+        for name, manifest in self.secrets.items():
+            labels = dict(manifest.get("metadata", {}).get("labels", {}))
+            if _matches(labels, selector):
+                out.append(ResourceState(kind="Secret", name=name,
+                                         labels=labels))
+        return tuple(out)
+
+    def delete_secret(self, name, namespace):
+        self.secrets.pop(name, None)
+        self._record("delete_secret", name)
+
+    # leases
+    def create_lease(self, manifest):
+        name = manifest["metadata"]["name"]
+        spec = manifest["spec"]
+        state = LeaseState(
+            name=name, resource_version="1",
+            holder_identity=spec.get("holderIdentity", ""),
+            renew_time=str(spec.get("renewTime", "")),
+            lease_duration_seconds=int(spec.get("leaseDurationSeconds", 0)),
+            labels=dict(manifest["metadata"].get("labels", {})))
+        self.leases[name] = {"state": state, "manifest": manifest}
+        self._record("create_lease", name)
+        return state
+
+    def get_lease(self, name, namespace):
+        entry = self.leases.get(name)
+        return entry["state"] if entry else None
+
+    def update_lease(self, name, namespace, manifest, resource_version):
+        entry = self.leases.get(name)
+        if entry is None or entry["state"].resource_version != resource_version:
+            from fabriek.plugin import BackendExecutionError
+            raise BackendExecutionError("lease resourceVersion conflict")
+        spec = manifest["spec"]
+        state = LeaseState(
+            name=name,
+            resource_version=str(int(resource_version) + 1),
+            holder_identity=spec.get("holderIdentity", ""),
+            renew_time=str(spec.get("renewTime", "")),
+            lease_duration_seconds=int(spec.get("leaseDurationSeconds", 0)),
+            labels=dict(manifest["metadata"].get("labels", {})))
+        self.leases[name] = {"state": state, "manifest": manifest}
+        return state
+
+    def delete_lease(self, name, namespace, resource_version):
+        entry = self.leases.get(name)
+        if entry and entry["state"].resource_version == resource_version:
+            self.leases.pop(name, None)
+
+    def list_leases(self, namespace, selector):
+        return tuple(entry["state"] for entry in self.leases.values()
+                     if _matches(dict(entry["state"].labels), selector))
+
+    def list_by_role(self, namespace, selector, role):
+        out = []
+        if role in ("step", "provision", "transfer", "job"):
+            for name in self.pods:
+                labels = dict(self.pod_labels.get(name, {}))
+                job = next((j for j in self.jobs.values()
+                            if j.pod_name == name), None)
+                if job is not None:
+                    labels = job.labels
+                if _matches(labels, selector):
+                    out.append(ResourceState(kind="Pod", name=name,
+                                             labels=labels))
+        if role in ("secret", "step", "provision"):
+            out.extend(self.list_secrets(namespace, selector))
+        return tuple(out)
+
+
+def _follow(job, follow: bool):
+    index = 0
+    while True:
+        while index < len(job.lines):
+            yield job.lines[index]
+            index += 1
+        if not follow or job.finished:
+            break
+        time.sleep(0.005)

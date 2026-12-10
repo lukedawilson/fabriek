@@ -1,0 +1,109 @@
+# fabriek-kubernetes
+
+An external Kubernetes/AKS execution backend for Fabriek. It implements the
+public `fabriek.plugin` provider and session contract and runs pipeline steps
+as Kubernetes Jobs in an operator-supplied namespace.
+
+## Install
+
+Install the wheel from your private registry or from source, then list the
+extension in `pipeline.yaml`:
+
+```yaml
+extensions:
+  - fabriek_kubernetes.extension:KubernetesExtension
+```
+
+Select the backend with `--backend kubernetes`.
+
+## backend_config
+
+Required keys:
+
+- `kubeconfig` or `kubeconfig_content` (exactly one)
+- `namespace`
+- `storage_class`
+- `image` (digest-pinned)
+- `transfer_image` (digest-pinned)
+
+Optional keys: `context`, `workspace_size`, `workspace_mount_path`,
+`service_account`, `image_pull_secrets`, `cpu_request`, `cpu_limit`,
+`memory_request`, `memory_limit`, `ephemeral_storage_request`,
+`ephemeral_storage_limit`, `job_timeout_seconds`, `provision_timeout_seconds`,
+`transfer_timeout_seconds`, `log_idle_seconds`, `cleanup_timeout_seconds`,
+`orphan_timeout_seconds`, `lease_duration_seconds`, `lease_renew_seconds`,
+`lease_acquire_timeout_seconds`, `reference_ttl_seconds`,
+`reference_renew_seconds`, `drain_timeout_seconds`, `egress_profile`,
+`egress_profiles`, `proxy_image`, `proxy_port`, `workspace_retention`,
+`commit_archive`, and `labels`.
+
+The resource keys (`cpu_request`, `cpu_limit`, `memory_request`,
+`memory_limit`, `ephemeral_storage_request`, `ephemeral_storage_limit`) size
+the step Job containers; transfer pods and the egress proxy keep a smaller
+fixed footprint. `labels` are merged into the metadata labels of every rendered
+resource. `workspace_retention` is `delete` (default) or `keep`: `keep`
+preserves the whole run resource set at close for investigation. When
+`commit_archive` is enabled the plugin selects the exact-commit archive only for
+a clean worktree on a full commit with a public GitHub HTTPS remote; otherwise
+it records `seed_source_selected` with `source=local` and streams the local
+filtered archive. Nothing is dropped silently.
+
+The plugin never reads `KUBECONFIG`, `os.environ`, a worker environment, or a
+Fabriek control-plane token. Credential values never appear in logs or errors.
+
+## Concurrency
+
+The run key is the checkpoint thread ID from `BackendOpenRequest.run_id`. A
+`coordination.k8s.io/v1` Lease is the cross-machine authority; a same-machine
+local workspace guard keyed by the workspace path prevents two local processes
+from mutating one checkout. The profile Lease serializes proxy ensure,
+run-reference publication, activation, and prune. A run-reference ConfigMap
+declares that a run is using an egress profile. Session lifecycle operations are
+serialized through one command queue, so at most one Job is active. There is no
+workspace scope hash, no `run_scope`, and no `fabriek.io/scope` label. The full
+model is in `CONCURRENCY.md`.
+
+## Workspace lifecycle
+
+`prepare` seeds one ReadWriteOnce PVC from a filtered local archive and applies
+one per-run NetworkPolicy. `export` streams the claim back and applies only the
+policy's declared writable paths. `close` deletes run resources only after a
+successful export, when no Job has started, or after explicit abandonment;
+otherwise the full run resource set is preserved and recorded in the ledger.
+
+## Recovery
+
+The plugin keeps a small JSON ledger under the state dir, keyed by run ID and
+guarded by the cluster identity and a settings hash. A later attempt adopts an
+active Job for the same work instead of creating a second one, or reaps
+full-identity resources within the bounded orphan timeout when a successful
+export or explicit abandonment is recorded. `workspace export` re-adopts a
+preserved PVC, exports it, then deletes the preserved resources; `workspace
+abandon` records abandonment and deletes them without an export. Reset is manual
+and preservation-aware.
+
+## Reset
+
+Reset is manual and preservation-aware. `fabriek-kubernetes reset` (add
+`--run <id>` to target one run) deletes a run's resources only after a
+successful export or a recorded abandonment and removes its ledger last; a
+preserved PVC with no export or abandonment makes reset fail loudly and keeps
+the resource set.
+
+## Trust boundary
+
+The plugin is trusted in-process code with the operator's privileges. Execution
+pods are isolated by Kubernetes security controls and the egress boundary; the
+plugin API does not sandbox the plugin itself.
+
+## Extraction checklist
+
+The staging package under `plugins/fabriek-kubernetes/` is temporary. Moving
+the package, its `tests/test_unit15_*.py` files, `tests/support/unit15_fake_gateway.py`,
+and this README into the private repository is a required extraction step; no
+Fabriek core source file moves.
+
+## Version support
+
+The plugin declares Fabriek 2.x support and public plugin API major 1. It is
+installed and versioned independently from Fabriek.

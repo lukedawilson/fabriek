@@ -1,0 +1,46 @@
+"""Operator documentation covers the documented surface."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+_PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "fabriek-kubernetes"
+_README = _PLUGIN / "README.md"
+_CONCURRENCY = _PLUGIN / "CONCURRENCY.md"
+
+
+def _text() -> str:
+    return _README.read_text(encoding="utf-8")
+
+
+def test_documents_extension_and_backend_config():
+    text = _text()
+    assert "fabriek_kubernetes.extension:KubernetesExtension" in text
+    for key in ("kubeconfig", "kubeconfig_content", "namespace",
+                "storage_class", "image", "transfer_image", "workspace_size",
+                "egress_profile", "labels"):
+        assert key in text, key
+
+
+def test_documents_concurrency_and_recovery():
+    text = _text()
+    assert "checkpoint thread ID" in text
+    assert "local workspace guard" in text
+    assert "Lease" in text
+    assert "run-reference ConfigMap" in text
+    assert "Reset" in text
+    assert "Extraction checklist" in text
+
+
+def test_documents_version_support():
+    text = _text()
+    assert "Fabriek 2.x" in text
+    assert "public plugin API major 1" in text
+
+
+def test_documents_concurrency_model():
+    text = _CONCURRENCY.read_text(encoding="utf-8")
+    for needle in ("LeaseGuard", "RunReferenceStore", "profileGeneration",
+                   "RunSupervisor", "local workspace guard",
+                   "unexported", "resourceVersion"):
+        assert needle in text, needle
