@@ -61,14 +61,14 @@ It names the domain values created or consumed at each step.
 |---|---|---|---|---|
 | T1 | Pipeline lists `fabriek_kubernetes.extension:KubernetesExtension` | Register one provider after checking declared versions | `DeclaredVersion`, `KubernetesBackendProvider` | Registration or loud version refusal |
 | T2 | `provider.open(BackendOpenRequest)` | Validate settings, resolve credentials, decode the workspace policy, build identity | `PluginConfig`, `KubernetesSettings`, `ClusterCredentials`, `WorkspacePolicy`, `ResourceIdentity` | `KubernetesBackendSession` in the opened state |
-| T3 | `prepare(PrepareRequest)` | Lock the scope, attach to a matching active Job or seed a fresh filtered archive, ensure the PVC, apply the network policy, ensure the proxy | `ArchivePlan`, `RunVolume`, `TransferPod`, `EgressProfile`, `RunNetworkPolicy` | `PreparedWorkspace` whose root is the local workspace path |
+| T3 | `prepare(PrepareRequest)` | Acquire the run Lease, attach to a matching active Job or seed a fresh filtered archive, ensure the PVC, apply the network policy, ensure the proxy | `ArchivePlan`, `RunVolume`, `TransferPod`, `EgressProfile`, `RunNetworkPolicy` | `PreparedWorkspace` whose root is the local workspace path |
 | T4 | `provision(command, env)` | Run one labelled setup Job on the run PVC with a bounded wait | `JobSpec(role=provision)`, `JobOutcome` | `None` or a loud failure |
 | T5 | `execute(ExecutionRequest)` | Attach to an adopted active Job or render and submit one Job, start the log pump, wait, collect the pod result | `StepJob`, `ExecutionSecret`, `JobOutcome`, `LogEvent` values | `BackendResult` execution facts |
 | T6 | Marked host-side workspace action, currently `commit` | Export through the pre-host-action hook | `ExportPlan`, `ExportArchive`, `ExportReport` | `ExportReport` before the action reads the workspace |
 | T7 | Run end, including failure and cancellation paths while the process survives | Export again, idempotently | `ExportPlan`, `ExportArchive`, `ExportReport`, `ExportOccasion(run_end)` | `ExportReport` |
 | T8 | `cancel(reason)` | Delete the active Job and pod with a bounded foreground delete | `StepJob`, cancellation state | `None`; the in-flight execute raises `BackendCancelledError` |
 | T9 | `close()` | Plan and execute cleanup, or preserve the run resource set | `PreservationDecision`, `CleanupPlan`, `CleanupReport`, `RecoveryLedgerEntry` | `None` or `BackendCleanupError`; preservation is not an error |
-| T10 | A later attempt in the same scope | Read the ledger, adopt or reap full-identity resources within bounds | `RecoveryLedgerEntry`, `OrphanReport` | Adopted, reaped, preserved, or failed resource names |
+| T10 | A later attempt with the same run ID | Read the ledger, adopt or reap full-identity resources within bounds | `RecoveryLedgerEntry`, `OrphanReport` | Adopted, reaped, preserved, or failed resource names |
 | T11 | Local fanout parent launches a child entry | Open one independent session per entry | `ResourceIdentity` with the entry label, `RunVolume`, `LogEvent` stream, `CleanupPlan` | Per-entry facts returned to the local fanout aggregate |
 | T12 | Release verification | Run fake-client tests, kind integration, AKS smoke, fanout evidence, conformance, and property tests | `FakeClusterHarness`, `KindHarness`, `AksSmokeHarness`, `FanoutEvidenceHarness` | Structured evidence or a release blocker |
 
@@ -83,16 +83,15 @@ resource, or remote session store represents it after the process exits.
 
 The aggregate owns the Kubernetes client boundary, namespace, one per-run
 ReadWriteOnce PVC, the active Job, the log stream, export and abandonment state,
-and the labelled cleanup scope.
+and the labelled cleanup set.
 
 Fields:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `run_id` | string | Run identity from `BackendOpenRequest.run_id`; carried on every resource |
+| `run_id` | string | Run identity from `BackendOpenRequest.run_id` (the checkpoint thread ID); reused on resume; carried on every resource |
 | `session_id` | string | Fresh identifier created at open; carried on every resource |
-| `entry_id` | string | Entry label or short workspace hash; distinguishes fanout entries |
-| `scope` | string | Stable hash of workspace, pipeline path, namespace, and optional `run_scope` |
+| `entry_id` | string | Entry label; distinguishes fanout entries |
 | `namespace` | string | Operator namespace from `KubernetesSettings` |
 | `gateway` | `ClusterGateway` | The only Kubernetes client boundary; callers never receive raw clients |
 | `settings` | `KubernetesSettings` | Immutable validated configuration |
@@ -168,7 +167,7 @@ Invariants:
 - After the first Job start, the claim may hold unique changes and is preserved
   until a successful export after the last change or explicit abandonment.
 - A preserved claim is never re-seeded or used for new execution. It is exported
-  or explicitly abandoned before any new work starts on the scope.
+  or explicitly abandoned before any new work starts on the run ID.
 - An adopted claim carries the ledger's `job_started`, `export_completed`, and
   `abandoned` values. It is never treated as a fresh local copy.
 - An explicit `workspace_size` smaller than the filtered estimate fails loudly
@@ -290,7 +289,9 @@ Invariants:
 - It logs connection metadata, never payload contents or credentials.
 - A run's `close` never deletes proxy resources because another run may share
   the profile.
-- The operator CLI prunes proxies that no configured profile references.
+- The operator CLI prunes a proxy only when no live run reference names its
+  profile and no run Lease is held. It checks live run references,
+  held run Leases, and active Jobs, never a configured-profile snapshot.
 
 ### RecoveryLedgerEntry
 
@@ -301,7 +302,9 @@ Fields:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `scope` | string | Stable scope hash |
+| `schema_version` | integer | Ledger schema version |
+| `cluster_id` | string | Cluster identity that owns the resources |
+| `settings_hash` | string | Hash of the settings used to create the resources |
 | `run` | string | Run id |
 | `session` | string | Session id |
 | `entry` | string | Entry id |
@@ -313,16 +316,22 @@ Fields:
 | `export_completed` | boolean | Whether a successful export followed the last change |
 | `abandoned` | boolean | Whether the operator explicitly abandoned the workspace |
 | `created_at`, `updated_at` | string | Timestamps |
-| `owner_pid` | integer | Owning local process for stale-lock detection |
 
 Invariants:
 
 - It records no credential, token, kubeconfig body, command text, or step
   environment value.
-- It is written atomically under `<state_dir>/fabriek-kubernetes/ledger/`.
-- A scope lock prevents two concurrent local runs from sharing a scope.
-- A stale lock is broken only after the configured orphan timeout and only when
-  the recorded process is gone.
+- It is written atomically under
+  `<state_dir>/fabriek-kubernetes/ledger/<run_id>.json`.
+- The ledger is recovery state, not a lock. The run Lease is acquired through
+  `LeaseGuard` and prevents two concurrent processes from executing the same
+  run ID. It is a `coordination.k8s.io/v1` Lease in the operator namespace.
+  A holder that stops renewing is not cleared or deleted by the API;
+  `LeaseGuard` detects expiry from `renewTime` plus `leaseDurationSeconds` and
+  takes over with a `resourceVersion` compare-and-swap.
+- The local workspace guard is a same-machine guard keyed by the local
+  workspace path. It prevents two local processes from mutating one checkout;
+  it is not the cross-machine run authority.
 - The ledger is not a run store: it contains no attempts, verdicts, retry
   counts, or pipeline state.
 
@@ -397,7 +406,7 @@ block. It carries at least:
 It also carries the required `image` and `transfer_image` values and the
 documented optional keys for workspace mount path, service account, image pull
 secrets, resource requests and limits, timeouts, egress profiles, proxy image and
-port, workspace retention, commit archive, run scope, and labels.
+port, workspace retention, commit archive, and labels.
 
 Invariants:
 
@@ -415,7 +424,7 @@ include `kubeconfig_path`, `kubeconfig_content`, `context`, `namespace`,
 `service_account`, `image`, `transfer_image`, `storage_class`, `workspace_size`,
 `workspace_mount_path`, `image_pull_secrets`, `resources`, `timeouts`,
 `egress_profile`, `egress_profiles`, `proxy_image`, `proxy_port`,
-`workspace_retention`, `commit_archive`, `run_scope`, and `labels`.
+`workspace_retention`, `commit_archive`, and `labels`.
 
 Invariants:
 
@@ -485,14 +494,13 @@ Invariants:
 
 The deterministic naming and labelling value.
 
-Fields: `scope`, `run`, `session`, `entry`, `namespace`.
+Fields: `run`, `session`, `entry`, `namespace`.
 
 Labels on every Job, pod, PVC, NetworkPolicy, proxy, Secret, transfer pod, and
 ConfigMap:
 
 - `app.kubernetes.io/name`
 - `app.kubernetes.io/managed-by`
-- `fabriek.io/scope`
 - `fabriek.io/run`
 - `fabriek.io/session`
 - `fabriek.io/entry`
@@ -503,10 +511,11 @@ ConfigMap:
 Invariants:
 
 - Names are lower-case, DNS-safe, deterministic, and at most 63 characters.
-- A cleanup or reaper selector always includes scope, run, session, and role.
-  A selector that matches only a shared scope is never used for deletion.
-- Two fanout entries have different scopes or entry labels because they use
-  different worktrees.
+- A cleanup or reaper selector always includes run, session, and role. A
+  selector that matches only a shared label is never used for deletion.
+- Two fanout entries have different run IDs and entry labels because they use
+  different checkpoint thread IDs. Fanout may reuse a worktree; the run ID is
+  the identity.
 - The labels carry run id, session id, entry id, and role on every resource.
 - A prior identity can be reconstructed from the recovery ledger for adoption.
   Adopted resources keep the recorded labels unchanged.
@@ -685,8 +694,8 @@ Invariants:
   true.
 - If the session adopted a prior resource set, the plan may contain resources
   from both the ledger identity and the current identity. Each deletion resolves
-  to a full scope, run, session, and role selector for its set; the two are
-  never mixed into a scope-only selector.
+  to a full run, session, and role selector for its set; the two are never
+  mixed into a label-only selector.
 - A preserve entry covers the entire run resource set, not only the PVC.
 - Proxy resources are never part of a run cleanup plan.
 - Failures are aggregated. The report never converts a failure into success.
@@ -914,7 +923,6 @@ erDiagram
         string run_id
         string session_id
         string entry_id
-        string scope
         string namespace
         string status
     }
@@ -933,7 +941,6 @@ erDiagram
         string terminal_state
     }
     RECOVERY_LEDGER_ENTRY {
-        string scope
         string run
         string session
         string pvc_name
@@ -947,9 +954,9 @@ erDiagram
 - **INV-01** A session is bound to exactly one run or fanout entry and is never
   reused.
 - **INV-02** A session owns exactly one PVC and at most one active Job.
-- **INV-03** Every resource carries scope, run, session, entry, and role labels.
+- **INV-03** Every resource carries run, session, entry, and role labels.
   Step and execution labels are added where applicable.
-- **INV-04** No deletion selector omits scope, run, or session.
+- **INV-04** No deletion selector omits run or session.
 - **INV-05** Only a successful export after the last workspace change, or an
   explicit abandonment, permits PVC deletion.
 - **INV-06** A Job start resets the successful-export flag.
@@ -1060,7 +1067,7 @@ all 61 identifiers: FR-15.1 through FR-15.45 and NFR-15.1 through NFR-15.16.
 | FR-15.30 | One session per run; `StepJob.cancelled` state and `cancel` operation |
 | FR-15.31 | `ResourceIdentity` and its label set on every resource |
 | FR-15.32 | `PreservationDecision`, `RecoveryLedgerEntry`, and `OrphanReport` |
-| FR-15.33 | `ResourceIdentity.selector` requires scope, run, session, and role; `OrphanReaper` adopts or reaps |
+| FR-15.33 | `ResourceIdentity.selector` requires run, session, and role; `OrphanReaper` adopts or reaps |
 | FR-15.34 | One `KUBERNETES_BACKEND_SESSION` per fanout entry, each with its own `RunVolume` |
 | FR-15.35 | One provider serves the whole `FANOUT_INVOCATION` |
 | FR-15.36 | No shared mutable value between two session instances |

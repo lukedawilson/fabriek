@@ -33,8 +33,8 @@ authoritative.
 | C4 | `SettingsResolver` | Parses and validates the closed `backend_config` schema into an immutable `KubernetesSettings`. Rejects unknown keys, malformed names, unpinned images, and unsafe sizes. | `fabriek_kubernetes/settings.py` | Configuration |
 | C5 | `CredentialResolver` | Validates a kubeconfig path or inline content plus context and hands a redacted credential value to the gateway factory. Owns authentication and never falls back to an inherited environment or a Fabriek token. | `fabriek_kubernetes/credentials.py` | Configuration |
 | C6 | `WorkspacePolicy` | Decodes the core-supplied workspace policy: state dir, exclusion patterns, cache paths, writable export paths, and per-step mount modes. Rejects a missing policy for a non-empty workspace. The empty conformance workspace with `workspace == state_dir` decodes to an empty policy without treating `state_dir` as an exclusion. | `fabriek_kubernetes/workspace/policy.py` | Workspace contract |
-| C7 | `ResourceIdentity` | Computes deterministic names, labels, and label selectors for the scope, run, session, entry, role, step, and execution. Keeps every name inside Kubernetes length and character limits. | `fabriek_kubernetes/identity.py` | Identity |
-| C8 | `ClusterGateway` | The only module that imports the `kubernetes` client. Exposes the narrow typed operations the plugin needs: namespace facts, PVCs, Jobs, pods, logs, exec streams, NetworkPolicies, Services, Deployments, ConfigMaps, Secrets, and list/delete by label. | `fabriek_kubernetes/cluster/gateway.py` | Infrastructure port |
+| C7 | `ResourceIdentity` | Computes deterministic names, labels, and label selectors for the run, session, entry, role, step, and execution. Keeps every name inside Kubernetes length and character limits. | `fabriek_kubernetes/identity.py` | Identity |
+| C8 | `ClusterGateway` | The only module that imports the `kubernetes` client. Exposes the narrow typed operations the plugin needs: namespace facts, PVCs, Jobs, pods, logs, exec streams, NetworkPolicies, Services, Deployments, ConfigMaps, Secrets, Leases, and list/delete by label. Lease and ConfigMap writes expose `resourceVersion` so callers can compare-and-swap. | `fabriek_kubernetes/cluster/gateway.py` | Infrastructure port |
 | C9 | `WorkspaceArchive` | Plans and streams the filtered workspace archive. Applies the core-supplied exclusions, optionally selects a clean exact-commit archive, computes the size estimate, and validates archive paths. | `fabriek_kubernetes/workspace/archive.py` | Workspace |
 | C10 | `RunVolume` | Owns the per-run ReadWriteOnce PVC: sizing, creation, expansion checks, dirty tracking, preservation decision, and deletion. | `fabriek_kubernetes/workspace/volume.py` | Workspace |
 | C11 | `WorkspaceTransfer` | Creates a short-lived labelled transfer pod, seeds the PVC from the archive over an exec stream, and streams the PVC archive back for export. | `fabriek_kubernetes/workspace/transfer.py` | Workspace |
@@ -42,12 +42,17 @@ authoritative.
 | C13 | `StepJobRunner` | Renders and submits one Job per prepared execution, waits for a terminal state with a bounded wait, collects the pod result, and exposes the active Job for cancellation. Sets Job retries to zero. | `fabriek_kubernetes/execution/jobs.py` | Execution |
 | C14 | `LogStreamer` | Streams pod logs live, assigns strictly increasing per-session sequence numbers, converts lines to `LogEvent`, retains the final log, mirrors readable lines to the existing console/viz capture, and fails loudly when the stream breaks. | `fabriek_kubernetes/execution/logs.py` | Execution and observability |
 | C15 | `EgressProfileCatalog` | Parses the operator's named egress profiles, rejects raw CIDRs and unsafe targets, computes a stable profile digest, and resolves the one run profile from request egress facts. | `fabriek_kubernetes/egress/profiles.py` | Egress |
-| C16 | `EgressProxyInstaller` | Ensures the one trusted proxy Deployment, Service, ConfigMap, and profile NetworkPolicy for a named profile. Proxy resources are profile-scoped and are never deleted by a run's `close`. | `fabriek_kubernetes/egress/proxy.py` | Egress |
+| C16 | `EgressProxyInstaller` | Ensures the one trusted proxy Deployment, Service, ConfigMap, and profile NetworkPolicy for a named profile. Proxy resources are profile-scoped and are never deleted by a run's `close`; prune uses live run references, held run Leases, and active Jobs, not a configured-profile snapshot. | `fabriek_kubernetes/egress/proxy.py` | Egress |
 | C17 | `NetworkPolicyFactory` | Renders and applies the one per-run NetworkPolicy: deny by default, allow DNS, and allow only the selected profile's proxy path. Deletes the policy with the run. | `fabriek_kubernetes/egress/network_policy.py` | Egress |
 | C18 | `ManifestRenderer` | Pure renderers for PVC, Job, transfer pod, Secret, NetworkPolicy, proxy Deployment, Service, and ConfigMap manifests, plus the restricted pod and container security contexts. No cluster calls. | `fabriek_kubernetes/manifests.py`, `fabriek_kubernetes/security.py` | Rendering |
-| C19 | `OrphanReaper` | Reads and writes the plugin-local recovery ledger and scope lock, adopts or reaps labelled resources from a prior interrupted attempt, and preserves the run resource set until export or abandonment. | `fabriek_kubernetes/recovery.py` | Recovery |
+| C19 | `OrphanReaper` | Reads and writes the plugin-local recovery ledger keyed by run ID, acquires the run Lease through `LeaseGuard`, adopts or reaps labelled resources from a prior interrupted attempt, and preserves the run resource set until export or abandonment. The ledger is recovery state, not a lock. | `fabriek_kubernetes/recovery.py` | Recovery |
 | C20 | `CleanupCoordinator` | Builds and executes the close plan. When cleanup is allowed, deletes Jobs, pods, Secrets, transfer resources, the run NetworkPolicy, and then the PVC; when preservation is required, keeps the full run resource set; aggregates cleanup failures. | `fabriek_kubernetes/cleanup.py` | Lifecycle |
 | C21 | `OperatorCli` | Plugin-owned local maintenance command: `doctor`, orphan listing, workspace export, explicit abandonment, and egress proxy pruning. It is not a cluster service and is not registered with Fabriek. | `fabriek_kubernetes/cli.py` | Operator tooling |
+| C22 | `RunSupervisor` | Owns one run's command queue and lifecycle: serializes prepare, provision, execute, export, cancel, and close; holds the run Lease through the session; renews the Lease and run reference in the background. | `fabriek_kubernetes/concurrency/supervisor.py` | Concurrency |
+| C23 | `ProfileSupervisor` | Owns the profile Lease and serializes ensure, reference publication, activation, and prune for one egress profile. | `fabriek_kubernetes/concurrency/supervisor.py` | Concurrency |
+| C24 | `RunReferenceStore` | Publishes, renews, lists, and expires run-reference ConfigMaps. A run reference declares that a run is using a profile; it is not a lock. | `fabriek_kubernetes/concurrency/references.py` | Concurrency |
+| C25 | `LeaseGuard` | Acquires, renews, and releases one Kubernetes Lease with a per-session holder token, resourceVersion compare-and-swap, expiry takeover, and fencing. | `fabriek_kubernetes/concurrency/lease.py` | Concurrency |
+| C26 | `LocalWorkspaceGuard` | Same-machine POSIX advisory lock keyed by the local workspace path; prevents two local processes from mutating one checkout. It is not the cross-machine authority. | `fabriek_kubernetes/concurrency/local_guard.py` | Concurrency |
 
 ## Component details
 
@@ -117,7 +122,7 @@ authoritative.
 - Optional keys: `context`, `workspace_size`, `workspace_mount_path`,
   `service_account`, `image_pull_secrets`, resource requests and limits,
   timeout values, `egress_profile`, `egress_profiles`, `proxy_image`,
-  `proxy_port`, `workspace_retention`, `commit_archive`, `run_scope`, and
+  `proxy_port`, `workspace_retention`, `commit_archive`, and
   `labels`.
 - Images must be digest-pinned (`repository@sha256:...`). A mutable tag is
   rejected because it defeats the pinned-image security requirement.
@@ -162,22 +167,22 @@ authoritative.
 
 ### C7 ResourceIdentity
 
-- Stable scope: a hash of the absolute workspace path, pipeline path, namespace,
-  and an optional operator `run_scope`, so a resumed attempt in the same
-  workspace finds the prior resources.
-- Fresh run and session identifiers per process. They are carried on every
-  resource and are the primary cleanup selector.
+- Stable run identity: the checkpoint thread ID from
+  `BackendOpenRequest.run_id`, reused by `--resume`, so a resumed attempt finds
+  the prior resources. The workspace path and pipeline path are not lock keys.
+- A fresh session identifier per process. The run ID and session ID are carried
+  on every resource and are the primary cleanup selector.
 - Entry identity comes from the configured entry label or a short workspace
-  hash. Fanout entries are independent processes with different worktrees, so
-  their scopes and labels differ.
+  hash. Fanout entries are independent processes with different worktrees and
+  checkpoint thread IDs, so their run IDs and labels differ.
 - Labels on every Job, pod, PVC, NetworkPolicy, proxy, Secret, transfer pod, and
   ConfigMap:
   `app.kubernetes.io/name`, `app.kubernetes.io/managed-by`,
-  `fabriek.io/scope`, `fabriek.io/run`, `fabriek.io/session`,
+  `fabriek.io/run`, `fabriek.io/session`,
   `fabriek.io/entry`, `fabriek.io/role`, and, where applicable,
   `fabriek.io/step` and `fabriek.io/execution`.
-- Cleanup selectors always include scope, run, session, and role. A selector
-  that matches only a shared scope is never used for deletion.
+- Cleanup selectors always include run, session, and role. A selector
+  that matches only a shared label is never used for deletion.
 - Names are deterministic, lower-case, DNS-safe, and at most 63 characters.
   Long step or entry names are hashed and truncated.
 
@@ -193,6 +198,17 @@ authoritative.
   exec stream. It does not proxy application traffic.
 - Supports a fake implementation for unit and conformance tests. The fake is a
   test asset, not a production mode.
+- Lease operations return `LeaseState` carrying holder, renewal deadline,
+  duration, labels, and `resourceVersion`; ConfigMap reads return
+  `ConfigMapState` carrying data, labels, and `resourceVersion`. `LeaseGuard`
+  uses create, update, and delete with compare-and-swap; `RunReferenceStore`
+  uses labeled list, get, and patch with compare-and-swap. A stale write is a
+  typed conflict, not an overwrite.
+- `list_leases(namespace, selector)` lists held Leases by label.
+  `list_config_maps(namespace, selector)` lists run references and profile
+  resources by label. Run-reference pruning deletes a ConfigMap only with the
+  listed `resourceVersion`; a None value is only for non-reference cleanup.
+  No raw client or watch is exposed.
 
 ### C9 WorkspaceArchive
 
@@ -330,9 +346,12 @@ authoritative.
   Service; they cannot reach the internet directly.
 - Proxy resources are profile-scoped, not run-scoped. A run's `close` never
   deletes them because another run may share the profile.
-- `OperatorCli egress prune` removes proxies that no configured profile
-  references. The installer updates a proxy in place when the profile digest
-  changes.
+- `OperatorCli egress prune` removes a proxy only when no live run reference
+  names its profile and no run Lease is held. It checks live run
+  references, held run Leases, and active Jobs, never a configured-profile
+  snapshot. The installer updates a proxy in place only when no live
+  reference uses the current generation; otherwise it rejects the generation
+  change with a retryable error naming the profile.
 
 ### C17 NetworkPolicyFactory
 
@@ -368,17 +387,22 @@ authoritative.
 ### C19 OrphanReaper
 
 - Maintains a plugin-local ledger under
-  `<state_dir>/fabriek-kubernetes/ledger/<scope>.json` and a scope lock file.
-  The ledger records run and session ids, namespace, PVC name, resource names,
-  workspace policy, export state, and abandonment state. It never records
-  credentials or command text.
-- The scope lock prevents two concurrent local runs from sharing a scope. A
-  stale lock is broken only after the configured orphan timeout and only when
-  the recorded process is gone.
+  `<state_dir>/fabriek-kubernetes/ledger/<run_id>.json`.
+  The ledger records schema version, cluster identity, a settings hash, run and
+  session ids, namespace, PVC name, resource names, workspace policy, export
+  state, and abandonment state. It never records credentials or command text.
+  A ledger from another cluster or a mismatched settings hash is refused for
+  cleanup and export.
+- The ledger is recovery state, not a lock. The run Lease is acquired through
+  `LeaseGuard`, a `coordination.k8s.io/v1` Lease in the operator namespace; it
+  prevents two concurrent processes from executing the same run ID. A holder
+  that stops renewing is not cleared or deleted by the API; `LeaseGuard`
+  detects expiry from `renewTime` plus `leaseDurationSeconds` and takes over
+  with a `resourceVersion` compare-and-swap.
 - On open, a prior ledger entry is adopted: an active Job for the same step is
   attached to instead of recreated, completed Jobs are collected, and a
   preserved PVC becomes visible to `export` and `abandon`.
-- Without a ledger, the reaper lists only resources matching the full scope and
+- Without a ledger, the reaper lists only resources matching the full run and
   management labels, older than the orphan grace period, and never deletes a
   PVC that may hold unexported changes.
 - Re-adoption never creates a second Job for the same work. Ambiguous state
@@ -400,7 +424,7 @@ authoritative.
 - Proxy resources are excluded from the run cleanup plan because they are
   profile-scoped.
 - Every deletion uses the full identity selector. A resource that does not
-  carry the exact scope, run, and session labels is never deleted.
+  carry the exact run and session labels is never deleted.
 - Failures are aggregated into one `BackendCleanupError` naming each resource
   and reason. `close` is idempotent and a repeated call is a no-op.
 - Preserving the run resource set is a successful preservation, not a cleanup
@@ -426,7 +450,7 @@ authoritative.
 
 | ID | Asset | Responsibility |
 |---|---|---|
-| R1 | `FakeClusterHarness` | In-memory implementation of `ClusterGateway` used by unit and conformance tests. It models Jobs, pods, logs, exec streams, PVCs, NetworkPolicies, Secrets, and failures. |
+| R1 | `FakeClusterHarness` | In-memory implementation of `ClusterGateway` used by unit and conformance tests. It models Jobs, pods, logs, exec streams, PVCs, NetworkPolicies, Secrets, Leases, run-reference ConfigMaps, partial lists, latency, 404/409/500, and delayed deletes. |
 | R2 | `KindHarness` | Kind cluster with a NetworkPolicy-capable CNI, a storage class, a namespace with restricted PSA labels, RBAC, and locally loaded images. Covers the integration suite and the adapted `/qa-regression` local checks. |
 | R3 | `AksSmokeHarness` | Real AKS run with a real LLM step, the operator's kubeconfig, a digest-pinned image, a selected egress profile, and a verified workspace export. |
 | R4 | `FanoutEvidenceHarness` | Two-child fanout against private repositories. Each child opens its own session and PVC; one child failure does not stop the sibling; the local fanout page remains the view. |
@@ -455,6 +479,6 @@ authoritative.
    `NetworkPolicyFactory`. No other component renders egress rules, and no
    pipeline value becomes a raw CIDR.
 9. `OrphanReaper` and `CleanupCoordinator` delete only resources matching the
-   full scope, run, and session identity. A scope-only selector is forbidden.
+   full run and session identity. A label-only selector is forbidden.
 10. `OperatorCli` is a local tool, not a control-plane workload. It is never
     deployed to the cluster.

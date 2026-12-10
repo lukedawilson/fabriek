@@ -38,7 +38,7 @@ Where rules interact, the following precedence applies:
   (FR-15.5, FR-15.23, FR-15.24, FR-15.25)
 - **BR-SESS-03** The session owns the Kubernetes client boundary, namespace,
   one per-run PVC, the active Job, the log stream, export and abandonment state,
-  and the labelled cleanup scope. It is not persisted and owns no run store,
+  and the labelled cleanup set. It is not persisted and owns no run store,
   pipeline graph, verdict, retry count, or view model.
   (FR-15.9, FR-15.10)
 - **BR-SESS-04** `prepare` is idempotent for the same session. A repeated call
@@ -67,7 +67,7 @@ Where rules interact, the following precedence applies:
   any mandatory preparation step prevents execution.
   (FR-15.12, FR-15.27, NFR-15.9)
 - **BR-SESS-10** Every resource created for a run carries the full identity
-  labels: scope, run, session, entry, and role, plus step and execution where
+  labels: run, session, entry, and role, plus step and execution where
   applicable. (FR-15.31)
 - **BR-SESS-11** At most one Job is active per session. `execute` calls are
   serialized in the order Fabriek issues them; an overlapping call fails
@@ -258,32 +258,33 @@ Where rules interact, the following precedence applies:
   the grace period are considered, and the PVC is preserved unless a successful
   export or explicit abandonment is proven. (FR-15.32, NFR-15.10)
 - **BR-CANCEL-08** Cleanup and reaping delete only resources matching the full
-  scope, run, session, and role identity. A scope-only selector is forbidden,
+  run, session, and role identity. A label-only selector is forbidden,
   and no resource from another run or fanout entry is deleted. For an adopted
   resource set, the full identity comes from the ledger; the current session's
   fresh run and session labels are never used to delete it.
   (FR-15.31, FR-15.33, NFR-15.4)
 - **BR-CANCEL-09** Re-adoption attaches to a matching active Job instead of
-  creating a second Job for the same work. Matching means the same scope, step,
+  creating a second Job for the same work. Matching means the same run, step,
   and job role; any other difference fails loudly and preserves. It uses the
   ledger's recorded run and session identity, never relabels the adopted
   resources, and never selects them with the fresh session identity. A preserved
   PVC with no matching active Job is never re-seeded or used for new execution;
   the operator exports or abandons it first. Ambiguous state fails loudly and
   preserves resources rather than guessing. (FR-15.32, FR-15.33)
-- **BR-CANCEL-10** The recovery ledger records run, session, PVC, workspace
-  policy, resource names, export state, abandonment state, and the owning
-  process. It records no credential, token, kubeconfig body, command text, or
-  step environment value. (FR-15.26, FR-15.32)
+- **BR-CANCEL-10** The recovery ledger records schema version, cluster
+  identity, settings hash, run, session, PVC, workspace policy, resource names,
+  export state, and abandonment state. It records no credential, token,
+  kubeconfig body, command text, or step environment value.
+  (FR-15.26, FR-15.32)
 - **BR-CANCEL-11** Close order, when deletion is allowed, is: stop log pumps,
   delete the active Job and pod, delete per-execution Secrets, delete transfer
   pods, delete the run NetworkPolicy, then delete the PVC. Every deletion uses
-  the full scope, run, session, and role selector; for an adopted set, the
-  selector comes from the ledger identity. A session that adopted a prior set
-  may delete two full identity sets, the ledger set and its own, and never mixes
-  them into a scope-only selector. (FR-15.12, FR-15.33)
+  the full run, session, and role selector; for an adopted set, the selector
+  comes from the ledger identity. A session that adopted a prior set may delete
+  two full identity sets, the ledger set and its own, and never mixes them into a
+  label-only selector. (FR-15.12, FR-15.33)
 - **BR-CANCEL-12** `close` is idempotent. A second close performs no additional
-  deletion and does not change the recorded outcome. It releases the scope lock
+  deletion and does not change the recorded outcome. It releases the run Lease
   after recording cleanup or preservation; a preserved set remains discoverable
   through the ledger for a later operator export or abandonment.
   (FR-15.12)
@@ -292,7 +293,9 @@ Where rules interact, the following precedence applies:
   outcome is not overwritten. (NFR-15.9, FR-15.32)
 - **BR-CANCEL-14** Egress proxy resources are profile-scoped. A run's `close`
   never deletes them because another run may share the profile. The operator
-  CLI prunes unused profiles. (FR-15.33)
+  CLI prunes a profile only when no live run reference names it and no run
+  Lease is held; it checks live references, held run Leases, and active Jobs,
+  never a configured-profile snapshot. (FR-15.33)
 - **BR-CANCEL-15** `OperatorCli workspace export` re-adopts a preserved PVC,
   exports it, and then deletes the preserved run resources.
   `OperatorCli workspace abandon` records explicit abandonment and deletes them
@@ -306,7 +309,7 @@ Where rules interact, the following precedence applies:
   child. (FR-15.35)
 - **BR-FAN-02** Each fanout entry opens its own session with its own run id,
   session id, PVC, labelled Jobs, log stream, retry accounting, and cleanup
-  scope. (FR-15.34)
+  set. (FR-15.34)
 - **BR-FAN-03** One entry failure does not stop sibling entries unless the
   operator cancels the fanout. Each child reports its own facts to the local
   parent. (FR-15.36)
@@ -315,8 +318,9 @@ Where rules interact, the following precedence applies:
   cluster-served page. (FR-15.10, FR-15.34)
 - **BR-FAN-05** Mixed-backend fanout is out of scope. Every entry uses the same
   selected backend. (FR-15.35)
-- **BR-FAN-06** Entry scopes and labels differ because each entry has a
-  different worktree or entry label. Cleanup never crosses entry boundaries.
+- **BR-FAN-06** Entry run IDs and labels differ because each entry has a
+  different checkpoint thread ID and entry label. Fanout may reuse a worktree;
+  the run ID is the identity. Cleanup never crosses entry boundaries.
   (FR-15.33, FR-15.34)
 - **BR-FAN-07** A two-child private-repository fanout is release evidence, not
   an optional example. One child failure must leave the sibling running and the
@@ -336,7 +340,7 @@ Where rules interact, the following precedence applies:
   `workspace_mount_path`, `service_account`, `image_pull_secrets`, resource
   requests and limits, timeout bounds, `egress_profile`, `egress_profiles`,
   `proxy_image`, `proxy_port`, `workspace_retention`, `commit_archive`,
-  `run_scope`, and `labels`. Storage class, namespace, context, egress profile,
+  and `labels`. Storage class, namespace, context, egress profile,
   and workspace size are explicit; no AKS-only resource name or storage
   behavior is hardcoded beyond documented defaults. (FR-15.23, NFR-15.13)
 - **BR-CONF-04** Images must be digest-pinned. A mutable tag is rejected before
@@ -527,9 +531,11 @@ Where rules interact, the following precedence applies:
 - **BR-PKG-07** Cloud fanout, cloud-served viz, a hosted service, multi-tenancy,
   topology A, and a remote durable queue are out of scope for this unit.
   (FR-15.44)
-- **BR-PKG-08** The first release supports a single operator using locally
-  stored credentials from a machine with network and credential access to the
-  cluster. The local fanout parent, local run store, and local view model remain
+- **BR-PKG-08** The first release supports a single operator role using locally
+  stored credentials from one or more machines with network and credential
+  access to the cluster. The Kubernetes run Lease keyed by run ID is the
+  cross-machine authority; the local workspace guard is same-machine only. The
+  local fanout parent, local run store, and local view model remain
   authoritative. (FR-15.43)
 - **BR-PKG-09** No code is copied from the unit-6 proof-of-concept branch. Its
   security and egress work is a design reference only and is reimplemented
