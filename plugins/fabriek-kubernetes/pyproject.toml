@@ -12,5 +12,8 @@ dependencies = [
   "kubernetes==36.0.3",
 ]
 
+[project.scripts]
+fabriek-kubernetes = "fabriek_kubernetes.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]

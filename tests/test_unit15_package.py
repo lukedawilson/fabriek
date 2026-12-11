@@ -48,6 +48,16 @@ def _fabriek_imports(path: Path) -> list[str]:
     return found
 
 
+def test_wheel_declares_the_operator_console_script():
+    import tomllib
+
+    path = (Path(__file__).resolve().parents[1] / "plugins"
+            / "fabriek-kubernetes" / "pyproject.toml")
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert data["project"]["scripts"]["fabriek-kubernetes"] == (
+        "fabriek_kubernetes.cli:main")
+
+
 def test_plugin_imports_only_public_fabriek_surface():
     for path in _PLUGIN_SRC.rglob("*.py"):
         modules = _fabriek_imports(path)
