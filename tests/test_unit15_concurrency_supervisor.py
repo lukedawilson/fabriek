@@ -59,6 +59,46 @@ def test_command_queue_surfaces_failure():
     assert asyncio.run(scenario()) == "raised"
 
 
+def test_lost_lease_stops_the_reference_heartbeat():
+    import threading
+    settings = LeaseSettings(duration_seconds=30, renew_seconds=0.01,
+                             acquire_timeout_seconds=5)
+
+    async def scenario():
+        gateway = FakeClusterGateway()
+        key = RunKey("c", "fabriek", "thread-lost")
+        lease = LeaseGuard(gateway, "fabriek", key.lease_name(), "holder",
+                           settings)
+        lease.acquire()
+        reference = RunReferenceStore(gateway, key, "sess", "holder",
+                                      settings)
+        reference.publish()
+        reference.activate()
+        lease_lost = threading.Event()
+        reference_lost = threading.Event()
+        supervisor = RunSupervisor(
+            CommandQueue(),
+            LeaseHeartbeat(lease, settings.renew_seconds, lease_lost),
+            ReferenceHeartbeat(reference, settings.renew_seconds,
+                               reference_lost),
+            lease_lost, reference_lost)
+        supervisor.start_lease_heartbeat()
+        supervisor.start_reference_heartbeat()
+        gateway.leases.clear()
+        deadline = time.monotonic() + 2.0
+        while not lease_lost.is_set() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        thread = supervisor.reference_heartbeat._thread
+        stopped = thread is None or not thread.is_alive()
+        supervisor.stop()
+        return lease_lost.is_set(), stopped
+
+    lost, stopped = asyncio.run(scenario())
+    assert lost is True
+    assert stopped is True, (
+        "losing the run Lease must stop the reference heartbeat")
+
+
 def test_long_operation_keeps_lease_and_reference_alive():
     import threading
     settings = LeaseSettings(duration_seconds=30, renew_seconds=0.05,

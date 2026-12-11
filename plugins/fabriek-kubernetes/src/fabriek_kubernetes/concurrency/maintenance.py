@@ -55,6 +55,14 @@ class LeaseHeartbeat:
         self._on_lost = on_lost
         self._thread: threading.Thread | None = None
 
+    @property
+    def on_lost(self) -> Callable[[], None] | None:
+        return self._on_lost
+
+    @on_lost.setter
+    def on_lost(self, callback: Callable[[], None] | None) -> None:
+        self._on_lost = callback
+
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
