@@ -58,6 +58,13 @@ class JobHandle:
     execution: int = 0
 
 
+def _pod_started(state) -> bool:
+    """A pod whose log stream is safe to open: Running or already terminal."""
+    if any(status.running for status in state.container_statuses):
+        return True
+    return state.phase in ("Running", "Succeeded", "Failed")
+
+
 @dataclass(frozen=True)
 class JobOutcome:
     exit_code: int | None
@@ -303,7 +310,8 @@ class StepJobRunner:
                 self._identity.namespace, selector)
         except Exception:
             return None
-        return pods[-1].name if pods else None
+        started = [pod for pod in pods if _pod_started(pod)]
+        return started[-1].name if started else None
 
     def _pod_exit_code(self, pod: str | None) -> int | None:
         if not pod:

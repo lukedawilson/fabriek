@@ -401,6 +401,49 @@ def test_wait_for_pod_checks_cancel():
                                          1e9))
 
 
+def test_execute_waits_for_a_pending_step_pod_before_pumping_logs(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import ContainerStatus, PodState
+
+    class _PendingFirst(FakeClusterGateway):
+        def __init__(self):
+            super().__init__()
+            self.pending_polls = 3
+
+        def list_pods(self, namespace, selector):
+            pods = super().list_pods(namespace, selector)
+            job_pods = {job.pod_name for job in self.jobs.values()}
+            if self.pending_polls > 0:
+                pending = tuple(
+                    PodState(name=pod.name, namespace=pod.namespace,
+                             phase="Pending",
+                             container_statuses=(ContainerStatus(
+                                 name="step", running=False),))
+                    for pod in pods if pod.name in job_pods)
+                if pending:
+                    self.pending_polls -= 1
+                    return pending
+            return pods
+
+        def read_pod_log(self, name, namespace, *, container=None,
+                         follow=True, tail_lines=None):
+            if self.pending_polls > 0:
+                raise BackendExecutionError(
+                    "container is waiting to start")
+            return super().read_pod_log(
+                name, namespace, container=container, follow=follow,
+                tail_lines=tail_lines)
+
+    factory = _Factory()
+    factory.current = _PendingFirst()
+    session = _open(tmp_path, factory, name="pending")
+    _prepare(session, "pending")
+    result = asyncio_run(session.execute(ExecutionRequest(
+        command="sleep 0.2; printf ready", step="dev")))
+    assert result.exit_code == 0
+    assert result.stdout == "ready"
+    _dispose(session)
+
+
 def test_find_pod_selects_the_current_execution():
     from fabriek_kubernetes.execution.jobs import JobSpec, StepJobRunner
     from fabriek_kubernetes.execution.logs import LogStreamer
