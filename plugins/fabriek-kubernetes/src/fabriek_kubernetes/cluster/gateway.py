@@ -15,6 +15,7 @@ from typing import BinaryIO, Protocol
 
 from fabriek.plugin import (
     BackendAuthenticationError,
+    BackendCapabilityError,
     BackendConfigurationError,
     BackendExecutionError,
     BackendTimeoutError,
@@ -34,6 +35,7 @@ class NamespaceFacts:
 @dataclass(frozen=True)
 class ContainerStatus:
     name: str
+    running: bool = False
     exit_code: int | None = None
     reason: str | None = None
     message: str | None = None
@@ -142,6 +144,9 @@ class ClusterGateway(Protocol):
     def list_pods(self, namespace: str,
                   selector: str) -> tuple[PodState, ...]: ...
     def delete_pod(self, name: str, namespace: str) -> None: ...
+    def wait_for_container_started(
+        self, pod: str, namespace: str, *, container: str,
+        timeout: float) -> None: ...
     def read_pod_log(self, name: str, namespace: str, *,
                      container: str | None = None,
                      follow: bool = True,
@@ -151,7 +156,8 @@ class ClusterGateway(Protocol):
                     command: Sequence[str],
                     stdin: BinaryIO | None = None,
                     stdout: BinaryIO | None = None,
-                    timeout: float) -> int: ...
+                    timeout: float,
+                    binary: bool = True) -> int: ...
     def apply_network_policy(self, manifest: Mapping[str, object]) -> None: ...
     def delete_network_policy(self, name: str, namespace: str) -> None: ...
     def apply_config_map(self, manifest: Mapping[str, object]) -> None: ...
@@ -185,6 +191,35 @@ class ClusterGateway(Protocol):
                     selector: str) -> tuple[LeaseState, ...]: ...
     def list_by_role(self, namespace: str, selector: str,
                      role: str) -> tuple[ResourceState, ...]: ...
+
+
+_STDERR_LIMIT = 8192
+
+
+def _accumulate_stderr(current: str, chunk: object) -> str:
+    if not chunk:
+        return current
+    text = chunk if isinstance(chunk, str) else str(chunk)
+    combined = current + text
+    return combined[-_STDERR_LIMIT:]
+
+
+def _safe_returncode(resp: object, stderr_text: str) -> int:
+    try:
+        code = resp.returncode
+    except Exception as exc:
+        raise BackendExecutionError(
+            f"the transfer command ended without a readable exit status: "
+            f"{exc}; stderr: {stderr_text or 'none'}") from exc
+    if code is None:
+        raise BackendExecutionError(
+            "the transfer command ended without an exit status; "
+            f"stderr: {stderr_text or 'none'}")
+    if code != 0:
+        raise BackendExecutionError(
+            f"the transfer command exited {code}; "
+            f"stderr: {stderr_text or 'none'}")
+    return 0
 
 
 def _translate(exc: Exception) -> Exception:
@@ -485,6 +520,7 @@ class RealClusterGateway:
             terminated = getattr(state, "terminated", None)
             statuses.append(ContainerStatus(
                 name=cs.name,
+                running=getattr(state, "running", None) is not None,
                 exit_code=getattr(terminated, "exit_code", None),
                 reason=getattr(terminated, "reason", None),
                 message=getattr(terminated, "message", None),
@@ -520,8 +556,34 @@ class RealClusterGateway:
         except Exception as exc:
             raise _translate(exc) from exc
 
+    def wait_for_container_started(self, pod, namespace, *, container,
+                                   timeout):
+        import time as _time
+        deadline = _time.monotonic() + float(timeout)
+        while True:
+            state = self.get_pod(pod, namespace)
+            if state is not None:
+                for status in state.container_statuses:
+                    if status.name != container:
+                        continue
+                    if status.running:
+                        return
+                    if status.reason is not None or status.exit_code is not None:
+                        raise BackendExecutionError(
+                            f"the transfer container {container!r} exited "
+                            f"before it was Running: {status.reason or 'no reason'}")
+                if state.phase in ("Failed", "Succeeded"):
+                    raise BackendExecutionError(
+                        f"the transfer pod {pod!r} was {state.phase} before "
+                        "its container was Running")
+            if _time.monotonic() >= deadline:
+                raise BackendTimeoutError(
+                    f"the transfer pod {pod!r} did not reach Running within "
+                    f"{timeout} seconds")
+            _time.sleep(0.05)
+
     def exec_stream(self, pod, namespace, *, container, command,
-                    stdin=None, stdout=None, timeout):
+                    stdin=None, stdout=None, timeout, binary=True):
         import time as _time
         try:
             from kubernetes.stream import stream  # type: ignore
@@ -529,10 +591,20 @@ class RealClusterGateway:
                 self._core.connect_get_namespaced_pod_exec, pod, namespace,
                 command=list(command), container=container, stderr=True,
                 stdin=stdin is not None, stdout=stdout is not None,
-                tty=False, _preload_content=False)
+                tty=False, binary=binary, _preload_content=False)
         except Exception as exc:
             raise _translate(exc) from exc
+        protocol = getattr(resp, "subprotocol", None)
+        if protocol != "v5.channel.k8s.io":
+            try:
+                resp.close()
+            except Exception:  # pragma: no cover - defensive
+                pass
+            raise BackendCapabilityError(
+                "the cluster did not negotiate the v5 exec subprotocol "
+                f"(observed {protocol!r}); a remote backend requires v5")
         deadline = _time.monotonic() + float(timeout)
+        stderr_text = ""
         try:
             if stdin is not None:
                 while True:
@@ -545,26 +617,30 @@ class RealClusterGateway:
                     if isinstance(chunk, str):
                         chunk = chunk.encode()
                     resp.write_stdin(chunk)
+                resp.close_channel(0)
             while resp.is_open():
                 if _time.monotonic() > deadline:
                     raise BackendTimeoutError(
                         "transfer download exceeded its bound")
                 resp.update(timeout=1)
-                for sink in (stdout,):
-                    if sink is None:
-                        continue
+                if stdout is not None:
                     data = resp.read_stdout()
                     if data:
-                        sink.write(data.encode() if isinstance(data, str)
-                                   else data)
-                resp.read_stderr()
+                        stdout.write(data.encode() if isinstance(data, str)
+                                     else data)
+                stderr_text = _accumulate_stderr(stderr_text,
+                                                 resp.read_stderr())
             if stdout is not None:
                 data = resp.read_stdout()
                 if data:
                     stdout.write(data.encode() if isinstance(data, str)
                                  else data)
-            return 0
+            return _safe_returncode(resp, stderr_text)
         except BackendTimeoutError:
+            raise
+        except BackendCapabilityError:
+            raise
+        except BackendExecutionError:
             raise
         except Exception as exc:
             raise _translate(exc) from exc

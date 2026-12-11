@@ -199,3 +199,31 @@ def test_mark_prepared_writes_the_generation_annotation(tmp_path):
     pvc = volume.mark_prepared(3)
     assert pvc.annotations["fabriek.io/prepared"] == "3"
     assert volume.state is pvc
+
+
+def test_plan_local_uses_lstat_for_symlinks(tmp_path):
+    import os
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("data")
+    os.symlink("src/app.py", tmp_path / "file-link")
+    os.symlink("missing", tmp_path / "broken-link")
+    os.symlink("src", tmp_path / "dir-link")
+    policy = WorkspacePolicyDecoder().decode(
+        {"workspace_policy": _policy_doc()}, str(tmp_path))
+    archive = WorkspaceArchive()
+    plan = archive.plan_local(str(tmp_path), policy)
+    paths = set(plan.entries)
+    assert {"file-link", "broken-link", "dir-link"} <= paths
+    assert not any(path.startswith("dir-link/") for path in paths)
+    assert archive.estimate_bytes(plan) == len(b"data")
+
+
+def test_plan_local_excludes_a_nested_git_file(tmp_path):
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / ".git").write_text("gitlink")
+    (tmp_path / "nested" / ".gitignore").write_text("x")
+    policy = WorkspacePolicyDecoder().decode(
+        {"workspace_policy": _policy_doc()}, str(tmp_path))
+    plan = WorkspaceArchive().plan_local(str(tmp_path), policy)
+    assert "nested/.git" not in plan.entries
+    assert "nested/.gitignore" in plan.entries

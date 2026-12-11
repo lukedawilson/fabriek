@@ -55,6 +55,7 @@ class State:
     def __init__(self):
         self.errors: dict[str, int] = {}
         self.pvcs = {}
+        self.pods = {}
         self.leases = {}
         self.config_maps = {}
         self.calls: list[tuple] = []
@@ -115,6 +116,9 @@ def build(state: State):
 
         def read_namespaced_pod(self, name, namespace):
             state.maybe_raise("get_pod")
+            return state.pods.get(name)
+
+        def connect_get_namespaced_pod_exec(self, *args, **kwargs):
             return None
 
         def delete_namespaced_service(self, name, namespace):

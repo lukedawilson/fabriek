@@ -264,3 +264,19 @@ def test_reaper_reports_non_lease_failures(tmp_path):
     report = OrphanReaper(gateway, _identity(), ledger, _settings(),
                           fence=_noop_fence()).reap(abandon=True, entry=entry)
     assert report.failed, "a non-Lease failure returns OrphanReport.failed"
+
+
+def test_ledger_adopted_defaults_false():
+    entry = LedgerEntry()
+    assert entry.adopted is False
+
+
+def test_ledger_reads_old_json_without_adopted_as_false():
+    entry = LedgerEntry.from_json('{"run": "run-1", "session": "s"}')
+    assert entry.adopted is False
+
+
+def test_ledger_adopted_true_round_trips():
+    entry = LedgerEntry(run="run-1", adopted=True)
+    restored = LedgerEntry.from_json(entry.to_json())
+    assert restored.adopted is True

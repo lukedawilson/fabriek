@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import types
 
 import pytest
@@ -85,3 +86,190 @@ def test_non_404_delete_failure_is_loud():
     state.errors["delete_pvc"] = 500
     with pytest.raises(BackendExecutionError):
         _gateway(state).delete_pvc("pvc", "fabriek")
+
+
+def _pod(phase="Running", *, running=False, terminated=None):
+    state = types.SimpleNamespace(running=types.SimpleNamespace() if running
+                                  else None, terminated=terminated)
+    return types.SimpleNamespace(
+        metadata=types.SimpleNamespace(name="pod", namespace="fabriek"),
+        status=types.SimpleNamespace(
+            phase=phase,
+            container_statuses=[types.SimpleNamespace(
+                name="transfer", state=state)]))
+
+
+def test_pod_state_maps_running_to_container_status():
+    gateway = _gateway(State())
+    state = gateway._pod_state(_pod(running=True))
+    assert state.container_statuses[0].running is True
+    state = gateway._pod_state(_pod(phase="Pending"))
+    assert state.container_statuses[0].running is False
+
+
+def test_wait_for_container_started_returns_on_running():
+    stub = State()
+    stub.pods["pod"] = _pod(running=True)
+    _gateway(stub).wait_for_container_started(
+        "pod", "fabriek", container="transfer", timeout=1.0)
+
+
+def test_wait_for_container_started_times_out_on_pending():
+    from fabriek.plugin import BackendTimeoutError
+    stub = State()
+    stub.pods["pod"] = _pod(phase="Pending")
+    with pytest.raises(BackendTimeoutError):
+        _gateway(stub).wait_for_container_started(
+            "pod", "fabriek", container="transfer", timeout=0.05)
+
+
+def test_wait_for_container_started_raises_on_terminated():
+    stub = State()
+    stub.pods["pod"] = _pod(
+        running=False,
+        terminated=types.SimpleNamespace(exit_code=1, reason="Error"))
+    with pytest.raises(BackendExecutionError):
+        _gateway(stub).wait_for_container_started(
+            "pod", "fabriek", container="transfer", timeout=1.0)
+
+
+def test_wait_for_container_started_raises_on_failed_pod():
+    stub = State()
+    stub.pods["pod"] = _pod(phase="Failed")
+    with pytest.raises(BackendExecutionError):
+        _gateway(stub).wait_for_container_started(
+            "pod", "fabriek", container="transfer", timeout=1.0)
+
+
+class _Resp:
+    def __init__(self, *, subprotocol="v5.channel.k8s.io", chunks=(),
+                 stderr="", rc=0):
+        self.subprotocol = subprotocol
+        self._chunks = list(chunks)
+        self._stderr = stderr
+        self._rc = rc
+        self._open = True
+        self.closed_channel = None
+        self.written = b""
+        self.read_calls = 0
+
+    def write_stdin(self, data):
+        self.written += data
+
+    def close_channel(self, channel):
+        self.closed_channel = channel
+
+    def is_open(self):
+        return self._open
+
+    def update(self, timeout=1):
+        if not self._chunks:
+            self._open = False
+
+    def read_stdout(self):
+        if self._chunks:
+            return self._chunks.pop(0)
+        return b""
+
+    def read_stderr(self):
+        text = self._stderr
+        self._stderr = ""
+        return text
+
+    @property
+    def returncode(self):
+        if isinstance(self._rc, BaseException):
+            raise self._rc
+        return self._rc
+
+    def close(self):
+        self._open = False
+
+
+def _install_stream(monkeypatch, resp):
+    import sys
+    calls = {}
+
+    def fake(*args, **kwargs):
+        calls["args"] = args
+        calls["kwargs"] = kwargs
+        return resp
+
+    package = types.ModuleType("kubernetes")
+    package.__path__ = []
+    stream_module = types.ModuleType("kubernetes.stream")
+    stream_module.stream = fake
+    package.stream = stream_module
+    monkeypatch.setitem(sys.modules, "kubernetes", package)
+    monkeypatch.setitem(sys.modules, "kubernetes.stream", stream_module)
+    return calls
+
+
+def test_exec_stream_is_binary_closes_stdin_and_preserves_bytes(monkeypatch):
+    stub = State()
+    stub.pods["pod"] = _pod(running=True)
+    resp = _Resp(chunks=[b"\xff\x00"])
+    calls = _install_stream(monkeypatch, resp)
+    class _Sink:
+        def __init__(self): self.data = b""
+        def write(self, value): self.data += value
+    out = _Sink()
+    _gateway(stub).exec_stream(
+        "pod", "fabriek", container="transfer", command=["tar"],
+        stdin=io.BytesIO(b"seed"), stdout=out,
+        timeout=5)
+    assert calls["kwargs"]["binary"] is True
+    assert resp.closed_channel == 0
+    assert out.data == b"\xff\x00"
+
+
+@pytest.mark.parametrize("protocol", ["v4.channel.k8s.io", None])
+def test_exec_stream_rejects_non_v5_before_stdin(monkeypatch, protocol):
+    from fabriek.plugin import BackendCapabilityError
+    stub = State()
+    resp = _Resp(subprotocol=protocol)
+    _install_stream(monkeypatch, resp)
+
+    class _Stdin:
+        def read(self, size):
+            raise AssertionError("stdin must not be read before the check")
+
+    with pytest.raises(BackendCapabilityError):
+        _gateway(stub).exec_stream(
+            "pod", "fabriek", container="transfer", command=["tar"],
+            stdin=_Stdin(), timeout=5)
+
+
+def test_exec_stream_non_zero_return_code_includes_stderr(monkeypatch):
+    stub = State()
+    resp = _Resp(stderr="tar: boom", rc=2)
+    _install_stream(monkeypatch, resp)
+    with pytest.raises(BackendExecutionError) as exc:
+        _gateway(stub).exec_stream(
+            "pod", "fabriek", container="transfer", command=["tar"],
+            timeout=5)
+    assert "tar: boom" in str(exc.value)
+
+
+def test_exec_stream_missing_return_code_raises(monkeypatch):
+    stub = State()
+
+    class _NoCode(_Resp):
+        @property
+        def returncode(self):
+            raise AttributeError("returncode")
+
+    _install_stream(monkeypatch, _NoCode())
+    with pytest.raises(BackendExecutionError):
+        _gateway(stub).exec_stream(
+            "pod", "fabriek", container="transfer", command=["tar"],
+            timeout=5)
+
+
+def test_exec_stream_none_return_code_raises(monkeypatch):
+    stub = State()
+    _install_stream(monkeypatch, _Resp(rc=None))
+    with pytest.raises(BackendExecutionError):
+        _gateway(stub).exec_stream(
+            "pod", "fabriek", container="transfer", command=["tar"],
+            timeout=5)

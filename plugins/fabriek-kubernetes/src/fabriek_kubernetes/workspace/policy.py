@@ -92,6 +92,20 @@ class WorkspacePolicy:
         return False
 
 
+def state_dir_prefix(workspace: str, state_dir: str) -> str | None:
+    """Return the POSIX-relative state directory when it sits in the workspace."""
+    if not state_dir:
+        return None
+    root = os.path.realpath(workspace)
+    target = os.path.realpath(state_dir)
+    if os.path.commonpath([root, target]) != root:
+        return None
+    relative = os.path.relpath(target, root)
+    if relative in ("", "."):
+        return None
+    return relative.replace(os.sep, "/")
+
+
 def _empty(state_dir: str = "") -> WorkspacePolicy:
     return WorkspacePolicy(state_dir=state_dir)
 

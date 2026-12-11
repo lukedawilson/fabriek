@@ -163,3 +163,21 @@ def test_settings_hash_is_stable_across_mapping_order():
         "other": {"targets": ["b.example.com"]},
         "work": {"targets": ["a.example.com"]}}))
     assert left.settings_hash() == right.settings_hash()
+
+
+def test_transfer_ready_timeout_defaults_to_120():
+    settings = SettingsResolver().resolve(_base())
+    assert settings.timeouts.transfer_ready_seconds == 120.0
+
+
+def test_transfer_ready_timeout_accepts_an_override():
+    settings = SettingsResolver().resolve(
+        _base(transfer_ready_timeout_seconds=5))
+    assert settings.timeouts.transfer_ready_seconds == 5.0
+
+
+def test_transfer_ready_timeout_rejects_invalid_values():
+    for value in (0, -1, "soon"):
+        with pytest.raises(BackendConfigurationError):
+            SettingsResolver().resolve(
+                _base(transfer_ready_timeout_seconds=value))

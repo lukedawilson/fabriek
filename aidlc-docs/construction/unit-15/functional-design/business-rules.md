@@ -106,8 +106,11 @@ Where rules interact, the following precedence applies:
   operator disk. The transfer image is validated to contain `tar` before the
   first transfer; a missing tool fails loudly with the image named.
   (FR-15.16)
-- **BR-WS-07** Archive members that are absolute, contain a `..` component, or
-  resolve outside the workspace are rejected. A half-extracted seed is deleted
+- **BR-WS-07** Archive members that are absolute, have a drive prefix, contain
+  a `..` component or a NUL byte, or resolve outside the workspace are rejected.
+  One canonicalizer strips repeated leading `./`, empty and interior `.`
+  segments, repeated slashes, and a trailing slash, and is shared by the seed
+  validator and the remote inventory parser. A half-extracted seed is deleted
   and never used. (FR-15.16, NFR-15.7)
 - **BR-WS-08** The planned size is the filtered uncompressed estimate plus the
   documented build headroom, rounded up. An explicit `workspace_size` smaller
@@ -121,12 +124,23 @@ Where rules interact, the following precedence applies:
   currently `commit`. Export is not called after every step.
   (FR-15.20, FR-15.22)
 - **BR-WS-11** Export is idempotent. A repeated export with no workspace change
-  returns `ExportReport(exported=False)` and is not an error. (FR-15.20)
-- **BR-WS-12** Export applies only the policy's declared writable paths, never
-  touches `.git`, and never deletes an untracked local file outside the policy.
-  The archive is validated into a staging directory before any workspace write,
-  per-file writes are applied atomically, and a partial local write is never
-  reported as success. (FR-15.20, NFR-15.7, NFR-15.9)
+  returns `ExportReport(exported=False)` with `written=0` and is not an error.
+  A mode-only change is a write. A target whose mode is unreadable (`0000` or
+  `0111`) is rewritten on every export, a deliberate tested exception to
+  idempotence, because its bytes cannot be compared without reading it.
+  (FR-15.20)
+- **BR-WS-12** Export applies only regular files under the policy's declared
+  writable paths, never touches `.git`, and never deletes a local-only path.
+  The archive is validated into a staging directory under the workspace root
+  before any workspace write; every target is preflighted through directory
+  descriptors with `O_NOFOLLOW`, and per-file writes are applied with an atomic
+  same-filesystem rename. A leaf symlink is replaced by name without following
+  it; a symlinked ancestor, directory, FIFO, socket, or device target fails the
+  whole export before any write. Setuid, setgid, and sticky bits are stripped,
+  and a partial local write is never reported as success. A seeded path absent
+  from the validated remote inventory is reported only: this version performs
+  no local deletion reconciliation, which plan 100 owns. (FR-15.20, NFR-15.7,
+  NFR-15.9)
 - **BR-WS-13** Export never consumes, deletes, or unmounts the PVC. The remote
   copy remains available for a later export or an explicit abandonment.
   (FR-15.12, FR-15.20)
@@ -145,9 +159,13 @@ Where rules interact, the following precedence applies:
 - **BR-WS-17** Caches and object storage are not supported in the first
   release. The plugin does not create a cache volume and does not claim
   object-storage workspace support. (FR-15.19)
-- **BR-WS-18** `.git` never enters the seed archive, is never present in an
-  export archive, and is never written by the export mirror.
-  (FR-15.16, FR-15.20, NFR-15.7)
+- **BR-WS-18** `.git` at any depth never enters the seed archive, is never
+  present in an export archive, and is never written by the export mirror. The
+  plugin staging prefix at the workspace root and the state directory are
+  excluded the same way. The transfer container must reach Running within the
+  readiness timeout, the exec stream is binary and requires the v5 subprotocol,
+  and a zero-byte or structurally invalid archive is an error, never an empty
+  success. (FR-15.16, FR-15.20, NFR-15.7)
 
 - **BR-WS-20** A prepared PVC carries the durable marker
   `fabriek.io/prepared=<generation>`; a failed seed writes

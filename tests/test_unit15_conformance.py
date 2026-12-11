@@ -67,3 +67,18 @@ def test_missing_credentials_hook_raises():
     provider = KubernetesBackendProvider(client_factory=_Factory())
     with pytest.raises(BackendAuthenticationError):
         provider.conformance_missing_credential()
+
+
+def test_public_export_report_has_exactly_exported_and_detail():
+    from dataclasses import fields
+
+    from fabriek.plugin import ExportReport
+
+    assert [field.name for field in fields(ExportReport)] == [
+        "exported", "detail"]
+
+
+def test_local_apply_report_is_not_public():
+    import fabriek.plugin as plugin
+
+    assert not hasattr(plugin, "ExportApplyReport")

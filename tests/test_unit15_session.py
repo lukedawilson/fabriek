@@ -419,3 +419,121 @@ def test_stale_holder_deleting_an_adopted_job_leaves_no_adoption(tmp_path):
     report = OrphanReaper(gateway, identity, ledger, settings).recover(
         entry=entry, own_claim=True)
     assert report.adopted == (), "a deleted adopted Job cannot be adopted"
+
+
+def test_prepare_stores_the_seed_before_transfer(tmp_path):
+    from fabriek_kubernetes.workspace.archive import SeedArchive
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="seedsnap")
+    seen = {}
+    original = session._transfer.seed
+
+    def record(plan, seed):
+        seen["at_transfer"] = session._seed
+        seen["seed"] = seed
+        return original(plan, seed)
+
+    session._transfer.seed = record
+    _prepare(session, "seedsnap")
+    assert isinstance(seen["seed"], SeedArchive)
+    assert seen["at_transfer"] is seen["seed"]
+    assert session._seed is seen["seed"]
+    assert {entry.path for entry in session._seed.entries} >= {"src/app.py"}
+    _dispose(session)
+
+
+def test_export_passes_the_seed_and_fence_to_apply(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="exportargs")
+    _prepare(session, "exportargs")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "changed\n"})
+    seen = {}
+    original = session._mirror.apply
+
+    def record(archive, plan, policy, seed=None, fence=None):
+        seen["seed"] = seed
+        seen["fence"] = fence
+        return original(archive, plan, policy, seed=seed, fence=fence)
+
+    session._mirror.apply = record
+    asyncio_run(session.export(_ExportRequest()))
+    assert seen["seed"] is session._seed
+    assert seen["fence"] is session._fence
+    _dispose(session)
+
+
+def test_fence_failure_before_apply_writes_nothing(tmp_path):
+    from fabriek_kubernetes.errors import LeaseLostError
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="prewrite")
+    _prepare(session, "prewrite")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "changed\n"})
+    session._lease_lost.set()
+    with pytest.raises(LeaseLostError):
+        asyncio_run(session.export(_ExportRequest()))
+    assert (tmp_path / "prewrite" / "src" / "app.py").read_text() == "initial\n"
+    _dispose(session)
+
+
+def test_fence_failure_after_apply_leaves_no_completion(tmp_path):
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="postwrite")
+    _prepare(session, "postwrite")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "changed\n"})
+    original = session._mirror.apply
+
+    def apply_then_lose(*args, **kwargs):
+        result = original(*args, **kwargs)
+        session._lease_lost.set()
+        return result
+
+    session._mirror.apply = apply_then_lose
+    with pytest.raises(LeaseLostError):
+        asyncio_run(session.export(_ExportRequest()))
+    assert (tmp_path / "postwrite" / "src" / "app.py").read_text() == "changed\n"
+    entry = RecoveryLedger(str(tmp_path)).load("postwrite")
+    assert entry is not None and entry.export_completed is False
+    _dispose(session)
+
+
+def test_valid_empty_tar_records_completion_with_zero_writes(tmp_path):
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="emptyremote")
+    _prepare(session, "emptyremote")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = b"\x00" * 1024
+    report = asyncio_run(session.export(_ExportRequest()))
+    assert report.exported is False
+    assert "wrote=0" in report.detail
+    entry = RecoveryLedger(str(tmp_path)).load("emptyremote")
+    assert entry is not None and entry.export_completed is True
+    _dispose(session)
+
+
+def test_absent_seeded_path_is_reported_and_kept(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="absent")
+    workspace = tmp_path / "absent"
+    (workspace / "gone.txt").write_text("seed-gone")
+    _prepare(session, "absent")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "changed\n"})
+    report = asyncio_run(session.export(_ExportRequest()))
+    assert (workspace / "gone.txt").read_text() == "seed-gone"
+    assert "absent=1" in report.detail
+    _dispose(session)

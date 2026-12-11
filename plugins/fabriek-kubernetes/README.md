@@ -30,7 +30,8 @@ Optional keys: `context`, `workspace_size`, `workspace_mount_path`,
 `service_account`, `image_pull_secrets`, `cpu_request`, `cpu_limit`,
 `memory_request`, `memory_limit`, `ephemeral_storage_request`,
 `ephemeral_storage_limit`, `job_timeout_seconds`, `provision_timeout_seconds`,
-`transfer_timeout_seconds`, `log_idle_seconds`, `cleanup_timeout_seconds`,
+`transfer_timeout_seconds`, `transfer_ready_timeout_seconds`,
+`log_idle_seconds`, `cleanup_timeout_seconds`,
 `orphan_timeout_seconds`, `lease_duration_seconds`, `lease_renew_seconds`,
 `lease_acquire_timeout_seconds`, `reference_ttl_seconds`,
 `reference_renew_seconds`, `drain_timeout_seconds`, `egress_profile`,
@@ -73,10 +74,38 @@ never removed automatically; a stale lock file is harmless because the lock is
 ## Workspace lifecycle
 
 `prepare` seeds one ReadWriteOnce PVC from a filtered local archive and applies
-one per-run NetworkPolicy. `export` streams the claim back and applies only the
-policy's declared writable paths. `close` deletes run resources only after a
-successful export, when no Job has started, or after explicit abandonment;
-otherwise the full run resource set is preserved and recorded in the ledger.
+one per-run NetworkPolicy. The seed is one exact in-memory tar snapshot taken
+before the transfer starts: every regular file is read once with `O_NOFOLLOW`
+into the buffer that is hashed and streamed, and every symlink is captured as a
+link with its exact target and never followed. The seed excludes `.git` at any
+depth, the plugin staging prefix at the workspace root, and the state
+directory.
+
+Every transfer waits for its transfer container to reach Running within
+`transfer_ready_timeout_seconds` (default 120) before it streams. `exec_stream`
+uses the binary channel, requires the `v5.channel.k8s.io` exec subprotocol, and
+raises an explicit capability error for a v4 or missing protocol before any
+stdin write. After stdin EOF it closes the stdin channel, surfaces a missing or
+non-zero remote exit status with the bounded stderr text, and never treats a
+zero-byte or corrupt archive as success.
+
+`export` streams the claim back, validates one typed remote inventory, and
+applies only regular files under the policy's declared writable paths through
+a no-follow directory-descriptor write path: staging is under the workspace
+root, every target is preflighted, and a same-filesystem rename replaces the
+target name. A leaf symlink is replaced without following it, and a symlinked
+ancestor fails the whole export before any write. Directories, symlinks,
+FIFOs, devices, and other non-file members are recorded as present but never
+materialized. `.git` at any depth and the state directory are excluded from the
+seed, the export tar, the inventory, and the write path.
+
+This version performs no local deletion reconciliation: a seeded path that the
+validated remote inventory no longer contains is reported as absent, never
+removed, and a local-only file or local edit that the remote lacks is left
+untouched. Plan 100 owns local deletion, the durable seed baseline, and the
+adopted no-baseline path. `close` deletes run resources only after a successful
+export, when no Job has started, or after explicit abandonment; otherwise the
+full run resource set is preserved and recorded in the ledger.
 
 ## Recovery
 

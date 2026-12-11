@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 
+from fabriek.plugin import BackendExecutionError, BackendTimeoutError
 from fabriek_kubernetes.errors import LeaseConflictError, ReferenceConflictError
 from fabriek_kubernetes.cluster.gateway import (
     ConfigMapState,
@@ -106,8 +107,59 @@ class _FakeJob:
                 pass
 
 
+EMPTY_TAR = b"\x00" * 1024
+
+
+def gnu_export_tar(files: dict[str, bytes | str] | None = None,
+                   dirs: tuple[str, ...] = (),
+                   symlinks: dict[str, str] | None = None,
+                   fifos: tuple[str, ...] = (),
+                   devices: tuple[str, ...] = ()) -> bytes:
+    """Build a GNU-shaped capture: a ``./`` root, ``./`` names, dir slashes."""
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w",
+                      format=tarfile.GNU_FORMAT) as tar:
+        root = tarfile.TarInfo(".")
+        root.type = tarfile.DIRTYPE
+        root.mode = 0o755
+        tar.addfile(root)
+        for name in dirs:
+            info = tarfile.TarInfo(name if name.endswith("/") else name + "/")
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tar.addfile(info)
+        for name, content in (files or {}).items():
+            data = content.encode() if isinstance(content, str) else content
+            info = tarfile.TarInfo(name if name.startswith("./") else "./" + name)
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+        for name, target in (symlinks or {}).items():
+            info = tarfile.TarInfo(name if name.startswith("./") else "./" + name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            info.mode = 0o777
+            tar.addfile(info)
+        for name in fifos:
+            info = tarfile.TarInfo(name if name.startswith("./") else "./" + name)
+            info.type = tarfile.FIFOTYPE
+            info.mode = 0o644
+            tar.addfile(info)
+        for name in devices:
+            info = tarfile.TarInfo(name if name.startswith("./") else "./" + name)
+            info.type = tarfile.CHRTYPE
+            info.devmajor = 1
+            info.devminor = 3
+            info.mode = 0o600
+            tar.addfile(info)
+    return buffer.getvalue()
+
+
 class FakeClusterGateway:
-    def __init__(self, export_archive: bytes = b"") -> None:
+    def __init__(self, export_archive: bytes | None = None) -> None:
         self.pvcs: dict[str, PvcState] = {}
         self.jobs: dict[str, _FakeJob] = {}
         self.pods: dict[str, PodState] = {}
@@ -118,8 +170,16 @@ class FakeClusterGateway:
         self.services: dict[str, dict] = {}
         self.deployments: dict[str, dict] = {}
         self.leases: dict[str, dict] = {}
-        self.export_archive = export_archive
+        self.export_archive = (EMPTY_TAR if export_archive is None
+                               else export_archive)
         self.seeded = b""
+        self.exec_binary: bool | None = None
+        self.stdin_closed = False
+        self.exec_returncode: int | None = 0
+        self.exec_stderr = ""
+        self.pod_pending_polls = 0
+        self._pod_pending: dict[str, int] = {}
+        self.pod_container: dict[str, str] = {}
         self.storage_class_expandable = True
         self.calls: list[tuple[str, tuple]] = []
         self.namespace = "fabriek"
@@ -250,9 +310,18 @@ class FakeClusterGateway:
     def create_pod(self, manifest):
         name = manifest["metadata"]["name"]
         labels = dict(manifest["metadata"].get("labels", {}))
-        self.pods[name] = PodState(name=name,
-                                   namespace=manifest["metadata"]["namespace"],
-                                   phase="Running")
+        spec = manifest.get("spec", {})
+        containers = spec.get("containers", [{}])
+        container = containers[0].get("name", "transfer")
+        self.pod_container[name] = container
+        self._pod_pending[name] = self.pod_pending_polls
+        phase = "Running" if self.pod_pending_polls == 0 else "Pending"
+        statuses = ()
+        if phase == "Running":
+            statuses = (ContainerStatus(name=container, running=True),)
+        self.pods[name] = PodState(
+            name=name, namespace=manifest["metadata"]["namespace"],
+            phase=phase, container_statuses=statuses)
         self.pod_labels[name] = labels
         self._record("create_pod", name)
 
@@ -265,7 +334,41 @@ class FakeClusterGateway:
                 container_statuses=(ContainerStatus(
                     name="step", exit_code=job.exit_code,
                     reason=None if job.exit_code == 0 else "Error"),))
-        return self.pods.get(name)
+        state = self.pods.get(name)
+        if state is None:
+            return None
+        pending = self._pod_pending.get(name)
+        if pending is None:
+            return state
+        container = self.pod_container.get(name, "transfer")
+        if pending > 0:
+            self._pod_pending[name] = pending - 1
+            return PodState(name=name, namespace=namespace, phase="Pending",
+                            container_statuses=(ContainerStatus(
+                                name=container, running=False),))
+        state = PodState(name=name, namespace=namespace, phase="Running",
+                         container_statuses=(ContainerStatus(
+                             name=container, running=True),))
+        self.pods[name] = state
+        return state
+
+    def wait_for_container_started(self, pod, namespace, *, container,
+                                   timeout):
+        deadline = time.monotonic() + float(timeout)
+        self._record("wait_for_container_started", pod)
+        while True:
+            state = self.get_pod(pod, namespace)
+            if state is not None:
+                for status in state.container_statuses:
+                    if status.name == container and status.running:
+                        return
+                if state.phase in ("Failed", "Succeeded"):
+                    raise BackendExecutionError(
+                        f"pod {pod} was {state.phase}")
+            if time.monotonic() >= deadline:
+                raise BackendTimeoutError(
+                    f"pod {pod} did not start within {timeout}s")
+            time.sleep(0.001)
 
     @_locked
     def list_pods(self, namespace, selector):
@@ -294,13 +397,20 @@ class FakeClusterGateway:
         return _follow(job, follow)
 
     def exec_stream(self, pod, namespace, *, container, command, stdin=None,
-                    stdout=None, timeout=60):
+                    stdout=None, timeout=60, binary=True):
         self._record("exec_stream", pod, tuple(command))
+        self.exec_binary = binary
+        self.stdin_closed = stdin is not None
         if stdin is not None:
             data = stdin.read()
             if isinstance(data, str):
                 data = data.encode()
             self.seeded += data
+        if self.exec_returncode not in (0, None):
+            raise BackendExecutionError(
+                self.exec_stderr or f"transfer exited {self.exec_returncode}")
+        if self.exec_returncode is None:
+            raise BackendExecutionError("transfer ended without an exit code")
         if stdout is not None and "tar" in command:
             stdout.write(self.export_archive)
         return 0

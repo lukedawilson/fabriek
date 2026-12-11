@@ -44,3 +44,18 @@ def test_documents_concurrency_model():
                    "RunSupervisor", "local workspace guard",
                    "unexported", "resourceVersion"):
         assert needle in text, needle
+
+
+def test_documents_export_and_transfer_safety():
+    text = _text()
+    for needle in ("no local deletion reconciliation", "Plan 100",
+                   "state directory", "`.git` at any depth", "no-follow",
+                   "v4", "transfer_ready_timeout_seconds", "binary"):
+        assert needle in text, needle
+
+
+def test_concurrency_documents_export_fences_and_no_new_lock():
+    text = _CONCURRENCY.read_text(encoding="utf-8")
+    for needle in ("preflight", "export_completed", "deletion reconciliation",
+                   "plan 100", "No new lock"):
+        assert needle in text, needle

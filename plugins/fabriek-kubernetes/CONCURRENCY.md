@@ -113,6 +113,20 @@ before the API call lands. A stale holder can delete an adopted active Job or,
 through `reset`, a PVC; those losses are real and the reaper does not repair
 them. Other deletes are re-creatable and are label-scoped to the run/session.
 
+Export uses the same run Lease and fence: the session and the CLI fence
+before the transfer, inside `apply` once after preflight and before the first
+workspace write, and again after the export before `export_completed` is
+recorded. A fence failure before the write phase cleans staging and writes
+nothing; a fence failure after the write phase leaves the already replaced
+files in place, does not record `export_completed`, and the next export
+re-applies them. The write phase is not a transaction with a local editor: the
+run Lease does not lock the local filesystem, so a remote file at a writable
+path can overwrite a local edit. A seeded path that the remote no longer
+contains is reported only and never removed; this version performs no local
+deletion reconciliation, which plan 100 owns. No new lock or durable state is
+added. The no-follow ancestor check turns a concurrent directory-to-symlink
+swap into a failed export rather than an escape outside the workspace.
+
 `LocalWorkspaceGuard` is the local workspace guard: a same-machine advisory
 lock keyed by the resolved (realpath) workspace path, held from `prepare`
 through `close`. It stops two local processes from mutating one checkout. It is

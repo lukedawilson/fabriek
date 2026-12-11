@@ -32,7 +32,8 @@ _OPTIONAL = (
     "cpu_request", "cpu_limit", "memory_request", "memory_limit",
     "ephemeral_storage_request", "ephemeral_storage_limit",
     "job_timeout_seconds", "provision_timeout_seconds",
-    "transfer_timeout_seconds", "log_idle_seconds", "cleanup_timeout_seconds",
+    "transfer_timeout_seconds", "transfer_ready_timeout_seconds",
+    "log_idle_seconds", "cleanup_timeout_seconds",
     "orphan_timeout_seconds", "lease_duration_seconds", "lease_renew_seconds",
     "lease_acquire_timeout_seconds", "reference_ttl_seconds",
     "reference_renew_seconds", "drain_timeout_seconds", "egress_profile",
@@ -58,6 +59,7 @@ class Timeouts:
     job_seconds: float = 3600.0
     provision_seconds: float = 1800.0
     transfer_seconds: float = 1800.0
+    transfer_ready_seconds: float = 120.0
     log_idle_seconds: float = 120.0
     cleanup_seconds: float = 120.0
     orphan_seconds: float = 600.0
@@ -327,6 +329,9 @@ class SettingsResolver:
                 transfer_seconds=_as_seconds(
                     raw.get("transfer_timeout_seconds", 1800.0),
                     "transfer_timeout_seconds"),
+                transfer_ready_seconds=_as_seconds(
+                    raw.get("transfer_ready_timeout_seconds", 120.0),
+                    "transfer_ready_timeout_seconds"),
                 log_idle_seconds=_as_seconds(
                     raw.get("log_idle_seconds", 120.0), "log_idle_seconds"),
                 cleanup_seconds=_as_seconds(

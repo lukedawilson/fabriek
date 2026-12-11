@@ -42,7 +42,7 @@ def _identity():
 
 class _ExecFails(FakeClusterGateway):
     def exec_stream(self, pod, namespace, *, container, command, stdin=None,
-                    stdout=None, timeout=60):
+                    stdout=None, timeout=60, binary=True):
         raise BackendExecutionError("exec stream broke")
 
 
@@ -54,7 +54,7 @@ def test_transfer_export_failure_is_loud_and_deletes_pod(tmp_path):
     transfer = WorkspaceTransfer(gateway, _settings(), _identity(),
                                  ManifestRenderer())
     with pytest.raises(BackendExecutionError):
-        transfer.export(policy)
+        transfer.export(str(workspace), policy)
     # The transfer pod cleanup path ran even though the stream failed.
     assert gateway.list_pods("fabriek", "") == ()
 
@@ -169,8 +169,8 @@ def test_lease_loss_during_a_long_transfer_is_detected_at_the_next_fence(
     original = session._transfer
 
     class _Losing(original.__class__):
-        def export(self, policy):
-            archive = super().export(policy)
+        def export(self, workspace, policy):
+            archive = super().export(workspace, policy)
             session._lease_lost.set()
             return archive
 
@@ -198,12 +198,12 @@ def test_failed_seed_is_quarantined_and_never_reseeded(tmp_path):
 
     class _SeedFails(_Fake):
         def exec_stream(self, pod, namespace, *, container, command,
-                        stdin=None, stdout=None, timeout=60):
+                        stdin=None, stdout=None, timeout=60, binary=True):
             if stdin is not None:
                 raise BackendExecutionError("seed upload broke")
             return super().exec_stream(
                 pod, namespace, container=container, command=command,
-                stdin=stdin, stdout=stdout, timeout=timeout)
+                stdin=stdin, stdout=stdout, timeout=timeout, binary=binary)
 
     gateway = _SeedFails()
     workspace = tmp_path / "ws"
@@ -240,3 +240,97 @@ def test_failed_seed_is_quarantined_and_never_reseeded(tmp_path):
             workspace=str(workspace), state_dir=str(tmp_path))))
     assert gateway.seeded == seeded, "a quarantined PVC is never re-seeded"
     assert gateway.pvcs
+
+
+def _export_tar():
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        data = b"remote\n"
+        info = tarfile.TarInfo("src/app.py")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def test_fence_failure_before_transfer_writes_nothing(tmp_path):
+    from fabriek.plugin import ExportRequest
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    gateway, workspace, session = _losing_session(tmp_path)
+    gateway.export_archive = _export_tar()
+    session._lease_lost.set()
+    with pytest.raises(LeaseLostError):
+        asyncio.run(session.export(ExportRequest()))
+    assert (workspace / "src" / "app.py").read_text() == "initial\n"
+    entry = RecoveryLedger(str(tmp_path)).load("ws")
+    assert entry is not None and entry.export_completed is False
+    _dispose(session)
+
+
+def test_fence_failure_between_transfer_and_apply_writes_nothing(tmp_path):
+    from fabriek.plugin import ExportRequest
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.manifests import ManifestRenderer
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    gateway, workspace, session = _losing_session(tmp_path)
+    gateway.export_archive = _export_tar()
+    original = session._transfer
+
+    class _LosingTransfer(original.__class__):
+        def export(self, workspace, policy):
+            archive = super().export(workspace, policy)
+            session._lease_lost.set()
+            return archive
+
+    session._transfer = _LosingTransfer(
+        session._gateway, session._settings, session._resource_identity,
+        ManifestRenderer())
+    with pytest.raises(LeaseLostError):
+        asyncio.run(session.export(ExportRequest()))
+    assert (workspace / "src" / "app.py").read_text() == "initial\n"
+    entry = RecoveryLedger(str(tmp_path)).load("ws")
+    assert entry is not None and entry.export_completed is False
+    _dispose(session)
+
+
+def test_fence_failure_after_apply_leaves_files_without_completion(tmp_path):
+    from fabriek.plugin import ExportRequest
+    from fabriek_kubernetes.errors import LeaseLostError
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    gateway, workspace, session = _losing_session(tmp_path)
+    gateway.export_archive = _export_tar()
+    original = session._mirror.apply
+
+    def apply_then_lose(*args, **kwargs):
+        result = original(*args, **kwargs)
+        session._lease_lost.set()
+        return result
+
+    session._mirror.apply = apply_then_lose
+    with pytest.raises(LeaseLostError):
+        asyncio.run(session.export(ExportRequest()))
+    assert (workspace / "src" / "app.py").read_text() == "remote\n"
+    entry = RecoveryLedger(str(tmp_path)).load("ws")
+    assert entry is not None and entry.export_completed is False
+    _dispose(session)
+
+
+def _dispose(session):
+    try:
+        session._supervisor.stop()
+    except Exception:
+        pass
+    try:
+        session._lease.release()
+    except Exception:
+        pass
+    try:
+        session._guard.release()
+    except Exception:
+        pass

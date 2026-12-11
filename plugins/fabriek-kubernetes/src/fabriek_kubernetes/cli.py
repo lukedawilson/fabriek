@@ -275,21 +275,22 @@ class OperatorCli:
                 entry.policy or {}, entry.workspace)
             fence()
             archive = WorkspaceTransfer(gateway, settings, identity).export(
-                policy)
-            if archive.size_bytes == 0:
-                report_exported = False
-            else:
-                report_exported = ExportMirror().apply(
-                    archive, ExportMirror().plan(entry.workspace, policy),
-                    policy).exported
+                entry.workspace, policy)
+            mirror = ExportMirror()
+            apply_report = mirror.apply(
+                archive, mirror.plan(entry.workspace, policy), policy,
+                seed=None, fence=fence)
+            fence()
             entry.export_completed = True
             ledger.save(entry)
-            fence()
             report = OrphanReaper(gateway, identity, ledger, settings,
                                  fence=fence).reap(abandon=False, entry=entry)
             if self._print_failures(report):
                 return 1
-        print(f"exported run {args.run}: exported={report_exported}")
+        print(f"exported run {args.run}: wrote={apply_report.written} "
+              "absent=unknown")
+        print("note: no seed inventory is available from the CLI; "
+              "local-only files were left unchanged")
         return 0
 
     def abandon_workspace(self, args) -> int:

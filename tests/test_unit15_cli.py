@@ -147,7 +147,7 @@ def test_prune_egress_removes_unreferenced_stack(tmp_path, capsys):
 def test_failed_export_keeps_preserved_pvc(tmp_path, capsys):
     class _ExecFails(FakeClusterGateway):
         def exec_stream(self, pod, namespace, *, container, command,
-                        stdin=None, stdout=None, timeout=60):
+                        stdin=None, stdout=None, timeout=60, binary=True):
             from fabriek.plugin import BackendExecutionError
             raise BackendExecutionError("stream broke")
 
@@ -320,3 +320,90 @@ def test_reset_lock_lives_under_the_state_dir(tmp_path):
     finally:
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         lock.close()
+
+
+def test_export_without_a_seed_keeps_local_only_files(tmp_path, capsys):
+    gateway = FakeClusterGateway(export_archive=_tar(
+        {"src/app.py": "remote\n"}))
+    entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
+    (workspace / "local-only.txt").write_text("local\n")
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert (workspace / "src" / "app.py").read_text() == "remote\n"
+    assert (workspace / "local-only.txt").read_text() == "local\n"
+    assert "absent=unknown" in out
+
+
+def test_export_of_a_valid_empty_tar_succeeds_with_zero_writes(tmp_path,
+                                                             capsys):
+    gateway = FakeClusterGateway(export_archive=b"\x00" * 1024)
+    entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "wrote=0" in out
+    assert (workspace / "src" / "app.py").read_text() == "local\n"
+    assert ledger.load("run-1") is None
+
+
+def test_zero_byte_export_prints_fail_and_leaves_the_ledger_unset(tmp_path,
+                                                                  capsys):
+    gateway = FakeClusterGateway(export_archive=b"")
+    entry, _workspace, ledger = _seed_ledger(tmp_path, gateway)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FAIL:" in out
+    assert "exported run" not in out
+    assert ledger.load("run-1").export_completed is False
+
+
+def test_final_fence_failure_prints_fail_without_a_success_line(
+        tmp_path, capsys, monkeypatch):
+    from fabriek_kubernetes.cluster.gateway import LeaseState
+    from fabriek_kubernetes.workspace.export import ExportMirror
+
+    class _LateStolen(FakeClusterGateway):
+        def __init__(self):
+            super().__init__(export_archive=_tar({"src/app.py": "remote\n"}))
+            self.stolen = False
+
+        def get_lease(self, name, namespace):
+            state = super().get_lease(name, namespace)
+            if state is None or not self.stolen:
+                return state
+            return LeaseState(
+                name=state.name, resource_version=state.resource_version,
+                holder_identity="intruder", renew_time=state.renew_time,
+                lease_duration_seconds=state.lease_duration_seconds,
+                labels=state.labels, annotations=state.annotations)
+
+    gateway = _LateStolen()
+    _seed_ledger(tmp_path, gateway)
+    original = ExportMirror.apply
+
+    def apply_then_steal(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        gateway.stolen = True
+        return result
+
+    monkeypatch.setattr(ExportMirror, "apply", apply_then_steal)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FAIL:" in out
+    assert "exported run" not in out
+    assert "export_completed" not in out

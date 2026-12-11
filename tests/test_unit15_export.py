@@ -8,10 +8,12 @@ import tarfile
 import pytest
 
 from fabriek.plugin import BackendExecutionError
+from fabriek_kubernetes.workspace.archive import canonical_member
 from fabriek_kubernetes.workspace.export import ExportMirror
 from fabriek_kubernetes.workspace.policy import (WorkspacePolicy,
                                                  WorkspacePolicyDecoder)
-from fabriek_kubernetes.workspace.transfer import ExportArchive
+from fabriek_kubernetes.workspace.transfer import (ArchiveMember,
+                                                  ExportArchive)
 
 
 def _tar(files: dict[str, str]) -> bytes:
@@ -23,6 +25,16 @@ def _tar(files: dict[str, str]) -> bytes:
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
+
+
+def _archive(files: dict[str, str], *, valid: bool = True) -> ExportArchive:
+    data = _tar(files)
+    members = tuple(
+        ArchiveMember(path=canonical_member(name), kind="file", mode=0o644,
+                      size=len(content.encode()), link_target="")
+        for name, content in files.items())
+    return ExportArchive(stream=io.BytesIO(data), members=members,
+                         valid=valid, size_bytes=len(data))
 
 
 def _policy(write_paths=(".",), exclude=(".git",)):
@@ -40,12 +52,11 @@ def test_apply_writes_declared_paths(tmp_path):
     policy = _policy()
     mirror = ExportMirror()
     plan = mirror.plan(str(workspace), policy,
-                       staging_dir=str(tmp_path / "staging"))
-    archive = ExportArchive(stream=io.BytesIO(_tar({
-        "src/app.py": "print('hi')\n", ".git/config": "evil"})),
-        entries=(), size_bytes=0)
+                       staging_dir=str(workspace / "staging"))
+    archive = _archive({"src/app.py": "print('hi')\n", ".git/config": "evil"})
     report = mirror.apply(archive, plan, policy)
     assert report.exported is True
+    assert report.written == 1
     assert (workspace / "src" / "app.py").read_text() == "print('hi')\n"
     assert not (workspace / ".git" / "config").exists()
 
@@ -57,11 +68,11 @@ def test_repeated_export_with_no_change_is_not_an_error(tmp_path):
     policy = _policy()
     mirror = ExportMirror()
     plan = mirror.plan(str(workspace), policy,
-                       staging_dir=str(tmp_path / "staging"))
-    archive = ExportArchive(stream=io.BytesIO(_tar({"src/app.py": "same\n"})),
-                            entries=(), size_bytes=0)
+                       staging_dir=str(workspace / "staging"))
+    archive = _archive({"src/app.py": "same\n"})
     report = mirror.apply(archive, plan, policy)
     assert report.exported is False
+    assert report.written == 0
 
 
 def test_write_paths_narrow_the_apply(tmp_path):
@@ -70,9 +81,8 @@ def test_write_paths_narrow_the_apply(tmp_path):
     policy = _policy(write_paths=("src",))
     mirror = ExportMirror()
     plan = mirror.plan(str(workspace), policy,
-                       staging_dir=str(tmp_path / "staging"))
-    archive = ExportArchive(stream=io.BytesIO(_tar({
-        "src/app.py": "x", "other.txt": "y"})), entries=(), size_bytes=0)
+                       staging_dir=str(workspace / "staging"))
+    archive = _archive({"src/app.py": "x", "other.txt": "y"})
     mirror.apply(archive, plan, policy)
     assert (workspace / "src" / "app.py").is_file()
     assert not (workspace / "other.txt").exists()
@@ -84,8 +94,24 @@ def test_absolute_member_is_rejected(tmp_path):
     policy = _policy()
     mirror = ExportMirror()
     plan = mirror.plan(str(workspace), policy,
-                       staging_dir=str(tmp_path / "staging"))
-    archive = ExportArchive(stream=io.BytesIO(_tar({"/etc/passwd": "x"})),
-                            entries=(), size_bytes=0)
+                       staging_dir=str(workspace / "staging"))
+    data = _tar({"/etc/passwd": "x"})
+    archive = ExportArchive(
+        stream=io.BytesIO(data),
+        members=(ArchiveMember(path="/etc/passwd", kind="file", mode=0o644,
+                               size=1, link_target=""),),
+        valid=True, size_bytes=len(data))
+    with pytest.raises(BackendExecutionError):
+        mirror.apply(archive, plan, policy)
+
+
+def test_invalid_archive_is_refused(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    policy = _policy()
+    mirror = ExportMirror()
+    plan = mirror.plan(str(workspace), policy,
+                       staging_dir=str(workspace / "staging"))
+    archive = _archive({"app.py": "x"}, valid=False)
     with pytest.raises(BackendExecutionError):
         mirror.apply(archive, plan, policy)

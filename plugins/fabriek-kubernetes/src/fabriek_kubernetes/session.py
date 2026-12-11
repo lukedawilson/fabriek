@@ -115,6 +115,7 @@ class KubernetesBackendSession:
         self._active_job_entry: dict = {}
         self._renderer = _renderer()
         self._archive = WorkspaceArchive()
+        self._seed = None
         self._mirror = ExportMirror()
         self._catalog = EgressProfileCatalog.from_settings(settings)
         self._ledger = RecoveryLedger(open_request.state_dir)
@@ -382,7 +383,8 @@ class KubernetesBackendSession:
             self._persist_ledger()
             self._fence()
             return self._prepared_workspace
-        return self._seed(request, workspace, prior, acquired.epoch)
+        return self._seed_workspace(request, workspace, prior,
+                                    acquired.epoch)
 
     def _different_claim(self, prior: LedgerEntry) -> bool:
         current = self._resource_identity
@@ -417,9 +419,9 @@ class KubernetesBackendSession:
         namespace = prior.namespace or self._settings.namespace
         return self._gateway.get_pvc(prior.pvc_name, namespace) is not None
 
-    def _seed(self, request: PrepareRequest, workspace: str,
-              prior: LedgerEntry | None,
-              epoch: int) -> PreparedWorkspace:
+    def _seed_workspace(self, request: PrepareRequest, workspace: str,
+                        prior: LedgerEntry | None,
+                        epoch: int) -> PreparedWorkspace:
         plan = None
         source = "local"
         if self._settings.commit_archive:
@@ -450,10 +452,11 @@ class KubernetesBackendSession:
         self._ledger_quarantine = False
         self._persist_ledger()
         self._ensure_profile_and_policy()
-        stream = self._archive.open_seed_stream(plan)
         try:
             self._fence()
-            self._transfer.seed(plan, stream)
+            seed = self._archive.build_seed(plan)
+            self._seed = seed
+            self._transfer.seed(plan, seed)
         except LeaseLostError:
             raise
         except Exception:
@@ -469,7 +472,7 @@ class KubernetesBackendSession:
         self._ledger_quarantine = False
         self._prepared_generation = 1
         self._logs.emit("seed_complete",
-                        payload={"entries": len(plan.entries)})
+                        payload={"entries": len(self._seed.entries)})
         self._prepared = True
         self._prepared_epoch = epoch
         self._status = "prepared"
@@ -746,24 +749,24 @@ class KubernetesBackendSession:
         self._fence()
         self._logs.emit("export_started")
         try:
-            archive = self._transfer.export(self._policy)
-            if archive.size_bytes == 0:
-                self._fence()
-                self._volume.record_export_completed()
-                self._persist_ledger()
-                self._logs.emit("export_complete", payload={"exported": False})
-                return ExportReport(exported=False,
-                                    detail="no declared changes")
+            archive = self._transfer.export(self._workspace, self._policy)
             plan = self._mirror.plan(self._workspace, self._policy)
-            report = self._mirror.apply(archive, plan, self._policy)
+            report = self._mirror.apply(archive, plan, self._policy,
+                                        seed=self._seed, fence=self._fence)
         except LeaseLostError:
             raise
         self._fence()
         self._volume.record_export_completed()
         self._persist_ledger()
-        self._logs.emit("export_complete",
-                        payload={"exported": report.exported})
-        return report
+        self._logs.emit("export_complete", payload={
+            "exported": report.exported, "written": report.written,
+            "absent": len(report.absent),
+            "absent_available": report.absent_available})
+        if report.absent_available and report.absent:
+            self._logs.emit("export_absent",
+                            payload={"paths": list(report.absent)})
+        return ExportReport(exported=report.exported,
+                            detail=report.detail)
 
     async def cancel(self, reason: str) -> None:
         with self._cancel_lock:

@@ -27,12 +27,12 @@ _IMAGE = "registry.example/step@sha256:" + "a" * 64
 
 class _SeedFails(FakeClusterGateway):
     def exec_stream(self, pod, namespace, *, container, command, stdin=None,
-                    stdout=None, timeout=60):
+                    stdout=None, timeout=60, binary=True):
         if stdin is not None:
             raise BackendExecutionError("seed upload broke")
         return super().exec_stream(
             pod, namespace, container=container, command=command,
-            stdin=stdin, stdout=stdout, timeout=timeout)
+            stdin=stdin, stdout=stdout, timeout=timeout, binary=binary)
 
 
 class _Factory:

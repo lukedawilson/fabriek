@@ -151,3 +151,20 @@ def test_adoption_mismatched_step_fails_loudly_and_preserves(tmp_path):
     # The adopted Job and claim are preserved rather than guessed away.
     assert job_name in factory.current.jobs
     assert factory.current.get_pvc(entry.pvc_name, "fabriek") is not None
+
+
+def test_adopted_session_has_no_seed_and_removes_no_local_only_path(tmp_path):
+    factory = _Factory()
+    entry, job_name = _stage_crashed_attempt(tmp_path, factory)
+    session_b = _open(tmp_path, factory)
+    asyncio.run(session_b.prepare(_req(tmp_path)))
+    assert session_b._seed is None
+    workspace = tmp_path / "run"
+    (workspace / "local-only.txt").write_text("local\n")
+    asyncio.run(session_b.execute(
+        ExecutionRequest(command="sleep 2", step="dev", timeout=30.0)))
+    report = asyncio.run(session_b.export(_ExportRequest()))
+    assert report.exported is False
+    assert (workspace / "local-only.txt").read_text() == "local\n"
+    assert not (tmp_path / "fabriek-kubernetes" / "baseline").exists()
+    asyncio.run(session_b.close())
