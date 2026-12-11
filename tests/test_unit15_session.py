@@ -126,6 +126,39 @@ def test_close_preserves_without_export(tmp_path):
     assert pvc_names and factory.current.get_pvc(pvc_names[0], "fabriek")
 
 
+def test_uncertain_job_create_retains_intent_and_blocks_cleanup(tmp_path):
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    class _CreateResponseFails(FakeClusterGateway):
+        def create_job(self, manifest):
+            super().create_job(manifest)
+            raise BackendExecutionError("the Job create response was lost")
+
+    factory = _Factory()
+    factory.current = _CreateResponseFails()
+    session = _open(tmp_path, factory, name="uncertain")
+    _prepare(session, "uncertain")
+    # A completed export before the Job would otherwise let close treat the
+    # possibly-created Job and its PVC as safe to discard.
+    asyncio_run(session.export(_ExportRequest()))
+    with pytest.raises(BackendExecutionError):
+        asyncio_run(session.execute(ExecutionRequest(
+            command="sleep 30", step="dev", timeout=20.0)))
+    job_name = next(iter(factory.current.jobs))
+    entry = RecoveryLedger(str(tmp_path)).load("uncertain")
+    assert entry is not None
+    assert entry.export_completed is False, (
+        "the Job intent must invalidate the prior export before the create")
+    assert entry.active_job.get("name") == job_name, (
+        "the Job intent must be durable before the create is submitted")
+    pvc_name = next(iter(factory.current.pvcs))
+    asyncio_run(session.close())
+    assert factory.current.get_pvc(pvc_name, "fabriek") is not None, (
+        "an unexported, possibly-running Job must preserve the claim")
+    assert job_name in factory.current.jobs
+    factory.current.delete_job(job_name, "fabriek")
+
+
 def test_execution_env_values_are_redacted_from_the_log_stream(tmp_path):
     factory = _Factory()
     session = _open(tmp_path, factory, name="redact")

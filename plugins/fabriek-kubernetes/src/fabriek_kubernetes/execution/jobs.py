@@ -171,11 +171,16 @@ class StepJobRunner:
         started = time.monotonic()
         if adopted is None:
             self._check_fence()
-            await self._create(spec, name, execution)
+        # Record the Job intent and invalidate any prior export completion
+        # before the create is submitted. If the API accepts the create but
+        # the response is lost, close/recovery must treat the workspace as
+        # possibly changed instead of deleting the Job and PVC.
         self._volume.mark_workspace_changed()
         self._active = handle
         if self._on_started is not None:
             self._on_started(handle)
+        if adopted is None:
+            await self._create(spec, name, execution)
         self._logs.emit(f"job_created {name}", step=spec.step,
                         payload={"job": name, "role": spec.role})
         self._check_fence()
