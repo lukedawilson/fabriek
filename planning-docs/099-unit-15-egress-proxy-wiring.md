@@ -1,6 +1,6 @@
 # Unit 15 egress and proxy wiring - Plan
 
-> **Status: APPROVED (Round 3 structure fixes applied)**
+> **Status: COMPLETED**
 
 **Goal:** Make the Kubernetes egress path enforce the selected profile through the existing Fabriek egress proxy contract, skip proxy resources for a profile with no targets, wait for readiness under the profile Lease, give step and provision Jobs the proxy environment, apply image pull secrets, add the missing RBAC verbs, validate requested egress against the run profile, and prune only when no live reference, run Lease, or unfinished Job remains.
 
