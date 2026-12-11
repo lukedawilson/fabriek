@@ -162,7 +162,73 @@ def test_export_refuses_while_a_matching_job_is_active(tmp_path, capsys):
             gateway.delete_job(name, "fabriek")
     out = capsys.readouterr().out
     assert code == 1
-    assert "active Job" in out
+    assert "active workspace writer" in out
+    assert not gateway.called("exec_stream")
+    assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
+    assert ledger.load("run-1") is not None
+
+
+def test_export_refuses_a_pending_job_with_no_active_count(tmp_path, capsys):
+    from fabriek_kubernetes.cluster.gateway import JobState
+
+    class _PendingJobs(FakeClusterGateway):
+        def get_job(self, name, namespace):
+            return JobState(name=name, namespace=namespace, active=False,
+                            succeeded=0, failed=0)
+
+        def list_pods(self, namespace, selector):
+            return ()
+
+    gateway = _PendingJobs()
+    entry, _workspace, ledger = _seed_ledger(tmp_path, gateway)
+    identity = ResourceIdentity(run="run-1", session="sess-1",
+                                entry="run-1", namespace="fabriek")
+    labels = dict(identity.labels("step", step="dev", execution=1))
+    name = identity.name("step", step="dev", execution=1)
+    gateway.create_job({
+        "metadata": {"name": name, "namespace": "fabriek", "labels": labels},
+        "spec": {
+            "activeDeadlineSeconds": 30,
+            "template": {"metadata": {"labels": labels},
+                         "spec": {"containers": [
+                             {"args": ["-c", "sleep 5"]}]}},
+        },
+    })
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    try:
+        code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                         str(tmp_path / "state"), "workspace", "export",
+                         "--run", "run-1"])
+    finally:
+        for job_name in list(gateway.jobs):
+            gateway.delete_job(job_name, "fabriek")
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"Job {name}" in out
+    assert not gateway.called("exec_stream")
+    assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
+    assert ledger.load("run-1") is not None
+
+
+def test_export_refuses_a_nonterminal_pod_without_an_active_job(tmp_path,
+                                                               capsys):
+    from fabriek_kubernetes.cluster.gateway import PodState
+
+    gateway = FakeClusterGateway()
+    entry, _workspace, ledger = _seed_ledger(tmp_path, gateway)
+    identity = ResourceIdentity(run="run-1", session="sess-1",
+                                entry="run-1", namespace="fabriek")
+    name = identity.name("transfer", step="seed")
+    gateway.pods[name] = PodState(name=name, namespace="fabriek",
+                                  phase="Running")
+    gateway.pod_labels[name] = dict(identity.labels("transfer", step="seed"))
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"Pod {name}" in out
     assert not gateway.called("exec_stream")
     assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
     assert ledger.load("run-1") is not None

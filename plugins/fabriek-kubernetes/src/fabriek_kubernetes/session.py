@@ -64,6 +64,7 @@ from .workspace.export import ExportMirror
 from .workspace.policy import MountDeclaration, WorkspacePolicy
 from .workspace.transfer import WorkspaceTransfer
 from .workspace.volume import RunVolume
+from .workspace.writers import workspace_writers
 
 
 class _SameGatewayFactory:
@@ -811,18 +812,7 @@ class KubernetesBackendSession:
         still hold a writer while export would otherwise archive a moving
         workspace and record completion.
         """
-        identity = self._resource_identity
-        selector = identity.selector()
-        writers: list[str] = []
-        for job in self._gateway.list_jobs(identity.namespace, selector):
-            if job.active or (not job.succeeded and not job.failed):
-                writers.append(f"Job {job.name}")
-        for pod in self._gateway.list_pods(identity.namespace, selector):
-            running = any(status.running
-                          for status in pod.container_statuses)
-            if running or pod.phase not in ("Succeeded", "Failed"):
-                writers.append(f"Pod {pod.name}")
-        return tuple(writers)
+        return workspace_writers(self._gateway, self._resource_identity)
 
     async def export(self, request: ExportRequest) -> ExportReport:
         if not self._prepared:

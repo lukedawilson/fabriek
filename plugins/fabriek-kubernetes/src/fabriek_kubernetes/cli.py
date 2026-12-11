@@ -43,6 +43,7 @@ from .workspace.baseline import (BaselineClaim, BaselineStatus,
 from .workspace.export import ExportMirror
 from .workspace.policy import WorkspacePolicyDecoder
 from .workspace.transfer import WorkspaceTransfer
+from .workspace.writers import workspace_writers
 
 _RESET_LOCK_TIMEOUT = 30.0
 
@@ -358,11 +359,10 @@ class OperatorCli:
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
-            active = [job.name for job in gateway.list_jobs(
-                entry.namespace, identity.selector()) if job.active]
-            if active:
-                print(f"FAIL: run {args.run!r} still has active Jobs "
-                      f"({', '.join(active)}); wait for them to finish "
+            writers = workspace_writers(gateway, identity)
+            if writers:
+                print(f"FAIL: run {args.run!r} still has an active workspace "
+                      f"writer ({', '.join(writers)}); wait for it to finish "
                       "before exporting a moving workspace")
                 return 1
             policy = WorkspacePolicyDecoder().from_document(
