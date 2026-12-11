@@ -184,7 +184,7 @@ class WorkspaceTransfer:
         manifest = self._renderer.transfer_pod(
             self._identity, self._settings, "export")
         buffer = io.BytesIO()
-        command = ["tar", "-c", "-C",
+        command = ["tar", "-c", "--hard-dereference", "-C",
                    self._settings.workspace_mount_path,
                    *transfer_excludes(workspace, policy), "."]
         try:

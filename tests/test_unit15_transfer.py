@@ -208,3 +208,16 @@ def test_export_accepts_a_zero_filled_file(tmp_path):
                   if item.path == "src/zero.bin")
     assert member.kind == "file"
     assert member.size == len(payload)
+
+
+def test_export_tar_dereferences_hard_links(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _plan_obj, policy = _plan(workspace)
+    gateway = FakeClusterGateway()
+    _transfer(gateway).export(str(workspace), policy)
+    commands = [args[1] for name, args in gateway.calls
+                if name == "exec_stream"]
+    assert commands, "the export stream was never opened"
+    assert "--hard-dereference" in commands[-1], (
+        "a hard-linked path must carry its own file data, not a link entry")
