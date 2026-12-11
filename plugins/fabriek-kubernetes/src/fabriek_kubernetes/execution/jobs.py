@@ -295,10 +295,12 @@ class StepJobRunner:
         return "\n".join(getattr(pump, "lines", []))
 
     def _find_pod(self, spec: JobSpec) -> str | None:
+        selector = self._identity.selector(role=spec.role)
+        if spec.execution:
+            selector += f",fabriek.io/execution={spec.execution}"
         try:
             pods = self._gateway.list_pods(
-                self._identity.namespace,
-                self._identity.selector(role=spec.role))
+                self._identity.namespace, selector)
         except Exception:
             return None
         return pods[-1].name if pods else None

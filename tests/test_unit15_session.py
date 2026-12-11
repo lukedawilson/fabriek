@@ -401,6 +401,44 @@ def test_wait_for_pod_checks_cancel():
                                          1e9))
 
 
+def test_find_pod_selects_the_current_execution():
+    from fabriek_kubernetes.execution.jobs import JobSpec, StepJobRunner
+    from fabriek_kubernetes.execution.logs import LogStreamer
+    from fabriek_kubernetes.identity import ResourceIdentity
+    from fabriek_kubernetes.manifests import ManifestRenderer
+    from fabriek_kubernetes.settings import SettingsResolver
+    from fabriek_kubernetes.workspace.volume import RunVolume
+
+    settings = SettingsResolver().resolve(PluginConfig({
+        "kubeconfig_content": "clusters: []", "namespace": "fabriek",
+        "storage_class": "standard", "image": _IMAGE,
+        "transfer_image": _IMAGE}))
+    identity = ResourceIdentity(run="r", session="s", entry="r",
+                                namespace="fabriek")
+    gateway = FakeClusterGateway()
+    for execution in (2, 1):
+        labels = dict(identity.labels("step", step="dev",
+                                      execution=execution))
+        gateway.create_job({
+            "metadata": {"name": identity.name(
+                "step", step="dev", execution=execution),
+                "namespace": "fabriek", "labels": labels},
+            "spec": {
+                "activeDeadlineSeconds": 30,
+                "template": {"metadata": {"labels": labels},
+                             "spec": {"containers": [
+                                 {"args": ["-c", "true"]}]}},
+            },
+        })
+    volume = RunVolume(gateway, settings, identity, ManifestRenderer())
+    runner = StepJobRunner(gateway, settings, identity, volume, LogStreamer())
+    pod = runner._find_pod(JobSpec(role="step", command="true", step="dev",
+                                   execution=2))
+    assert pod == identity.name("step", step="dev", execution=2) + "-pod"
+    for name in list(gateway.jobs):
+        gateway.delete_job(name, "fabriek")
+
+
 def test_stale_holder_deleting_an_adopted_job_leaves_no_adoption(tmp_path):
     from fabriek_kubernetes.execution.jobs import JobHandle, StepJobRunner
     from fabriek_kubernetes.execution.logs import LogStreamer
