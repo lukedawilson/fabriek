@@ -350,6 +350,7 @@ class KubernetesBackendSession:
                 and self._prepared_epoch == acquired.epoch):
             # A repeated prepare under the same Lease epoch must not recover
             # or reap this live session's own claim, even after its export.
+            self._ensure_reference_live()
             return self._prepared_workspace
         identity = self._identity
         prior = self._ledger.load_verified(
@@ -439,6 +440,23 @@ class KubernetesBackendSession:
             self._reference_published = True
             self._supervisor.start_reference_heartbeat()
         return bool(published)
+
+    def _ensure_reference_live(self) -> None:
+        """Republish a missing or expired reference under the profile Lease.
+
+        The reference heartbeat never recreates its ConfigMap; it marks the
+        reference lost and exits. A repeated prepare must repair that state,
+        or the run stays invisible to profile-generation checks while it
+        still owns the run Lease. The cached claim is not reseeded.
+        """
+        if not self._reference_published:
+            return
+        if not self._reference_lost.is_set() and self._reference.is_live():
+            return
+        self._supervisor.stop_reference_heartbeat()
+        self._reference_lost.clear()
+        self._ensure_profile_and_policy()
+        self._fence()
 
     def _existing_claim(self, prior: LedgerEntry | None) -> bool:
         if prior is None or not prior.pvc_name:

@@ -40,6 +40,17 @@ def _config():
     })
 
 
+def _egress_config():
+    return PluginConfig({
+        "kubeconfig_content": "clusters: []\ncontexts: []\n",
+        "namespace": "fabriek", "storage_class": "standard",
+        "image": _IMAGE, "transfer_image": _IMAGE,
+        "proxy_image": _IMAGE,
+        "egress_profiles": {"work": {"targets": ["example.com"]}},
+        "egress_profile": "work",
+    })
+
+
 def _policy():
     return json.dumps({
         "format": 1, "state_dir": "/state", "exclude_paths": [".git"],
@@ -48,14 +59,15 @@ def _policy():
     })
 
 
-def _open(tmp_path, factory, name="run"):
+def _open(tmp_path, factory, name="run", config=None):
     workspace = tmp_path / name
     (workspace / "src").mkdir(parents=True, exist_ok=True)
     (workspace / "src" / "app.py").write_text("initial\n")
     provider = KubernetesBackendProvider(client_factory=factory)
     return provider.open(BackendOpenRequest(
         run_id=name, workspace=str(workspace), state_dir=str(tmp_path),
-        config=_config(), metadata={"workspace_policy": _policy()}))
+        config=config or _config(),
+        metadata={"workspace_policy": _policy()}))
 
 
 def _req(tmp_path, name="run"):
@@ -178,4 +190,52 @@ def test_repeated_prepare_starts_only_one_lease_heartbeat(tmp_path):
         "the early return does not rebuild the supervisor")
     assert first._thread is not None and first._thread.is_alive(), (
         "exactly one lease heartbeat is running for the session")
+    asyncio.run(session.close())
+
+
+def test_repeated_prepare_republishes_a_lost_reference(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, config=_egress_config())
+    asyncio.run(session.prepare(_req(tmp_path)))
+    gateway = factory.current
+    name = session._reference._name()
+    owner = session._reference.owner_token
+    seeded = gateway.seeded
+    gateway.config_maps.pop(name)
+    session._reference_lost.set()
+    asyncio.run(session.prepare(_req(tmp_path)))
+    state = gateway.get_config_map(name, "fabriek")
+    assert state is not None
+    assert state.data["ownerToken"] == owner
+    assert state.data["state"] == "active"
+    assert session._reference.is_live() is True
+    assert gateway.seeded == seeded, (
+        "re-establishing the reference must not reseed the PVC")
+    heartbeat = session._supervisor.reference_heartbeat
+    assert heartbeat is not None and heartbeat._thread is not None
+    assert heartbeat._thread.is_alive(), (
+        "reference renewal restarts after the reference is republished")
+    asyncio.run(session.close())
+
+
+def test_repeated_prepare_refreshes_an_expired_reference(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import ConfigMapState
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, config=_egress_config())
+    asyncio.run(session.prepare(_req(tmp_path)))
+    gateway = factory.current
+    name = session._reference._name()
+    cm = gateway.config_maps[name]
+    data = dict(cm.data)
+    data["expiresAt"] = str(int(time.time()) - 5)
+    gateway.config_maps[name] = ConfigMapState(
+        name=cm.name, resource_version=cm.resource_version, data=data,
+        labels=cm.labels)
+    assert session._reference.is_live() is False
+    asyncio.run(session.prepare(_req(tmp_path)))
+    refreshed = gateway.get_config_map(name, "fabriek")
+    assert refreshed is not None
+    assert int(refreshed.data["expiresAt"]) > int(time.time())
+    assert session._reference.is_live() is True
     asyncio.run(session.close())
