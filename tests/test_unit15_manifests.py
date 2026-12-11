@@ -159,5 +159,69 @@ def test_operator_labels_apply_to_every_resource():
 
 
 def _profile():
-    from fabriek_kubernetes.egress.profiles import EgressProfileCatalog
-    return EgressProfileCatalog.from_settings(_settings_with()).get("deny")
+    from fabriek_kubernetes.egress.profiles import EgressProfile, EgressTarget
+    return EgressProfile(name="work",
+                         targets=(EgressTarget("example.com", 443),),
+                         proxy_image=_IMAGE, proxy_port=8080, digest="abc")
+
+
+def _container(job):
+    return job["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_step_job_injects_the_proxy_environment():
+    spec = JobSpec(role="step", command="true", step="dev", execution=1,
+                   egress_profile=_profile(), inject_proxy=True)
+    container = _container(ManifestRenderer().job(
+        _identity(), _settings(), spec))
+    env = {item["name"]: item["value"] for item in container["env"]}
+    url = "http://fk-proxy-abc.fabriek.svc:8080"
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        assert env[key] == url
+    for key in ("NO_PROXY", "no_proxy"):
+        assert env[key] == "localhost,127.0.0.1,::1,.svc,.cluster.local"
+
+
+def test_provision_job_injects_proxy_and_keeps_the_profile_label():
+    spec = JobSpec(role="provision", command="true", execution=1,
+                   egress_profile=_profile(), inject_proxy=True,
+                   labels={"fabriek.io/profile": "work"})
+    job = ManifestRenderer().job(_identity(), _settings(), spec)
+    env = {item["name"]: item["value"]
+           for item in _container(job)["env"]}
+    assert "HTTP_PROXY" in env
+    assert job["metadata"]["labels"]["fabriek.io/profile"] == "work"
+
+
+def test_deny_job_has_no_proxy_env_but_keeps_the_run_profile_label():
+    from fabriek_kubernetes.egress.profiles import EgressProfile
+    deny = EgressProfile(name="deny", targets=(), proxy_image=None,
+                         proxy_port=8080, digest="")
+    spec = JobSpec(role="step", command="true", step="dev", execution=1,
+                   egress_profile=deny, inject_proxy=False,
+                   labels={"fabriek.io/profile": "work"})
+    job = ManifestRenderer().job(_identity(), _settings(), spec)
+    container = _container(job)
+    assert "env" not in container
+    assert job["metadata"]["labels"]["fabriek.io/profile"] == "work"
+
+
+def test_no_target_profile_adds_no_proxy_egress_rule():
+    from fabriek_kubernetes.egress.profiles import EgressProfile
+    deny = EgressProfile(name="deny", targets=(), proxy_image=None,
+                         proxy_port=8080, digest="")
+    policy = ManifestRenderer().network_policy(
+        _identity(), _settings(), deny)
+    ports = [port for rule in policy["spec"]["egress"]
+             for port in rule.get("ports", [])]
+    assert {"protocol": "TCP", "port": 8080} not in ports
+
+
+def test_transfer_and_proxy_pods_apply_pull_secrets():
+    settings = _settings_with(image_pull_secrets=["regcred"])
+    renderer = ManifestRenderer()
+    transfer = renderer.transfer_pod(_identity(), settings, "seed")
+    assert transfer["spec"]["imagePullSecrets"] == [{"name": "regcred"}]
+    deployment = renderer.proxy_deployment(_profile(), settings, _identity())
+    assert deployment["spec"]["template"]["spec"]["imagePullSecrets"] == [
+        {"name": "regcred"}]

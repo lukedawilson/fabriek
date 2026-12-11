@@ -181,3 +181,52 @@ def test_transfer_ready_timeout_rejects_invalid_values():
         with pytest.raises(BackendConfigurationError):
             SettingsResolver().resolve(
                 _base(transfer_ready_timeout_seconds=value))
+
+
+def _profile_with_image(image=None):
+    profile = {"targets": ["a.example.com"]}
+    if image is not None:
+        profile["proxy_image"] = image
+    return {"work": profile}
+
+
+def test_settings_hash_includes_a_per_profile_proxy_image_only_when_set():
+    plain = SettingsResolver().resolve(_base(
+        egress_profiles=_profile_with_image()))
+    overridden = SettingsResolver().resolve(_base(
+        egress_profiles=_profile_with_image(_IMAGE)))
+    assert plain.settings_hash() != overridden.settings_hash()
+
+
+def test_settings_hash_is_stable_for_an_unchanged_per_profile_image():
+    first = SettingsResolver().resolve(_base(
+        egress_profiles=_profile_with_image(_IMAGE)))
+    second = SettingsResolver().resolve(_base(
+        egress_profiles=_profile_with_image(_IMAGE)))
+    assert first.settings_hash() == second.settings_hash()
+
+
+def test_changing_a_per_profile_image_changes_the_hash():
+    first = SettingsResolver().resolve(_base(
+        egress_profiles=_profile_with_image(_IMAGE)))
+    second = SettingsResolver().resolve(_base(
+        egress_profiles=_profile_with_image(_TRANSFER)))
+    assert first.settings_hash() != second.settings_hash()
+
+
+def test_top_level_proxy_image_changes_a_deny_run_hash():
+    plain = SettingsResolver().resolve(_base(
+        egress_profile="deny", egress_profiles={}))
+    with_image = SettingsResolver().resolve(_base(
+        egress_profile="deny", egress_profiles={}, proxy_image=_IMAGE))
+    assert plain.settings_hash() != with_image.settings_hash()
+
+
+def test_proxy_ready_timeout_defaults_and_accepts_an_override():
+    assert SettingsResolver().resolve(_base()).proxy_ready_timeout_seconds \
+        == 120.0
+    assert SettingsResolver().resolve(
+        _base(proxy_ready_timeout_seconds=5)
+    ).proxy_ready_timeout_seconds == 5.0
+    with pytest.raises(BackendConfigurationError):
+        SettingsResolver().resolve(_base(proxy_ready_timeout_seconds=0))

@@ -404,8 +404,12 @@ class KubernetesBackendSession:
         self._fence()
         self._netpol.apply(self._profile)
         self._logs.emit("network_policy_applied")
-        self._logs.emit("proxy_ready",
-                        payload={"profile": self._profile.name})
+        if self._profile.requires_proxy:
+            self._logs.emit("proxy_ready",
+                            payload={"profile": self._profile.name})
+        else:
+            self._logs.emit("proxy_skipped",
+                            payload={"profile": self._profile.name})
         self._logs.emit("workspace_policy_decoded",
                         payload={"write_paths": list(self._policy.write_paths)})
         if published:
@@ -652,11 +656,15 @@ class KubernetesBackendSession:
         self._require_prepared("provision")
         self._fence()
         self._logs.emit("provision_started")
+        egress = self._catalog.run_egress(self._settings.egress_profile)
         spec = JobSpec(
             role="provision", command=command, env=dict(env),
             cwd=self._settings.workspace_mount_path,
             mounts=(MountDeclaration(path=".", mode="rw"),),
-            timeout_seconds=self._settings.timeouts.provision_seconds)
+            timeout_seconds=self._settings.timeouts.provision_seconds,
+            egress_profile=egress.profile,
+            inject_proxy=egress.inject_proxy,
+            labels={"fabriek.io/profile": self._settings.egress_profile})
         outcome = await self._jobs.run(spec)
         if outcome.timed_out or outcome.exit_code != 0:
             raise BackendExecutionError(
@@ -684,15 +692,16 @@ class KubernetesBackendSession:
         self._fence()
         self._status = "executing"
         self._executing = True
-        profile = self._catalog.resolve_for_request(
+        egress = self._catalog.resolve_for_request(
             request, self._settings.egress_profile)
         mounts = self._mounts_for(request)
         spec = JobSpec(
             role="step", command=request.command, step=request.step,
             cwd=self._map_cwd(request.cwd), env=dict(request.env),
             mounts=mounts, timeout_seconds=request.timeout,
-            egress_profile=profile,
-            labels={"fabriek.io/profile": profile.name})
+            egress_profile=egress.profile,
+            inject_proxy=egress.inject_proxy,
+            labels={"fabriek.io/profile": self._settings.egress_profile})
         try:
             outcome = await self._jobs.run(spec)
             if self._cancelled:

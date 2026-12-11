@@ -19,9 +19,11 @@ from fabriek_kubernetes.errors import LeaseConflictError, ReferenceConflictError
 from fabriek_kubernetes.cluster.gateway import (
     ConfigMapState,
     ContainerStatus,
+    DeploymentStatus,
     JobState,
     LeaseState,
     NamespaceFacts,
+    PermissionResult,
     PvcState,
     PodState,
     ResourceState,
@@ -45,8 +47,11 @@ def _matches(labels: dict, selector: str) -> bool:
     for term in selector.split(","):
         if not term:
             continue
-        key, _, value = term.partition("=")
-        if labels.get(key) != value:
+        if "=" in term:
+            key, _, value = term.partition("=")
+            if labels.get(key) != value:
+                return False
+        elif term not in labels:
             return False
     return True
 
@@ -162,6 +167,7 @@ class FakeClusterGateway:
     def __init__(self, export_archive: bytes | None = None) -> None:
         self.pvcs: dict[str, PvcState] = {}
         self.jobs: dict[str, _FakeJob] = {}
+        self.job_manifests: dict[str, dict] = {}
         self.pods: dict[str, PodState] = {}
         self.pod_labels: dict[str, dict] = {}
         self.secrets: dict[str, dict] = {}
@@ -169,7 +175,10 @@ class FakeClusterGateway:
         self.config_maps: dict[str, ConfigMapState] = {}
         self.services: dict[str, dict] = {}
         self.deployments: dict[str, dict] = {}
+        self.deployment_statuses: dict[str, DeploymentStatus] = {}
         self.leases: dict[str, dict] = {}
+        self.permission_checks: list = []
+        self.denied_permissions: set[tuple[str, str]] = set()
         self.export_archive = (EMPTY_TAR if export_archive is None
                                else export_archive)
         self.seeded = b""
@@ -208,8 +217,12 @@ class FakeClusterGateway:
         }, psa_enforced="restricted")
 
     def check_permissions(self, checks):
-        from fabriek_kubernetes.cluster.gateway import PermissionResult
-        return tuple(PermissionResult(check, True, "fake") for check in checks)
+        self.permission_checks.extend(checks)
+        return tuple(
+            PermissionResult(
+                check, (check.verb, check.resource)
+                not in self.denied_permissions, "fake")
+            for check in checks)
 
     # pvc
     def create_pvc(self, manifest):
@@ -271,6 +284,7 @@ class FakeClusterGateway:
         job = _FakeJob(name, manifest["metadata"]["namespace"], command,
                        labels, min(float(deadline), 60.0))
         self.jobs[name] = job
+        self.job_manifests[name] = manifest
         self.pods[job.pod_name] = PodState(
             name=job.pod_name, namespace=job.namespace, phase="Running")
         self._record("create_job", name, command)
@@ -463,9 +477,29 @@ class FakeClusterGateway:
 
     def delete_service(self, name, namespace):
         self.services.pop(name, None)
+        self._record("delete_service", name)
+
+    def list_services(self, namespace, selector):
+        out = []
+        for name, manifest in self.services.items():
+            labels = dict(manifest.get("metadata", {}).get("labels", {}))
+            if _matches(labels, selector):
+                out.append(ResourceState(kind="Service", name=name,
+                                         labels=labels))
+        return tuple(out)
 
     def apply_deployment(self, manifest):
-        self.deployments[manifest["metadata"]["name"]] = manifest
+        name = manifest["metadata"]["name"]
+        self.deployments[name] = manifest
+        self.deployment_statuses[name] = DeploymentStatus(
+            generation=1, observed_generation=1, ready_replicas=1,
+            available_replicas=1, updated_replicas=1)
+
+    def get_deployment_status(self, namespace, name):
+        return self.deployment_statuses.get(name)
+
+    def set_deployment_status(self, name, **fields):
+        self.deployment_statuses[name] = DeploymentStatus(**fields)
 
     def list_deployments(self, namespace, selector):
         out = []
@@ -560,6 +594,11 @@ class FakeClusterGateway:
                 if _matches(labels, selector):
                     out.append(ResourceState(kind="Pod", name=name,
                                              labels=labels))
+        if role in ("step", "provision", "job"):
+            for job in self.jobs.values():
+                if _matches(job.labels, selector):
+                    out.append(ResourceState(kind="Job", name=job.name,
+                                             labels=dict(job.labels)))
         if role in ("secret", "step", "provision"):
             out.extend(self.list_secrets(namespace, selector))
         return tuple(out)

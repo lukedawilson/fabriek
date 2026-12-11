@@ -185,20 +185,40 @@ class OperatorCli:
                 PermissionCheck("create", "", "persistentvolumeclaims"),
                 PermissionCheck("create", "networking.k8s.io",
                                "networkpolicies"),
+                PermissionCheck("update", "networking.k8s.io",
+                               "networkpolicies"),
                 PermissionCheck("create", "", "secrets"),
                 PermissionCheck("create", "coordination.k8s.io", "leases"),
                 PermissionCheck("create", "", "configmaps"),
+                PermissionCheck("update", "", "configmaps"),
+                PermissionCheck("create", "", "services"),
+                PermissionCheck("update", "", "services"),
+                PermissionCheck("create", "apps", "deployments"),
+                PermissionCheck("update", "apps", "deployments"),
+                PermissionCheck("delete", "apps", "deployments"),
                 PermissionCheck("get", "", "pods/log"),
                 PermissionCheck("create", "", "pods/exec"),
             ]
             results = gateway.check_permissions(checks)
-            denied = [result.check.resource for result in results
-                      if not result.allowed]
+            denied = [f"{result.check.group or 'core'}/"
+                      f"{result.check.resource}:{result.check.verb}"
+                      for result in results if not result.allowed]
+            for result in results:
+                check = result.check
+                report(f"permission {check.group or 'core'}/"
+                       f"{check.resource}:{check.verb}", result.allowed,
+                       result.reason or "allowed")
             report("permissions", not denied,
                    "all namespace-scoped verbs allowed" if not denied
                    else "denied: " + ", ".join(denied))
         except BackendError as exc:
             report("permissions", False, str(exc))
+        try:
+            EgressProfileCatalog.from_settings(settings)
+            report("proxy-image", True,
+                   "target egress profiles have a digest-pinned proxy image")
+        except BackendError as exc:
+            report("proxy-image", False, str(exc))
         try:
             import importlib.metadata
             installed = importlib.metadata.version("fabriek")
@@ -404,9 +424,7 @@ class OperatorCli:
         installer = EgressProxyInstaller(gateway, settings, identity)
         supervisor = ProfileSupervisor(installer, settings, factory,
                                        run_fence=None)
-        with supervisor.hold(settings.egress_profile) as handle:
-            handle.assert_live()
-            pruned = installer.prune()
+        pruned = installer.prune(supervisor.hold)
         if pruned:
             print("pruned profiles: " + ", ".join(pruned))
         else:

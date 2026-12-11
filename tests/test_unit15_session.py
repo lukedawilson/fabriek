@@ -40,14 +40,16 @@ class _Factory:
         return self.current
 
 
-def _config():
-    return PluginConfig({
+def _config(**overrides):
+    data = {
         "kubeconfig_content": "clusters: []\ncontexts: []\n",
         "namespace": "fabriek", "storage_class": "standard",
-        "image": _IMAGE, "transfer_image": _IMAGE,
+        "image": _IMAGE, "transfer_image": _IMAGE, "proxy_image": _IMAGE,
         "egress_profiles": {"work": {"targets": ["example.com"]}},
         "egress_profile": "work",
-    })
+    }
+    data.update(overrides)
+    return PluginConfig(data)
 
 
 def _policy():
@@ -59,14 +61,14 @@ def _policy():
     })
 
 
-def _open(tmp_path, factory, name="run"):
+def _open(tmp_path, factory, name="run", **config):
     workspace = tmp_path / name
     (workspace / "src").mkdir(parents=True)
     (workspace / "src" / "app.py").write_text("initial\n")
     provider = KubernetesBackendProvider(client_factory=factory)
     return provider.open(BackendOpenRequest(
         run_id=name, workspace=str(workspace), state_dir=str(tmp_path),
-        config=_config(), metadata={"workspace_policy": _policy()}))
+        config=_config(**config), metadata={"workspace_policy": _policy()}))
 
 
 def test_full_lifecycle_exports_and_cleans(tmp_path):
@@ -537,3 +539,121 @@ def test_absent_seeded_path_is_reported_and_kept(tmp_path):
     assert (workspace / "gone.txt").read_text() == "seed-gone"
     assert "absent=1" in report.detail
     _dispose(session)
+
+
+def _prepare_session(session):
+    return asyncio_run(session.prepare(PrepareRequest(
+        workspace=str(session._workspace),
+        state_dir=str(session._open_request.state_dir))))
+
+
+def test_prepare_waits_for_deployment_readiness_before_proxy_ready(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import DeploymentStatus
+
+    class _SlowGateway(FakeClusterGateway):
+        def __init__(self):
+            super().__init__()
+            self.status_reads = 0
+
+        def get_deployment_status(self, namespace, name):
+            self.status_reads += 1
+            if self.status_reads <= 2:
+                return DeploymentStatus(1, 1, 0, 0, 1)
+            return super().get_deployment_status(namespace, name)
+
+    factory = _Factory()
+    factory.current = _SlowGateway()
+    session = _open(tmp_path, factory, name="ready")
+    _prepare_session(session)
+    assert factory.current.status_reads >= 3
+    messages = [event.message for event in session._logs.retained()]
+    assert "proxy_ready" in messages
+
+
+def test_readiness_timeout_fails_prepare(tmp_path):
+    from fabriek.plugin import BackendTimeoutError
+    from fabriek_kubernetes.cluster.gateway import DeploymentStatus
+
+    class _NeverReady(FakeClusterGateway):
+        def get_deployment_status(self, namespace, name):
+            return DeploymentStatus(1, 1, 0, 0, 1)
+
+    factory = _Factory()
+    factory.current = _NeverReady()
+    session = _open(tmp_path, factory, name="timeout",
+                    proxy_ready_timeout_seconds=0.05)
+    with pytest.raises(BackendTimeoutError):
+        _prepare_session(session)
+
+
+def test_deny_profile_prepares_without_a_proxy(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="deny", egress_profile="deny",
+                    egress_profiles={}, proxy_image=None)
+    _prepare_session(session)
+    gateway = factory.current
+    assert gateway.deployments == {}
+    assert not [name for name, lease in gateway.leases.items()
+                if name.startswith("fk-lock-profile-")]
+    references = [cm for cm in gateway.config_maps.values()
+                  if cm.labels.get("fabriek.io/role") == "run-reference"]
+    assert references == []
+    messages = [event.message for event in session._logs.retained()]
+    assert "proxy_skipped" in messages
+    assert "proxy_ready" not in messages
+
+
+def test_target_profile_without_proxy_image_fails_before_resources(tmp_path):
+    from fabriek.plugin import BackendConfigurationError
+
+    factory = _Factory()
+    with pytest.raises(BackendConfigurationError):
+        _open(tmp_path, factory, name="noproxy", proxy_image=None)
+    assert factory.current.leases == {}
+    assert factory.current.config_maps == {}
+    assert factory.current.deployments == {}
+
+
+def test_no_egress_step_gets_no_proxy_env_but_keeps_the_run_label(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="noegress")
+    _prepare_session(session)
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf ok", step="dev")))
+    manifests = list(factory.current.job_manifests.values())
+    step = [m for m in manifests
+            if m["metadata"]["labels"]["fabriek.io/role"] == "step"][0]
+    container = step["spec"]["template"]["spec"]["containers"][0]
+    assert "env" not in container
+    assert step["metadata"]["labels"]["fabriek.io/profile"] == "work"
+
+
+def test_declared_egress_step_gets_the_proxy_environment(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="egress")
+    _prepare_session(session)
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf ok", step="dev", egress="example.com")))
+    manifests = list(factory.current.job_manifests.values())
+    step = [m for m in manifests
+            if m["metadata"]["labels"]["fabriek.io/role"] == "step"][0]
+    env = {item["name"]: item["value"]
+           for item in step["spec"]["template"]["spec"]["containers"][0][
+               "env"]}
+    assert env["HTTP_PROXY"].startswith("http://fk-proxy-")
+    assert ".fabriek.svc:" in env["HTTP_PROXY"]
+
+
+def test_provision_job_gets_proxy_env_and_the_run_profile_label(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="provision")
+    _prepare_session(session)
+    asyncio_run(session.provision("true", {}))
+    manifests = list(factory.current.job_manifests.values())
+    provision = [m for m in manifests
+                 if m["metadata"]["labels"]["fabriek.io/role"] ==
+                 "provision"][0]
+    container = provision["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item["value"] for item in container["env"]}
+    assert "HTTP_PROXY" in env
+    assert provision["metadata"]["labels"]["fabriek.io/profile"] == "work"

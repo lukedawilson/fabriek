@@ -337,7 +337,9 @@ def main(argv: list[str] | None = None) -> int:
     """Container-mode entrypoint: serve the policy on the internal network
     and append enforcement events to a mounted file until SIGTERM."""
     parser = argparse.ArgumentParser(description="fabriek egress proxy")
-    parser.add_argument("--policy", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--policy")
+    source.add_argument("--policy-file")
     parser.add_argument("--events", required=True)
     parser.add_argument("--dial-rewrites", default="{}")
     parser.add_argument("--host", default="127.0.0.1")
@@ -345,8 +347,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bind-timeout", type=float, default=5.0)
     args = parser.parse_args(argv)
 
+    if args.policy_file:
+        policy_text = Path(args.policy_file).read_text(encoding="utf-8")
+    else:
+        policy_text = args.policy
     proxy = EgressProxy(
-        policy=policy_from_json(args.policy),
+        policy=policy_from_json(policy_text),
         dial_rewrites=json.loads(args.dial_rewrites),
         event_file=Path(args.events),
     )

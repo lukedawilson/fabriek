@@ -34,9 +34,10 @@ Optional keys: `context`, `workspace_size`, `workspace_mount_path`,
 `log_idle_seconds`, `cleanup_timeout_seconds`,
 `orphan_timeout_seconds`, `lease_duration_seconds`, `lease_renew_seconds`,
 `lease_acquire_timeout_seconds`, `reference_ttl_seconds`,
-`reference_renew_seconds`, `drain_timeout_seconds`, `egress_profile`,
-`egress_profiles`, `proxy_image`, `proxy_port`, `workspace_retention`,
-`commit_archive`, and `labels`.
+`reference_renew_seconds`, `drain_timeout_seconds`,
+`proxy_ready_timeout_seconds`, `egress_profile`, `egress_profiles`,
+`proxy_image`, `proxy_port`, `workspace_retention`, `commit_archive`, and
+`labels`.
 
 The resource keys (`cpu_request`, `cpu_limit`, `memory_request`,
 `memory_limit`, `ephemeral_storage_request`, `ephemeral_storage_limit`) size
@@ -51,6 +52,38 @@ filtered archive. Nothing is dropped silently.
 
 The plugin never reads `KUBECONFIG`, `os.environ`, a worker environment, or a
 Fabriek control-plane token. Credential values never appear in logs or errors.
+
+## Egress proxy
+
+A target-bearing egress profile requires a digest-pinned `proxy_image`; a
+per-profile `proxy_image` override is validated the same way. There is no
+fallback to the step image: the proxy image must contain the Fabriek package
+and a Python runtime, because the Deployment runs
+`python3 -m fabriek.core.execution.egress_proxy`. A profile with no targets
+(the default `deny`) has no proxy image, no Deployment, and no proxy
+environment.
+
+The proxy Deployment mounts `policy.json` from a ConfigMap at
+`/etc/fabriek-proxy` read-only and an `emptyDir` at `/var/run/fabriek-proxy`
+for the enforcement event file. `proxy_ready_timeout_seconds` (default 120)
+bounds the readiness wait for the current Deployment generation under the
+profile Lease; readiness requires `observed_generation` at least the
+Deployment generation, at least one updated replica, and at least one
+available replica.
+
+One `image_pull_secrets` list covers the step, transfer, and proxy images.
+
+### Upgrade note
+
+`settings_hash` includes the top-level `proxy_image` unconditionally and any
+per-profile `proxy_image` override. Adding either changes the hash for every
+preserved run in that configuration, including `deny` runs that need no proxy.
+Export or abandon every preserved run with the old configuration before
+changing it. Reset is not a recovery path for an unexported run: it requires a
+recorded export or abandonment and otherwise loses the workspace. If the
+configuration has already changed, restore the old configuration or delete the
+ledger and preserved PVCs, accepting the data loss. The plugin never silently
+accepts a mismatched ledger.
 
 ## Concurrency
 

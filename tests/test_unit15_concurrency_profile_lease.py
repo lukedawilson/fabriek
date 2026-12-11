@@ -184,7 +184,7 @@ def _session_with_profile(tmp_path):
     config = PluginConfig({
         "kubeconfig_content": "clusters: []\ncontexts: []\n",
         "namespace": "fabriek", "storage_class": "standard",
-        "image": _IMAGE, "transfer_image": _IMAGE,
+        "image": _IMAGE, "transfer_image": _IMAGE, "proxy_image": _IMAGE,
         "egress_profiles": {"work": {"targets": ["example.com"]}},
         "egress_profile": "work"})
     policy = json.dumps({

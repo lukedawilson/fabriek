@@ -45,6 +45,7 @@ class JobSpec:
     mounts: tuple[MountDeclaration, ...] = ()
     timeout_seconds: float | None = None
     egress_profile: object | None = None
+    inject_proxy: bool = False
     labels: Mapping[str, str] = field(default_factory=dict)
 
 
@@ -137,7 +138,8 @@ class StepJobRunner:
             role=spec.role, command=spec.command, step=spec.step,
             execution=execution, cwd=spec.cwd, env=spec.env,
             mounts=spec.mounts, timeout_seconds=spec.timeout_seconds,
-            egress_profile=spec.egress_profile, labels=spec.labels)
+            egress_profile=spec.egress_profile,
+            inject_proxy=spec.inject_proxy, labels=spec.labels)
         started = time.monotonic()
         if adopted is None:
             self._check_fence()

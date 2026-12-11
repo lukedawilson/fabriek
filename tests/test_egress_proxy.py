@@ -426,3 +426,61 @@ def test_container_entrypoint_relays_allowed_dial(tmp_path):
                    for r in recs)
     finally:
         target.shutdown()
+
+
+def test_policy_and_policy_file_are_mutually_exclusive(tmp_path):
+    import pytest
+    from fabriek.core.execution.egress_proxy import main
+
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text('{"class": "allowlist", "targets": []}',
+                           encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(["--policy", "{}", "--policy-file", str(policy_file),
+              "--events", str(tmp_path / "events.jsonl")])
+    assert exc.value.code == 2
+
+
+def test_policy_file_entrypoint_loads_the_file_and_writes_events(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "src" / "fabriek" / "core"
+           / "execution")
+    events = tmp_path / "events.jsonl"
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text(json.dumps({
+        "class": "allowlist", "targets": [{"host": "127.0.0.1"}]}),
+        encoding="utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, str(src / "egress_proxy.py"),
+         "--policy-file", str(policy_file), "--events", str(events),
+         "--host", "127.0.0.1", "--port", str(port)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic() + 5.0
+        connected = False
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    connected = True
+                    break
+            except OSError:
+                time.sleep(0.05)
+        assert connected, "policy-file entrypoint did not bind"
+        resp = _send_raw(
+            port,
+            b"GET http://denied.example/ HTTP/1.1\r\n"
+            b"Host: denied.example\r\n\r\n")
+        assert b"403" in resp
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+    lines = events.read_text().splitlines()
+    assert lines
+    assert json.loads(lines[0])["hostname"] == "denied.example"

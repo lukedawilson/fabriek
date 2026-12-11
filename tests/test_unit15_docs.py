@@ -59,3 +59,25 @@ def test_concurrency_documents_export_fences_and_no_new_lock():
     for needle in ("preflight", "export_completed", "deletion reconciliation",
                    "plan 100", "No new lock"):
         assert needle in text, needle
+
+
+def test_documents_the_egress_proxy_contract_and_upgrade_note():
+    text = _text()
+    for needle in (
+            "proxy_image",
+            "python3 -m fabriek.core.execution.egress_proxy",
+            "policy.json",
+            "One `image_pull_secrets` list covers the step, transfer, and "
+            "proxy images",
+            "proxy_ready_timeout_seconds",
+            "Export or abandon every preserved run",
+            "Reset is not a recovery path"):
+        assert needle in text, needle
+
+
+def test_concurrency_documents_prune_authority():
+    text = _CONCURRENCY.read_text(encoding="utf-8")
+    for needle in ("unfinished Job", "fabriek.io/run",
+                   "ConfigMap, Service, Deployment", "404",
+                   "no per-profile"):
+        assert needle in text, needle

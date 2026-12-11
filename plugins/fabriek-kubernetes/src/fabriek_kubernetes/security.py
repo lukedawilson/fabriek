@@ -31,12 +31,13 @@ RBAC_RULES: tuple[Mapping[str, object], ...] = (
     {
         "apiGroups": ["networking.k8s.io"],
         "resources": ["networkpolicies"],
-        "verbs": ["get", "list", "watch", "create", "delete"],
+        "verbs": ["get", "list", "watch", "create", "update", "delete"],
     },
     {
         "apiGroups": ["apps"],
         "resources": ["deployments"],
-        "verbs": ["get", "list", "watch", "create", "update", "patch"],
+        "verbs": ["get", "list", "watch", "create", "update", "patch",
+                  "delete"],
     },
     {
         "apiGroups": ["coordination.k8s.io"],

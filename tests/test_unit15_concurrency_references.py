@@ -80,7 +80,8 @@ def _settings():
     return SettingsResolver().resolve(PluginConfig({
         "kubeconfig_content": "clusters: []", "namespace": "fabriek",
         "storage_class": "standard", "image": _IMAGE,
-        "transfer_image": _IMAGE, "egress_profile": "work",
+        "transfer_image": _IMAGE, "proxy_image": _IMAGE,
+        "egress_profile": "work",
         "egress_profiles": {"work": {"targets": ["example.com"]}}}))
 
 
@@ -112,7 +113,7 @@ def test_prune_keeps_live_reference_and_generation_mismatch():
     changed = EgressProfile(name="work", targets=profile.targets,
                             proxy_image=profile.proxy_image,
                             proxy_port=profile.proxy_port, digest="other")
-    with pytest.raises(BackendExecutionError):
+    with pytest.raises(BackendConfigurationError):
         installer.check_generation(changed)
 
 
@@ -126,3 +127,253 @@ def test_prune_removes_unreferenced_stack():
     assert "work" in pruned
     assert not gateway.list_deployments(
         "fabriek", "fabriek.io/role=egress-proxy")
+
+
+from datetime import datetime, timezone
+
+from fabriek_kubernetes.concurrency.supervisor import ProfileSupervisor
+from fabriek_kubernetes.errors import LeaseLostError
+
+
+class _Factory:
+    def __init__(self, gateway):
+        self.gateway = gateway
+
+    def create(self):
+        return self.gateway
+
+
+def _stack(gateway, settings):
+    catalog = EgressProfileCatalog.from_settings(settings)
+    profile = catalog.get("work")
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    supervisor = ProfileSupervisor(installer, settings, _Factory(gateway))
+    installer.ensure(profile)
+    return installer, supervisor, profile
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _run_lease(gateway, *, profile="work", renew=None, labels=None):
+    if labels is None:
+        labels = {"fabriek.io/run": "run"}
+        if profile is not None:
+            labels["fabriek.io/profile"] = profile
+    gateway.create_lease({
+        "metadata": {"name": "fk-lock-run-run", "namespace": "fabriek",
+                     "labels": dict(labels)},
+        "spec": {"holderIdentity": "holder", "leaseDurationSeconds": 30,
+                 "renewTime": renew or _now()}})
+
+
+def _profile_of(catalog, name="work"):
+    return catalog.get(name)
+
+
+def test_prune_preserves_an_unexpired_run_lease():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer, supervisor, _ = _stack(gateway, settings)
+    _run_lease(gateway)
+    assert installer.prune(supervisor.hold) == ()
+    assert gateway.list_deployments("fabriek", "fabriek.io/role=egress-proxy")
+
+
+def test_prune_preserves_a_bare_run_lease():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer, supervisor, _ = _stack(gateway, settings)
+    _run_lease(gateway, labels={"fabriek.io/run": "run"})
+    assert installer.prune(supervisor.hold) == ()
+
+
+def test_prune_ignores_an_expired_run_lease():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer, supervisor, _ = _stack(gateway, settings)
+    _run_lease(gateway, renew="2000-01-01T00:00:00.000000Z")
+    assert installer.prune(supervisor.hold) == ("work",)
+
+
+def test_the_profile_lease_does_not_self_match():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer, _, _ = _stack(gateway, settings)
+    gateway.create_lease({
+        "metadata": {"name": "fk-lock-profile-work", "namespace": "fabriek",
+                     "labels": {"fabriek.io/profile": "work",
+                                "fabriek.io/role": "profile-lease"}},
+        "spec": {"holderIdentity": "other", "leaseDurationSeconds": 30,
+                 "renewTime": _now()}})
+    assert installer.prune() == ("work",)
+
+
+def _unfinished_job(gateway, *, labels):
+    gateway.create_job({
+        "metadata": {"name": "fk-job-unfinished", "namespace": "fabriek",
+                     "labels": {}},
+        "spec": {
+            "template": {"metadata": {"labels": dict(labels)},
+                         "spec": {"containers": [{"args": ["-c",
+                                                           "sleep 30"]}]}},
+            "activeDeadlineSeconds": 30}})
+    return gateway.jobs["fk-job-unfinished"]
+
+
+def test_prune_preserves_an_unfinished_job_for_the_profile():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer, supervisor, _ = _stack(gateway, settings)
+    job = _unfinished_job(gateway, labels={"fabriek.io/run": "run",
+                                           "fabriek.io/profile": "work"})
+    try:
+        assert installer.prune(supervisor.hold) == ()
+    finally:
+        job.terminate()
+
+
+def test_prune_preserves_all_stacks_for_an_unlabelled_unfinished_job():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer, supervisor, _ = _stack(gateway, settings)
+    job = _unfinished_job(gateway, labels={"fabriek.io/run": "run"})
+    try:
+        with pytest.warns(RuntimeWarning):
+            assert installer.prune(supervisor.hold) == ()
+    finally:
+        job.terminate()
+
+
+def _orphan_stack(gateway, digest="abc", profile_name="work", kind="deployment"):
+    labels = {"fabriek.io/role": "egress-proxy",
+              "fabriek.io/profile": digest,
+              "fabriek.io/profile-name": profile_name}
+    manifest = {
+        "metadata": {"name": f"fk-proxy-{digest}", "namespace": "fabriek",
+                     "labels": labels},
+        "spec": {}}
+    if kind == "config_map":
+        gateway.apply_config_map(manifest)
+    elif kind == "service":
+        gateway.apply_service(manifest)
+    else:
+        gateway.apply_deployment(manifest)
+
+
+def test_prune_discovers_a_config_map_only_stack():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    _orphan_stack(gateway, kind="config_map")
+    assert installer.prune() == ("work",)
+    assert gateway.config_maps == {}
+
+
+def test_prune_discovers_a_service_only_stack():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    _orphan_stack(gateway, kind="service")
+    assert installer.prune() == ("work",)
+    assert gateway.services == {}
+
+
+def test_prune_deletes_missing_config_map_and_service_as_success():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    _orphan_stack(gateway, kind="deployment")
+    assert installer.prune() == ("work",)
+    assert gateway.deployments == {}
+
+
+def test_two_digests_for_one_profile_are_two_candidates():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    _orphan_stack(gateway, digest="aaa")
+    _orphan_stack(gateway, digest="bbb")
+    assert installer.prune() == ("work", "work")
+    assert gateway.deployments == {}
+
+
+def test_stack_without_a_digest_is_skipped_with_a_warning():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    gateway.apply_deployment({"metadata": {
+        "name": "fk-proxy-abc", "namespace": "fabriek",
+        "labels": {"fabriek.io/role": "egress-proxy",
+                   "fabriek.io/profile-name": "work"}}})
+    with pytest.warns(RuntimeWarning):
+        assert installer.prune() == ()
+    assert gateway.deployments
+
+
+def test_stack_without_a_profile_name_is_skipped_with_a_warning():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    gateway.apply_deployment({"metadata": {
+        "name": "fk-proxy-abc", "namespace": "fabriek",
+        "labels": {"fabriek.io/role": "egress-proxy",
+                   "fabriek.io/profile": "abc"}}})
+    with pytest.warns(RuntimeWarning):
+        assert installer.prune() == ()
+    assert gateway.deployments
+
+
+class _ExpiringHandle:
+    def __init__(self):
+        self.calls = 0
+
+    def assert_live(self):
+        self.calls += 1
+        if self.calls >= 2:
+            raise LeaseLostError("profile Lease expired")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return None
+
+
+def test_a_lease_expiry_during_prune_stops_before_the_next_delete():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    _orphan_stack(gateway, kind="config_map")
+    handle = _ExpiringHandle()
+    with pytest.raises(LeaseLostError):
+        installer.prune(lambda name: handle)
+    assert gateway.config_maps
+
+
+class _PublishingHandle:
+    def __init__(self, store):
+        self.store = store
+
+    def assert_live(self):
+        return None
+
+    def __enter__(self):
+        self.store.publish()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return None
+
+
+def test_a_concurrent_publisher_is_never_deleted():
+    settings = _settings()
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    _orphan_stack(gateway, kind="deployment")
+    store = RunReferenceStore(
+        gateway, RunKey("c", "fabriek", "run"), "sess", "owner",
+        settings.leases, profile_label="work")
+    assert installer.prune(lambda name: _PublishingHandle(store)) == ()
+    assert gateway.deployments

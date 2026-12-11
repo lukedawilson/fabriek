@@ -36,7 +36,8 @@ _OPTIONAL = (
     "log_idle_seconds", "cleanup_timeout_seconds",
     "orphan_timeout_seconds", "lease_duration_seconds", "lease_renew_seconds",
     "lease_acquire_timeout_seconds", "reference_ttl_seconds",
-    "reference_renew_seconds", "drain_timeout_seconds", "egress_profile",
+    "reference_renew_seconds", "drain_timeout_seconds",
+    "proxy_ready_timeout_seconds", "egress_profile",
     "egress_profiles", "proxy_image", "proxy_port", "workspace_retention",
     "commit_archive", "labels",
 )
@@ -95,6 +96,7 @@ class KubernetesSettings:
     egress_profiles: Mapping[str, object]
     proxy_image: str | None
     proxy_port: int
+    proxy_ready_timeout_seconds: float
     workspace_retention: str
     commit_archive: bool
     labels: Mapping[str, str]
@@ -367,6 +369,9 @@ class SettingsResolver:
                 raw.get("egress_profiles", {}), "egress_profiles"),
             proxy_image=proxy_image,
             proxy_port=self._proxy_port(raw.get("proxy_port", 8080)),
+            proxy_ready_timeout_seconds=_as_seconds(
+                raw.get("proxy_ready_timeout_seconds", 120.0),
+                "proxy_ready_timeout_seconds"),
             workspace_retention=_as_retention(
                 raw.get("workspace_retention")),
             commit_archive=_as_bool(

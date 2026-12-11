@@ -20,7 +20,7 @@ def _catalog(profiles):
         "kubeconfig_content": "clusters: []", "namespace": "fabriek",
         "storage_class": "standard", "image": _IMAGE,
         "transfer_image": _IMAGE, "egress_profile": "work",
-        "egress_profiles": profiles}))
+        "proxy_image": _IMAGE, "egress_profiles": profiles}))
     return settings, EgressProfileCatalog.from_settings(settings)
 
 
@@ -79,3 +79,78 @@ def test_network_policy_denies_and_allows_only_dns_and_proxy():
     assert ("UDP", 53) in ports
     assert ("TCP", 53) in ports
     assert ("TCP", profile.proxy_port) in ports
+
+
+def test_request_matrix_returns_the_run_profile_and_injection_flag():
+    _, catalog = _catalog({"work": {
+        "targets": ["example.com:443", "api.example.com"]}})
+    cases = {
+        "example.com:443": True,
+        "api.example.com": True,
+        "api.example.com:8443": True,
+        "deny": False,
+        "": False,
+    }
+    for requested, inject in cases.items():
+        step = catalog.resolve_for_request(
+            ExecutionRequest(command="true", egress=requested), "work")
+        assert step.profile.name == "work"
+        assert step.inject_proxy is inject
+    none = catalog.resolve_for_request(
+        ExecutionRequest(command="true"), "work")
+    assert none.inject_proxy is False
+
+
+def test_request_multiple_targets_are_all_checked():
+    _, catalog = _catalog({"work": {
+        "targets": ["a.example.com:443", "b.example.com:443"]}})
+    step = catalog.resolve_for_request(
+        ExecutionRequest(command="true",
+                         egress="a.example.com:443,b.example.com:443"),
+        "work")
+    assert step.inject_proxy is True
+    with pytest.raises(BackendConfigurationError):
+        catalog.resolve_for_request(
+            ExecutionRequest(command="true",
+                             egress="a.example.com:443,c.example.com:443"),
+            "work")
+
+
+def test_a_port_bearing_profile_target_does_not_subsume_another_port():
+    _, catalog = _catalog({"work": {"targets": ["example.com:443"]}})
+    with pytest.raises(BackendConfigurationError):
+        catalog.resolve_for_request(
+            ExecutionRequest(command="true", egress="example.com"), "work")
+    with pytest.raises(BackendConfigurationError):
+        catalog.resolve_for_request(
+            ExecutionRequest(command="true", egress="example.com:8443"),
+            "work")
+
+
+def test_request_outside_or_browser_is_rejected():
+    _, catalog = _catalog({"work": {"targets": ["example.com:443"]}})
+    with pytest.raises(BackendConfigurationError):
+        catalog.resolve_for_request(
+            ExecutionRequest(command="true", egress="evil.example.com:443"),
+            "work")
+    with pytest.raises(BackendConfigurationError) as exc:
+        catalog.resolve_for_request(
+            ExecutionRequest(command="true", egress="browser"), "work")
+    assert "browser" in str(exc.value)
+
+
+def test_canonical_profile_names_are_required():
+    with pytest.raises(BackendConfigurationError):
+        _catalog({"Work": {"targets": ["example.com"]}})
+    with pytest.raises(BackendConfigurationError):
+        _catalog({"bad_name": {"targets": ["example.com"]}})
+    with pytest.raises(BackendConfigurationError):
+        _catalog({"a" * 64: {"targets": ["example.com"]}})
+    with pytest.raises(BackendConfigurationError) as exc:
+        _catalog({"browser": {"targets": ["example.com"]}})
+    assert "browser" in str(exc.value)
+
+
+def test_user_defined_deny_with_targets_is_rejected():
+    with pytest.raises(BackendConfigurationError):
+        _catalog({"deny": {"targets": ["example.com"]}})

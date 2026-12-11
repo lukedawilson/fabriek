@@ -29,7 +29,7 @@ def _raw_config():
     return {
         "kubeconfig_content": "clusters: []\ncontexts: []\n",
         "namespace": "fabriek", "storage_class": "standard",
-        "image": _IMAGE, "transfer_image": _IMAGE,
+        "image": _IMAGE, "transfer_image": _IMAGE, "proxy_image": _IMAGE,
         "egress_profiles": {"work": {"targets": ["example.com"]}},
         "egress_profile": "work",
     }
@@ -407,3 +407,60 @@ def test_final_fence_failure_prints_fail_without_a_success_line(
     assert "FAIL:" in out
     assert "exported run" not in out
     assert "export_completed" not in out
+
+
+def test_doctor_checks_and_prints_every_required_verb(tmp_path, capsys):
+    gateway = FakeClusterGateway()
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "doctor"])
+    out = capsys.readouterr().out
+    checks = {(check.verb, check.group, check.resource)
+              for check in gateway.permission_checks}
+    required = {
+        ("create", "networking.k8s.io", "networkpolicies"),
+        ("update", "networking.k8s.io", "networkpolicies"),
+        ("create", "apps", "deployments"),
+        ("update", "apps", "deployments"),
+        ("delete", "apps", "deployments"),
+        ("create", "", "services"),
+        ("update", "", "services"),
+        ("create", "", "configmaps"),
+        ("update", "", "configmaps"),
+    }
+    assert required <= checks
+    assert code == 0
+    for verb, group, resource in required:
+        label = f"{group or 'core'}/{resource}:{verb}"
+        assert f"permission {label}" in out
+
+
+def test_doctor_fails_when_a_target_profile_has_no_proxy_image(tmp_path,
+                                                               capsys):
+    raw = _raw_config()
+    raw.pop("proxy_image")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    gateway = FakeClusterGateway()
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", str(path), "doctor"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FAIL proxy-image" in out
+
+
+def test_prune_takes_only_the_profile_lease(tmp_path):
+    gateway = FakeClusterGateway()
+    gateway.apply_deployment({
+        "metadata": {"name": "fk-proxy-abc", "namespace": "fabriek",
+                     "labels": {"fabriek.io/role": "egress-proxy",
+                                "fabriek.io/profile": "abc",
+                                "fabriek.io/profile-name": "work"}}})
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "egress", "prune"])
+    assert code == 0
+    leases = [args[0] for call, args in gateway.calls
+              if call in ("create_lease", "update_lease")]
+    assert leases
+    assert all(name.startswith("fk-lock-profile-") for name in leases)
+    assert gateway.list_deployments(
+        "fabriek", "fabriek.io/role=egress-proxy") == ()

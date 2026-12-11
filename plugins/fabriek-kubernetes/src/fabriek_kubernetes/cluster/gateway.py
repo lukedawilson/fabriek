@@ -88,6 +88,15 @@ class ConfigMapState:
 
 
 @dataclass(frozen=True)
+class DeploymentStatus:
+    generation: int = 0
+    observed_generation: int = 0
+    ready_replicas: int = 0
+    available_replicas: int = 0
+    updated_replicas: int = 0
+
+
+@dataclass(frozen=True)
 class PvcState:
     name: str
     namespace: str
@@ -172,9 +181,13 @@ class ClusterGateway(Protocol):
                          selector: str) -> tuple[ConfigMapState, ...]: ...
     def apply_service(self, manifest: Mapping[str, object]) -> None: ...
     def delete_service(self, name: str, namespace: str) -> None: ...
+    def list_services(self, namespace: str,
+                      selector: str) -> tuple[ResourceState, ...]: ...
     def apply_deployment(self, manifest: Mapping[str, object]) -> None: ...
     def list_deployments(self, namespace: str,
                          selector: str) -> tuple[ResourceState, ...]: ...
+    def get_deployment_status(self, namespace: str,
+                              name: str) -> DeploymentStatus | None: ...
     def delete_deployment(self, name: str, namespace: str) -> None: ...
     def create_secret(self, manifest: Mapping[str, object]) -> None: ...
     def list_secrets(self, namespace: str,
@@ -774,6 +787,16 @@ class RealClusterGateway:
                 return
             raise _translate(exc) from exc
 
+    def list_services(self, namespace, selector):
+        try:
+            objs = self._core.list_namespaced_service(
+                namespace, label_selector=selector)
+        except Exception as exc:
+            raise _translate(exc) from exc
+        return tuple(ResourceState(
+            kind="Service", name=obj.metadata.name,
+            labels=dict(obj.metadata.labels or {})) for obj in objs.items)
+
     def list_deployments(self, namespace, selector):
         try:
             objs = self._apps.list_namespaced_deployment(
@@ -783,6 +806,27 @@ class RealClusterGateway:
         return tuple(ResourceState(
             kind="Deployment", name=obj.metadata.name,
             labels=dict(obj.metadata.labels or {})) for obj in objs.items)
+
+    def get_deployment_status(self, namespace, name):
+        try:
+            obj = self._apps.read_namespaced_deployment(name, namespace)
+        except Exception as exc:
+            if getattr(exc, "status", None) == 404:
+                return None
+            raise _translate(exc) from exc
+        status = getattr(obj, "status", None)
+        if status is None:
+            return DeploymentStatus()
+        return DeploymentStatus(
+            generation=int(getattr(obj.metadata, "generation", 0) or 0),
+            observed_generation=int(
+                getattr(status, "observed_generation", 0) or 0),
+            ready_replicas=int(getattr(status, "ready_replicas", 0) or 0),
+            available_replicas=int(
+                getattr(status, "available_replicas", 0) or 0),
+            updated_replicas=int(
+                getattr(status, "updated_replicas", 0) or 0),
+        )
 
     def delete_deployment(self, name, namespace) -> None:
         try:

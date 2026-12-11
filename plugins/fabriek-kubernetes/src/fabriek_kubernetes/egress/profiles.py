@@ -10,16 +10,19 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from fabriek.plugin import BackendConfigurationError, ExecutionRequest
 
-from ..settings import KubernetesSettings
+from ..settings import KubernetesSettings, validate_image
 
 _METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal",
                    "metadata", "instance-data"}
 _CLUSTER_SUFFIXES = (".svc", ".svc.cluster.local", ".cluster.local")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+_RESERVED_POLICIES = frozenset({"browser"})
 
 
 @dataclass(frozen=True)
@@ -35,12 +38,31 @@ class EgressTarget:
 class EgressProfile:
     name: str
     targets: tuple[EgressTarget, ...]
-    proxy_image: str
+    proxy_image: str | None
     proxy_port: int
     digest: str = ""
 
+    @property
+    def requires_proxy(self) -> bool:
+        return bool(self.targets)
+
     def render_targets(self) -> tuple[str, ...]:
         return tuple(target.render() for target in self.targets)
+
+    def render_policy(self) -> dict:
+        return {
+            "class": "allowlist",
+            "targets": [
+                {"host": target.host, "port": target.port}
+                for target in self.targets
+            ],
+        }
+
+
+@dataclass(frozen=True)
+class StepEgress:
+    profile: EgressProfile
+    inject_proxy: bool = False
 
 
 def _reject(host: str) -> None:
@@ -131,8 +153,9 @@ class EgressProfileCatalog:
     def from_settings(cls, settings: KubernetesSettings) -> "EgressProfileCatalog":
         profiles: dict[str, EgressProfile] = {}
         raw_profiles = settings.egress_profiles or {}
-        proxy_image = settings.proxy_image or settings.image
-        for name, spec in raw_profiles.items():
+        for raw_name, spec in raw_profiles.items():
+            name = str(raw_name)
+            _validate_name(name)
             if not isinstance(spec, Mapping):
                 raise BackendConfigurationError(
                     f"egress profile {name!r} must be a mapping")
@@ -141,16 +164,32 @@ class EgressProfileCatalog:
                 raise BackendConfigurationError(
                     f"egress profile {name!r} targets must be a list")
             targets = tuple(_parse_target(item) for item in raw_targets)
-            port = spec.get("proxy_port", settings.proxy_port)
-            image = spec.get("proxy_image", proxy_image)
-            profiles[str(name)] = EgressProfile(
-                name=str(name), targets=targets, proxy_image=image,
-                proxy_port=int(port),
-                digest=_digest(str(name), targets, image, int(port)))
+            port = int(spec.get("proxy_port", settings.proxy_port))
+            if name == "deny":
+                if targets:
+                    raise BackendConfigurationError(
+                        "egress profile 'deny' is reserved and must have no "
+                        "targets")
+                profiles["deny"] = EgressProfile(
+                    name="deny", targets=(), proxy_image=None,
+                    proxy_port=port, digest="")
+                continue
+            override = spec.get("proxy_image")
+            image = override if override is not None else settings.proxy_image
+            if image is not None:
+                image = validate_image(
+                    image, key=f"egress_profiles.{name}.proxy_image")
+            if targets and image is None:
+                raise BackendConfigurationError(
+                    f"egress profile {name!r} has targets and requires a "
+                    "digest-pinned 'proxy_image'")
+            profiles[name] = EgressProfile(
+                name=name, targets=targets, proxy_image=image,
+                proxy_port=port,
+                digest=_digest(name, targets, image or "", port))
         profiles.setdefault("deny", EgressProfile(
-            name="deny", targets=(), proxy_image=proxy_image,
-            proxy_port=settings.proxy_port,
-            digest=_digest("deny", (), proxy_image, settings.proxy_port)))
+            name="deny", targets=(), proxy_image=None,
+            proxy_port=settings.proxy_port, digest=""))
         return cls(profiles)
 
     def get(self, name: str) -> EgressProfile:
@@ -164,12 +203,66 @@ class EgressProfileCatalog:
     def names(self) -> tuple[str, ...]:
         return tuple(sorted(self._profiles))
 
+    def run_egress(self, default_name: str) -> StepEgress:
+        profile = self.get(default_name)
+        return StepEgress(profile=profile,
+                          inject_proxy=profile.requires_proxy)
+
     def resolve_for_request(self, request: ExecutionRequest,
-                            default_name: str) -> EgressProfile:
+                            default_name: str) -> StepEgress:
         profile = self.get(default_name)
         requested = getattr(request, "egress", None)
-        if requested and requested != default_name:
+        if requested is None:
+            return StepEgress(profile=profile, inject_proxy=False)
+        if not isinstance(requested, str):
             raise BackendConfigurationError(
-                f"step egress profile {requested!r} does not match the run "
-                f"profile {default_name!r}")
-        return profile
+                "step egress must be a comma-separated host[:port] string")
+        text = requested.strip()
+        if not text:
+            return StepEgress(profile=profile, inject_proxy=False)
+        lowered = text.lower()
+        if lowered == "deny":
+            return StepEgress(profile=profile, inject_proxy=False)
+        if lowered in _RESERVED_POLICIES:
+            raise BackendConfigurationError(
+                f"step egress {text!r} names the reserved browser policy, "
+                "which this backend does not support")
+        if text in self._profiles and text != profile.name:
+            raise BackendConfigurationError(
+                f"step egress profile {text!r} does not match the run "
+                f"profile {profile.name!r}")
+        targets = tuple(_parse_target(part.strip())
+                        for part in text.split(",") if part.strip())
+        if not targets:
+            return StepEgress(profile=profile, inject_proxy=False)
+        for target in targets:
+            if not _covered(target, profile.targets):
+                raise BackendConfigurationError(
+                    f"step egress target {target.render()!r} is not allowed "
+                    f"by the run profile {profile.name!r}")
+        return StepEgress(profile=profile, inject_proxy=True)
+
+
+def _validate_name(name: str) -> None:
+    if (len(name) > 63 or not _DNS_LABEL_RE.match(name)):
+        raise BackendConfigurationError(
+            f"egress profile name {name!r} must be a lowercase DNS-1123 "
+            "label of at most 63 characters")
+    if name in _RESERVED_POLICIES:
+        raise BackendConfigurationError(
+            f"egress profile {name!r} is reserved: the browser policy is not "
+            "supported by this backend")
+
+
+def _covered(requested: EgressTarget,
+             targets: tuple[EgressTarget, ...]) -> bool:
+    for target in targets:
+        if target.host != requested.host:
+            continue
+        if requested.port is None:
+            if target.port is None:
+                return True
+            continue
+        if target.port is None or target.port == requested.port:
+            return True
+    return False

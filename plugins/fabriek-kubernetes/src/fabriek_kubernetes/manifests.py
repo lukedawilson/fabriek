@@ -10,14 +10,21 @@ runs without a request or limit.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from types import MappingProxyType
+
+from fabriek.plugin import BackendConfigurationError
 
 from .identity import ResourceIdentity, normalize
 from .security import container_security_context, pod_security_context
 from .settings import KubernetesSettings
 
 _API_VERSION = "batch/v1"
+_PROXY_POLICY_PATH = "/etc/fabriek-proxy/policy.json"
+_PROXY_EVENTS_PATH = "/var/run/fabriek-proxy/events.jsonl"
+_PROXY_COMMAND = ("python3", "-m", "fabriek.core.execution.egress_proxy")
+_NO_PROXY = "localhost,127.0.0.1,::1,.svc,.cluster.local"
 
 def _small_resources() -> dict:
     """Short-lived transfer pods and proxies keep a smaller fixed footprint."""
@@ -172,6 +179,17 @@ class ManifestRenderer:
         if spec.env:
             container["envFrom"] = [{"secretRef": {
                 "name": identity.name("secret", execution=spec.execution)}}]
+        profile = spec.egress_profile
+        if getattr(spec, "inject_proxy", False) and profile is not None:
+            url = (f"http://fk-proxy-{profile.digest}."
+                   f"{identity.namespace}.svc:{profile.proxy_port}")
+            container["env"] = [
+                {"name": name, "value": value}
+                for name, value in (
+                    ("HTTP_PROXY", url), ("HTTPS_PROXY", url),
+                    ("http_proxy", url), ("https_proxy", url),
+                    ("NO_PROXY", _NO_PROXY), ("no_proxy", _NO_PROXY))
+            ]
         if getattr(spec, "cwd", ""):
             container["workingDir"] = spec.cwd
         active_deadline = int(spec.timeout_seconds
@@ -251,6 +269,9 @@ class ManifestRenderer:
                     "persistentVolumeClaim": {
                         "claimName": identity.name("pvc")},
                 }],
+                **({"imagePullSecrets": [
+                    {"name": name} for name in settings.image_pull_secrets]}
+                   if settings.image_pull_secrets else {}),
             },
         })
 
@@ -269,7 +290,7 @@ class ManifestRenderer:
                 ],
             },
         ]
-        if profile is not None and profile.name != "deny":
+        if profile is not None and profile.requires_proxy:
             egress.append({
                 "to": [{"podSelector": {"matchLabels": {
                     "fabriek.io/role": "egress-proxy",
@@ -312,8 +333,46 @@ class ManifestRenderer:
     def proxy_deployment(self, profile, settings: KubernetesSettings,
                          identity: ResourceIdentity) -> Mapping[str, object]:
         name = f"fk-proxy-{profile.digest}"
+        if not profile.proxy_image:
+            raise BackendConfigurationError(
+                f"egress profile {profile.name!r} has no 'proxy_image'")
         selector = {"fabriek.io/role": "egress-proxy",
                     "fabriek.io/profile": profile.digest}
+        pod_spec: dict[str, object] = {
+            "securityContext": dict(pod_security_context()),
+            "automountServiceAccountToken": False,
+            "containers": [{
+                "name": "proxy",
+                "image": profile.proxy_image,
+                "imagePullPolicy": "IfNotPresent",
+                "command": list(_PROXY_COMMAND),
+                "args": [
+                    "--policy-file", _PROXY_POLICY_PATH,
+                    "--events", _PROXY_EVENTS_PATH,
+                    "--host", "0.0.0.0",
+                    "--port", str(profile.proxy_port),
+                ],
+                "securityContext": dict(container_security_context()),
+                "resources": _small_resources(),
+                "ports": [{"containerPort": profile.proxy_port}],
+                "volumeMounts": [
+                    {"name": "proxy-policy",
+                     "mountPath": "/etc/fabriek-proxy", "readOnly": True},
+                    {"name": "proxy-events",
+                     "mountPath": "/var/run/fabriek-proxy"},
+                ],
+                "readinessProbe": {
+                    "tcpSocket": {"port": profile.proxy_port}},
+            }],
+            "volumes": [
+                {"name": "proxy-policy",
+                 "configMap": {"name": name}},
+                {"name": "proxy-events", "emptyDir": {}},
+            ],
+        }
+        if settings.image_pull_secrets:
+            pod_spec["imagePullSecrets"] = [
+                {"name": name} for name in settings.image_pull_secrets]
         return MappingProxyType({
             "apiVersion": "apps/v1",
             "kind": "Deployment",
@@ -328,19 +387,37 @@ class ManifestRenderer:
                 "template": {
                     "metadata": {"labels": dict(self._profile_labels(
                         profile, settings))},
-                    "spec": {
-                        "securityContext": dict(pod_security_context()),
-                        "automountServiceAccountToken": False,
-                        "containers": [{
-                            "name": "proxy",
-                            "image": profile.proxy_image,
-                            "securityContext": dict(
-                                container_security_context()),
-                            "resources": _small_resources(),
-                            "ports": [{"containerPort": profile.proxy_port}],
-                        }],
-                    },
+                    "spec": pod_spec,
                 },
+            },
+        })
+
+    def proxy_network_policy(self, profile, settings: KubernetesSettings,
+                             identity: ResourceIdentity
+                             ) -> Mapping[str, object]:
+        name = f"fk-proxy-{profile.digest}"
+        selector = {"fabriek.io/role": "egress-proxy",
+                    "fabriek.io/profile": profile.digest}
+        return MappingProxyType({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {
+                "name": name,
+                "namespace": identity.namespace,
+                "labels": dict(self._profile_labels(profile, settings)),
+            },
+            "spec": {
+                "podSelector": {"matchLabels": selector},
+                "policyTypes": ["Ingress"],
+                "ingress": [{
+                    "from": [{
+                        "namespaceSelector": {"matchLabels": {
+                            "kubernetes.io/metadata.name":
+                                identity.namespace}},
+                    }],
+                    "ports": [{"protocol": "TCP",
+                               "port": profile.proxy_port}],
+                }],
             },
         })
 
@@ -375,6 +452,7 @@ class ManifestRenderer:
                 "labels": dict(self._profile_labels(profile, settings)),
             },
             "data": {
-                "allowlist": "\n".join(profile.render_targets()),
+                "policy.json": json.dumps(profile.render_policy(),
+                                          sort_keys=True),
             },
         })

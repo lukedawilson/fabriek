@@ -68,10 +68,15 @@ Lease, and re-raises.
 
 `hold(profile_label)` takes no run fence and returns a `ProfileLeaseHandle`
 whose `assert_live()` a caller checks before each delete. Prune takes the
-profile Lease this way and deletes a proxy stack only when no live reference
-names the profile and no run Lease is held. The profile Lease carries no
-`fabriek.io/run` label, so prune never self-matches. It never prunes from a
-configured-profile snapshot, and it deletes the profile NetworkPolicy last.
+profile Lease this way, one candidate at a time, and deletes a proxy stack only
+when no live reference names the profile, no unexpired run Lease is selected by
+`fabriek.io/run` (the profile Lease carries no `fabriek.io/run` label, so it
+never self-matches), and no unfinished Job carries the candidate profile. An
+unfinished Job with `fabriek.io/run` but no `fabriek.io/profile` label
+preserves every stack. Prune deletes only the discovered resource names, in the
+order ConfigMap, Service, Deployment, and treats a 404 as success. It never
+prunes from a configured-profile snapshot. There is no per-profile
+NetworkPolicy to delete.
 
 ## Run references (RunReferenceStore)
 
