@@ -441,8 +441,7 @@ class OperatorCli:
         lease_run = entry.run if entry is not None else run_id
         with self._run_lease(settings, gateway, lease_run, factory) as (
                 _guard, fence):
-            if entry is None:
-                entry = self._load_entry(ledger, gateway, settings, run_id)
+            entry = self._load_entry(ledger, gateway, settings, lease_run)
             if (entry.cluster_id
                     and entry.cluster_id != gateway.cluster_identity()):
                 print(f"FAIL: run {entry.run!r} belongs to a different "

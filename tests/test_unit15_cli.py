@@ -259,6 +259,22 @@ def test_reset_refuses_a_preserved_run_without_export(tmp_path, capsys):
     assert ledger.load("run-1") is not None
 
 
+def test_reset_rechecks_the_ledger_under_the_lease(tmp_path, capsys):
+    gateway = FakeClusterGateway()
+    entry, _workspace, ledger = _seed_ledger(tmp_path, gateway)
+    stale = LedgerEntry.from_json(entry.to_json())
+    stale.export_completed = True
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli._reset_one(_settings(), gateway, _Factory(gateway), ledger,
+                          entry=stale, state_dir=str(tmp_path / "state"))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "refusing to delete" in out
+    assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
+    saved = ledger.load("run-1")
+    assert saved is not None and saved.export_completed is False
+
+
 class _LeaseRecording(FakeClusterGateway):
     def __init__(self):
         super().__init__()
