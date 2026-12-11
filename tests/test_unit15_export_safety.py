@@ -264,22 +264,16 @@ def test_data_after_the_end_marker_raises(tmp_path):
                              workspace=str(tmp_path))
 
 
-def _inflate_member_size(data: bytes, new_size: int) -> bytes:
-    """Rewrite the last member's size field, fixing the header checksum."""
-    buffer = bytearray(data)
-    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-        header = tar.getmembers()[-1].offset
-    buffer[header + 124:header + 136] = (b"%011o" % new_size) + b"\x00"
-    buffer[header + 148:header + 156] = b" " * 8
-    checksum = sum(buffer[header:header + 512])
-    buffer[header + 148:header + 156] = ("%06o\x00 " % checksum).encode()
-    return bytes(buffer)
+def test_zero_filled_and_trailing_zero_files_are_accepted(tmp_path):
+    trailing = gnu_export_tar({"trailing.bin": b"data" + b"\x00" * 1024})
+    members = parse_export_archive(trailing, policy=_policy(),
+                                   workspace=str(tmp_path))
+    assert [member.size for member in members] == [1028]
 
-
-def test_member_data_overlapping_the_end_blocks_raises(tmp_path):
-    data = _inflate_member_size(gnu_export_tar({"a.txt": "x"}), 2048)
-    with pytest.raises(BackendExecutionError):
-        parse_export_archive(data, policy=_policy(), workspace=str(tmp_path))
+    zero_filled = gnu_export_tar({"zeros.bin": b"\x00" * 2048})
+    members = parse_export_archive(zero_filled, policy=_policy(),
+                                   workspace=str(tmp_path))
+    assert [member.size for member in members] == [2048]
 
 
 def test_git_and_staging_and_state_members_are_skipped(tmp_path):

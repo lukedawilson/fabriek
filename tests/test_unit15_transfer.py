@@ -181,28 +181,30 @@ def test_export_non_zero_exit_raises(tmp_path):
     assert "file changed" in str(exc.value)
 
 
-def _member_overlapping_the_end_marker() -> bytes:
-    """A tar whose last member declares data inside the zero end blocks."""
-    data = bytearray(gnu_export_tar({"a": "x"}))
-    with tarfile.open(fileobj=io.BytesIO(bytes(data)), mode="r:*") as tar:
-        last = tar.getmembers()[-1]
-    header = last.offset
-    padded_size = last.size + 1024
-    data[header + 124:header + 136] = (
-        ("%011o" % padded_size).encode() + b"\x00")
-    data[header + 148:header + 156] = b" " * 8
-    checksum = sum(data[header:header + 512])
-    data[header + 148:header + 156] = (
-        ("%06o" % checksum).encode() + b"\x00 ")
-    return bytes(data)
-
-
-def test_export_member_overlapping_the_end_marker_raises(tmp_path):
+def test_export_accepts_a_file_ending_in_zero_blocks(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     _plan_obj, policy = _plan(workspace)
+    payload = b"data" + b"\x00" * 1024
     gateway = FakeClusterGateway(
-        export_archive=_member_overlapping_the_end_marker())
-    with pytest.raises(BackendExecutionError) as exc:
-        _transfer(gateway).export(str(workspace), policy)
-    assert "overlap" in str(exc.value)
+        export_archive=gnu_export_tar({"src/zeros.bin": payload}))
+    archive = _transfer(gateway).export(str(workspace), policy)
+    member = next(item for item in archive.members
+                  if item.path == "src/zeros.bin")
+    assert member.kind == "file"
+    assert member.size == len(payload)
+    assert archive.stream.getvalue() == gateway.export_archive
+
+
+def test_export_accepts_a_zero_filled_file(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _plan_obj, policy = _plan(workspace)
+    payload = b"\x00" * 2048
+    gateway = FakeClusterGateway(
+        export_archive=gnu_export_tar({"src/zero.bin": payload}))
+    archive = _transfer(gateway).export(str(workspace), policy)
+    member = next(item for item in archive.members
+                  if item.path == "src/zero.bin")
+    assert member.kind == "file"
+    assert member.size == len(payload)

@@ -83,14 +83,10 @@ def _check_end_of_archive(raw: list[tarfile.TarInfo], data: bytes) -> None:
     if any(data[marker_start:]):
         raise BackendExecutionError(
             "the export archive has data after its end-of-archive marker")
-    # The declared end must coincide with the first block-aligned run of
-    # trailing zeros. If the zeros begin earlier, the two end-of-archive
-    # blocks fall inside a member's declared data, so a rewritten size field
-    # is smuggling zero padding into the extracted file.
-    true_marker = ((len(data.rstrip(b"\x00")) + 511) // 512) * 512
-    if true_marker != marker_start:
-        raise BackendExecutionError(
-            "a member's declared data overlaps the end-of-archive marker")
+    # The terminator starts at the first block boundary after the declared
+    # member data. A file whose payload legitimately ends in zero blocks is
+    # still covered by its declared size, so the boundary is the header
+    # boundary, not the first non-zero byte.
 
 
 def _typed_members(raw: list[tarfile.TarInfo], policy: WorkspacePolicy,
