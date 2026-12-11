@@ -54,7 +54,7 @@ def _gateway(apps):
         CoreV1Api=_Empty, BatchV1Api=_Empty, NetworkingV1Api=_Empty,
         AppsV1Api=lambda *args, **kwargs: apps,
         CoordinationV1Api=_Empty, AuthorizationV1Api=_Empty,
-        StorageV1Api=_Empty)
+        StorageV1Api=_Empty, VersionApi=_Empty)
     return RealClusterGateway(client)
 
 
