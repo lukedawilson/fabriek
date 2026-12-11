@@ -102,12 +102,26 @@ class RunReferenceStore:
         target = transition(current, RunReferenceState.DRAINING)
         self._patch({"data": {"state": target.value}})
 
+    def _require_owner(self, state) -> None:
+        """Refuse to mutate a reference another owner has republished.
+
+        Adoption republishes the same run/session ConfigMap with a new
+        ``ownerToken``. A stale store can reread the new resourceVersion; the
+        owner check is what stops its teardown or heartbeat from acting on the
+        new holder's reference.
+        """
+        if state.data.get("ownerToken") != self.owner_token:
+            raise ReferenceConflictError(
+                f"run reference {self._name()!r} belongs to another owner; "
+                "refusing to mutate it")
+
     def delete(self) -> None:
         for attempt in range(2):
             state = self.gateway.get_config_map(
                 self._name(), self.key.namespace)
             if state is None:
                 return
+            self._require_owner(state)
             try:
                 self.gateway.delete_config_map(
                     self._name(), self.key.namespace,
@@ -124,6 +138,7 @@ class RunReferenceStore:
             if state is None:
                 raise BackendExecutionError(
                     f"run reference {self._name()!r} disappeared")
+            self._require_owner(state)
             try:
                 self.gateway.patch_config_map(
                     self._name(), self.key.namespace, patch,

@@ -81,6 +81,50 @@ def test_renewal_after_delete_does_not_recreate():
     assert gateway.get_config_map(store._name(), "fabriek") is None
 
 
+def test_a_stale_owner_cannot_delete_a_republished_reference():
+    from fabriek_kubernetes.errors import ReferenceConflictError
+
+    gateway = FakeClusterGateway()
+    stale = _store(gateway)
+    stale.publish()
+    current = RunReferenceStore(
+        gateway, stale.key, stale.session_id, "owner-2", LeaseSettings(),
+        profile_label="work", profile_generation="g1")
+    current.publish()
+    with pytest.raises(ReferenceConflictError):
+        stale.delete()
+    state = gateway.get_config_map(stale._name(), "fabriek")
+    assert state is not None
+    assert state.data["ownerToken"] == "owner-2"
+
+
+def test_a_stale_owner_cannot_patch_a_republished_reference():
+    from fabriek_kubernetes.errors import ReferenceConflictError
+
+    gateway = FakeClusterGateway()
+    stale = _store(gateway)
+    stale.publish()
+    stale.activate()
+    before = gateway.get_config_map(stale._name(), "fabriek")
+    assert before is not None
+    current = RunReferenceStore(
+        gateway, stale.key, stale.session_id, "owner-2", LeaseSettings(),
+        profile_label="work", profile_generation="g1")
+    current.publish()
+    current.activate()
+    republished = gateway.get_config_map(stale._name(), "fabriek")
+    assert republished is not None
+    with pytest.raises(ReferenceConflictError):
+        stale.renew()
+    with pytest.raises(ReferenceConflictError):
+        stale.drain()
+    after = gateway.get_config_map(stale._name(), "fabriek")
+    assert after is not None
+    assert after.data["ownerToken"] == "owner-2"
+    assert after.data["state"] == "active"
+    assert after.data["expiresAt"] == republished.data["expiresAt"]
+
+
 def test_ttl_expiry_is_not_live():
     gateway = FakeClusterGateway()
     store = _store(gateway)
