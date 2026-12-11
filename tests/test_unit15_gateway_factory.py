@@ -47,6 +47,13 @@ def _install_stub(monkeypatch):
         Api.__name__ = name
         return Api
 
+    class VersionApi:
+        def __init__(self, api_client=None):
+            record.append(("VersionApi", api_client))
+
+        def get_code(self):
+            return types.SimpleNamespace(git_version="v1.36.0")
+
     client = types.SimpleNamespace(
         Configuration=Configuration, ApiClient=ApiClient,
         CoreV1Api=api_class("CoreV1Api"),
@@ -56,6 +63,7 @@ def _install_stub(monkeypatch):
         CoordinationV1Api=api_class("CoordinationV1Api"),
         AuthorizationV1Api=api_class("AuthorizationV1Api"),
         StorageV1Api=api_class("StorageV1Api"),
+        VersionApi=VersionApi,
     )
     config = types.SimpleNamespace(load_kube_config=loader.load_kube_config)
     module = types.ModuleType("kubernetes")
@@ -85,6 +93,14 @@ def test_every_api_class_receives_the_injected_client(monkeypatch):
     assert record
     for _name, received in record:
         assert received is api_client
+
+
+def test_server_version_uses_the_injected_client(monkeypatch):
+    record, _loader, _configurations, api_clients = _install_stub(monkeypatch)
+    gateway = build_real_gateway(ClusterCredentials(
+        kubeconfig_path="/tmp/kubeconfig"))
+    assert gateway.server_version() == "v1.36.0"
+    assert ("VersionApi", api_clients[0]) in record
 
 
 def test_two_calls_produce_independent_clients(monkeypatch):

@@ -325,6 +325,7 @@ class RealClusterGateway:
         self._apps = api(client_module.AppsV1Api)
         self._coordination = api(client_module.CoordinationV1Api)
         self._auth = api(client_module.AuthorizationV1Api)
+        self._version = api(client_module.VersionApi)
         try:
             self._storage = api(client_module.StorageV1Api)
         except Exception:  # pragma: no cover - defensive
@@ -348,7 +349,7 @@ class RealClusterGateway:
 
     def server_version(self) -> str:
         try:
-            return self._client.VersionApi().get_code().git_version
+            return self._version.get_code().git_version
         except Exception as exc:
             raise _translate(exc) from exc
 
