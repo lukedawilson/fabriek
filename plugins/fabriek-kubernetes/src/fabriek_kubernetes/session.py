@@ -617,7 +617,7 @@ class KubernetesBackendSession:
         entry.workspace = self._workspace
         entry.export_completed = self._volume.export_completed
         entry.abandoned = self._volume.abandoned
-        entry.adopted = self._adopted
+        entry.adopted = entry.adopted or self._adopted
         entry.active_job = dict(self._active_job_entry)
         entry.prepared = self._ledger_prepared
         entry.prepared_generation = self._ledger_generation
