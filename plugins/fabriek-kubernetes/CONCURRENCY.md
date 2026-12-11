@@ -178,7 +178,7 @@ ledger saved with `prepared=True`. A seed or annotation failure writes
 `fabriek.io/quarantine=<run>` best effort and saves `quarantine=True`. The
 annotation wins over every prepared signal, and a legacy `prepared=None` entry
 is unknown, never reset-eligible on the strength of `False`. A quarantined PVC
-is preserved; only `workspace reset --run` deletes it, and the error names that
+is preserved; only `reset --run` deletes it, and the error names that
 command.
 
 A ledger from another cluster or with a different settings hash is refused for

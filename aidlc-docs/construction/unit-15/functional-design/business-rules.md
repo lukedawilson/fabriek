@@ -186,7 +186,7 @@ Where rules interact, the following precedence applies:
   `fabriek.io/quarantine=<run>`. The ledger is saved with `prepared=False`
   before seeding and `prepared=True` only after the marker is written. A
   quarantine annotation wins over every prepared signal, and a quarantined PVC
-  is preserved: only `workspace reset --run` deletes it, and retry, export, and
+  is preserved: only `reset --run` deletes it, and retry, export, and
   abandon name that command. A legacy `prepared=None` entry is unknown and is
   never reset-eligible on the strength of `False`. (`prepare`, `reset`)
 
@@ -350,7 +350,7 @@ Where rules interact, the following precedence applies:
   without an export. Both acquire the run Lease and start a heartbeat before
   loading the ledger, call `load_verified` after acquisition, assert the entry
   run matches `--run`, fence before each delete, refuse a quarantined ledger
-  with the `workspace reset --run` instruction, and treat an `OrphanReport`
+  with the `reset --run` instruction, and treat an `OrphanReport`
   failure as `FAIL:` with exit 1. Both paths use the full identity selector.
   (FR-15.32)
 

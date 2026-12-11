@@ -372,7 +372,8 @@ def test_quarantined_run_prints_the_reset_instruction(tmp_path, capsys):
                      "--run", "run-1"])
     out = capsys.readouterr().out
     assert code == 1
-    assert "workspace reset --run run-1" in out
+    assert "workspace reset" not in out
+    assert "reset --run run-1" in out
 
 
 def test_reset_lock_lives_under_the_state_dir(tmp_path):

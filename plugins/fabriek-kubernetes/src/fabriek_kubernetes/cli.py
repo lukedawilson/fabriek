@@ -349,8 +349,8 @@ class OperatorCli:
             entry = self._load_entry(ledger, gateway, settings, args.run)
             if entry.quarantine:
                 print(f"FAIL: the workspace PVC for run {args.run!r} is "
-                      f"quarantined after a failed seed; run 'workspace "
-                      f"reset --run {args.run}' to delete it")
+                      f"quarantined after a failed seed; run "
+                      f"'reset --run {args.run}' to delete it")
                 return 1
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
@@ -413,8 +413,8 @@ class OperatorCli:
             entry = self._load_entry(ledger, gateway, settings, args.run)
             if entry.quarantine:
                 print(f"FAIL: the workspace PVC for run {args.run!r} is "
-                      f"quarantined after a failed seed; run 'workspace "
-                      f"reset --run {args.run}' to delete it")
+                      f"quarantined after a failed seed; run "
+                      f"'reset --run {args.run}' to delete it")
                 return 1
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,

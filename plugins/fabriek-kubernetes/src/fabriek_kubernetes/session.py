@@ -79,7 +79,7 @@ class _SameGatewayFactory:
 def _quarantine_message(run: str) -> str:
     return (
         f"the workspace PVC for run {run!r} is quarantined after a failed "
-        f"seed; run 'workspace reset --run {run}' to delete it")
+        f"seed; run 'reset --run {run}' to delete it")
 
 
 class KubernetesBackendSession:

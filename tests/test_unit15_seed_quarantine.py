@@ -105,7 +105,8 @@ def test_retry_of_a_quarantined_pvc_names_reset(tmp_path):
     session = _open(tmp_path, _Factory(_gateway))
     with pytest.raises(WorkspaceQuarantineError) as exc:
         asyncio.run(session.prepare(_req(tmp_path)))
-    assert "workspace reset --run run" in str(exc.value)
+    assert "workspace reset" not in str(exc.value)
+    assert "reset --run run" in str(exc.value)
 
 
 def _config_file(tmp_path):
@@ -132,7 +133,8 @@ def test_export_and_abandon_refuse_a_quarantined_ledger(tmp_path, capsys):
                          str(tmp_path), "workspace", action, "--run", "run"])
         out = capsys.readouterr().out
         assert code == 1
-        assert "workspace reset --run run" in out
+        assert "workspace reset" not in out
+        assert "reset --run run" in out
     assert gateway.pvcs, "export and abandon never delete a quarantined PVC"
 
 
