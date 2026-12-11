@@ -172,7 +172,7 @@ def test_special_mode_bit_change_is_preserved(tmp_path):
     (workspace / "app.py").write_text("seed\n")
     policy = _policy(tmp_path)
     baseline = _seed_and_baseline(workspace, policy)
-    os.chmod(workspace / "app.py", 0o4644)
+    os.chmod(workspace / "app.py", 0o4600)
     report = _apply(workspace, policy, _remote(workspace, policy), baseline)
     assert report.deleted == 0
     assert any(note.path == "app.py" and note.reason == "mode"
