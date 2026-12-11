@@ -1,6 +1,6 @@
 # Unit 15 export and transfer safety - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 >
 > This revision applies the approved Round 3 simplification: local deletion
 > reconciliation moved to plan 100. This plan has no baseline store and no
