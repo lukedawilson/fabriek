@@ -126,6 +126,24 @@ def test_close_preserves_without_export(tmp_path):
     assert pvc_names and factory.current.get_pvc(pvc_names[0], "fabriek")
 
 
+def test_execution_env_values_are_redacted_from_the_log_stream(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="redact")
+    _prepare(session, "redact")
+    secret = "s3cr3t-env-value"
+    result = asyncio_run(session.execute(ExecutionRequest(
+        command=f"printf '%s\\n' '{secret}'", step="dev",
+        env={"TOKEN": secret})))
+    assert result.exit_code == 0
+    assert result.stdout.strip() == secret
+    retained = session._logs.retained()
+    assert retained
+    assert all(secret not in event.message for event in retained), (
+        "the step environment value must be registered with the log redactor")
+    assert any("<redacted>" in event.message for event in retained)
+    _dispose(session)
+
+
 def test_provision_empty_is_noop_and_failure_raises(tmp_path):
     factory = _Factory()
     session = _open(tmp_path, factory, name="prov")

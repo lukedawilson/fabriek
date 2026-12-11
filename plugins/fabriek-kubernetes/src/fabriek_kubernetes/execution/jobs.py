@@ -140,6 +140,8 @@ class StepJobRunner:
             mounts=spec.mounts, timeout_seconds=spec.timeout_seconds,
             egress_profile=spec.egress_profile,
             inject_proxy=spec.inject_proxy, labels=spec.labels)
+        if spec.env:
+            self._logs.redact(spec.env.values())
         started = time.monotonic()
         if adopted is None:
             self._check_fence()
