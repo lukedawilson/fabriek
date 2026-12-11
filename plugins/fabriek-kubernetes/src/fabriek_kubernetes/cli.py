@@ -24,6 +24,7 @@ from fabriek.plugin import BackendConfigurationError, BackendError, PluginConfig
 from .cluster.gateway import RealClientFactory
 from .concurrency.keys import ProfileKey, RunKey
 from .concurrency.lease import LeaseGuard, new_holder
+from .concurrency.local_guard import LocalWorkspaceGuard
 from .concurrency.maintenance import (
     Fence,
     LeaseHeartbeat,
@@ -37,6 +38,8 @@ from .errors import LeaseLostError
 from .identity import ResourceIdentity, normalize
 from .recovery import LedgerEntry, OrphanReaper, RecoveryLedger
 from .settings import SettingsResolver
+from .workspace.baseline import (BaselineClaim, BaselineStatus,
+                                 SeedBaselineStore)
 from .workspace.export import ExportMirror
 from .workspace.policy import WorkspacePolicyDecoder
 from .workspace.transfer import WorkspaceTransfer
@@ -116,6 +119,10 @@ class OperatorCli:
                 return self.prune_egress(args)
             if args.command == "reset":
                 return self.reset(args)
+        except LeaseLostError as exc:
+            print(f"FAIL: {exc}")
+            self._print_partial(exc.partial)
+            return 1
         except BackendError as exc:
             print(f"FAIL: {exc}")
             return 1
@@ -231,6 +238,58 @@ class OperatorCli:
                    "via metadata; supported Fabriek 2.x")
         return 0 if failures == 0 else 1
 
+    @staticmethod
+    def _print_partial(report) -> None:
+        if report is None:
+            return
+        print(f"partial: wrote={report.wrote} deleted={report.deleted} "
+              f"preserved={len(report.preserved)} "
+              f"skipped={len(report.skipped)}")
+
+    @staticmethod
+    def _print_report(report) -> None:
+        for note in report.preserved:
+            print(f"preserved {note.path}: {note.reason}")
+        for note in report.skipped:
+            print(f"skipped {note.path}: {note.reason}")
+
+    @staticmethod
+    def _claim(entry, settings, gateway, pvc_uid) -> BaselineClaim:
+        return BaselineClaim(
+            run=entry.run, session=entry.session, entry=entry.entry,
+            namespace=entry.namespace,
+            cluster_id=gateway.cluster_identity(),
+            settings_hash=settings.settings_hash(),
+            workspace=os.path.realpath(entry.workspace),
+            pvc_name=entry.pvc_name, pvc_uid=pvc_uid)
+
+    def _load_baseline(self, baselines, entry, settings, gateway, *,
+                       config_path, state_dir):
+        live = gateway.get_pvc(entry.pvc_name, entry.namespace)
+        if live is None or not live.uid:
+            raise BackendConfigurationError(
+                f"the claim {entry.pvc_name!r} has no UID; refusing to "
+                "export")
+        if entry.pvc_uid and entry.pvc_uid != live.uid:
+            raise BackendConfigurationError(
+                f"the PVC {entry.pvc_name!r} was recreated with UID "
+                f"{live.uid}; refusing to export run {entry.run!r}")
+        claim = self._claim(entry, settings, gateway, live.uid)
+        loaded = baselines.load(entry.run, entry.session, claim)
+        if isinstance(loaded, BaselineStatus):
+            if loaded is BaselineStatus.MISSING:
+                if not entry.adopted:
+                    raise BackendConfigurationError(
+                        _pre100_message(entry.run, state_dir, config_path))
+                baselines.adopt_empty(claim)
+                loaded = baselines.load(entry.run, entry.session, claim)
+            else:
+                raise BackendConfigurationError(
+                    f"seed baseline for run {entry.run!r} is "
+                    f"{loaded.value}; refusing to export")
+        entry.pvc_uid = entry.pvc_uid or live.uid
+        return loaded
+
     def list_orphans(self, args) -> int:
         config = _load_config(args.config)
         settings, gateway, _factory = self._open(config)
@@ -243,10 +302,13 @@ class OperatorCli:
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
+            status = SeedBaselineStore(self._state_dir(args)).status(
+                entry.run, entry.session)
             print(f"run {entry.run} pvc {entry.pvc_name} "
                   f"export_completed={entry.export_completed} "
                   f"abandoned={entry.abandoned} "
-                  f"quarantine={entry.quarantine}")
+                  f"quarantine={entry.quarantine} "
+                  f"baseline={status.value}")
             if entry.active_job:
                 print(f"  active-job {entry.active_job.get('name')}")
             try:
@@ -270,6 +332,8 @@ class OperatorCli:
         return entry
 
     def _print_failures(self, report) -> int:
+        for warning in report.warnings:
+            print(f"WARNING: {warning}")
         failures = 0
         for reason in report.failed:
             print(f"FAIL: {reason}")
@@ -293,24 +357,44 @@ class OperatorCli:
                 namespace=entry.namespace)
             policy = WorkspacePolicyDecoder().from_document(
                 entry.policy or {}, entry.workspace)
-            fence()
-            archive = WorkspaceTransfer(gateway, settings, identity).export(
-                entry.workspace, policy)
-            mirror = ExportMirror()
-            apply_report = mirror.apply(
-                archive, mirror.plan(entry.workspace, policy), policy,
-                seed=None, fence=fence)
-            fence()
+            state_dir = self._state_dir(args)
+            baselines = SeedBaselineStore(state_dir)
+            guard = LocalWorkspaceGuard(state_dir, entry.workspace)
+            guard.acquire()
+            try:
+                baseline = self._load_baseline(
+                    baselines, entry, settings, gateway,
+                    config_path=args.config, state_dir=state_dir)
+                fence()
+                archive = WorkspaceTransfer(
+                    gateway, settings, identity).export(
+                        entry.workspace, policy)
+                if archive.valid is not True:
+                    raise BackendConfigurationError(
+                        "remote export archive is invalid; refusing to apply "
+                        "or delete")
+                mirror = ExportMirror()
+                plan = mirror.plan(entry.workspace, policy,
+                                   state_dir=state_dir)
+                apply_report = mirror.apply(
+                    archive, plan, policy, baseline, fence)
+                try:
+                    fence()
+                except LeaseLostError as exc:
+                    if exc.partial is None:
+                        exc.partial = apply_report
+                    raise
+            finally:
+                guard.release()
             entry.export_completed = True
             ledger.save(entry)
             report = OrphanReaper(gateway, identity, ledger, settings,
-                                 fence=fence).reap(abandon=False, entry=entry)
+                                 baselines, fence=fence).reap(
+                abandon=False, entry=entry)
             if self._print_failures(report):
                 return 1
-        print(f"exported run {args.run}: wrote={apply_report.written} "
-              "absent=unknown")
-        print("note: no seed inventory is available from the CLI; "
-              "local-only files were left unchanged")
+        print(f"exported run {args.run}: {apply_report.detail}")
+        self._print_report(apply_report)
         return 0
 
     def abandon_workspace(self, args) -> int:
@@ -332,7 +416,9 @@ class OperatorCli:
             ledger.save(entry)
             fence()
             report = OrphanReaper(gateway, identity, ledger, settings,
-                                 fence=fence).reap(abandon=True, entry=entry)
+                                 SeedBaselineStore(self._state_dir(args)),
+                                 fence=fence).reap(
+                abandon=True, entry=entry)
             if self._print_failures(report):
                 return 1
         print(f"abandoned run {args.run}")
@@ -344,7 +430,7 @@ class OperatorCli:
                     or entry.abandoned)
 
     def _reset_one(self, settings, gateway, factory, ledger, *,
-                   entry=None, run_id=None) -> int:
+                   entry=None, run_id=None, state_dir=None) -> int:
         lease_run = entry.run if entry is not None else run_id
         with self._run_lease(settings, gateway, lease_run, factory) as (
                 _guard, fence):
@@ -369,6 +455,7 @@ class OperatorCli:
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
             report = OrphanReaper(gateway, identity, ledger, settings,
+                                 SeedBaselineStore(state_dir),
                                  fence=fence).reap(
                 abandon=entry.abandoned, entry=entry)
             if self._print_failures(report):
@@ -396,18 +483,31 @@ class OperatorCli:
 
     def reset(self, args) -> int:
         config = _load_config(args.config)
-        settings, gateway, factory = self._open(config)
-        ledger = RecoveryLedger(self._state_dir(args))
+        state_dir = self._state_dir(args)
+        ledger = RecoveryLedger(state_dir)
+        baselines = SeedBaselineStore(state_dir)
         run_id = getattr(args, "run", None)
+        if run_id and ledger.load(run_id) is None:
+            if baselines.has_run(run_id):
+                baselines.clear(run_id)
+                print(f"reset orphan baseline for run {run_id!r}")
+                return 0
+            raise BackendConfigurationError(
+                f"no recovery ledger for run {run_id!r}")
+        if not run_id:
+            for name in baselines.prune_orphans(str(ledger.directory)):
+                print(f"reset orphan baseline hash {name}")
+        settings, gateway, factory = self._open(config)
         failures = 0
         if run_id:
             return self._reset_one(settings, gateway, factory, ledger,
-                                   run_id=run_id)
-        lock = self._reset_lock(self._state_dir(args))
+                                   run_id=run_id, state_dir=state_dir)
+        lock = self._reset_lock(state_dir)
         try:
             for entry in ledger.entries():
                 failures += self._reset_one(
-                    settings, gateway, factory, ledger, entry=entry)
+                    settings, gateway, factory, ledger, entry=entry,
+                    state_dir=state_dir)
         finally:
             try:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
@@ -430,6 +530,20 @@ class OperatorCli:
         else:
             print(f"nothing to prune for namespace {settings.namespace}")
         return 0
+
+
+def _pre100_message(run: str, state_dir: str,
+                    config_path: str | None) -> str:
+    command = f"fabriek-kubernetes --state-dir {state_dir}"
+    if config_path:
+        command += f" --config {config_path}"
+    command += f" workspace abandon --run {run}"
+    return (
+        f"no seed baseline for run {run!r}; this preserved run predates "
+        "baseline capture. Export or abandon it with the plugin version that "
+        "created it, or abandon it now with "
+        f"'{command}'. Abandon discards remote-only changes. Reset is "
+        "refused until the run is exported or abandoned.")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -28,6 +28,7 @@ from .concurrency.maintenance import Fence
 from .errors import LeaseLostError
 from .identity import ResourceIdentity, normalize
 from .settings import KubernetesSettings
+from .workspace.baseline import SeedBaselineStore
 
 _LEDGER_DIR = "fabriek-kubernetes/ledger"
 _GRACE_SECONDS = 60
@@ -48,6 +49,7 @@ class LedgerEntry:
     entry: str = ""
     namespace: str = ""
     pvc_name: str = ""
+    pvc_uid: str = ""
     workspace: str = ""
     policy: dict = field(default_factory=dict)
     resources: dict = field(default_factory=dict)
@@ -77,6 +79,7 @@ class OrphanReport:
     reaped: tuple[str, ...] = ()
     preserved: tuple[str, ...] = ()
     failed: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 class RecoveryLedger:
@@ -133,6 +136,10 @@ class RecoveryLedger:
         except FileNotFoundError:
             pass
 
+    @property
+    def directory(self) -> Path:
+        return self._root
+
     def entries(self) -> tuple[LedgerEntry, ...]:
         if not self._root.is_dir():
             return ()
@@ -149,11 +156,13 @@ class OrphanReaper:
     def __init__(self, gateway: ClusterGateway, identity: ResourceIdentity,
                  ledger: RecoveryLedger,
                  settings: KubernetesSettings,
+                 baselines: SeedBaselineStore,
                  fence: Fence | None = None) -> None:
         self._gateway = gateway
         self._identity = identity
         self._ledger = ledger
         self._settings = settings
+        self._baselines = baselines
         self._fence = fence
 
     def _check_fence(self) -> None:
@@ -276,15 +285,32 @@ class OrphanReaper:
             if entry.pvc_name:
                 self._guard(deadline)
                 self._check_fence()
-                self._gateway.delete_pvc(entry.pvc_name, entry.namespace)
+                self._delete_pvc(entry)
                 reaped.append(entry.pvc_name)
         except (LeaseLostError, BackendTimeoutError):
             raise
         except Exception as exc:
             return OrphanReport(failed=tuple(entry.resources.get("all", ()))
                                 + (str(exc),))
+        warnings: list[str] = []
         self._ledger.clear(entry.run)
-        return OrphanReport(reaped=tuple(reaped))
+        try:
+            self._baselines.clear(entry.run)
+        except Exception as exc:
+            warnings.append(
+                f"could not clear the seed baseline for run {entry.run!r}: "
+                f"{exc}")
+        return OrphanReport(reaped=tuple(reaped), warnings=tuple(warnings))
+
+    def _delete_pvc(self, entry: LedgerEntry) -> None:
+        live = self._gateway.get_pvc(entry.pvc_name, entry.namespace)
+        if live is None:
+            return
+        if entry.pvc_uid and live.uid != entry.pvc_uid:
+            raise BackendConfigurationError(
+                f"the PVC {entry.pvc_name!r} was recreated with UID "
+                f"{live.uid}; refusing to delete it for run {entry.run!r}")
+        self._gateway.delete_pvc(entry.pvc_name, entry.namespace)
 
     @staticmethod
     def _guard(deadline: float) -> None:

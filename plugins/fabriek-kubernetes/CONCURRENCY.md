@@ -119,18 +119,31 @@ through `reset`, a PVC; those losses are real and the reaper does not repair
 them. Other deletes are re-creatable and are label-scoped to the run/session.
 
 Export uses the same run Lease and fence: the session and the CLI fence
-before the transfer, inside `apply` once after preflight and before the first
-workspace write, and again after the export before `export_completed` is
-recorded. A fence failure before the write phase cleans staging and writes
-nothing; a fence failure after the write phase leaves the already replaced
-files in place, does not record `export_completed`, and the next export
-re-applies them. The write phase is not a transaction with a local editor: the
-run Lease does not lock the local filesystem, so a remote file at a writable
-path can overwrite a local edit. A seeded path that the remote no longer
-contains is reported only and never removed; this version performs no local
-deletion reconciliation, which plan 100 owns. No new lock or durable state is
-added. The no-follow ancestor check turns a concurrent directory-to-symlink
-swap into a failed export rather than an escape outside the workspace.
+before the transfer, inside `apply` after preflight and before the first
+workspace write, before each 64-path deletion chunk and once after the last
+delete, and again after the export before `export_completed` is recorded. A
+fence failure before the write phase cleans staging and writes nothing; a fence
+failure after the write phase leaves the already replaced files in place, does
+not record `export_completed`, emits `export_partial` with the report so far,
+and the next export re-applies them. A final-fence failure after a complete
+pass emits `export_partial` with the complete report before re-raising. The
+write phase is not a transaction with a local editor: the run Lease does not
+lock the local filesystem, so a remote file at a writable path can overwrite a
+local edit.
+
+Local deletion reconciliation is the only path that removes a local seeded
+path, and it requires a complete durable baseline, a validated remote
+inventory, a canonical path absent from that inventory, a declared writable
+root, no `.git` component, and an unchanged local object. Two windows are
+accepted and not claimed away: Window 1, a holder can pass a fence, lose the
+Lease, then execute up to 64 unchanged unlinks and the final fence; Window 2,
+a local editor can save a new version between the final `stat`/`readlink` and
+the `unlink`. The pass never claims atomicity, never recurses, and never
+follows a symlink. No new lock is added; the baseline is durable recovery
+state, not a lock, and the CLI export takes the same `LocalWorkspaceGuard` so a
+CLI export cannot rewrite a checkout held by another live session. The
+no-follow ancestor check turns a concurrent directory-to-symlink swap into a
+preserved path rather than an escape outside the workspace.
 
 `LocalWorkspaceGuard` is the local workspace guard: a same-machine advisory
 lock keyed by the resolved (realpath) workspace path, held from `prepare`
@@ -194,6 +207,15 @@ time, so there is no persistent index to go stale. A fence is checked before
 every delete, and a missing fence refuses to delete at all.
 
 ## Concurrency model (TLA+)
+
+`tests/tla/LocalDeletion.tla` and `.cfg` model the local deletion pass: two
+contenders, per-actor `fenced`, `observed`, and `deletedBy` state, a user edit,
+the modelled delete (which requires an observed fence and a seeded observation
+but not a current holder), and `CompleteExport` (which requires the current
+holder, an unexpired Lease, and a matched fence epoch). Invariants: `TypeOK`,
+`AtMostOneRunHolder`, `NoDeleteWithoutObservedFence`,
+`NoDeleteWithoutSeededObservation`, and `NoSuccessAfterActualLeaseLoss`. The
+model deliberately does not claim no-delete-after-loss or no-edited-delete.
 
 `tests/tla/LeaseContention.tla` and `.cfg` model one run Lease, two contenders,
 a conflict counter, expiry, a per-actor `fenced` set, prepare/execute/export,

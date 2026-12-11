@@ -418,7 +418,9 @@ def test_stale_holder_deleting_an_adopted_job_leaves_no_adoption(tmp_path):
                         active_job={"name": job_name, "step": "dev",
                                     "role": "step", "execution": 1})
     ledger.save(entry)
-    report = OrphanReaper(gateway, identity, ledger, settings).recover(
+    from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
+    report = OrphanReaper(gateway, identity, ledger, settings,
+                          SeedBaselineStore(str(tmp_path))).recover(
         entry=entry, own_claim=True)
     assert report.adopted == (), "a deleted adopted Job cannot be adopted"
 
@@ -445,7 +447,9 @@ def test_prepare_stores_the_seed_before_transfer(tmp_path):
     _dispose(session)
 
 
-def test_export_passes_the_seed_and_fence_to_apply(tmp_path):
+def test_export_passes_the_baseline_and_fence_to_apply(tmp_path):
+    from fabriek_kubernetes.workspace.baseline import Baseline
+
     factory = _Factory()
     session = _open(tmp_path, factory, name="exportargs")
     _prepare(session, "exportargs")
@@ -455,14 +459,15 @@ def test_export_passes_the_seed_and_fence_to_apply(tmp_path):
     seen = {}
     original = session._mirror.apply
 
-    def record(archive, plan, policy, seed=None, fence=None):
-        seen["seed"] = seed
+    def record(archive, plan, policy, baseline, fence):
+        seen["baseline"] = baseline
         seen["fence"] = fence
-        return original(archive, plan, policy, seed=seed, fence=fence)
+        return original(archive, plan, policy, baseline, fence)
 
     session._mirror.apply = record
     asyncio_run(session.export(_ExportRequest()))
-    assert seen["seed"] is session._seed
+    assert isinstance(seen["baseline"], Baseline)
+    assert seen["baseline"].header.status == "complete"
     assert seen["fence"] is session._fence
     _dispose(session)
 
@@ -509,24 +514,26 @@ def test_fence_failure_after_apply_leaves_no_completion(tmp_path):
     _dispose(session)
 
 
-def test_valid_empty_tar_records_completion_with_zero_writes(tmp_path):
+def test_valid_empty_tar_deletes_every_seeded_file(tmp_path):
     from fabriek_kubernetes.recovery import RecoveryLedger
 
     factory = _Factory()
     session = _open(tmp_path, factory, name="emptyremote")
+    workspace = tmp_path / "emptyremote"
     _prepare(session, "emptyremote")
     asyncio_run(session.execute(ExecutionRequest(
         command="printf hi", step="dev")))
     factory.current.export_archive = b"\x00" * 1024
     report = asyncio_run(session.export(_ExportRequest()))
-    assert report.exported is False
-    assert "wrote=0" in report.detail
+    assert report.exported is True
+    assert "deleted=1" in report.detail
+    assert not (workspace / "src" / "app.py").exists()
     entry = RecoveryLedger(str(tmp_path)).load("emptyremote")
     assert entry is not None and entry.export_completed is True
     _dispose(session)
 
 
-def test_absent_seeded_path_is_reported_and_kept(tmp_path):
+def test_absent_seeded_path_is_deleted(tmp_path):
     factory = _Factory()
     session = _open(tmp_path, factory, name="absent")
     workspace = tmp_path / "absent"
@@ -536,8 +543,8 @@ def test_absent_seeded_path_is_reported_and_kept(tmp_path):
         command="printf hi", step="dev")))
     factory.current.export_archive = _tar({"src/app.py": "changed\n"})
     report = asyncio_run(session.export(_ExportRequest()))
-    assert (workspace / "gone.txt").read_text() == "seed-gone"
-    assert "absent=1" in report.detail
+    assert not (workspace / "gone.txt").exists()
+    assert "deleted=1" in report.detail
     _dispose(session)
 
 
@@ -657,3 +664,110 @@ def test_provision_job_gets_proxy_env_and_the_run_profile_label(tmp_path):
     env = {item["name"]: item["value"] for item in container["env"]}
     assert "HTTP_PROXY" in env
     assert provision["metadata"]["labels"]["fabriek.io/profile"] == "work"
+
+
+def test_export_without_a_ledger_refuses_explicitly(tmp_path):
+    from fabriek.plugin import BackendConfigurationError
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="noledger")
+    _prepare(session, "noledger")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    RecoveryLedger(str(tmp_path)).clear("noledger")
+    with pytest.raises(BackendConfigurationError) as exc:
+        asyncio_run(session.export(_ExportRequest()))
+    assert "no recovery ledger for run 'noledger'" in str(exc.value)
+    _dispose(session)
+
+
+def test_export_refuses_a_missing_baseline_for_a_non_adopted_run(tmp_path):
+    from fabriek.plugin import BackendConfigurationError
+    from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="pre100")
+    _prepare(session, "pre100")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    # A pre-100 preserved run has a ledger but no baseline; the ledger's
+    # adopted flag is false.
+    SeedBaselineStore(str(tmp_path)).clear("pre100")
+    with pytest.raises(BackendConfigurationError) as exc:
+        asyncio_run(session.export(_ExportRequest()))
+    message = str(exc.value)
+    assert "no seed baseline for run 'pre100'" in message
+    assert "predates baseline capture" in message
+    _dispose(session)
+
+
+def test_final_fence_failure_emits_export_partial(tmp_path):
+    from fabriek_kubernetes.errors import LeaseLostError
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="partial")
+    _prepare(session, "partial")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "changed\n"})
+    original = session._mirror.apply
+
+    def apply_then_lose(*args, **kwargs):
+        result = original(*args, **kwargs)
+        session._lease_lost.set()
+        return result
+
+    session._mirror.apply = apply_then_lose
+    with pytest.raises(LeaseLostError):
+        asyncio_run(session.export(_ExportRequest()))
+    messages = [event.message for event in session._logs.retained()]
+    assert "export_partial" in messages
+    assert "export_complete" not in messages
+    _dispose(session)
+
+
+def test_export_emits_one_note_per_preserved_path(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="notes")
+    workspace = tmp_path / "notes"
+    (workspace / "extra.txt").write_text("initial\n")
+    _prepare(session, "notes")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    (workspace / "src" / "app.py").write_text("locally edited\n")
+    (workspace / "extra.txt").write_text("locally edited\n")
+    factory.current.export_archive = b"\x00" * 1024
+    report = asyncio_run(session.export(_ExportRequest()))
+    assert report.exported is False
+    events = [event for event in session._logs.retained()
+              if event.message == "export_note"]
+    assert sorted(event.payload["path"] for event in events) == [
+        "extra.txt", "src/app.py"]
+    assert all(event.payload["reason"] == "modified" for event in events)
+    assert all(event.payload["action"] == "preserved" for event in events)
+    _dispose(session)
+
+
+def test_close_refuses_a_recreated_pvc_uid(tmp_path):
+    from dataclasses import replace
+
+    from fabriek.plugin import BackendCleanupError
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="recreated")
+    _prepare(session, "recreated")
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "changed\n"})
+    asyncio_run(session.export(_ExportRequest()))
+    name = next(iter(factory.current.pvcs))
+    factory.current.pvcs[name] = replace(
+        factory.current.pvcs[name], uid="recreated-uid")
+    with pytest.raises(BackendCleanupError) as exc:
+        asyncio_run(session.close())
+    assert "was recreated with UID recreated-uid" in str(exc.value)
+    assert factory.current.get_pvc(name, "fabriek").uid == "recreated-uid"
+    assert RecoveryLedger(str(tmp_path)).load("recreated") is not None
+    _dispose(session)

@@ -50,3 +50,13 @@ def replace_at(src_dir_fd: int, src_name: str, dst_dir_fd: int,
     """Atomically rename a name inside one directory to another directory."""
     os.replace(src_name, dst_name, src_dir_fd=src_dir_fd,
                dst_dir_fd=dst_dir_fd)
+
+
+def readlink_at(dir_fd: int, name: str) -> str:
+    """Read a child symlink's target without resolving it."""
+    return os.readlink(name, dir_fd=dir_fd)
+
+
+def unlink_at(dir_fd: int, name: str) -> None:
+    """Unlink a child name relative to ``dir_fd`` without following it."""
+    os.unlink(name, dir_fd=dir_fd)

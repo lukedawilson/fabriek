@@ -5,8 +5,10 @@ through directory descriptors, and only then written with an atomic
 same-filesystem rename. ``.git`` at any depth, the plugin staging prefix, and
 the state directory are never written. Directories, symlinks, FIFOs, devices,
 and other non-file members are recorded as present but never materialized.
-No local-only path is deleted; seeded paths missing from the remote inventory
-are reported only.
+A seeded local file or symlink is deleted only when the remote inventory no
+longer has it and the local object is unchanged since seeding; every edit,
+new file, directory, special file, excluded path, and ``.git`` component is
+preserved and reported.
 """
 
 from __future__ import annotations
@@ -22,8 +24,11 @@ from dataclasses import dataclass
 
 from fabriek.plugin import BackendConfigurationError, BackendExecutionError
 
+from ..errors import LeaseLostError
 from . import safefs
-from .archive import STAGING_PREFIX, SeedArchive, canonical_member
+from .archive import STAGING_PREFIX, canonical_member
+from .baseline import Baseline
+from .deletion import (SKIP_REASON, MirrorReport, PathNote, delete_absent)
 from .policy import WorkspacePolicy, state_dir_prefix
 from .transfer import ExportArchive
 
@@ -39,15 +44,7 @@ class ExportPlan:
     exclude_paths: tuple[str, ...]
     staging_dir: str
     state_prefix: str | None = None
-
-
-@dataclass(frozen=True)
-class ExportApplyReport:
-    exported: bool
-    written: int
-    absent: tuple[str, ...]
-    absent_available: bool
-    detail: str
+    state_dir: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,7 +82,8 @@ class _Closer:
 
 class ExportMirror:
     def plan(self, workspace: str, policy: WorkspacePolicy,
-             staging_dir: str | None = None) -> ExportPlan:
+             staging_dir: str | None = None,
+             state_dir: str | None = None) -> ExportPlan:
         root = os.path.realpath(workspace)
         if staging_dir is None:
             staging = os.path.join(
@@ -97,11 +95,13 @@ class ExportMirror:
                           exclude_paths=policy.exclude_paths,
                           staging_dir=staging,
                           state_prefix=state_dir_prefix(
-                              root, policy.state_dir))
+                              root, policy.state_dir),
+                          state_dir=state_dir if state_dir is not None
+                          else policy.state_dir)
 
     def apply(self, archive: ExportArchive, plan: ExportPlan,
-              policy: WorkspacePolicy, seed: SeedArchive | None = None,
-              fence=None) -> ExportApplyReport:
+              policy: WorkspacePolicy, baseline: Baseline,
+              fence) -> MirrorReport:
         if archive.valid is not True:
             raise BackendExecutionError(
                 "refusing to apply an export archive that failed validation")
@@ -121,22 +121,26 @@ class ExportMirror:
             staged = self._stage(archive, staging_fd, plan, policy,
                                  state_prefix, closer)
             self._preflight(staged, root_fd, closer)
-            if fence is not None:
-                fence()
+            fence()
             written = self._write(staged, root_fd, staging_fd, closer)
-            present = {member.path for member in archive.members}
-            absent_available = seed is not None
-            absent = ()
-            if seed is not None:
-                absent = tuple(sorted(
-                    entry.path for entry in seed.entries
-                    if entry.path not in present))
-            detail = (f"wrote={written} absent={len(absent)}"
-                      if absent_available
-                      else f"wrote={written} absent=unknown")
-            return ExportApplyReport(
-                exported=written > 0, written=written, absent=absent,
-                absent_available=absent_available, detail=detail)
+            present = frozenset(member.path for member in archive.members)
+            notes: list[PathNote] = []
+            try:
+                deleted = delete_absent(
+                    workspace_real=plan.workspace,
+                    state_dir=plan.state_dir, policy=policy,
+                    baseline=baseline, present=present, fence=fence,
+                    notes=notes)
+            except LeaseLostError as exc:
+                partial = getattr(exc, "partial", None)
+                if partial is None:
+                    exc.partial = _report(written, 0, notes, complete=False)
+                else:
+                    combined = list(partial.preserved) + list(partial.skipped)
+                    exc.partial = _report(written, partial.deleted, combined,
+                                          complete=False)
+                raise
+            return _report(written, deleted, notes, complete=True)
         finally:
             closer.close_all()
             self.cleanup_staging(plan)
@@ -168,7 +172,7 @@ class ExportMirror:
                 raise BackendConfigurationError(
                     "the supplied export staging directory is not empty")
         else:
-            os.makedirs(real, mode=0o700)
+            os.mkdir(real, 0o700)
             os.chmod(real, 0o700)
         return real
 
@@ -431,3 +435,15 @@ def _digest_fd(descriptor: int) -> str:
             break
         digest.update(chunk)
     return digest.hexdigest()
+
+
+def _report(wrote: int, deleted: int, notes: list[PathNote], *,
+            complete: bool) -> MirrorReport:
+    preserved = tuple(note for note in notes if note.reason != SKIP_REASON)
+    skipped = tuple(note for note in notes if note.reason == SKIP_REASON)
+    detail = (f"wrote={wrote} deleted={deleted} "
+              f"preserved={len(preserved)} skipped={len(skipped)}")
+    return MirrorReport(
+        exported=wrote > 0 or deleted > 0, wrote=wrote, deleted=deleted,
+        preserved=preserved, skipped=skipped, complete=complete,
+        detail=detail)

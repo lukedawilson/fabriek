@@ -23,6 +23,12 @@ from fabriek_kubernetes.workspace.archive import (
     WorkspaceArchive,
     canonical_member,
 )
+from fabriek_kubernetes.workspace.baseline import (
+    Baseline,
+    BaselineClaim,
+    BaselineEntry,
+    BaselineHeader,
+)
 from fabriek_kubernetes.workspace.export import ExportMirror
 from fabriek_kubernetes.workspace.policy import WorkspacePolicyDecoder
 from fabriek_kubernetes.workspace.transfer import (
@@ -85,11 +91,40 @@ def _archive(data: bytes, workspace: str, policy) -> ExportArchive:
                          valid=True, size_bytes=len(data))
 
 
-def _apply(workspace, policy, data, *, seed=None, fence=None):
+def _empty_baseline(workspace):
+    claim = BaselineClaim(
+        run="run", session="s", entry="run", namespace="n", cluster_id="c",
+        settings_hash="h", workspace=os.path.realpath(str(workspace)),
+        pvc_name="pvc", pvc_uid="uid-1")
+    return Baseline(
+        header=BaselineHeader(1, "complete", "adopted", "", 0, "0", "0", "",
+                              claim),
+        entries=())
+
+
+def _baseline_from_seed(seed, workspace):
+    claim = BaselineClaim(
+        run="run", session="s", entry="run", namespace="n", cluster_id="c",
+        settings_hash="h", workspace=os.path.realpath(str(workspace)),
+        pvc_name="pvc", pvc_uid="uid-1")
+    header = BaselineHeader(1, "complete", "seed", seed.sha256,
+                            seed.size_bytes, "0", "0", "", claim)
+    entries = tuple(
+        BaselineEntry(path=entry.path, kind=entry.kind, mode=entry.mode,
+                      size=entry.size, sha256=entry.sha256,
+                      link_target=entry.link_target)
+        for entry in seed.entries)
+    return Baseline(header=header, entries=entries)
+
+
+def _apply(workspace, policy, data, *, baseline=None, fence=None):
     mirror = ExportMirror()
     plan = mirror.plan(str(workspace), policy)
     archive = _archive(data, str(workspace), policy)
-    return mirror.apply(archive, plan, policy, seed=seed, fence=fence)
+    return mirror.apply(archive, plan, policy,
+                        baseline if baseline is not None
+                        else _empty_baseline(workspace),
+                        fence if fence is not None else (lambda: None))
 
 
 # --- canonicalizer -------------------------------------------------------
@@ -282,7 +317,7 @@ def test_only_regular_files_are_written(tmp_path):
         {"name": "dev", "type": "device"},
     ])
     report = _apply(workspace, policy, data)
-    assert report.written == 1
+    assert report.wrote == 1
     assert (workspace / "file.txt").read_text() == "ok"
     assert not (workspace / "dir").exists()
     assert (outside / "secret").read_text() == "secret"
@@ -290,7 +325,7 @@ def test_only_regular_files_are_written(tmp_path):
     assert not (workspace / "dev").exists()
 
 
-def test_absent_seeded_path_is_reported_and_kept(tmp_path):
+def test_absent_seeded_path_is_deleted(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (workspace / "keep.txt").write_text("seed-keep")
@@ -298,11 +333,11 @@ def test_absent_seeded_path_is_reported_and_kept(tmp_path):
     policy = _policy()
     plan = WorkspaceArchive().plan_local(str(workspace), policy)
     seed = WorkspaceArchive().build_seed(plan)
+    baseline = _baseline_from_seed(seed, workspace)
     data = gnu_export_tar({"keep.txt": "remote-keep"})
-    report = _apply(workspace, policy, data, seed=seed)
-    assert report.absent == ("gone.txt",)
-    assert report.absent_available is True
-    assert (workspace / "gone.txt").read_text() == "seed-gone"
+    report = _apply(workspace, policy, data, baseline=baseline)
+    assert report.deleted == 1
+    assert not (workspace / "gone.txt").exists()
     assert (workspace / "keep.txt").read_text() == "remote-keep"
 
 
@@ -316,21 +351,22 @@ def test_remote_write_overwrites_local_edit_and_keeps_local_only(tmp_path):
     seed = WorkspaceArchive().build_seed(plan)
     (workspace / "app.py").write_text("local-edit")
     (workspace / "local.txt").write_text("local-edit")
+    baseline = _baseline_from_seed(seed, workspace)
     data = gnu_export_tar({"app.py": "remote"})
-    report = _apply(workspace, policy, data, seed=seed)
+    report = _apply(workspace, policy, data, baseline=baseline)
     assert (workspace / "app.py").read_text() == "remote"
     assert (workspace / "local.txt").read_text() == "local-edit"
-    assert report.absent == ("local.txt",)
+    assert report.deleted == 0
+    assert any(note.path == "local.txt" for note in report.preserved)
 
 
-def test_no_seed_reports_audit_unavailable(tmp_path):
+def test_adopted_baseline_deletes_nothing(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     policy = _policy()
     report = _apply(workspace, policy, gnu_export_tar({"a.txt": "x"}))
-    assert report.absent == ()
-    assert report.absent_available is False
-    assert report.detail.endswith("absent=unknown")
+    assert report.deleted == 0
+    assert "deleted=0" in report.detail
 
 
 def test_nested_git_and_state_members_are_not_written(tmp_path):
@@ -428,7 +464,7 @@ def test_mode_only_change_is_a_write(tmp_path):
     policy = _policy()
     data = _tar([{"name": "f", "data": "same", "mode": 0o600}])
     report = _apply(workspace, policy, data)
-    assert report.written == 1
+    assert report.wrote == 1
     assert stat.S_IMODE((workspace / "f").stat().st_mode) == 0o600
 
 
@@ -438,9 +474,9 @@ def test_unreadable_target_is_rewritten_every_export(tmp_path):
     policy = _policy()
     data = _tar([{"name": "f", "data": "same", "mode": 0o000}])
     first = _apply(workspace, policy, data)
-    assert first.written == 1
+    assert first.wrote == 1
     second = _apply(workspace, policy, data)
-    assert second.written == 1
+    assert second.wrote == 1
 
 
 def test_unchanged_readable_workspace_is_not_rewritten(tmp_path):
@@ -448,9 +484,9 @@ def test_unchanged_readable_workspace_is_not_rewritten(tmp_path):
     workspace.mkdir()
     policy = _policy()
     data = _tar([{"name": "f", "data": "same", "mode": 0o444}])
-    assert _apply(workspace, policy, data).written == 1
+    assert _apply(workspace, policy, data).wrote == 1
     second = _apply(workspace, policy, data)
-    assert second.written == 0
+    assert second.wrote == 0
     assert second.exported is False
 
 
@@ -465,7 +501,8 @@ def test_default_staging_is_under_workspace_and_cleaned(tmp_path):
     assert os.path.dirname(plan.staging_dir) == os.path.realpath(workspace)
     assert stat.S_IMODE(os.stat(plan.staging_dir).st_mode) == 0o700
     archive = _archive(gnu_export_tar({"a.txt": "x"}), str(workspace), policy)
-    mirror.apply(archive, plan, policy)
+    mirror.apply(archive, plan, policy, _empty_baseline(workspace),
+                 lambda: None)
     assert not os.path.exists(plan.staging_dir)
 
 
@@ -479,7 +516,8 @@ def test_failure_cleans_staging(tmp_path):
     archive = _archive(gnu_export_tar({"blocked": "x"}), str(workspace),
                        policy)
     with pytest.raises(BackendExecutionError):
-        mirror.apply(archive, plan, policy)
+        mirror.apply(archive, plan, policy, _empty_baseline(workspace),
+                 lambda: None)
     assert not os.path.exists(plan.staging_dir)
 
 
@@ -527,7 +565,8 @@ def test_fence_failure_after_preflight_writes_nothing(tmp_path):
         raise RuntimeError("lease lost")
 
     with pytest.raises(RuntimeError):
-        mirror.apply(archive, plan, policy, fence=_lost)
+        mirror.apply(archive, plan, policy, _empty_baseline(workspace),
+                 _lost)
     assert not (workspace / "a.txt").exists()
     assert not os.path.exists(plan.staging_dir)
 

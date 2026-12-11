@@ -58,6 +58,8 @@ from .identity import ResourceIdentity, normalize
 from .recovery import LedgerEntry, OrphanReaper, RecoveryLedger
 from .settings import KubernetesSettings
 from .workspace.archive import WorkspaceArchive
+from .workspace.baseline import (Baseline, BaselineClaim, BaselineStatus,
+                                 SeedBaselineStore)
 from .workspace.export import ExportMirror
 from .workspace.policy import MountDeclaration, WorkspacePolicy
 from .workspace.transfer import WorkspaceTransfer
@@ -119,6 +121,7 @@ class KubernetesBackendSession:
         self._mirror = ExportMirror()
         self._catalog = EgressProfileCatalog.from_settings(settings)
         self._ledger = RecoveryLedger(open_request.state_dir)
+        self._baselines = SeedBaselineStore(open_request.state_dir)
         self._cluster_id = gateway.cluster_identity()
         self._settings_hash = settings.settings_hash()
         self._run_key = RunKey(cluster_id=self._cluster_id,
@@ -185,7 +188,7 @@ class KubernetesBackendSession:
             profile_label=self._settings.egress_profile)
         self._reaper = OrphanReaper(
             self._gateway, identity, self._ledger, self._settings,
-            fence=self._fence)
+            self._baselines, fence=self._fence)
         self._profile_supervisor = ProfileSupervisor(
             self._proxy, self._settings, self._gateway_factory,
             run_fence=self._fence)
@@ -242,12 +245,14 @@ class KubernetesBackendSession:
                 f"{prior.run!r} but its claim {self._volume.pvc_name!r} is "
                 "missing; refusing to guess")
         self._volume.state = existing
+        self._volume.pvc_uid = existing.uid
         self._volume.phase = "active"
         self._volume.export_completed = bool(prior.export_completed)
         self._volume.abandoned = bool(prior.abandoned)
         self._volume.job_started = True
         self._volume.workspace_may_be_unique = True
         self._active_job_entry = dict(prior.active_job or {})
+        self._persist_ledger()
 
     @property
     def status(self) -> str:
@@ -339,6 +344,10 @@ class KubernetesBackendSession:
         own_claim = prior is not None and prior.run == identity.run
         report = self._reaper.recover(entry=prior, own_claim=own_claim)
         self._fence()
+        for warning in report.warnings:
+            self._logs.emit(
+                "baseline_clear_failed",
+                payload={"error": warning}, level="warning")
         if report.failed:
             raise BackendExecutionError(
                 "orphan recovery failed; preserving resources: "
@@ -456,20 +465,31 @@ class KubernetesBackendSession:
         self._ledger_quarantine = False
         self._persist_ledger()
         self._ensure_profile_and_policy()
+        claim = self._claim(state.uid)
+        seed = None
         try:
             self._fence()
             seed = self._archive.build_seed(plan)
             self._seed = seed
+            self._baselines.begin(seed, claim)
             self._transfer.seed(plan, seed)
+            self._baselines.complete(seed, claim)
         except LeaseLostError:
             raise
-        except Exception:
+        except Exception as exc:
+            if seed is not None:
+                try:
+                    self._baselines.fail(seed, claim, str(exc))
+                except BackendConfigurationError:
+                    pass
             self._enter_quarantine()
             raise
         try:
             self._volume.mark_prepared(1)
+        except LeaseLostError:
+            raise
         except Exception:
-            self._enter_quarantine()
+            self._persist_ledger()
             raise
         self._ledger_prepared = True
         self._ledger_generation = 1
@@ -564,17 +584,26 @@ class KubernetesBackendSession:
 
     def _baseline_complete(self) -> bool:
         state = self._volume.state
-        if state is None:
+        if state is None or not state.uid:
             return False
-        annotations = state.annotations or {}
-        if annotations.get("fabriek.io/baseline") != "complete":
+        claim = self._claim(state.uid)
+        try:
+            loaded = self._baselines.load(
+                self._resource_identity.run,
+                self._resource_identity.session, claim)
+        except BackendConfigurationError:
             return False
-        labels = state.labels or {}
-        return (
-            labels.get("fabriek.io/run")
-            == normalize(self._resource_identity.run)
-            and labels.get("fabriek.io/session")
-            == normalize(self._resource_identity.session))
+        return (isinstance(loaded, Baseline)
+                and loaded.header.status == BaselineStatus.COMPLETE.value)
+
+    def _claim(self, pvc_uid: str) -> BaselineClaim:
+        identity = self._resource_identity
+        return BaselineClaim(
+            run=identity.run, session=identity.session, entry=identity.entry,
+            namespace=identity.namespace, cluster_id=self._cluster_id,
+            settings_hash=self._settings_hash,
+            workspace=os.path.realpath(self._workspace),
+            pvc_name=self._volume.pvc_name, pvc_uid=pvc_uid)
 
     def _abort_prepare(self) -> None:
         try:
@@ -618,6 +647,7 @@ class KubernetesBackendSession:
         entry.entry = self._resource_identity.entry
         entry.namespace = self._resource_identity.namespace
         entry.pvc_name = self._volume.pvc_name
+        entry.pvc_uid = entry.pvc_uid or self._volume.pvc_uid
         entry.workspace = self._workspace
         entry.export_completed = self._volume.export_completed
         entry.abandoned = self._volume.abandoned
@@ -757,23 +787,79 @@ class KubernetesBackendSession:
                                 detail="no prepared remote workspace")
         self._fence()
         self._logs.emit("export_started")
+        identity = self._resource_identity
+        entry = self._ledger.load(identity.run)
+        if entry is None:
+            raise BackendConfigurationError(
+                f"no recovery ledger for run {identity.run!r}; refusing to "
+                "export")
+        live = self._gateway.get_pvc(self._volume.pvc_name,
+                                     identity.namespace)
+        if live is None or not live.uid:
+            raise BackendConfigurationError(
+                f"the claim {self._volume.pvc_name!r} has no UID; refusing to "
+                "export")
+        if entry.pvc_uid and entry.pvc_uid != live.uid:
+            raise BackendConfigurationError(
+                f"the PVC {self._volume.pvc_name!r} was recreated with UID "
+                f"{live.uid}; refusing to export run {identity.run!r}")
+        claim = BaselineClaim(
+            run=entry.run, session=entry.session, entry=entry.entry,
+            namespace=entry.namespace, cluster_id=self._cluster_id,
+            settings_hash=self._settings_hash,
+            workspace=os.path.realpath(self._workspace),
+            pvc_name=self._volume.pvc_name, pvc_uid=live.uid)
+        loaded = self._baselines.load(identity.run, entry.session, claim)
+        if isinstance(loaded, BaselineStatus):
+            if loaded is BaselineStatus.MISSING:
+                if not entry.adopted:
+                    raise BackendConfigurationError(
+                        _pre100_message(identity.run,
+                                        self._open_request.state_dir))
+                self._baselines.adopt_empty(claim)
+                loaded = self._baselines.load(
+                    identity.run, entry.session, claim)
+            else:
+                raise BackendConfigurationError(
+                    f"seed baseline for run {identity.run!r} is "
+                    f"{loaded.value}; refusing to export")
+        baseline = loaded
+        report = None
         try:
             archive = self._transfer.export(self._workspace, self._policy)
-            plan = self._mirror.plan(self._workspace, self._policy)
-            report = self._mirror.apply(archive, plan, self._policy,
-                                        seed=self._seed, fence=self._fence)
-        except LeaseLostError:
+            if archive.valid is not True:
+                raise BackendExecutionError(
+                    "remote export archive is invalid; refusing to apply or "
+                    "delete")
+            plan = self._mirror.plan(
+                self._workspace, self._policy,
+                state_dir=self._open_request.state_dir)
+            report = self._mirror.apply(
+                archive, plan, self._policy, baseline, self._fence)
+        except LeaseLostError as exc:
+            if exc.partial is None and report is not None:
+                exc.partial = report
+            self._logs.emit("export_partial",
+                            payload=_report_counts(exc.partial))
             raise
-        self._fence()
+        try:
+            self._fence()
+        except LeaseLostError:
+            self._logs.emit("export_partial",
+                            payload=_report_counts(report))
+            raise
+        self._volume.pvc_uid = live.uid
         self._volume.record_export_completed()
         self._persist_ledger()
-        self._logs.emit("export_complete", payload={
-            "exported": report.exported, "written": report.written,
-            "absent": len(report.absent),
-            "absent_available": report.absent_available})
-        if report.absent_available and report.absent:
-            self._logs.emit("export_absent",
-                            payload={"paths": list(report.absent)})
+        self._logs.emit("export_complete", payload=_report_counts(report))
+        for note in report.preserved:
+            self._logs.emit("export_note", payload={
+                "path": note.path, "reason": note.reason,
+                "action": "preserved"})
+        for note in report.skipped:
+            self._logs.emit("export_note", payload={
+                "path": note.path, "reason": note.reason,
+                "action": "skipped"})
         return ExportReport(exported=report.exported,
                             detail=report.detail)
 
@@ -824,7 +910,13 @@ class KubernetesBackendSession:
                         "cleanup_complete",
                         payload={"preserved": list(report.preserved)})
                 else:
-                    self._ledger.clear(self._identity.run)
+                    self._ledger.clear(self._resource_identity.run)
+                    try:
+                        self._baselines.clear(self._resource_identity.run)
+                    except Exception as exc:  # pragma: no cover - best effort
+                        self._logs.emit(
+                            "baseline_clear_failed",
+                            payload={"error": str(exc)}, level="warning")
                     self._logs.emit(
                         "cleanup_complete",
                         payload={"deleted": list(report.deleted)})
@@ -867,6 +959,26 @@ class KubernetesBackendSession:
         self._logs.finish()
         if primary is None and lost is not None:
             raise lost
+
+
+def _pre100_message(run: str, state_dir: str) -> str:
+    return (
+        f"no seed baseline for run {run!r}; this preserved run predates "
+        "baseline capture. Export or abandon it with the plugin version that "
+        "created it, or abandon it now with 'fabriek-kubernetes --state-dir "
+        f"{state_dir} workspace abandon --run {run}'. Abandon discards "
+        "remote-only changes. Reset is refused until the run is exported or "
+        "abandoned.")
+
+
+def _report_counts(report) -> dict:
+    if report is None:
+        return {"wrote": 0, "deleted": 0, "preserved": 0, "skipped": 0,
+                "complete": False}
+    return {
+        "wrote": report.wrote, "deleted": report.deleted,
+        "preserved": len(report.preserved),
+        "skipped": len(report.skipped), "complete": report.complete}
 
 
 def _renderer():

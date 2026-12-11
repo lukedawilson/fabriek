@@ -132,13 +132,65 @@ FIFOs, devices, and other non-file members are recorded as present but never
 materialized. `.git` at any depth and the state directory are excluded from the
 seed, the export tar, the inventory, and the write path.
 
-This version performs no local deletion reconciliation: a seeded path that the
-validated remote inventory no longer contains is reported as absent, never
-removed, and a local-only file or local edit that the remote lacks is left
-untouched. Plan 100 owns local deletion, the durable seed baseline, and the
-adopted no-baseline path. `close` deletes run resources only after a successful
+After the write phase `export` performs local deletion reconciliation against
+the durable seed baseline. A seeded regular file or symlink is deleted only
+when all of these hold: the remote archive validated, the baseline is complete
+and matches this claim, the path is absent from the validated remote inventory,
+it is inside a declared writable root, it has no `.git` component at any depth,
+it is outside the plugin state directory, and the local object is unchanged
+since seeding. A local edit, a permission-bit change, a retargeted or swapped
+symlink, a new local file, a directory, a FIFO, a socket, and a device are all
+preserved and reported with a reason. Deletion never recurses and never
+follows a symlink. `close` deletes run resources only after a successful
 export, when no Job has started, or after explicit abandonment; otherwise the
 full run resource set is preserved and recorded in the ledger.
+
+## Local deletion reconciliation
+
+The durable seed baseline lives under the plugin state directory at
+`<state_dir>/fabriek-kubernetes/baselines/<sha256(run)>/<sha256(session)>.json`.
+It records the exact seed archive digest and size plus each seeded path, kind,
+mode, size, digest, and symlink target; writes are atomic with `fsync` and mode
+0600. The session and the operator CLI must use the same state directory: the
+session uses `BackendOpenRequest.state_dir`, the CLI uses `--state-dir` or the
+`~/.fabriek/state` default. A different directory is a missing baseline, which
+refuses export. The claim identity includes the run, session, entry,
+namespace, cluster id, settings hash, realpath workspace, PVC name, and the
+live PVC UID read under the run Lease. A PVC recreated with the same name but a
+new UID refuses export, abandon, cleanup, reaper, and reset.
+
+The export writes before it deletes. The deletion pass fences before each
+chunk of at most 64 candidate paths and once after the last delete. Two
+windows are accepted and not claimed away: a holder can pass the fence, lose
+the Lease, and still execute up to 64 unchanged unlinks before the next fence;
+and a local editor can save a new version between the final `stat`/`readlink`
+and the `unlink`. The run Lease does not lock the local filesystem.
+
+### Migration from a preserved run without a baseline
+
+A preserved run written before local deletion reconciliation has no baseline.
+Export refuses before any remote exec or local write with a message naming the
+run and the state directory. The operator actions, in order:
+
+1. Preferred: before deploying this version, run `workspace export --run <id>`
+   or `workspace abandon --run <id>` with the previous plugin for every
+   preserved run.
+2. After upgrade, `workspace abandon --run <id>` is allowed without a baseline
+   because it deletes the claim without exporting. Reset stays refused until
+   the run is exported or abandoned.
+3. There is no one-time baseline adoption for a non-adopted pre-upgrade run.
+   An adopted pre-upgrade run (`adopted=True` in the ledger) is not refused: its
+   first export writes a durable empty adopted baseline and deletes nothing
+   locally.
+
+### Transfer image requirement
+
+`transfer_image` must provide GNU tar. The structural inventory check expects
+the `./` root member and the two zero end-of-archive blocks GNU tar writes, and
+rejects a truncated stream, a member whose data overlaps the padding, and a
+stream with no end marker. The plugin runs on POSIX; Windows-native path
+handling is unsupported and Windows users should run under WSL2 with the repo
+on the WSL filesystem.
 
 ## Recovery
 

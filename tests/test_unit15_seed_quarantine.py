@@ -19,6 +19,7 @@ from fabriek_kubernetes.identity import ResourceIdentity
 from fabriek_kubernetes.manifests import ManifestRenderer
 from fabriek_kubernetes.provider import KubernetesBackendProvider
 from fabriek_kubernetes.recovery import OrphanReaper, RecoveryLedger
+from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
 from fabriek_kubernetes.settings import SettingsResolver
 from tests.support.unit15_fake_gateway import FakeClusterGateway
 
@@ -93,6 +94,10 @@ def test_seed_failure_quarantines_and_preserves_the_pvc(tmp_path):
     assert entry is not None
     assert entry.prepared is False and entry.prepared_generation == 0
     assert entry.quarantine is True
+    from fabriek_kubernetes.workspace.baseline import (
+        BaselineStatus, SeedBaselineStore)
+    assert SeedBaselineStore(str(tmp_path)).status(
+        "run", entry.session) is BaselineStatus.FAILED
 
 
 def test_retry_of_a_quarantined_pvc_names_reset(tmp_path):
@@ -162,7 +167,8 @@ def test_recover_unledgered_records_a_quarantined_claim(tmp_path):
     ledger = RecoveryLedger(str(tmp_path))
     foreign = ResourceIdentity(run="run-x", session="sess-2", entry="run-x",
                                namespace="fabriek")
-    report = OrphanReaper(gateway, foreign, ledger, settings).recover()
+    report = OrphanReaper(gateway, foreign, ledger, settings,
+                          SeedBaselineStore(str(tmp_path))).recover()
     entry = ledger.load("run-x")
     assert entry is not None
     assert entry.quarantine is True
@@ -212,14 +218,14 @@ def test_crash_after_the_prepared_annotation_is_promoted(tmp_path):
 
 def test_crash_after_a_complete_baseline_is_promoted_not_quarantined(tmp_path):
     from fabriek_kubernetes.recovery import LedgerEntry
+    from fabriek_kubernetes.workspace.baseline import BaselineClaim
 
     gateway = FakeClusterGateway()
     session = _open(tmp_path, _Factory(gateway))
     identity = session._resource_identity
     settings = session._settings
     manifest = ManifestRenderer().pvc(identity, settings, "1Gi")
-    manifest["metadata"]["annotations"] = {"fabriek.io/baseline": "complete"}
-    gateway.create_pvc(manifest)
+    pvc = gateway.create_pvc(manifest)
     ledger = RecoveryLedger(str(tmp_path))
     ledger.save(LedgerEntry(
         run="run", session=identity.session, entry=identity.entry,
@@ -227,6 +233,13 @@ def test_crash_after_a_complete_baseline_is_promoted_not_quarantined(tmp_path):
         cluster_id=gateway.cluster_identity(),
         settings_hash=settings.settings_hash(),
         prepared=False, prepared_generation=0, quarantine=False))
+    claim = BaselineClaim(
+        run="run", session=identity.session, entry=identity.entry,
+        namespace="fabriek", cluster_id=gateway.cluster_identity(),
+        settings_hash=settings.settings_hash(),
+        workspace=str(tmp_path / "run"), pvc_name=identity.name("pvc"),
+        pvc_uid=pvc.uid)
+    SeedBaselineStore(str(tmp_path)).adopt_empty(claim)
     asyncio.run(session.prepare(_req(tmp_path)))
     pvc = gateway.get_pvc(identity.name("pvc"), "fabriek")
     assert pvc.annotations.get("fabriek.io/prepared") is not None

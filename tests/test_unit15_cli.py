@@ -76,8 +76,25 @@ def _seed_ledger(tmp_path, gateway, *, pvc=True):
         resources={"all": [identity.name("pvc")]})
     ledger.save(entry)
     if pvc:
-        gateway.create_pvc(
+        created = gateway.create_pvc(
             ManifestRenderer().pvc(identity, settings, "1Gi"))
+        from fabriek_kubernetes.workspace.archive import WorkspaceArchive
+        from fabriek_kubernetes.workspace.baseline import (
+            BaselineClaim, SeedBaselineStore)
+        from fabriek_kubernetes.workspace.policy import WorkspacePolicyDecoder
+        policy = WorkspacePolicyDecoder().from_document(
+            dict(entry.policy), str(workspace))
+        seed = WorkspaceArchive().build_seed(
+            WorkspaceArchive().plan_local(str(workspace), policy))
+        claim = BaselineClaim(
+            run="run-1", session="sess-1", entry="run-1",
+            namespace="fabriek", cluster_id=gateway.cluster_identity(),
+            settings_hash=settings.settings_hash(),
+            workspace=str(workspace), pvc_name=identity.name("pvc"),
+            pvc_uid=created.uid)
+        store = SeedBaselineStore(str(tmp_path / "state"))
+        store.begin(seed, claim)
+        store.complete(seed, claim)
     return entry, workspace, ledger
 
 
@@ -101,6 +118,7 @@ def test_list_orphans_uses_the_ledger(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "run-1" in out
+    assert "baseline=complete" in out
 
 
 def test_workspace_export_then_deletes_preserved_resources(tmp_path, capsys):
@@ -322,7 +340,7 @@ def test_reset_lock_lives_under_the_state_dir(tmp_path):
         lock.close()
 
 
-def test_export_without_a_seed_keeps_local_only_files(tmp_path, capsys):
+def test_export_preserves_new_local_files(tmp_path, capsys):
     gateway = FakeClusterGateway(export_archive=_tar(
         {"src/app.py": "remote\n"}))
     entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
@@ -335,11 +353,10 @@ def test_export_without_a_seed_keeps_local_only_files(tmp_path, capsys):
     assert code == 0
     assert (workspace / "src" / "app.py").read_text() == "remote\n"
     assert (workspace / "local-only.txt").read_text() == "local\n"
-    assert "absent=unknown" in out
+    assert "deleted=0" in out
 
 
-def test_export_of_a_valid_empty_tar_succeeds_with_zero_writes(tmp_path,
-                                                             capsys):
+def test_export_of_a_valid_empty_tar_deletes_seeded_files(tmp_path, capsys):
     gateway = FakeClusterGateway(export_archive=b"\x00" * 1024)
     entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
     cli = OperatorCli(gateway_factory=_Factory(gateway))
@@ -349,7 +366,8 @@ def test_export_of_a_valid_empty_tar_succeeds_with_zero_writes(tmp_path,
     out = capsys.readouterr().out
     assert code == 0
     assert "wrote=0" in out
-    assert (workspace / "src" / "app.py").read_text() == "local\n"
+    assert "deleted=1" in out
+    assert not (workspace / "src" / "app.py").exists()
     assert ledger.load("run-1") is None
 
 
@@ -407,6 +425,9 @@ def test_final_fence_failure_prints_fail_without_a_success_line(
     assert "FAIL:" in out
     assert "exported run" not in out
     assert "export_completed" not in out
+    # The complete report is printed even though the final fence failed.
+    assert "partial: wrote=" in out
+    assert "deleted=" in out
 
 
 def test_doctor_checks_and_prints_every_required_verb(tmp_path, capsys):
@@ -464,3 +485,183 @@ def test_prune_takes_only_the_profile_lease(tmp_path):
     assert all(name.startswith("fk-lock-profile-") for name in leases)
     assert gateway.list_deployments(
         "fabriek", "fabriek.io/role=egress-proxy") == ()
+
+
+def _ledger_without_baseline(tmp_path, gateway, *, adopted=False):
+    settings = _settings()
+    identity = ResourceIdentity(run="run-1", session="sess-1",
+                                entry="run-1", namespace="fabriek")
+    workspace = tmp_path / "ws"
+    workspace.mkdir(exist_ok=True)
+    (workspace / "src").mkdir(exist_ok=True)
+    (workspace / "src" / "app.py").write_text("local\n")
+    created = gateway.create_pvc(
+        ManifestRenderer().pvc(identity, settings, "1Gi"))
+    ledger = RecoveryLedger(str(tmp_path / "state"))
+    entry = LedgerEntry(
+        run="run-1", session="sess-1", entry="run-1", namespace="fabriek",
+        pvc_name=identity.name("pvc"), workspace=str(workspace),
+        cluster_id=gateway.cluster_identity(),
+        settings_hash=settings.settings_hash(), adopted=adopted,
+        policy={"format": 1, "state_dir": "/state", "exclude_paths": [".git"],
+                "cache_paths": [], "write_paths": ["."], "steps": {}},
+        resources={"all": [identity.name("pvc")]})
+    ledger.save(entry)
+    return entry, workspace, ledger, created
+
+
+def _complete_baseline(state_dir, *, run="orphan", session="sess"):
+    import io as _io
+    from fabriek_kubernetes.workspace.archive import SeedArchive, SeedEntry
+    from fabriek_kubernetes.workspace.baseline import (
+        BaselineClaim, SeedBaselineStore)
+    store = SeedBaselineStore(str(state_dir))
+    claim = BaselineClaim(
+        run=run, session=session, entry=run, namespace="fabriek",
+        cluster_id="cluster", settings_hash="hash", workspace="/ws",
+        pvc_name="pvc", pvc_uid="uid-1")
+    seed = SeedArchive(
+        stream=_io.BytesIO(b"x"),
+        entries=(SeedEntry(path="a.py", kind="file", mode=0o644, size=1,
+                           sha256="b" * 64, link_target=""),),
+        sha256="a" * 64, size_bytes=1)
+    store.complete(seed, claim)
+    return store
+
+
+def test_pre100_export_refuses_before_any_remote_exec(tmp_path, capsys):
+    gateway = FakeClusterGateway(export_archive=_tar(
+        {"src/app.py": "remote\n"}))
+    entry, workspace, ledger, _pvc = _ledger_without_baseline(
+        tmp_path, gateway)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "predates baseline capture" in out
+    assert "--state-dir" in out
+    assert "workspace abandon --run run-1" in out
+    assert not gateway.called("exec_stream")
+    assert (workspace / "src" / "app.py").read_text() == "local\n"
+    assert ledger.load("run-1") is not None
+
+
+def test_adopted_no_baseline_export_deletes_nothing(tmp_path, capsys):
+    gateway = FakeClusterGateway(export_archive=b"\x00" * 1024)
+    entry, workspace, ledger, _pvc = _ledger_without_baseline(
+        tmp_path, gateway, adopted=True)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "deleted=0" in out
+    assert (workspace / "src" / "app.py").read_text() == "local\n"
+    assert ledger.load("run-1") is None
+
+
+def test_reset_run_with_baseline_and_no_ledger_is_offline(tmp_path, capsys,
+                                                          monkeypatch):
+    _complete_baseline(tmp_path / "state")
+    cli = OperatorCli(gateway_factory=_Factory(FakeClusterGateway()))
+
+    def _boom(config):
+        raise AssertionError("reset opened the cluster for an orphan baseline")
+
+    monkeypatch.setattr(cli, "_open", _boom)
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "reset", "--run", "orphan"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "reset orphan baseline for run 'orphan'" in out
+    assert not (tmp_path / "state" / "fabriek-kubernetes" /
+                "baselines").exists() or not any(
+        (tmp_path / "state" / "fabriek-kubernetes" / "baselines").iterdir())
+
+
+def test_full_reset_prunes_orphan_baseline_before_cluster_open(
+        tmp_path, capsys, monkeypatch):
+    from fabriek.plugin import BackendConfigurationError
+
+    _complete_baseline(tmp_path / "state", run="orphan")
+    cli = OperatorCli(gateway_factory=_Factory(FakeClusterGateway()))
+
+    def _unreachable(config):
+        raise BackendConfigurationError("cluster unreachable")
+
+    monkeypatch.setattr(cli, "_open", _unreachable)
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "reset"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "reset orphan baseline hash" in out
+    baselines = tmp_path / "state" / "fabriek-kubernetes" / "baselines"
+    assert not baselines.exists() or not any(baselines.iterdir())
+
+
+def test_abandon_refuses_a_recreated_pvc_uid(tmp_path, capsys):
+    gateway = FakeClusterGateway()
+    entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
+    entry.pvc_uid = "an-old-uid"
+    ledger.save(entry)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "abandon",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "was recreated with UID" in out
+    assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
+
+
+def test_export_refuses_when_the_local_guard_is_held(
+        tmp_path, capsys, monkeypatch):
+    from fabriek_kubernetes.concurrency.local_guard import LocalWorkspaceGuard
+
+    monkeypatch.setenv("FABRIEK_LOCK_DIR", str(tmp_path / "locks"))
+    gateway = FakeClusterGateway(export_archive=_tar(
+        {"src/app.py": "remote-update\n"}))
+    entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
+    holder = LocalWorkspaceGuard(str(tmp_path / "state"), str(workspace))
+    holder.acquire()
+    try:
+        cli = OperatorCli(gateway_factory=_Factory(gateway))
+        code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                         str(tmp_path / "state"), "workspace", "export",
+                         "--run", "run-1"])
+    finally:
+        holder.release()
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "FAIL:" in out
+    assert "workspace guard" in out
+    assert "exported run" not in out
+    assert (workspace / "src" / "app.py").read_text() == "local\n"
+    assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
+    assert ledger.load("run-1") is not None
+
+
+def test_export_prints_a_baseline_clear_warning(
+        tmp_path, capsys, monkeypatch):
+    from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
+
+    gateway = FakeClusterGateway(export_archive=_tar(
+        {"src/app.py": "remote-update\n"}))
+    _seed_ledger(tmp_path, gateway)
+
+    def _boom(self, run):
+        raise OSError("read-only baseline store")
+
+    monkeypatch.setattr(SeedBaselineStore, "clear", _boom)
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path / "state"), "workspace", "export",
+                     "--run", "run-1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert ("WARNING: could not clear the seed baseline for run 'run-1'"
+            in out)
+    assert "exported run" in out

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from fabriek.plugin import BackendCleanupError
+from fabriek.plugin import BackendCleanupError, BackendConfigurationError
 
 from .concurrency.maintenance import Fence
 from .cluster.gateway import ClusterGateway
@@ -132,4 +132,13 @@ class CleanupCoordinator:
 
     def _delete_pvc(self) -> None:
         self._check_fence()
+        live = self._gateway.get_pvc(
+            self._volume.pvc_name, self._identity.namespace)
+        if live is None:
+            return
+        if self._volume.pvc_uid and live.uid != self._volume.pvc_uid:
+            raise BackendConfigurationError(
+                f"the PVC {self._volume.pvc_name!r} was recreated with UID "
+                f"{live.uid}; refusing to delete it for run "
+                f"{self._identity.run!r}")
         self._volume.delete()

@@ -54,6 +54,7 @@ class RunVolume:
     identity: ResourceIdentity
     renderer: ManifestRenderer
     pvc_name: str = ""
+    pvc_uid: str = ""
     phase: str = "absent"
     job_started: bool = False
     workspace_may_be_unique: bool = False
@@ -109,10 +110,12 @@ class RunVolume:
                 self.state = self.gateway.patch_pvc_size(
                     self.pvc_name, self.identity.namespace, size)
             self.phase = "created"
+            self.pvc_uid = self.state.uid
             return self.volume_state(self.state)
         manifest = self.renderer.pvc(self.identity, self.settings, size)
         self.state = self.gateway.create_pvc(manifest)
         self.phase = "created"
+        self.pvc_uid = self.state.uid
         return self.volume_state(self.state)
 
     def mark_prepared(self, generation: int = 1) -> PvcState:

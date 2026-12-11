@@ -82,3 +82,39 @@ def test_local_apply_report_is_not_public():
     import fabriek.plugin as plugin
 
     assert not hasattr(plugin, "ExportApplyReport")
+
+
+def test_export_returns_the_public_export_report(tmp_path):
+    import asyncio
+    from dataclasses import fields
+
+    from fabriek.plugin import (
+        BackendOpenRequest,
+        ExecutionRequest,
+        ExportReport,
+        ExportRequest,
+        PrepareRequest,
+    )
+
+    factory = _Factory()
+    provider = KubernetesBackendProvider(client_factory=factory)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "note.txt").write_text("hello\n", encoding="utf-8")
+    import json
+
+    policy = json.dumps({
+        "format": 1, "state_dir": "/state", "exclude_paths": [".git"],
+        "cache_paths": [], "write_paths": ["."], "steps": {}})
+    session = provider.open(BackendOpenRequest(
+        run_id="conformance-report", workspace=str(workspace),
+        state_dir=str(tmp_path), config=_config(tmp_path),
+        metadata={"workspace_policy": policy}))
+    asyncio.run(session.prepare(PrepareRequest(
+        workspace=str(workspace), state_dir=str(tmp_path))))
+    asyncio.run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    report = asyncio.run(session.export(ExportRequest()))
+    assert type(report) is ExportReport
+    assert [field.name for field in fields(report)] == ["exported", "detail"]
+    asyncio.run(session.close())

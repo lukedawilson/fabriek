@@ -131,10 +131,12 @@ def test_adoption_reuses_claim_skips_seed_and_attaches_job(tmp_path):
     # The execute attached to the adopted Job rather than creating a new one.
     assert set(factory.current.jobs) == {job_name}
 
-    # Export reads the adopted claim; a no-change export still records
-    # completion, which lets close delete the adopted set.
+    # Export reconciles against the prior session's baseline recorded through
+    # the ledger session, even though the in-memory seed is gone.
     report = asyncio.run(session_b.export(_ExportRequest()))
-    assert report.exported is False
+    assert report.exported is True
+    assert "deleted=1" in report.detail
+    assert not (tmp_path / "run" / "src" / "app.py").exists()
     asyncio.run(session_b.close())
     assert factory.current.get_pvc(entry.pvc_name, "fabriek") is None
 
@@ -164,7 +166,70 @@ def test_adopted_session_has_no_seed_and_removes_no_local_only_path(tmp_path):
     asyncio.run(session_b.execute(
         ExecutionRequest(command="sleep 2", step="dev", timeout=30.0)))
     report = asyncio.run(session_b.export(_ExportRequest()))
-    assert report.exported is False
+    assert report.exported is True
     assert (workspace / "local-only.txt").read_text() == "local\n"
-    assert not (tmp_path / "fabriek-kubernetes" / "baseline").exists()
+    from fabriek_kubernetes.workspace.baseline import (
+        BaselineStatus, SeedBaselineStore)
+    store = SeedBaselineStore(str(tmp_path))
+    status = store.status(session_b._resource_identity.run,
+                          session_b._resource_identity.session)
+    assert status is BaselineStatus.COMPLETE, (
+        "an adopted no-baseline export writes the durable empty baseline")
+    from fabriek_kubernetes.workspace.baseline import (
+        Baseline, SeedBaselineStore as _Store)
+    loaded = _Store(str(tmp_path)).load(
+        session_b._resource_identity.run,
+        session_b._resource_identity.session,
+        session_b._claim(session_b._volume.pvc_uid))
+    assert isinstance(loaded, Baseline)
+    assert loaded.header.status == "complete"
+    asyncio.run(session_b.close())
+
+
+def test_adopt_prior_persists_adopted_flag_and_live_uid(tmp_path):
+    factory = _Factory()
+    entry, job_name = _stage_crashed_attempt(tmp_path, factory)
+    session_b = _open(tmp_path, factory)
+    asyncio.run(session_b.prepare(_req(tmp_path)))
+    saved = RecoveryLedger(str(tmp_path)).load("run")
+    live = factory.current.get_pvc(entry.pvc_name, "fabriek")
+    assert saved.adopted is True
+    assert saved.pvc_uid
+    assert saved.pvc_uid == live.uid
+    asyncio.run(session_b.close())
+
+
+def test_adoption_flag_survives_failure_before_final_persist(tmp_path,
+                                                              monkeypatch):
+    factory = _Factory()
+    entry, job_name = _stage_crashed_attempt(tmp_path, factory)
+    session_b = _open(tmp_path, factory)
+
+    def boom():
+        raise BackendExecutionError("simulated crash after adoption")
+
+    monkeypatch.setattr(session_b, "_ensure_profile_and_policy", boom)
+    with pytest.raises(BackendExecutionError):
+        asyncio.run(session_b.prepare(_req(tmp_path)))
+
+    saved = RecoveryLedger(str(tmp_path)).load("run")
+    # Adoption is durable before the risky prepare step, so a later export
+    # will not refuse this run for a missing baseline.
+    assert saved.adopted is True
+    assert saved.pvc_uid
+
+
+def test_reacquire_does_not_erase_a_durable_adoption(tmp_path):
+    factory = _Factory()
+    entry, job_name = _stage_crashed_attempt(tmp_path, factory)
+    session_b = _open(tmp_path, factory)
+    asyncio.run(session_b.prepare(_req(tmp_path)))
+    assert session_b._adopted is True
+
+    session_b._reacquire()
+    assert session_b._adopted is False
+    session_b._persist_ledger()
+
+    saved = RecoveryLedger(str(tmp_path)).load("run")
+    assert saved.adopted is True
     asyncio.run(session_b.close())

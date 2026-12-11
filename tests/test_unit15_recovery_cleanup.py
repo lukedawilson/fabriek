@@ -10,6 +10,7 @@ from fabriek_kubernetes.identity import ResourceIdentity
 from fabriek_kubernetes.manifests import ManifestRenderer
 from fabriek_kubernetes.recovery import LedgerEntry, RecoveryLedger
 from fabriek_kubernetes.settings import SettingsResolver
+from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
 from fabriek_kubernetes.workspace.volume import RunVolume
 from tests.support.unit15_fake_gateway import FakeClusterGateway
 
@@ -123,7 +124,8 @@ def test_reap_preserves_without_export_or_abandonment(tmp_path):
                         resources={"all": [volume.pvc_name]})
     ledger.save(entry)
     reaper = OrphanReaper(
-        gateway, _identity(), ledger, _settings(), fence=_noop_fence())
+        gateway, _identity(), ledger, _settings(),
+        SeedBaselineStore(str(tmp_path)), fence=_noop_fence())
     report = reaper.reap(abandon=False, entry=entry)
     assert report.preserved
     assert gateway.get_pvc(volume.pvc_name, "fabriek") is not None
@@ -164,7 +166,7 @@ def test_no_ledger_lists_and_preserves_run_scoped_resources(tmp_path):
                                                     step="seed"))}})
     from fabriek_kubernetes.recovery import OrphanReaper
     reaper = OrphanReaper(gateway, identity, RecoveryLedger(str(tmp_path)),
-                          _settings())
+                          _settings(), SeedBaselineStore(str(tmp_path)))
     report = reaper.recover()
     assert name in report.preserved
     assert name in gateway.pods, "a ledger-less resource is never deleted"
@@ -242,7 +244,8 @@ def test_reaper_reraises_a_lease_loss_instead_of_reporting_failure(tmp_path):
                         resources={"all": []})
     ledger.save(entry)
     fence, _calls = _counted_fence(limit=0)
-    reaper = OrphanReaper(gateway, identity, ledger, _settings(), fence=fence)
+    reaper = OrphanReaper(gateway, identity, ledger, _settings(),
+                          SeedBaselineStore(str(tmp_path)), fence=fence)
     with pytest.raises(LeaseLostError):
         reaper.reap(abandon=True, entry=entry)
     assert gateway.jobs, "the Job is preserved after a lost Lease"
@@ -262,6 +265,7 @@ def test_reaper_reports_non_lease_failures(tmp_path):
                         resources={"all": ["pvc-x"]})
     ledger.save(entry)
     report = OrphanReaper(gateway, _identity(), ledger, _settings(),
+                          SeedBaselineStore(str(tmp_path)),
                           fence=_noop_fence()).reap(abandon=True, entry=entry)
     assert report.failed, "a non-Lease failure returns OrphanReport.failed"
 
@@ -280,3 +284,102 @@ def test_ledger_adopted_true_round_trips():
     entry = LedgerEntry(run="run-1", adopted=True)
     restored = LedgerEntry.from_json(entry.to_json())
     assert restored.adopted is True
+
+
+def _store_with_baseline(tmp_path, run="run-abc", session="sess"):
+    import io
+    from fabriek_kubernetes.workspace.archive import SeedArchive, SeedEntry
+    from fabriek_kubernetes.workspace.baseline import (
+        BaselineClaim, SeedBaselineStore)
+    store = SeedBaselineStore(str(tmp_path))
+    claim = BaselineClaim(
+        run=run, session=session, entry=run, namespace="fabriek",
+        cluster_id="cluster", settings_hash="hash", workspace="/ws",
+        pvc_name="pvc", pvc_uid="uid-1")
+    seed = SeedArchive(
+        stream=io.BytesIO(b"x"),
+        entries=(SeedEntry(path="a.py", kind="file", mode=0o644, size=1,
+                           sha256="b" * 64, link_target=""),),
+        sha256="a" * 64, size_bytes=1)
+    store.complete(seed, claim)
+    return store
+
+
+def test_reaper_clears_the_baseline_after_the_ledger(tmp_path):
+    from fabriek_kubernetes.recovery import OrphanReaper
+
+    gateway = FakeClusterGateway()
+    volume = _volume(gateway)
+    volume.ensure(0)
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = LedgerEntry(run="run-abc", session="sess", entry="run-abc",
+                        namespace="fabriek", pvc_name=volume.pvc_name,
+                        pvc_uid=volume.state.uid, export_completed=True,
+                        resources={"all": [volume.pvc_name]})
+    ledger.save(entry)
+    store = _store_with_baseline(tmp_path)
+    report = OrphanReaper(gateway, _identity(), ledger, _settings(), store,
+                          fence=_noop_fence()).reap(
+        abandon=False, entry=entry)
+    assert report.reaped
+    assert ledger.load("run-abc") is None
+    assert not store.has_run("run-abc")
+
+
+def test_reaper_reports_a_baseline_clear_failure_as_a_warning(tmp_path):
+    from fabriek_kubernetes.recovery import OrphanReaper
+
+    gateway = FakeClusterGateway()
+    volume = _volume(gateway)
+    volume.ensure(0)
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = LedgerEntry(run="run-abc", session="sess", entry="run-abc",
+                        namespace="fabriek", pvc_name=volume.pvc_name,
+                        pvc_uid=volume.state.uid, export_completed=True,
+                        resources={"all": [volume.pvc_name]})
+    ledger.save(entry)
+    store = _store_with_baseline(tmp_path)
+
+    def _fail(run):
+        raise OSError("disk full")
+
+    store.clear = _fail
+    report = OrphanReaper(gateway, _identity(), ledger, _settings(), store,
+                          fence=_noop_fence()).reap(
+        abandon=False, entry=entry)
+    assert report.warnings
+    assert ledger.load("run-abc") is None
+
+
+def test_reaper_refuses_a_recreated_pvc_uid(tmp_path):
+    from fabriek_kubernetes.recovery import OrphanReaper
+
+    gateway = FakeClusterGateway()
+    volume = _volume(gateway)
+    volume.ensure(0)
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = LedgerEntry(run="run-abc", session="sess", entry="run-abc",
+                        namespace="fabriek", pvc_name=volume.pvc_name,
+                        pvc_uid="a-different-uid", export_completed=True,
+                        resources={"all": [volume.pvc_name]})
+    ledger.save(entry)
+    report = OrphanReaper(gateway, _identity(), ledger, _settings(),
+                          SeedBaselineStore(str(tmp_path)),
+                          fence=_noop_fence()).reap(
+        abandon=False, entry=entry)
+    assert report.failed
+    assert gateway.get_pvc(volume.pvc_name, "fabriek") is not None
+
+
+def test_cleanup_refuses_a_recreated_pvc_uid():
+    gateway = FakeClusterGateway()
+    volume = _volume(gateway)
+    volume.ensure(0)
+    volume.mark_workspace_changed()
+    volume.record_export_completed()
+    volume.pvc_uid = "a-different-uid"
+    coordinator = CleanupCoordinator(gateway, _identity(), volume, _settings())
+    with pytest.raises(BackendCleanupError):
+        coordinator.execute(coordinator.plan(
+            export_completed=True, abandoned=False, workspace_unique=True))
+    assert gateway.get_pvc(volume.pvc_name, "fabriek") is not None

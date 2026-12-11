@@ -222,3 +222,73 @@ def test_workspace_retention_keep_preserves_the_run_resource_set(tmp_path):
     assert factory.current.get_pvc(pvc_name, "fabriek") is not None
     entry = RecoveryLedger(str(tmp_path)).load("run")
     assert entry is not None and entry.export_completed is False
+
+
+def test_session_constructs_the_baseline_store_from_state_dir(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory)
+    assert str(session._baselines._root).startswith(str(tmp_path))
+    asyncio.run(session.close())
+
+
+def test_prepare_writes_a_complete_seed_baseline(tmp_path):
+    from fabriek_kubernetes.workspace.baseline import (
+        BaselineStatus, SeedBaselineStore)
+
+    factory = _Factory()
+    session = _open(tmp_path, factory)
+    asyncio.run(session.prepare(_req(tmp_path)))
+    identity = session._resource_identity
+    status = SeedBaselineStore(str(tmp_path)).status(
+        identity.run, identity.session)
+    assert status is BaselineStatus.COMPLETE
+    asyncio.run(session.close())
+
+
+def test_close_clears_the_baseline_when_resources_are_deleted(tmp_path):
+    from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
+
+    factory = _Factory()
+    session = _open(tmp_path, factory)
+    asyncio.run(session.prepare(_req(tmp_path)))
+    identity = session._resource_identity
+    asyncio.run(session.close())
+    assert not SeedBaselineStore(str(tmp_path)).has_run(identity.run)
+
+
+def test_retention_keeps_the_baseline(tmp_path):
+    from fabriek_kubernetes.workspace.baseline import SeedBaselineStore
+
+    factory = _Factory()
+    workspace = tmp_path / "keep"
+    (workspace / "src").mkdir(parents=True)
+    (workspace / "src" / "app.py").write_text("initial\n")
+    provider = KubernetesBackendProvider(client_factory=factory)
+    session = provider.open(BackendOpenRequest(
+        run_id="keep", workspace=str(workspace), state_dir=str(tmp_path),
+        config=PluginConfig({
+            "kubeconfig_content": "clusters: []\ncontexts: []\n",
+            "namespace": "fabriek", "storage_class": "standard",
+            "image": _IMAGE, "transfer_image": _IMAGE,
+            "workspace_retention": "keep"}),
+        metadata={"workspace_policy": _policy()}))
+    asyncio.run(session.prepare(_req(tmp_path, "keep")))
+    identity = session._resource_identity
+    asyncio.run(session.close())
+    assert SeedBaselineStore(str(tmp_path)).has_run(identity.run)
+
+
+def test_persist_ledger_never_overwrites_a_durable_pvc_uid(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory)
+    asyncio.run(session.prepare(_req(tmp_path)))
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = ledger.load("run")
+    entry.pvc_uid = "durable-uid"
+    ledger.save(entry)
+    session._volume.pvc_uid = "stale-in-memory-uid"
+    session._persist_ledger()
+    reloaded = RecoveryLedger(str(tmp_path)).load("run")
+    assert reloaded.pvc_uid == "durable-uid"
+    session._volume.pvc_uid = session._volume.state.uid
+    asyncio.run(session.close())
