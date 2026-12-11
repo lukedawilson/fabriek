@@ -142,6 +142,15 @@ def _delete_one(entry: BaselineEntry, root_fd: int, workspace_real: str,
         if not _inside_state(entry.path, workspace_real, state_real):
             notes.append(PathNote(entry.path, SKIP_REASON))
             return False
+        if entry.kind == "symlink":
+            try:
+                target = safefs.readlink_at(base, parts[-1])
+            except OSError:
+                notes.append(PathNote(entry.path, "unreadable"))
+                return False
+            if target != entry.link_target:
+                notes.append(PathNote(entry.path, "retargeted"))
+                return False
         try:
             final = safefs.stat_at(base, parts[-1])
         except OSError:
@@ -152,6 +161,9 @@ def _delete_one(entry: BaselineEntry, root_fd: int, workspace_real: str,
             return False
         if entry.kind == "symlink" and not stat.S_ISLNK(final.st_mode):
             notes.append(PathNote(entry.path, "kind changed"))
+            return False
+        if not _same_identity(info, final):
+            notes.append(PathNote(entry.path, "modified"))
             return False
         try:
             safefs.unlink_at(base, parts[-1])
@@ -202,6 +214,19 @@ def _symlink_reason(base: int, name: str, info: os.stat_result,
     if target != entry.link_target:
         return "retargeted"
     return None
+
+
+def _same_identity(initial: os.stat_result,
+                   final: os.stat_result) -> bool:
+    """The object about to be unlinked is still the validated object."""
+    if (initial.st_dev, initial.st_ino) != (final.st_dev, final.st_ino):
+        return False
+    if (stat.S_IMODE(initial.st_mode) != stat.S_IMODE(final.st_mode)
+            or initial.st_size != final.st_size
+            or initial.st_mtime_ns != final.st_mtime_ns
+            or initial.st_ctime_ns != final.st_ctime_ns):
+        return False
+    return True
 
 
 def _deletable(path: str, workspace_real: str, state_real: str,

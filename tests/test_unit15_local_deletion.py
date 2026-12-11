@@ -361,6 +361,52 @@ def test_symlinked_ancestor_preserves_and_outside_target_is_untouched(
     assert os.path.islink(workspace / "d")
 
 
+def test_file_edited_after_the_digest_is_preserved(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("seed\n")
+    policy = _policy(tmp_path)
+    baseline = _seed_and_baseline(workspace, policy)
+    real_stat = safefs.stat_at
+    calls = {"n": 0}
+
+    def stat_at(dir_fd, name):
+        if name == "app.py":
+            calls["n"] += 1
+            if calls["n"] == 2:
+                (workspace / "app.py").write_text("edited after digest\n")
+        return real_stat(dir_fd, name)
+
+    monkeypatch.setattr(safefs, "stat_at", stat_at)
+    report = _apply(workspace, policy, _remote(workspace, policy), baseline)
+    assert report.deleted == 0
+    assert (workspace / "app.py").read_text() == "edited after digest\n"
+
+
+def test_symlink_retargeted_after_the_readlink_is_preserved(tmp_path,
+                                                            monkeypatch):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    os.symlink("a", workspace / "link")
+    policy = _policy(tmp_path)
+    baseline = _seed_and_baseline(workspace, policy)
+    real_stat = safefs.stat_at
+    calls = {"n": 0}
+
+    def stat_at(dir_fd, name):
+        if name == "link":
+            calls["n"] += 1
+            if calls["n"] == 2:
+                (workspace / "link").unlink()
+                os.symlink("b", workspace / "link")
+        return real_stat(dir_fd, name)
+
+    monkeypatch.setattr(safefs, "stat_at", stat_at)
+    report = _apply(workspace, policy, _remote(workspace, policy), baseline)
+    assert report.deleted == 0
+    assert os.readlink(workspace / "link") == "b"
+
+
 def test_final_stat_immediately_precedes_unlink(tmp_path, monkeypatch):
     workspace = tmp_path / "ws"
     workspace.mkdir()
