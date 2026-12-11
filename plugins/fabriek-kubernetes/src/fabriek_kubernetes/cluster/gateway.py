@@ -456,7 +456,8 @@ class RealClusterGateway:
             name=obj.metadata.name,
             namespace=obj.metadata.namespace,
             requested_size=spec.resources.requests.get("storage", ""),
-            bound_size=getattr(obj.status, "capacity", {}).get("storage"),
+            bound_size=(getattr(obj.status, "capacity", None)
+                        or {}).get("storage"),
             phase=obj.status.phase or "Pending",
             storage_class=spec.storage_class_name or "",
             uid=obj.metadata.uid or "",

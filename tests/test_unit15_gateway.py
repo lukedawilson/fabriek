@@ -34,6 +34,16 @@ def test_pvc_state_carries_uid_labels_and_annotations():
     assert pvc.annotations["fabriek.io/prepared"] == "1"
 
 
+def test_pvc_state_accepts_an_unbound_claim_with_no_capacity():
+    state = State()
+    claim = pvc_object(phase="Pending")
+    claim.status.capacity = None
+    state.pvcs["pvc"] = claim
+    pvc = _gateway(state).get_pvc("pvc", "fabriek")
+    assert pvc.phase == "Pending"
+    assert pvc.bound_size is None
+
+
 def test_list_pvcs_uses_the_selector():
     state = State()
     state.pvcs["a"] = pvc_object(name="a")
