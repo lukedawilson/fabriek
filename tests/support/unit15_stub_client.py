@@ -47,8 +47,9 @@ def config_map_object(name="cm", namespace="fabriek", data=None,
                       labels=None, resource_version="2"):
     return types.SimpleNamespace(
         metadata=types.SimpleNamespace(
-            name=name, namespace=namespace, data=data or {},
-            labels=labels or {}, resource_version=resource_version))
+            name=name, namespace=namespace,
+            labels=labels or {}, resource_version=resource_version),
+        data=data or {})
 
 
 class _PodLogResponse:
@@ -87,6 +88,10 @@ class State:
         self.pod_log_kwargs: dict = {}
         self.pod_log_stream_kwargs: dict = {}
         self.pod_log_closed = False
+        self.sent_bodies: dict[str, list] = {}
+
+    def record_body(self, name: str, body) -> None:
+        self.sent_bodies.setdefault(name, []).append(body)
 
     def maybe_raise(self, method: str) -> None:
         status = self.errors.get(method)
@@ -96,6 +101,51 @@ class State:
 
 def build(state: State):
     class _Core:
+        def create_namespaced_persistent_volume_claim(self, namespace,
+                                                      manifest):
+            state.maybe_raise("create_pvc")
+            state.record_body("create_pvc", manifest)
+            meta = manifest["metadata"]
+            spec = manifest["spec"]
+            return pvc_object(
+                name=meta["name"], namespace=namespace,
+                labels=meta.get("labels", {}),
+                annotations=meta.get("annotations", {}),
+                size=spec["resources"]["requests"]["storage"])
+
+        def create_namespaced_pod(self, namespace, manifest):
+            state.maybe_raise("create_pod")
+            state.record_body("create_pod", manifest)
+
+        def create_namespaced_config_map(self, namespace, manifest):
+            state.maybe_raise("create_config_map")
+            state.record_body("create_config_map", manifest)
+            meta = manifest["metadata"]
+            return config_map_object(
+                name=meta["name"], namespace=namespace,
+                data=manifest.get("data", {}),
+                labels=meta.get("labels", {}))
+
+        def replace_namespaced_config_map(self, name, namespace, manifest):
+            state.maybe_raise("replace_config_map")
+            state.record_body("replace_config_map", manifest)
+            return config_map_object(
+                name=name, namespace=namespace,
+                data=manifest.get("data", {}),
+                labels=manifest["metadata"].get("labels", {}))
+
+        def create_namespaced_secret(self, namespace, manifest):
+            state.maybe_raise("create_secret")
+            state.record_body("create_secret", manifest)
+
+        def create_namespaced_service(self, namespace, manifest):
+            state.maybe_raise("create_service")
+            state.record_body("create_service", manifest)
+
+        def replace_namespaced_service(self, name, namespace, manifest):
+            state.maybe_raise("replace_service")
+            state.record_body("replace_service", manifest)
+
         def read_namespaced_persistent_volume_claim(self, name, namespace):
             state.maybe_raise("get_pvc")
             return state.pvcs[name]
@@ -156,17 +206,35 @@ def build(state: State):
             state.maybe_raise("delete_service")
 
     class _Batch:
+        def create_namespaced_job(self, namespace, manifest):
+            state.maybe_raise("create_job")
+            state.record_body("create_job", manifest)
+
         def delete_namespaced_job(self, name, namespace, body=None):
             state.maybe_raise("delete_job")
 
-        def create_namespaced_job(self, namespace, manifest):
-            state.maybe_raise("create_job")
-
     class _Apps:
+        def create_namespaced_deployment(self, namespace, manifest):
+            state.maybe_raise("create_deployment")
+            state.record_body("create_deployment", manifest)
+
+        def replace_namespaced_deployment(self, name, namespace, manifest):
+            state.maybe_raise("replace_deployment")
+            state.record_body("replace_deployment", manifest)
+
         def delete_namespaced_deployment(self, name, namespace):
             state.maybe_raise("delete_deployment")
 
     class _Networking:
+        def create_namespaced_network_policy(self, namespace, manifest):
+            state.maybe_raise("create_network_policy")
+            state.record_body("create_network_policy", manifest)
+
+        def replace_namespaced_network_policy(self, name, namespace,
+                                              manifest):
+            state.maybe_raise("replace_network_policy")
+            state.record_body("replace_network_policy", manifest)
+
         def list_namespaced_network_policy(self, namespace,
                                            label_selector=None):
             state.maybe_raise("list_network_policies")
@@ -178,6 +246,7 @@ def build(state: State):
     class _Coordination:
         def create_namespaced_lease(self, namespace, manifest):
             state.maybe_raise("create_lease")
+            state.record_body("create_lease", manifest)
             return lease_object(
                 name=manifest["metadata"]["name"],
                 annotations=manifest["metadata"].get("annotations", {}))
@@ -188,6 +257,7 @@ def build(state: State):
 
         def replace_namespaced_lease(self, name, namespace, manifest):
             state.maybe_raise("update_lease")
+            state.record_body("replace_lease", manifest)
             return lease_object(
                 name=name,
                 annotations=manifest["metadata"].get("annotations", {}))

@@ -12,6 +12,7 @@ from fabriek_kubernetes.cluster.gateway import RealClusterGateway
 from tests.support.unit15_stub_client import (
     State,
     build,
+    config_map_object,
     lease_object,
     pvc_object,
 )
@@ -152,6 +153,109 @@ def test_read_pod_log_yields_a_final_line_without_a_newline():
     gateway = _gateway(stub)
     assert list(gateway.read_pod_log("pod", "fabriek")) == [
         "no newline at end"]
+
+
+def _manifest_settings():
+    from fabriek.plugin import PluginConfig
+    from fabriek_kubernetes.settings import SettingsResolver
+
+    image = "registry.example/step@sha256:" + "a" * 64
+    return SettingsResolver().resolve(PluginConfig({
+        "kubeconfig_content": "clusters: []", "namespace": "fabriek",
+        "storage_class": "standard", "image": image,
+        "transfer_image": image, "proxy_image": image}))
+
+
+def _manifest_identity():
+    from fabriek_kubernetes.identity import ResourceIdentity
+    return ResourceIdentity(run="run", session="sess", entry="run",
+                            namespace="fabriek")
+
+
+def _manifest_profile():
+    from fabriek_kubernetes.egress.profiles import (EgressProfile,
+                                                    EgressTarget)
+    return EgressProfile(name="work",
+                         targets=(EgressTarget("example.com", 443),),
+                         proxy_image="registry.example/proxy@sha256:"
+                         + "b" * 64,
+                         proxy_port=8080, digest="abc")
+
+
+def _assert_plain(value):
+    from collections.abc import Mapping
+
+    assert not isinstance(value, Mapping) or type(value) is dict, (
+        f"a non-dict mapping reached the client: {type(value)!r}")
+    if type(value) is dict:
+        for item in value.values():
+            _assert_plain(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _assert_plain(item)
+
+
+def _rendered_manifest_calls():
+    from fabriek_kubernetes.execution.jobs import JobSpec
+    from fabriek_kubernetes.manifests import ManifestRenderer
+
+    renderer = ManifestRenderer()
+    settings = _manifest_settings()
+    identity = _manifest_identity()
+    profile = _manifest_profile()
+    return [
+        ("create_pvc",
+         renderer.pvc(identity, settings, "1Gi"), "create_pvc"),
+        ("create_job",
+         renderer.job(identity, settings, JobSpec(
+             role="step", command="true", step="dev", execution=1)),
+         "create_job"),
+        ("create_pod",
+         renderer.pod(identity, settings, identity.name("pod"), "step"),
+         "create_pod"),
+        ("create_secret",
+         renderer.step_secret(identity, settings, 1, {"TOKEN": "value"}),
+         "create_secret"),
+        ("apply_config_map",
+         renderer.proxy_config_map(profile, settings, identity),
+         "create_config_map"),
+        ("apply_deployment",
+         renderer.proxy_deployment(profile, settings, identity),
+         "create_deployment"),
+        ("apply_service",
+         renderer.proxy_service(profile, settings, identity),
+         "create_service"),
+        ("apply_network_policy",
+         renderer.proxy_network_policy(profile, settings, identity),
+         "create_network_policy"),
+    ]
+
+
+@pytest.mark.parametrize("method,manifest,captured", _rendered_manifest_calls())
+def test_outgoing_manifests_are_plain_dicts(method, manifest, captured):
+    state = State()
+    gateway = _gateway(state)
+    getattr(gateway, method)(manifest)
+    bodies = state.sent_bodies[captured]
+    assert bodies, "the client method was not reached"
+    _assert_plain(bodies[-1])
+
+
+def test_patch_config_map_converts_nested_mapping_proxies():
+    from types import MappingProxyType
+
+    state = State()
+    state.config_maps["cm"] = config_map_object(name="cm")
+    gateway = _gateway(state)
+    patch = MappingProxyType({
+        "data": MappingProxyType({"state": "active"}),
+        "metadata": MappingProxyType({"labels": MappingProxyType(
+            {"fabriek.io/role": "run-reference"})}),
+    })
+    gateway.patch_config_map("cm", "fabriek", patch, "2")
+    body = state.patch_bodies[-1][1]
+    _assert_plain(body)
+    assert body["data"]["state"] == "active"
 
 
 def test_wait_for_container_started_returns_on_running():

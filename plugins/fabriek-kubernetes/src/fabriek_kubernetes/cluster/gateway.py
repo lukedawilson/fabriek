@@ -258,6 +258,22 @@ def _translate(exc: Exception) -> Exception:
         f"Kubernetes API call failed: {type(exc).__name__}")
 
 
+def _plain(value):
+    """Return a JSON-ready copy with every mapping as a plain ``dict``.
+
+    Manifest renderers return ``MappingProxyType`` wrappers. The pinned
+    Kubernetes client's ``sanitize_for_serialization`` only recognizes plain
+    dicts and generated models, so a wrapper is mistaken for a model and
+    rejected for missing ``openapi_types``. Convert at the client boundary so
+    the renderers stay immutable.
+    """
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
 _LOG_CHUNK_BYTES = 65536
 
 
@@ -425,6 +441,7 @@ class RealClusterGateway:
         return tuple(results)
 
     def create_pvc(self, manifest) -> PvcState:
+        manifest = _plain(manifest)
         try:
             obj = self._core.create_namespaced_persistent_volume_claim(
                 manifest["metadata"]["namespace"], manifest)
@@ -508,6 +525,7 @@ class RealClusterGateway:
         )
 
     def create_job(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._batch.create_namespaced_job(
                 manifest["metadata"]["namespace"], manifest)
@@ -555,6 +573,7 @@ class RealClusterGateway:
             raise _translate(exc) from exc
 
     def create_pod(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._core.create_namespaced_pod(
                 manifest["metadata"]["namespace"], manifest)
@@ -708,6 +727,7 @@ class RealClusterGateway:
                 pass
 
     def apply_network_policy(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._networking.create_namespaced_network_policy(
                 manifest["metadata"]["namespace"], manifest)
@@ -738,6 +758,7 @@ class RealClusterGateway:
             raise _translate(exc) from exc
 
     def apply_config_map(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._core.create_namespaced_config_map(
                 manifest["metadata"]["namespace"], manifest)
@@ -765,7 +786,7 @@ class RealClusterGateway:
 
     def patch_config_map(self, name, namespace, patch, resource_version):
         body = {"metadata": {"resourceVersion": resource_version},
-                **dict(patch)}
+                **_plain(patch)}
         try:
             obj = self._core.patch_namespaced_config_map(name, namespace, body)
         except Exception as exc:
@@ -810,6 +831,7 @@ class RealClusterGateway:
         ) for obj in objs.items)
 
     def apply_service(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._core.create_namespaced_service(
                 manifest["metadata"]["namespace"], manifest)
@@ -822,6 +844,7 @@ class RealClusterGateway:
             raise _translate(exc) from exc
 
     def apply_deployment(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._apps.create_namespaced_deployment(
                 manifest["metadata"]["namespace"], manifest)
@@ -891,6 +914,7 @@ class RealClusterGateway:
             raise _translate(exc) from exc
 
     def create_secret(self, manifest) -> None:
+        manifest = _plain(manifest)
         try:
             self._core.create_namespaced_secret(
                 manifest["metadata"]["namespace"], manifest)
@@ -928,6 +952,7 @@ class RealClusterGateway:
         )
 
     def create_lease(self, manifest) -> LeaseState:
+        manifest = _plain(manifest)
         try:
             obj = self._coordination.create_namespaced_lease(
                 manifest["metadata"]["namespace"], manifest)
@@ -948,7 +973,7 @@ class RealClusterGateway:
         return self._lease_state(obj)
 
     def update_lease(self, name, namespace, manifest, resource_version):
-        manifest = dict(manifest)
+        manifest = _plain(manifest)
         manifest.setdefault("metadata", {})
         manifest["metadata"] = {**manifest["metadata"],
                                 "resourceVersion": resource_version}
