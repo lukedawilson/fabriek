@@ -460,12 +460,12 @@ def test_mode_only_change_is_a_write(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (workspace / "f").write_text("same")
-    os.chmod(workspace / "f", 0o644)
+    os.chmod(workspace / "f", 0o600)
     policy = _policy()
-    data = _tar([{"name": "f", "data": "same", "mode": 0o600}])
+    data = _tar([{"name": "f", "data": "same", "mode": 0o400}])
     report = _apply(workspace, policy, data)
     assert report.wrote == 1
-    assert stat.S_IMODE((workspace / "f").stat().st_mode) == 0o600
+    assert stat.S_IMODE((workspace / "f").stat().st_mode) == 0o400
 
 
 def test_unreadable_target_is_rewritten_every_export(tmp_path):
