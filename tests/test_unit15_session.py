@@ -444,6 +444,33 @@ def test_execute_waits_for_a_pending_step_pod_before_pumping_logs(tmp_path):
     _dispose(session)
 
 
+def test_find_pod_propagates_a_listing_failure():
+    from fabriek.plugin import BackendAuthenticationError
+    from fabriek_kubernetes.execution.jobs import JobSpec, StepJobRunner
+    from fabriek_kubernetes.execution.logs import LogStreamer
+    from fabriek_kubernetes.identity import ResourceIdentity
+    from fabriek_kubernetes.manifests import ManifestRenderer
+    from fabriek_kubernetes.settings import SettingsResolver
+    from fabriek_kubernetes.workspace.volume import RunVolume
+
+    class _ListFails(FakeClusterGateway):
+        def list_pods(self, namespace, selector):
+            raise BackendAuthenticationError("the supplied credentials expired")
+
+    settings = SettingsResolver().resolve(PluginConfig({
+        "kubeconfig_content": "clusters: []", "namespace": "fabriek",
+        "storage_class": "standard", "image": _IMAGE,
+        "transfer_image": _IMAGE}))
+    identity = ResourceIdentity(run="r", session="s", entry="r",
+                                namespace="fabriek")
+    gateway = _ListFails()
+    volume = RunVolume(gateway, settings, identity, ManifestRenderer())
+    runner = StepJobRunner(gateway, settings, identity, volume, LogStreamer())
+    with pytest.raises(BackendAuthenticationError):
+        runner._find_pod(JobSpec(role="step", command="true", step="dev",
+                                 execution=1))
+
+
 def test_find_pod_selects_the_current_execution():
     from fabriek_kubernetes.execution.jobs import JobSpec, StepJobRunner
     from fabriek_kubernetes.execution.logs import LogStreamer

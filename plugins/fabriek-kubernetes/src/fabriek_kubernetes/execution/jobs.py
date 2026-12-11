@@ -305,11 +305,8 @@ class StepJobRunner:
         selector = self._identity.selector(role=spec.role)
         if spec.execution:
             selector += f",fabriek.io/execution={spec.execution}"
-        try:
-            pods = self._gateway.list_pods(
-                self._identity.namespace, selector)
-        except Exception:
-            return None
+        pods = self._gateway.list_pods(
+            self._identity.namespace, selector)
         started = [pod for pod in pods if _pod_started(pod)]
         return started[-1].name if started else None
 
