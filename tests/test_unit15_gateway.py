@@ -44,6 +44,20 @@ def test_pvc_state_accepts_an_unbound_claim_with_no_capacity():
     assert pvc.bound_size is None
 
 
+def test_permission_checks_set_the_configured_namespace():
+    from fabriek_kubernetes.cluster.gateway import PermissionCheck
+
+    state = State()
+    gateway = _gateway(state)
+    results = gateway.check_permissions([
+        PermissionCheck("create", "", "pods", namespace="fabriek")])
+    assert results[0].allowed is True
+    attributes = state.access_reviews[0].spec.resource_attributes
+    assert attributes.namespace == "fabriek"
+    assert attributes.verb == "create"
+    assert attributes.resource == "pods"
+
+
 def test_list_pvcs_uses_the_selector():
     state = State()
     state.pvcs["a"] = pvc_object(name="a")

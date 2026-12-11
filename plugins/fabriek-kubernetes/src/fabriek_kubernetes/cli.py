@@ -186,25 +186,28 @@ class OperatorCli:
             report("storage-class", False, str(exc))
         try:
             from .cluster.gateway import PermissionCheck
+
+            def check(verb: str, group: str, resource: str):
+                return PermissionCheck(verb, group, resource,
+                                       namespace=settings.namespace)
+
             checks = [
-                PermissionCheck("create", "batch", "jobs"),
-                PermissionCheck("create", "", "pods"),
-                PermissionCheck("create", "", "persistentvolumeclaims"),
-                PermissionCheck("create", "networking.k8s.io",
-                               "networkpolicies"),
-                PermissionCheck("update", "networking.k8s.io",
-                               "networkpolicies"),
-                PermissionCheck("create", "", "secrets"),
-                PermissionCheck("create", "coordination.k8s.io", "leases"),
-                PermissionCheck("create", "", "configmaps"),
-                PermissionCheck("update", "", "configmaps"),
-                PermissionCheck("create", "", "services"),
-                PermissionCheck("update", "", "services"),
-                PermissionCheck("create", "apps", "deployments"),
-                PermissionCheck("update", "apps", "deployments"),
-                PermissionCheck("delete", "apps", "deployments"),
-                PermissionCheck("get", "", "pods/log"),
-                PermissionCheck("create", "", "pods/exec"),
+                check("create", "batch", "jobs"),
+                check("create", "", "pods"),
+                check("create", "", "persistentvolumeclaims"),
+                check("create", "networking.k8s.io", "networkpolicies"),
+                check("update", "networking.k8s.io", "networkpolicies"),
+                check("create", "", "secrets"),
+                check("create", "coordination.k8s.io", "leases"),
+                check("create", "", "configmaps"),
+                check("update", "", "configmaps"),
+                check("create", "", "services"),
+                check("update", "", "services"),
+                check("create", "apps", "deployments"),
+                check("update", "apps", "deployments"),
+                check("delete", "apps", "deployments"),
+                check("get", "", "pods/log"),
+                check("create", "", "pods/exec"),
             ]
             results = gateway.check_permissions(checks)
             denied = [f"{result.check.group or 'core'}/"

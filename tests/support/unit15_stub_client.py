@@ -61,6 +61,7 @@ class State:
         self.calls: list[tuple] = []
         self.patch_bodies: list[tuple] = []
         self.delete_bodies: list[tuple] = []
+        self.access_reviews: list = []
 
     def maybe_raise(self, method: str) -> None:
         status = self.errors.get(method)
@@ -177,11 +178,32 @@ def build(state: State):
             self.propagation_policy = propagation_policy
             self.preconditions = preconditions
 
+    class _ResourceAttributes:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class _SelfSubjectAccessReviewSpec:
+        def __init__(self, resource_attributes=None):
+            self.resource_attributes = resource_attributes
+
+    class _SelfSubjectAccessReview:
+        def __init__(self, spec=None):
+            self.spec = spec
+
+    class _Auth:
+        def create_self_subject_access_review(self, body):
+            state.access_reviews.append(body)
+            return types.SimpleNamespace(
+                status=types.SimpleNamespace(allowed=True, reason="ok"))
+
     module = types.SimpleNamespace(
         CoreV1Api=_Core, BatchV1Api=_Batch, NetworkingV1Api=_Networking,
         AppsV1Api=_Apps,
-        CoordinationV1Api=_Coordination, AuthorizationV1Api=type(
-            "_Auth", (), {}), StorageV1Api=type("_Storage", (), {}),
+        CoordinationV1Api=_Coordination, AuthorizationV1Api=_Auth,
+        StorageV1Api=type("_Storage", (), {}),
         VersionApi=_Version, V1Preconditions=_Preconditions,
-        V1DeleteOptions=_DeleteOptions)
+        V1DeleteOptions=_DeleteOptions,
+        V1SelfSubjectAccessReview=_SelfSubjectAccessReview,
+        V1SelfSubjectAccessReviewSpec=_SelfSubjectAccessReviewSpec,
+        V1ResourceAttributes=_ResourceAttributes)
     return module

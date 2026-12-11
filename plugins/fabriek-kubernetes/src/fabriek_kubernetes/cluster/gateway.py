@@ -115,6 +115,7 @@ class PermissionCheck:
     group: str
     resource: str
     name: str | None = None
+    namespace: str | None = None
 
 
 @dataclass(frozen=True)
@@ -374,7 +375,8 @@ class RealClusterGateway:
                     spec=self._client.V1SelfSubjectAccessReviewSpec(
                         resource_attributes=self._client.V1ResourceAttributes(
                             verb=check.verb, group=check.group,
-                            resource=check.resource, name=check.name)))
+                            resource=check.resource, name=check.name,
+                            namespace=check.namespace)))
                 review = self._auth.create_self_subject_access_review(body)
                 allowed = bool(review.status.allowed)
                 results.append(PermissionResult(check, allowed,

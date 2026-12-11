@@ -485,6 +485,9 @@ def test_doctor_checks_and_prints_every_required_verb(tmp_path, capsys):
     cli = OperatorCli(gateway_factory=_Factory(gateway))
     code = cli.main(["--config", _config_file(tmp_path), "doctor"])
     out = capsys.readouterr().out
+    assert gateway.permission_checks
+    assert {check.namespace for check in gateway.permission_checks} == {
+        "fabriek"}
     checks = {(check.verb, check.group, check.resource)
               for check in gateway.permission_checks}
     required = {
