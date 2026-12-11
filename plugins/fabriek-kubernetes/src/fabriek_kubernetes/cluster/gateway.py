@@ -8,6 +8,7 @@ gateway can be used without it installed.
 
 from __future__ import annotations
 
+import codecs
 import io
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -255,6 +256,41 @@ def _translate(exc: Exception) -> Exception:
         return BackendTimeoutError("Kubernetes API timed out")
     return BackendExecutionError(
         f"Kubernetes API call failed: {type(exc).__name__}")
+
+
+_LOG_CHUNK_BYTES = 65536
+
+
+def _pod_log_lines(response: object) -> Iterator[str]:
+    """Frame an urllib3 byte stream into decoded text lines.
+
+    ``read_namespaced_pod_log(_preload_content=False)`` returns an urllib3
+    ``HTTPResponse``; its ``stream`` accepts ``amt``/``decode_content`` and
+    yields bytes. Decode incrementally so a multibyte character split across
+    chunks is never corrupted, and hold back a partial line until its newline
+    arrives.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    pending = ""
+    try:
+        for chunk in response.stream(amt=_LOG_CHUNK_BYTES):
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8")
+            pending += decoder.decode(chunk)
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                yield line
+        pending += decoder.decode(b"", final=True)
+        if pending:
+            yield pending
+    finally:
+        close = getattr(response, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:  # pragma: no cover - defensive
+                pass
+
 
 
 def build_real_gateway(credentials: ClusterCredentials) -> "RealClusterGateway":
@@ -570,12 +606,12 @@ class RealClusterGateway:
     def read_pod_log(self, name, namespace, *, container=None, follow=True,
                      tail_lines=None):
         try:
-            return self._core.read_namespaced_pod_log(
+            response = self._core.read_namespaced_pod_log(
                 name, namespace, container=container, follow=follow,
-                tail_lines=tail_lines, _preload_content=False).stream(
-                    decode_unicode=True)
+                tail_lines=tail_lines, _preload_content=False)
         except Exception as exc:
             raise _translate(exc) from exc
+        return _pod_log_lines(response)
 
     def wait_for_container_started(self, pod, namespace, *, container,
                                    timeout):

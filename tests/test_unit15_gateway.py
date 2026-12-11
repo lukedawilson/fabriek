@@ -131,6 +131,29 @@ def test_pod_state_maps_running_to_container_status():
     assert state.container_statuses[0].running is False
 
 
+def test_read_pod_log_uses_the_byte_stream_and_frames_text_lines():
+    stub = State()
+    encoded = "third \u00e9".encode("utf-8")
+    stub.pod_log_chunks = [
+        b"part", b"ial", b" line\nsecond", b" line\n",
+        encoded[:1], encoded[1:], b"\n",
+    ]
+    gateway = _gateway(stub)
+    lines = list(gateway.read_pod_log("pod", "fabriek"))
+    assert lines == ["partial line", "second line", "third \u00e9"]
+    assert stub.pod_log_kwargs.get("_preload_content") is False
+    assert "decode_unicode" not in stub.pod_log_stream_kwargs
+    assert stub.pod_log_closed is True
+
+
+def test_read_pod_log_yields_a_final_line_without_a_newline():
+    stub = State()
+    stub.pod_log_chunks = [b"no newline at end"]
+    gateway = _gateway(stub)
+    assert list(gateway.read_pod_log("pod", "fabriek")) == [
+        "no newline at end"]
+
+
 def test_wait_for_container_started_returns_on_running():
     stub = State()
     stub.pods["pod"] = _pod(running=True)

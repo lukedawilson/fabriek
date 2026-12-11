@@ -51,6 +51,27 @@ def config_map_object(name="cm", namespace="fabriek", data=None,
             labels=labels or {}, resource_version=resource_version))
 
 
+class _PodLogResponse:
+    """Stand in for the urllib3 HTTPResponse the client returns for logs.
+
+    Its ``stream`` signature matches urllib3 (``amt`` and ``decode_content``
+    only), so passing an unsupported keyword fails exactly as it does against
+    a real cluster.
+    """
+
+    def __init__(self, state: "State", chunks) -> None:
+        self._state = state
+        self._chunks = list(chunks)
+
+    def stream(self, amt=None, decode_content=None):
+        self._state.pod_log_stream_kwargs = {
+            "amt": amt, "decode_content": decode_content}
+        yield from self._chunks
+
+    def close(self) -> None:
+        self._state.pod_log_closed = True
+
+
 class State:
     def __init__(self):
         self.errors: dict[str, int] = {}
@@ -62,6 +83,10 @@ class State:
         self.patch_bodies: list[tuple] = []
         self.delete_bodies: list[tuple] = []
         self.access_reviews: list = []
+        self.pod_log_chunks: list = []
+        self.pod_log_kwargs: dict = {}
+        self.pod_log_stream_kwargs: dict = {}
+        self.pod_log_closed = False
 
     def maybe_raise(self, method: str) -> None:
         status = self.errors.get(method)
@@ -118,6 +143,11 @@ def build(state: State):
         def read_namespaced_pod(self, name, namespace):
             state.maybe_raise("get_pod")
             return state.pods.get(name)
+
+        def read_namespaced_pod_log(self, name, namespace, **kwargs):
+            state.maybe_raise("read_pod_log")
+            state.pod_log_kwargs = dict(kwargs)
+            return _PodLogResponse(state, state.pod_log_chunks)
 
         def connect_get_namespaced_pod_exec(self, *args, **kwargs):
             return None
