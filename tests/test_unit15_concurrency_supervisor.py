@@ -88,6 +88,12 @@ def test_lost_lease_stops_the_reference_heartbeat():
         deadline = time.monotonic() + 2.0
         while not lease_lost.is_set() and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            thread = supervisor.reference_heartbeat._thread
+            if thread is None or not thread.is_alive():
+                break
+            await asyncio.sleep(0.01)
         thread = supervisor.reference_heartbeat._thread
         stopped = thread is None or not thread.is_alive()
         supervisor.stop()
