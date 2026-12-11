@@ -270,6 +270,31 @@ def test_execute_fence_failure_after_job_preserves_the_active_job(tmp_path):
     _dispose(session)
 
 
+def test_prepare_after_export_keeps_the_live_claim(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="reexport")
+    workspace = str(tmp_path / "reexport")
+    asyncio_run(session.prepare(PrepareRequest(
+        workspace=workspace, state_dir=str(tmp_path))))
+    asyncio_run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    factory.current.export_archive = _tar({"src/app.py": "updated\n"})
+    report = asyncio_run(session.export(_ExportRequest()))
+    assert report.exported is True
+    pvc_name = list(factory.current.pvcs)[0]
+
+    again = asyncio_run(session.prepare(PrepareRequest(
+        workspace=workspace, state_dir=str(tmp_path))))
+    assert again.root == workspace
+    assert factory.current.get_pvc(pvc_name, "fabriek") is not None, (
+        "a repeated prepare must not reap the session's own exported claim")
+    result = asyncio_run(session.execute(ExecutionRequest(
+        command="printf again", step="dev")))
+    assert result.exit_code == 0
+    assert result.stdout == "again"
+    _dispose(session)
+
+
 def test_export_fence_failure_does_not_record_completion(tmp_path):
     from fabriek_kubernetes.errors import LeaseLostError
     from fabriek_kubernetes.recovery import RecoveryLedger

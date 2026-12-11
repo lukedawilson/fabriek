@@ -334,6 +334,11 @@ class KubernetesBackendSession:
 
     def _prepare_locked(self, request: PrepareRequest,
                         acquired) -> PreparedWorkspace:
+        if (self._prepared and self._prepared_workspace is not None
+                and self._prepared_epoch == acquired.epoch):
+            # A repeated prepare under the same Lease epoch must not recover
+            # or reap this live session's own claim, even after its export.
+            return self._prepared_workspace
         identity = self._identity
         prior = self._ledger.load_verified(
             identity.run, self._cluster_id, self._settings_hash)
@@ -376,9 +381,6 @@ class KubernetesBackendSession:
         if job_adopt or claim_adopt:
             self._supervisor.start_lease_heartbeat()
             self._fence()
-        if (self._prepared and self._prepared_workspace is not None
-                and self._prepared_epoch == acquired.epoch):
-            return self._prepared_workspace
         workspace = request.workspace or self._workspace
         if job_adopt and prior is not None:
             self._ensure_profile_and_policy()
