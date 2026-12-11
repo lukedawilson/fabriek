@@ -14,6 +14,7 @@ from fabriek.plugin import BackendExecutionError
 from ..errors import ReferenceConflictError
 
 from ..cluster.gateway import ClusterGateway
+from ..identity import normalize
 from ..settings import LeaseSettings
 from .keys import RunKey
 from .state import RunReferenceState, transition
@@ -35,8 +36,8 @@ class RunReferenceStore:
     def _labels(self) -> dict:
         return {
             "fabriek.io/role": "run-reference",
-            "fabriek.io/run": self.key.run_id,
-            "fabriek.io/session": self.session_id,
+            "fabriek.io/run": normalize(self.key.run_id),
+            "fabriek.io/session": normalize(self.session_id),
             "fabriek.io/profile": self.profile_label,
         }
 

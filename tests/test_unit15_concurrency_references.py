@@ -25,6 +25,25 @@ def _store(gateway, generation="g1"):
         profile_label="work", profile_generation=generation)
 
 
+def test_labels_are_normalized_while_data_keeps_the_raw_ids():
+    from fabriek_kubernetes.identity import normalize
+
+    gateway = FakeClusterGateway()
+    run_id = "run with spaces " + "x" * 80
+    session_id = "session with spaces " + "y" * 80
+    store = RunReferenceStore(
+        gateway, RunKey("c", "fabriek", run_id), session_id, "owner-1",
+        LeaseSettings(), profile_label="work", profile_generation="g1")
+    store.publish()
+    state = gateway.get_config_map(store._name(), "fabriek")
+    assert state.data["runId"] == run_id
+    assert state.data["sessionId"] == session_id
+    assert state.labels["fabriek.io/run"] == normalize(run_id)
+    assert state.labels["fabriek.io/session"] == normalize(session_id)
+    assert len(state.labels["fabriek.io/run"]) <= 63
+    assert len(state.labels["fabriek.io/session"]) <= 63
+
+
 def test_lifecycle_and_transitions():
     gateway = FakeClusterGateway()
     store = _store(gateway)
