@@ -22,6 +22,7 @@ _METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal",
                    "metadata", "instance-data"}
 _CLUSTER_SUFFIXES = (".svc", ".svc.cluster.local", ".cluster.local")
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+_NUMERIC_HOST_PART_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)$")
 _RESERVED_POLICIES = frozenset({"browser"})
 
 
@@ -52,6 +53,7 @@ class EgressProfile:
     def render_policy(self) -> dict:
         return {
             "class": "allowlist",
+            "public_addresses_only": True,
             "targets": [
                 {"host": target.host, "port": target.port}
                 for target in self.targets
@@ -84,6 +86,9 @@ def _reject(host: str) -> None:
     if lowered == "localhost" or lowered.endswith(".localhost"):
         raise BackendConfigurationError(
             f"egress target loopback name is forbidden: {host!r}")
+    if _alternate_numeric_ipv4(lowered):
+        raise BackendConfigurationError(
+            f"egress target alternate numeric address is forbidden: {host!r}")
     try:
         address = ipaddress.ip_address(lowered)
     except ValueError:
@@ -103,6 +108,24 @@ def _reject(host: str) -> None:
         if address in ipaddress.ip_network("2001::/32"):
             raise BackendConfigurationError(
                 f"egress target Teredo range is forbidden: {host!r}")
+
+
+def _alternate_numeric_ipv4(host: str) -> bool:
+    """True for numeric IPv4 spellings that ``ipaddress`` does not parse.
+
+    ``inet_aton`` and the resolver accept forms such as ``2130706433``,
+    ``0xA9FEA9FE``, ``127.1``, and ``0177.0.0.1`` as IPv4 addresses, but
+    ``ipaddress.ip_address`` rejects them, so they would otherwise pass as
+    hostnames and bypass the forbidden-range check.
+    """
+    parts = host.split(".")
+    if not all(_NUMERIC_HOST_PART_RE.match(part) for part in parts):
+        return False
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return True
+    return False
 
 
 def _parse_target(value: object) -> EgressTarget:

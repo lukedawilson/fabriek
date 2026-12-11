@@ -92,6 +92,28 @@ def test_unmatched_connect_denied_and_logged(proxy):
                for e in proxy.events)
 
 
+@pytest.mark.parametrize("host", ["localhost", "2130706433"])
+def test_public_only_policy_refuses_a_non_public_resolved_address(
+        host, target_server):
+    """The proxy validates the resolved dial address when the policy asks for
+    public addresses only, so a name that resolves to loopback (including an
+    alternate numeric IPv4 form) is refused before it is dialed."""
+    policy = EgressPolicy(targets=(TargetEntry(host=host),),
+                          public_addresses_only=True)
+    p = EgressProxy(policy=policy)
+    p.start()
+    try:
+        req = (f"GET http://{host}:{target_server}/ HTTP/1.1\r\n"
+               f"Host: {host}\r\n\r\n").encode()
+        resp = _send_raw(p._port, req)
+        assert b"502" in resp
+        assert b"hello-from-target" not in resp
+    finally:
+        p.stop()
+
+
+
+
 def test_connect_port_constraint_matches_exact_port():
     """BR-6: a port-constrained entry must match the exact connection it
     allows. The proxy passes the full host:port through to match_target."""

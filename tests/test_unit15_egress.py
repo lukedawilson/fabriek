@@ -40,6 +40,7 @@ def test_valid_profile_and_stable_digest():
     "169.254.169.254", "64:ff9b::1", "2002::1", "2001::1",
     "svc.cluster.local", "kubernetes.default.svc",
     "10.1.2.3", "192.168.1.10", "172.16.5.4", "localhost",
+    "2130706433", "0xA9FEA9FE", "0x7f.0.0.1", "127.1", "0177.0.0.1",
 ])
 def test_unsafe_targets_rejected(target):
     with pytest.raises(BackendConfigurationError):

@@ -46,12 +46,14 @@ def test_config_map_uses_the_core_policy_shape_and_round_trips():
     data = json.loads(config_map["data"]["policy.json"])
     assert data == {
         "class": "allowlist",
+        "public_addresses_only": True,
         "targets": [
             {"host": "example.com", "port": 443},
             {"host": "api.example.com", "port": None},
         ],
     }
     policy = policy_from_json(config_map["data"]["policy.json"])
+    assert policy.public_addresses_only is True
     assert [(t.host, t.port) for t in policy.targets] == [
         ("example.com", 443), ("api.example.com", None)]
 

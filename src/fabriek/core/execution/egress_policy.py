@@ -41,10 +41,13 @@ class TargetEntry:
 class EgressPolicy:
     """The resolved egress policy: an expanded target set plus its class.
     ``browser`` (broad-but-logged) allows everything; ``allowlist`` denies
-    everything not named (BR-6.2)."""
+    everything not named (BR-6.2). ``public_addresses_only`` additionally
+    makes the proxy refuse a dial whose resolved address is loopback,
+    link-local, private, or otherwise reserved."""
 
     targets: tuple[TargetEntry, ...] = ()
     policy_class: str = ALLOWLIST
+    public_addresses_only: bool = False
 
     def to_spec(self) -> EgressSpec:
         from fabriek.core.config import EgressSpec
