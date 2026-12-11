@@ -160,7 +160,7 @@ def test_canonical_member_is_idempotent_and_relative(segments):
 
 def test_build_seed_carries_typed_entries_and_exact_digests(tmp_path):
     (tmp_path / "file.txt").write_text("payload\n")
-    os.chmod(tmp_path / "file.txt", 0o640)
+    os.chmod(tmp_path / "file.txt", 0o600)
     os.symlink("file.txt", tmp_path / "link")
     policy = _policy()
     plan = WorkspaceArchive().plan_local(str(tmp_path), policy)
@@ -168,7 +168,7 @@ def test_build_seed_carries_typed_entries_and_exact_digests(tmp_path):
     by_path = {entry.path: entry for entry in seed.entries}
     regular = by_path["file.txt"]
     assert regular.kind == "file"
-    assert regular.mode == 0o640
+    assert regular.mode == 0o600
     assert regular.size == len(b"payload\n")
     assert regular.sha256
     assert regular.link_target == ""
