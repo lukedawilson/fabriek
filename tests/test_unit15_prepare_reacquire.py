@@ -11,6 +11,7 @@ import pytest
 from fabriek.plugin import (
     BackendConfigurationError,
     BackendOpenRequest,
+    ExecutionRequest,
     PluginConfig,
     PrepareRequest,
 )
@@ -144,6 +145,27 @@ def test_lost_lease_reacquire_uses_a_new_holder_and_rebuilds_supervisor(
     assert factory.current.seeded == seeded, "reacquire never re-seeds"
     assert len(factory.current.leases) == 1
     asyncio.run(session.close())
+
+
+def test_lost_lease_reacquire_restores_the_claim_preservation_state(tmp_path):
+    factory = _Factory()
+    session = _open(tmp_path, factory)
+    asyncio.run(session.prepare(_req(tmp_path)))
+    asyncio.run(session.execute(ExecutionRequest(
+        command="printf hi", step="dev")))
+    assert session._volume.job_started is True
+    assert session._volume.workspace_may_be_unique is True
+    session._lease_lost.set()
+    asyncio.run(session.prepare(_req(tmp_path)))
+    assert session._volume.job_started is True, (
+        "same-identity rebinding must keep the prior Job-start flag")
+    assert session._volume.workspace_may_be_unique is True, (
+        "same-identity rebinding must keep the unique-workspace flag")
+    pvc_name = next(iter(factory.current.pvcs))
+    asyncio.run(session.close())
+    assert factory.current.get_pvc(pvc_name, "fabriek") is not None, (
+        "an unexported workspace must be preserved after a lost-Lease "
+        "reacquire")
 
 
 def test_repeated_prepare_starts_only_one_lease_heartbeat(tmp_path):

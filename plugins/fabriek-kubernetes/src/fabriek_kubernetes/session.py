@@ -313,6 +313,12 @@ class KubernetesBackendSession:
         except Exception:
             pass
         identity = self._resource_identity
+        preserved = (
+            self._volume.job_started,
+            self._volume.workspace_may_be_unique,
+            self._volume.export_completed,
+            self._volume.abandoned,
+        )
         self._holder = new_holder("run")
         self._lease_lost = threading.Event()
         self._reference_lost = threading.Event()
@@ -330,6 +336,12 @@ class KubernetesBackendSession:
         self._adopted = False
         self._reference_published = False
         self._bind_claim(identity)
+        # The claim identity did not change, so _prepare_locked will not call
+        # _adopt_prior. Carry the in-memory preservation state across the
+        # rebuilt RunVolume or close would treat the unexported claim as safe
+        # to delete.
+        (self._volume.job_started, self._volume.workspace_may_be_unique,
+         self._volume.export_completed, self._volume.abandoned) = preserved
         self._bind_supervisor(self._queue)
 
     def _prepare_locked(self, request: PrepareRequest,
