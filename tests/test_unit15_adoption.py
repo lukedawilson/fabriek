@@ -141,6 +141,24 @@ def test_adoption_reuses_claim_skips_seed_and_attaches_job(tmp_path):
     assert factory.current.get_pvc(entry.pvc_name, "fabriek") is None
 
 
+def test_export_refuses_an_adopted_job_that_is_still_active(tmp_path):
+    factory = _Factory()
+    _entry, job_name = _stage_crashed_attempt(tmp_path, factory,
+                                              command="sleep 30")
+    session_b = _open(tmp_path, factory)
+    asyncio.run(session_b.prepare(_req(tmp_path)))
+    with pytest.raises(BackendExecutionError) as exc:
+        asyncio.run(session_b.export(_ExportRequest()))
+    assert job_name in str(exc.value)
+    assert "moving workspace" in str(exc.value)
+    saved = RecoveryLedger(str(tmp_path)).load("run")
+    assert saved is not None and saved.export_completed is False
+    assert (tmp_path / "run" / "src" / "app.py").read_text() == "initial\n"
+    factory.current.jobs[job_name].terminate()
+    factory.current.delete_job(job_name, "fabriek")
+    asyncio.run(session_b.close())
+
+
 def test_rebound_claim_restores_the_execution_high_water_mark(tmp_path):
     factory = _Factory()
     session_a = _open(tmp_path, factory)

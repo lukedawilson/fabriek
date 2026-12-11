@@ -159,6 +159,28 @@ def test_uncertain_job_create_retains_intent_and_blocks_cleanup(tmp_path):
     factory.current.delete_job(job_name, "fabriek")
 
 
+def test_export_refuses_a_leftover_running_pod(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import ContainerStatus, PodState
+    from fabriek_kubernetes.recovery import RecoveryLedger
+
+    factory = _Factory()
+    session = _open(tmp_path, factory, name="writerpod")
+    _prepare(session, "writerpod")
+    identity = session._resource_identity
+    factory.current.pods["leftover-pod"] = PodState(
+        name="leftover-pod", namespace="fabriek", phase="Running",
+        container_statuses=(ContainerStatus(name="step", running=True),))
+    factory.current.pod_labels["leftover-pod"] = dict(
+        identity.labels("step", step="dev", execution=1))
+    with pytest.raises(BackendExecutionError) as exc:
+        asyncio_run(session.export(_ExportRequest()))
+    assert "leftover-pod" in str(exc.value)
+    assert "moving workspace" in str(exc.value)
+    entry = RecoveryLedger(str(tmp_path)).load("writerpod")
+    assert entry is not None and entry.export_completed is False
+    _dispose(session)
+
+
 def test_execution_env_values_are_redacted_from_the_log_stream(tmp_path):
     factory = _Factory()
     session = _open(tmp_path, factory, name="redact")

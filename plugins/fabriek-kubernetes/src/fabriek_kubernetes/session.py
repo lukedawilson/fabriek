@@ -785,6 +785,27 @@ class KubernetesBackendSession:
         return tuple(MountDeclaration(path=path, mode="rw")
                      for path in request.mounts)
 
+    def _workspace_writers(self) -> tuple[str, ...]:
+        """Name every Job or pod that may still be writing the claim.
+
+        ``_executing`` only covers this process's in-flight execute. An
+        adopted Job, or a cancelled Job whose pod has not terminated yet, can
+        still hold a writer while export would otherwise archive a moving
+        workspace and record completion.
+        """
+        identity = self._resource_identity
+        selector = identity.selector()
+        writers: list[str] = []
+        for job in self._gateway.list_jobs(identity.namespace, selector):
+            if job.active or (not job.succeeded and not job.failed):
+                writers.append(f"Job {job.name}")
+        for pod in self._gateway.list_pods(identity.namespace, selector):
+            running = any(status.running
+                          for status in pod.container_statuses)
+            if running or pod.phase not in ("Succeeded", "Failed"):
+                writers.append(f"Pod {pod.name}")
+        return tuple(writers)
+
     async def export(self, request: ExportRequest) -> ExportReport:
         if not self._prepared:
             return ExportReport(exported=False,
@@ -800,6 +821,11 @@ class KubernetesBackendSession:
             return ExportReport(exported=False,
                                 detail="no prepared remote workspace")
         self._fence()
+        writers = self._workspace_writers()
+        if writers:
+            raise BackendExecutionError(
+                "export ran while the workspace still had an active writer; "
+                "refusing to read a moving workspace: " + ", ".join(writers))
         self._logs.emit("export_started")
         identity = self._resource_identity
         entry = self._ledger.load(identity.run)
