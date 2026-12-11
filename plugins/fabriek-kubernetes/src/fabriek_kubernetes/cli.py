@@ -355,6 +355,13 @@ class OperatorCli:
             identity = ResourceIdentity(
                 run=entry.run, session=entry.session, entry=entry.entry,
                 namespace=entry.namespace)
+            active = [job.name for job in gateway.list_jobs(
+                entry.namespace, identity.selector()) if job.active]
+            if active:
+                print(f"FAIL: run {args.run!r} still has active Jobs "
+                      f"({', '.join(active)}); wait for them to finish "
+                      "before exporting a moving workspace")
+                return 1
             policy = WorkspacePolicyDecoder().from_document(
                 entry.policy or {}, entry.workspace)
             state_dir = self._state_dir(args)

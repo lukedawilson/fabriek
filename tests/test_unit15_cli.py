@@ -135,6 +135,39 @@ def test_workspace_export_then_deletes_preserved_resources(tmp_path, capsys):
     assert ledger.load("run-1") is None
 
 
+def test_export_refuses_while_a_matching_job_is_active(tmp_path, capsys):
+    gateway = FakeClusterGateway()
+    entry, _workspace, ledger = _seed_ledger(tmp_path, gateway)
+    identity = ResourceIdentity(run="run-1", session="sess-1",
+                                entry="run-1", namespace="fabriek")
+    labels = dict(identity.labels("step", step="dev", execution=1))
+    gateway.create_job({
+        "metadata": {"name": identity.name("step", step="dev",
+                                           execution=1),
+                     "namespace": "fabriek", "labels": labels},
+        "spec": {
+            "activeDeadlineSeconds": 30,
+            "template": {"metadata": {"labels": labels},
+                         "spec": {"containers": [
+                             {"args": ["-c", "sleep 5"]}]}},
+        },
+    })
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    try:
+        code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                         str(tmp_path / "state"), "workspace", "export",
+                         "--run", "run-1"])
+    finally:
+        for name in list(gateway.jobs):
+            gateway.delete_job(name, "fabriek")
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "active Job" in out
+    assert not gateway.called("exec_stream")
+    assert gateway.get_pvc(entry.pvc_name, "fabriek") is not None
+    assert ledger.load("run-1") is not None
+
+
 def test_workspace_abandon_deletes_without_export(tmp_path, capsys):
     gateway = FakeClusterGateway()
     entry, workspace, ledger = _seed_ledger(tmp_path, gateway)
