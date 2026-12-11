@@ -34,6 +34,19 @@ def test_values_are_redacted():
     assert "<redacted>" in event.message
 
 
+def test_redaction_order_puts_longer_values_first():
+    from fabriek_kubernetes.execution.logs import redaction_order
+
+    assert redaction_order(["abc", "abcdef"]) == ("abcdef", "abc")
+
+
+def test_overlapping_values_redact_the_longer_secret_whole():
+    streamer = LogStreamer()
+    streamer.redact(["abc", "abcdef"])
+    event = streamer.emit("token abcdef end")
+    assert event.message == "token <redacted> end"
+
+
 def test_failed_stream_raises_after_events():
     streamer = LogStreamer()
     streamer.emit("before failure")

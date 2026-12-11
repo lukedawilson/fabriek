@@ -15,6 +15,17 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from fabriek.plugin import LogEvent
 
 
+def redaction_order(values: Iterable[str]) -> tuple[str, ...]:
+    """Redaction values longest first.
+
+    A shorter secret can be a suffix or substring of a longer one. Redacting
+    the shorter value first would leave the unmatched remainder of the longer
+    value in the message, so longer values must be replaced first.
+    """
+    return tuple(sorted({value for value in values if value},
+                        key=lambda value: (-len(value), value)))
+
+
 class LogStreamer:
     def __init__(self, console=None) -> None:
         self._console = console
@@ -31,8 +42,8 @@ class LogStreamer:
                 self._redactions.add(str(value))
 
     def _scrub(self, message: str) -> str:
-        for secret in self._redactions:
-            if secret and secret in message:
+        for secret in redaction_order(self._redactions):
+            if secret in message:
                 message = message.replace(secret, "<redacted>")
         return message
 
