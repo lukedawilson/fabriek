@@ -1,6 +1,6 @@
 # Unit 15 local deletion reconciliation - Plan
 
-> **Status: APPROVED (apply after 097 and 098; assumptions review fixes applied)**
+> **Status: COMPLETED**
 
 **Goal:** After a safe export, delete a local seeded file or symlink only when a complete seed baseline matches the current claim, the validated remote inventory no longer contains the path, the path is inside a declared writable root, and the local object is unchanged since seeding. Preserve every local edit, new file, directory, FIFO, socket, device, excluded path, `.git` component, and state directory path. Run the whole pass under plan 097's run Lease and fence, and report every deletion, preservation, and skip.
 

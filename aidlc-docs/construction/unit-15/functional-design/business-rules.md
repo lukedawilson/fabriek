@@ -124,7 +124,8 @@ Where rules interact, the following precedence applies:
   currently `commit`. Export is not called after every step.
   (FR-15.20, FR-15.22)
 - **BR-WS-11** Export is idempotent. A repeated export with no workspace change
-  returns `ExportReport(exported=False)` with `written=0` and is not an error.
+  returns `ExportReport(exported=False)` with `wrote=0` and `deleted=0` and is
+  not an error.
   A mode-only change is a write. A target whose mode is unreadable (`0000` or
   `0111`) is rewritten on every export, a deliberate tested exception to
   idempotence, because its bytes cannot be compared without reading it.
@@ -167,6 +168,19 @@ Where rules interact, the following precedence applies:
   and a zero-byte or structurally invalid archive is an error, never an empty
   success. (FR-15.16, FR-15.20, NFR-15.7)
 
+- **BR-WS-19** Local export deletion is limited to a complete durable seed
+  baseline, a validated remote inventory, and unchanged seeded files. A seeded
+  regular file or symlink is deleted only when the baseline is complete and
+  matches the claim, the path is absent from the validated remote inventory,
+  it is canonical and inside a declared writable root, it has no `.git`
+  component at any depth, it is outside the plugin state directory, and the
+  local object matches the seeded size, digest, permission bits, or exact
+  symlink target. A local edit, a mode-only change, a retargeted or swapped
+  symlink, a new local file, a directory, a FIFO, a socket, and a device are
+  preserved with a reason. Deletion never recurses and never follows a
+  symlink; the final `stat`/`readlink` immediately precedes the `unlink`, and
+  the pass fences before each 64-path chunk and once after the last delete.
+  (FR-15.20, NFR-15.7, NFR-15.9)
 - **BR-WS-20** A prepared PVC carries the durable marker
   `fabriek.io/prepared=<generation>`; a failed seed writes
   `fabriek.io/quarantine=<run>`. The ledger is saved with `prepared=False`
