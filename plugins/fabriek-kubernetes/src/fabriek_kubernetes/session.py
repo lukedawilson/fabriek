@@ -630,7 +630,7 @@ class KubernetesBackendSession:
 
     def _record_active_job(self, handle: JobHandle) -> None:
         self._active_job_entry = {
-            "name": handle.name, "step": handle.step, "role": "step",
+            "name": handle.name, "step": handle.step, "role": handle.role,
             "execution": handle.execution, "pod": handle.pod_name}
         if self._prepared:
             self._persist_ledger()

@@ -56,6 +56,7 @@ class JobHandle:
     pod_name: str | None
     step: str | None
     execution: int = 0
+    role: str = "step"
 
 
 def _pod_started(state) -> bool:
@@ -147,7 +148,8 @@ class StepJobRunner:
             handle = JobHandle(
                 name=name, namespace=self._identity.namespace,
                 pod_name=adopted.get("pod") or None, step=step,
-                execution=execution)
+                execution=execution,
+                role=str(adopted.get("role") or spec.role))
             self._execution = max(self._execution, execution)
             self._adopted = None
         else:
@@ -157,7 +159,7 @@ class StepJobRunner:
                                        execution=execution)
             handle = JobHandle(name=name, namespace=self._identity.namespace,
                                pod_name=None, step=spec.step,
-                               execution=execution)
+                               execution=execution, role=spec.role)
         spec = JobSpec(
             role=spec.role, command=spec.command, step=spec.step,
             execution=execution, cwd=spec.cwd, env=spec.env,
@@ -182,7 +184,7 @@ class StepJobRunner:
         pod = await self._wait_for_pod(spec, deadline)
         handle = JobHandle(name=name, namespace=self._identity.namespace,
                            pod_name=pod, step=spec.step,
-                           execution=execution)
+                           execution=execution, role=spec.role)
         self._active = handle
         pump = self._start_pump(pod, spec.step)
         try:

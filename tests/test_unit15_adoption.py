@@ -166,6 +166,43 @@ def test_rebound_claim_restores_the_execution_high_water_mark(tmp_path):
     asyncio.run(session_b.close())
 
 
+def test_provision_job_role_survives_into_the_ledger_and_adoption(tmp_path):
+    from fabriek_kubernetes.execution.jobs import JobHandle
+
+    factory = _Factory()
+    session_a = _open(tmp_path, factory)
+    asyncio.run(session_a.prepare(_req(tmp_path)))
+    identity = session_a._resource_identity
+    name = identity.name("provision", execution=1)
+    labels = dict(identity.labels("provision", execution=1))
+    factory.current.create_job({
+        "metadata": {"name": name, "namespace": "fabriek",
+                     "labels": labels},
+        "spec": {
+            "activeDeadlineSeconds": 30,
+            "template": {"metadata": {"labels": labels},
+                         "spec": {"containers": [
+                             {"args": ["-c", "sleep 2"]}]}},
+        },
+    })
+    session_a._record_active_job(JobHandle(
+        name=name, namespace="fabriek", pod_name=name + "-pod",
+        step=None, execution=1, role="provision"))
+    saved = RecoveryLedger(str(tmp_path)).load("run")
+    assert saved is not None
+    assert saved.active_job["role"] == "provision", (
+        "a provision Job must not be recorded with the step role")
+    session_a._supervisor.stop()
+    session_a._guard.release()
+    factory.current.leases.clear()
+
+    session_b = _open(tmp_path, factory)
+    asyncio.run(session_b.prepare(_req(tmp_path)))
+    asyncio.run(session_b.provision("sleep 2", {}))
+    assert set(factory.current.jobs) == {name}
+    asyncio.run(session_b.close())
+
+
 def test_adoption_mismatched_step_fails_loudly_and_preserves(tmp_path):
     factory = _Factory()
     entry, job_name = _stage_crashed_attempt(tmp_path, factory,
