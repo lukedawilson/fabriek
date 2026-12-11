@@ -233,6 +233,7 @@ class OrphanReaper:
             entry=labels.get("fabriek.io/entry", ""),
             namespace=chosen.namespace,
             pvc_name=chosen.name,
+            pvc_uid=chosen.uid,
             prepared=False,
             prepared_generation=0,
             quarantine=True,

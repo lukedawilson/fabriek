@@ -165,7 +165,8 @@ def test_recover_unledgered_records_a_quarantined_claim(tmp_path):
     settings = SettingsResolver().resolve(PluginConfig(_raw_config()))
     identity = ResourceIdentity(run="run-x", session="sess-1", entry="run-x",
                                 namespace="fabriek")
-    gateway.create_pvc(ManifestRenderer().pvc(identity, settings, "1Gi"))
+    pvc = gateway.create_pvc(
+        ManifestRenderer().pvc(identity, settings, "1Gi"))
     ledger = RecoveryLedger(str(tmp_path))
     foreign = ResourceIdentity(run="run-x", session="sess-2", entry="run-x",
                                namespace="fabriek")
@@ -174,10 +175,42 @@ def test_recover_unledgered_records_a_quarantined_claim(tmp_path):
     entry = ledger.load("run-x")
     assert entry is not None
     assert entry.quarantine is True
+    assert entry.pvc_uid == pvc.uid
     assert entry.session == "sess-1"
     assert entry.cluster_id == gateway.cluster_identity()
     assert gateway.pvcs, "an unledgered PVC is preserved, never deleted"
     assert identity.name("pvc") in report.preserved
+
+
+def test_reset_refuses_a_pvc_recreated_after_unledgered_discovery(tmp_path,
+                                                               capsys):
+    from fabriek_kubernetes.cluster.gateway import PvcState
+
+    gateway = FakeClusterGateway()
+    settings = SettingsResolver().resolve(PluginConfig(_raw_config()))
+    identity = ResourceIdentity(run="run-x", session="sess-1", entry="run-x",
+                                namespace="fabriek")
+    created = gateway.create_pvc(
+        ManifestRenderer().pvc(identity, settings, "1Gi"))
+    ledger = RecoveryLedger(str(tmp_path))
+    foreign = ResourceIdentity(run="run-x", session="sess-2", entry="run-x",
+                               namespace="fabriek")
+    OrphanReaper(gateway, foreign, ledger, settings,
+                 SeedBaselineStore(str(tmp_path))).recover()
+    gateway.pvcs[created.name] = PvcState(
+        name=created.name, namespace=created.namespace,
+        requested_size=created.requested_size,
+        bound_size=created.bound_size, phase=created.phase,
+        storage_class=created.storage_class, uid="uid-replacement",
+        labels=dict(created.labels),
+        annotations=dict(created.annotations))
+    cli = OperatorCli(gateway_factory=_Factory(gateway))
+    code = cli.main(["--config", _config_file(tmp_path), "--state-dir",
+                     str(tmp_path), "reset", "--run", "run-x"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "recreated with UID" in out
+    assert gateway.get_pvc(created.name, "fabriek") is not None
 
 
 def _release_without_cleanup(session):
