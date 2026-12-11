@@ -137,6 +137,11 @@ def build(state: State):
             state.maybe_raise("delete_deployment")
 
     class _Networking:
+        def list_namespaced_network_policy(self, namespace,
+                                           label_selector=None):
+            state.maybe_raise("list_network_policies")
+            return types.SimpleNamespace(items=[])
+
         def delete_namespaced_network_policy(self, name, namespace):
             state.maybe_raise("delete_network_policy")
 

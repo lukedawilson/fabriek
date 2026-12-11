@@ -146,6 +146,25 @@ def test_prune_removes_unreferenced_stack():
     assert "work" in pruned
     assert not gateway.list_deployments(
         "fabriek", "fabriek.io/role=egress-proxy")
+    assert not gateway.list_network_policies(
+        "fabriek", "fabriek.io/role=egress-proxy")
+
+
+def test_prune_removes_a_policy_only_partial_stack():
+    from fabriek_kubernetes.manifests import ManifestRenderer
+
+    settings = _settings()
+    catalog = EgressProfileCatalog.from_settings(settings)
+    profile = catalog.get("work")
+    gateway = FakeClusterGateway()
+    installer = EgressProxyInstaller(gateway, settings, _identity())
+    manifest = ManifestRenderer().proxy_network_policy(
+        profile, settings, _identity())
+    gateway.apply_network_policy(manifest)
+    pruned = installer.prune()
+    assert "work" in pruned
+    assert not gateway.list_network_policies(
+        "fabriek", "fabriek.io/role=egress-proxy")
 
 
 from datetime import datetime, timezone

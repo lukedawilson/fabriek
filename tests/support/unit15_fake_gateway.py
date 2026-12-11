@@ -434,6 +434,15 @@ class FakeClusterGateway:
         self.network_policies[manifest["metadata"]["name"]] = manifest
         self._record("apply_network_policy", manifest["metadata"]["name"])
 
+    def list_network_policies(self, namespace, selector):
+        out = []
+        for name, manifest in self.network_policies.items():
+            labels = dict(manifest.get("metadata", {}).get("labels", {}))
+            if _matches(labels, selector):
+                out.append(ResourceState(kind="NetworkPolicy", name=name,
+                                         labels=labels))
+        return tuple(out)
+
     def delete_network_policy(self, name, namespace):
         self.network_policies.pop(name, None)
         self._record("delete_network_policy", name)

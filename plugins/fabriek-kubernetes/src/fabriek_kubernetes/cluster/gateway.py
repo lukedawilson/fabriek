@@ -169,6 +169,8 @@ class ClusterGateway(Protocol):
                     timeout: float,
                     binary: bool = True) -> int: ...
     def apply_network_policy(self, manifest: Mapping[str, object]) -> None: ...
+    def list_network_policies(self, namespace: str,
+                              selector: str) -> tuple[ResourceState, ...]: ...
     def delete_network_policy(self, name: str, namespace: str) -> None: ...
     def apply_config_map(self, manifest: Mapping[str, object]) -> None: ...
     def get_config_map(self, name: str,
@@ -678,6 +680,16 @@ class RealClusterGateway:
                     manifest["metadata"]["namespace"], manifest)
                 return
             raise _translate(exc) from exc
+
+    def list_network_policies(self, namespace, selector):
+        try:
+            objs = self._networking.list_namespaced_network_policy(
+                namespace, label_selector=selector)
+        except Exception as exc:
+            raise _translate(exc) from exc
+        return tuple(ResourceState(
+            kind="NetworkPolicy", name=obj.metadata.name,
+            labels=dict(obj.metadata.labels or {})) for obj in objs.items)
 
     def delete_network_policy(self, name, namespace) -> None:
         try:

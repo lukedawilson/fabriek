@@ -132,7 +132,8 @@ class EgressProxyInstaller:
                     handle.assert_live()
                 if not self._candidate_clear(candidate, handle):
                     continue
-                for kind in ("config_map", "service", "deployment"):
+                for kind in ("config_map", "service", "deployment",
+                             "network_policy"):
                     resource = candidate["kinds"].get(kind)
                     if resource is None:
                         continue
@@ -142,8 +143,11 @@ class EgressProxyInstaller:
                         self._gateway.delete_config_map(resource, namespace)
                     elif kind == "service":
                         self._gateway.delete_service(resource, namespace)
-                    else:
+                    elif kind == "deployment":
                         self._gateway.delete_deployment(resource, namespace)
+                    else:
+                        self._gateway.delete_network_policy(
+                            resource, namespace)
                 pruned.append(candidate["profile_name"])
         return tuple(pruned)
 
@@ -155,6 +159,8 @@ class EgressProxyInstaller:
                 ("service", self._gateway.list_services(
                     namespace, "fabriek.io/role=egress-proxy")),
                 ("deployment", self._gateway.list_deployments(
+                    namespace, "fabriek.io/role=egress-proxy")),
+                ("network_policy", self._gateway.list_network_policies(
                     namespace, "fabriek.io/role=egress-proxy")),
         ):
             for state in items:
