@@ -156,6 +156,30 @@ def test_cleanup_retain_keeps_the_run_resource_set():
     assert gateway.get_pvc(volume.pvc_name, "fabriek") is not None
 
 
+def test_recover_adopts_a_pending_accepted_job(tmp_path):
+    from fabriek_kubernetes.cluster.gateway import JobState
+    from fabriek_kubernetes.recovery import OrphanReaper
+
+    class _PendingJobGateway(FakeClusterGateway):
+        def get_job(self, name, namespace):
+            return JobState(name=name, namespace=namespace, active=False,
+                            succeeded=0, failed=0)
+
+    gateway = _PendingJobGateway()
+    identity = _identity()
+    name = identity.name("step", step="dev", execution=1)
+    ledger = RecoveryLedger(str(tmp_path))
+    entry = LedgerEntry(run="run-abc", session="sess", entry="run-abc",
+                        namespace="fabriek",
+                        active_job={"name": name, "step": "dev",
+                                    "role": "step", "execution": 1})
+    ledger.save(entry)
+    reaper = OrphanReaper(gateway, identity, ledger, _settings(),
+                          SeedBaselineStore(str(tmp_path)))
+    report = reaper.recover()
+    assert report.adopted == (name,)
+
+
 def test_no_ledger_lists_and_preserves_run_scoped_resources(tmp_path):
     gateway = FakeClusterGateway()
     identity = _identity()

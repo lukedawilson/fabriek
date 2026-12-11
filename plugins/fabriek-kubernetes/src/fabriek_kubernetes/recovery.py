@@ -186,7 +186,8 @@ class OrphanReaper:
         name = active.get("name")
         if name:
             job = self._gateway.get_job(name, entry.namespace)
-            if job is not None and job.active:
+            if job is not None and (job.active
+                                    or (not job.succeeded and not job.failed)):
                 return OrphanReport(adopted=(name,))
         if entry.export_completed or entry.abandoned:
             return self.reap(abandon=entry.abandoned, entry=entry)
