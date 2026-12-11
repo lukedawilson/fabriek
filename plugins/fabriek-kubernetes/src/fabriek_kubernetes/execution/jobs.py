@@ -110,8 +110,24 @@ class StepJobRunner:
         return self._active
 
     def next_execution(self) -> int:
+        if self._execution == 0:
+            self._execution = self._execution_high_water()
         self._execution += 1
         return self._execution
+
+    def _execution_high_water(self) -> int:
+        """Continue past every execution already recorded for this claim."""
+        high = 0
+        namespace = self._identity.namespace
+        selector = self._identity.selector()
+        for state in (*self._gateway.list_jobs(namespace, selector),
+                      *self._gateway.list_secrets(namespace, selector)):
+            raw = (state.labels or {}).get("fabriek.io/execution")
+            try:
+                high = max(high, int(raw))
+            except (TypeError, ValueError):
+                continue
+        return high
 
     def _check_fence(self) -> None:
         if self._fence is not None:
@@ -136,6 +152,7 @@ class StepJobRunner:
             self._adopted = None
         else:
             execution = spec.execution or self.next_execution()
+            self._execution = max(self._execution, execution)
             name = self._identity.name(spec.role, step=spec.step or "",
                                        execution=execution)
             handle = JobHandle(name=name, namespace=self._identity.namespace,

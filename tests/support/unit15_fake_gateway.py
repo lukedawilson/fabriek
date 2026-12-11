@@ -296,12 +296,13 @@ class FakeClusterGateway:
             return None
         if job.running:
             return JobState(name=name, namespace=namespace, active=True,
-                            pod_name=job.pod_name)
+                            pod_name=job.pod_name,
+                            labels=dict(job.labels))
         succeeded = 1 if job.exit_code == 0 else 0
         failed = 0 if job.exit_code == 0 else 1
         return JobState(name=name, namespace=namespace, active=False,
                         succeeded=succeeded, failed=failed,
-                        pod_name=job.pod_name)
+                        pod_name=job.pod_name, labels=dict(job.labels))
 
     @_locked
     def list_jobs(self, namespace, selector):

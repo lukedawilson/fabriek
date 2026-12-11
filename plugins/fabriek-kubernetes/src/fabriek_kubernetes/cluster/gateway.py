@@ -51,6 +51,7 @@ class JobState:
     start_time: str | None = None
     completion_time: str | None = None
     pod_name: str | None = None
+    labels: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -497,6 +498,7 @@ class RealClusterGateway:
             start_time=str(status.start_time) if status.start_time else None,
             completion_time=str(status.completion_time)
             if status.completion_time else None,
+            labels=dict(obj.metadata.labels or {}),
         )
 
     def list_jobs(self, namespace, selector):

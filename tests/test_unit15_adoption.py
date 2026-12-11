@@ -141,6 +141,31 @@ def test_adoption_reuses_claim_skips_seed_and_attaches_job(tmp_path):
     assert factory.current.get_pvc(entry.pvc_name, "fabriek") is None
 
 
+def test_rebound_claim_restores_the_execution_high_water_mark(tmp_path):
+    factory = _Factory()
+    session_a = _open(tmp_path, factory)
+    asyncio.run(session_a.prepare(_req(tmp_path)))
+    asyncio.run(session_a.execute(ExecutionRequest(
+        command="printf first", step="dev")))
+    entry = RecoveryLedger(str(tmp_path)).load("run")
+    assert entry is not None and not entry.active_job
+    session_a._supervisor.stop()
+    session_a._guard.release()
+    factory.current.leases.clear()
+
+    session_b = _open(tmp_path, factory)
+    asyncio.run(session_b.prepare(_req(tmp_path)))
+    identity = session_b._resource_identity
+    asyncio.run(session_b.execute(ExecutionRequest(
+        command="printf second", step="dev")))
+    names = set(factory.current.jobs)
+    first = identity.name("step", step="dev", execution=1)
+    second = identity.name("step", step="dev", execution=2)
+    assert first in names, "the completed Job is retained until cleanup"
+    assert second in names, "a rebound claim continues past execution 1"
+    asyncio.run(session_b.close())
+
+
 def test_adoption_mismatched_step_fails_loudly_and_preserves(tmp_path):
     factory = _Factory()
     entry, job_name = _stage_crashed_attempt(tmp_path, factory,
