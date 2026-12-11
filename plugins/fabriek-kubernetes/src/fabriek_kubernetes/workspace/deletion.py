@@ -184,7 +184,7 @@ def _file_reason(base: int, name: str, info: os.stat_result,
         if stat.S_ISLNK(info.st_mode):
             return "kind changed"
         return "not a regular file"
-    if stat.S_IMODE(info.st_mode) & 0o777 != entry.mode & 0o777:
+    if stat.S_IMODE(info.st_mode) != stat.S_IMODE(entry.mode):
         return "mode"
     if info.st_size != entry.size:
         return "modified"

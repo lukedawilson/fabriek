@@ -166,6 +166,19 @@ def test_mode_only_change_is_preserved(tmp_path):
                for note in report.preserved)
 
 
+def test_special_mode_bit_change_is_preserved(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("seed\n")
+    policy = _policy(tmp_path)
+    baseline = _seed_and_baseline(workspace, policy)
+    os.chmod(workspace / "app.py", 0o4644)
+    report = _apply(workspace, policy, _remote(workspace, policy), baseline)
+    assert report.deleted == 0
+    assert any(note.path == "app.py" and note.reason == "mode"
+               for note in report.preserved)
+
+
 def test_new_local_file_is_untouched(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
