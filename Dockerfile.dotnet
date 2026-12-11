@@ -7,7 +7,7 @@
 #   - jq:   run-conformance.sh verdict processing
 #   - unzip: qa/bundle-and-run.sh export inspection
 #   - lsof:  qa/boot-builder.sh stale-listener reaping
-#   - dotnet SDK 10.0.402 (pin = the version empirically verified against
+#   - dotnet SDK 10.0.405 (pin = the version empirically verified against
 #     this base image)
 #
 # Browser-tier support (the font stack plus the chromium headless-shell
@@ -27,7 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN curl -sSL https://dot.net/v1/dotnet-install.sh \
         | bash /dev/stdin --version 10.0.405 --install-dir /usr/share/dotnet \
-    && ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet
+    && ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+    && rm -rf /usr/share/dotnet/sdk/*/DotnetTools/dotnet-user-jwts
 
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
