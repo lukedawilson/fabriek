@@ -173,10 +173,11 @@ function snapshot(state, rows) {
   };
 }
 
-function row(repo, source, state, live) {
+function row(repo, source, state, live, label) {
   return {
     repo: repo,
     source: source,
+    label: label || "",
     branch: "loop/fanout/" + source,
     state: state,
     age: "<1m",
@@ -438,7 +439,9 @@ function headerLinks() {
       rowWithStep("a", "s", "running", "check"),
       row("b", "s", "running"),
       rowWithStep("c", "s", "starting", "dev"),
-      rowWithStep("d", "s", "passed", "dev")
+      rowWithStep("d", "s", "passed", "dev"),
+      row("e", "s", "pending"),
+      row("f", "s", "passed", "", "Story f")
     ]) });
     boot();
     await flush();
@@ -650,6 +653,14 @@ def test_running_state_shows_step_and_ignores_it_otherwise(boot):
     assert rows[2]["state"] == "starting"
     assert rows[3]["state"] == "passed"
     assert rows[3]["stateClass"] == "badge status-success"
+
+
+def test_pending_rows_and_labels(boot):
+    rows = boot("steps")["rows"]
+    assert rows[4]["state"] == "pending"
+    assert rows[4]["stateClass"] == "badge status-pending"
+    assert rows[5]["repo"] == "Story f"
+    assert rows[5]["source"] == "s"
 
 
 def test_metadata_parameterizes_the_page(boot):

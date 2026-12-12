@@ -632,6 +632,23 @@ class TestRealProgressRoutes:
             httpd.shutdown()
             thread.join(timeout=5)
 
+    def test_home_url_replaces_the_page_header(self):
+        progress = FanoutProgress(
+            "20261203T163341Z-82300", [ProgressRepo("api", "/repos/api")])
+        httpd, thread = serve_history(
+            0, fanout=progress, home_url="http://outer/board")
+        try:
+            port = httpd.server_address[1]
+            for path in (f"/fanout/{progress.fanout_id}", "/history"):
+                status, _headers, body = _request(port, path)
+                page = body.decode("utf-8")
+                assert status == 200
+                assert '<cds-header-name href="http://outer/board">' in page
+                assert '<cds-header-name href="/">' not in page
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
+
 
 class TestFanoutRoutes:
     def test_root_and_fanout_redirect_to_landing_page(self, fanout_server):

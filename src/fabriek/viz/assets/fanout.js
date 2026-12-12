@@ -76,6 +76,7 @@
       return "badge status-failed";
     }
     if (state === "skipped") { return "badge status-interrupted"; }
+    if (state === "pending") { return "badge status-pending"; }
     return "badge status-running";
   }
 
@@ -204,7 +205,7 @@
 
   function updateRow(node, row, id) {
     var cells = node._cells;
-    cells[0].textContent = asText(row.repo);
+    cells[0].textContent = asText(row.label || row.repo);
     cells[1].textContent = asText(row.source);
     cells[2].textContent = asText(row.branch);
     setStateCell(cells[3], row.state, row.step);

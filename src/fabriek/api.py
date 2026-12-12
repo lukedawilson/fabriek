@@ -31,6 +31,18 @@ from .engine.fanout_progress import (
 
 _FANOUT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
+
+def _validate_home_url(value: str | None) -> None:
+    if value is None:
+        return
+    if not isinstance(value, str):
+        raise ValueError("home_url must be a string or None")
+    if not value.strip():
+        raise ValueError("home_url must not be empty")
+    if "\r" in value or "\n" in value:
+        raise ValueError("home_url must not contain CR or LF")
+
+
 FanoutUsageError = repo_fanout.RepoFanoutUsageError
 
 
@@ -50,6 +62,9 @@ class ManifestFanoutOptions:
     """Everything one phase needs. ``open_browser`` has three behaviours:
     ``False`` serves without opening, ``True`` opens the phase page, and
     ``None`` preserves the CLI's single-entry child / multi-entry phase rule.
+
+    ``home_url`` points the page Home link at an outer page. It also becomes
+    the child landing URL, so nested graphs return to that outer page.
     """
 
     manifest: Path | str
@@ -64,11 +79,13 @@ class ManifestFanoutOptions:
     keep_alive: bool = False
     fanout_id: str | None = None
     env: Mapping[str, str] | None = None
+    home_url: str | None = None
 
     def __post_init__(self) -> None:
         if (self.fanout_id is not None
                 and not _FANOUT_ID_RE.fullmatch(self.fanout_id)):
             raise ValueError("fanout_id must be a single URL-safe segment")
+        _validate_home_url(self.home_url)
         if self.env is not None:
             env = dict(self.env)
             for key, value in env.items():
@@ -251,7 +268,8 @@ class ManifestFanoutRun:
         history = None
         if options.start_page:
             history = repo_fanout.start_history(
-                options.viz_port, fanout=progress)
+                options.viz_port, fanout=progress,
+                home_url=options.home_url)
             httpd, _thread = history
             port = httpd.server_address[1]
             self._viz_url = (
@@ -274,7 +292,8 @@ class ManifestFanoutRun:
                 self._repos, base_ref=self._options.base_ref,
                 worktree_root=self._worktree_root,
                 shared_flags=self._shared_flags, fanout_id=self._fanout_id,
-                progress=self._progress, landing_url=self._viz_url,
+                progress=self._progress,
+                landing_url=self._options.home_url or self._viz_url,
                 auto_open=self._child_auto_open, out=self._out,
                 install_signal=False, cancel_event=self._cancel_event,
                 extra_env=self._extra_env)
@@ -437,6 +456,10 @@ class ProgressBoard:
     ``repos`` are opaque row-group names; the board builds the private
     ``ProgressRepo`` values and never interprets them. It reuses the existing
     ``/fanout/<id>`` page and history server.
+
+    ``add_repo`` adds a group after construction. ``show_placeholders=False``
+    starts groups empty instead of showing a ``(resolving)`` row, and
+    ``home_url`` points the page Home link at an outer board.
     """
 
     def __init__(self, *, repos: Sequence[str],
@@ -446,7 +469,9 @@ class ProgressBoard:
                  show_analytics: bool = True,
                  hint: str = "",
                  live_label: str = "phase",
-                 port: int = 0) -> None:
+                 port: int = 0,
+                 show_placeholders: bool = True,
+                 home_url: str | None = None) -> None:
         self._repos = [str(name) for name in repos]
         if not self._repos:
             raise ValueError("repos must not be empty")
@@ -454,6 +479,7 @@ class ProgressBoard:
             raise ValueError("repos must be unique")
         if fanout_id is not None and not _FANOUT_ID_RE.fullmatch(fanout_id):
             raise ValueError("fanout_id must be a single URL-safe segment")
+        _validate_home_url(home_url)
         self._fanout_id = fanout_id or unique_fanout_id()
         self._closed = False
         aggregate = repo_fanout.Fanout.plan(
@@ -467,8 +493,10 @@ class ProgressBoard:
             show_analytics=show_analytics,
             hint=hint,
             live_label=live_label,
+            show_placeholders=show_placeholders,
         )
-        self._history = repo_fanout.start_history(port, fanout=self._progress)
+        self._history = repo_fanout.start_history(
+            port, fanout=self._progress, home_url=home_url)
         httpd, _thread = self._history
         self._port = httpd.server_address[1]
         self._url = (
@@ -485,6 +513,16 @@ class ProgressBoard:
     @property
     def snapshot(self) -> dict[str, object]:
         return self._progress.snapshot()
+
+    def add_repo(self, name: str) -> None:
+        """Add a row group while the board is live."""
+        name = str(name)
+        if not name.strip():
+            raise ValueError("repo name must not be empty")
+        if name in self._repos:
+            raise ValueError(f"repo {name!r} is already configured")
+        self._progress.add_repo(name)
+        self._repos.append(name)
 
     # -- guards ---------------------------------------------------------
     def _require_repo(self, repo: str) -> None:

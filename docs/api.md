@@ -55,6 +55,7 @@ run.close()
 | `keep_alive` | `False` | Keep the phase page serving until `close()`. |
 | `fanout_id` | `None` | Explicit id; `None` allocates a process-unique id. |
 | `env` | `None` | Immutable per-run environment applied to this phase's child processes only. |
+| `home_url` | `None` | Home link target for the phase page and its child graphs. |
 
 `open_browser` has three behaviours:
 
@@ -66,6 +67,13 @@ run.close()
 
 With `start_page=False` no page exists: there is no page URL, `on_ready` is
 not called, and `open_browser` is ignored.
+
+`home_url` points the Home link on the phase page and on every nested child
+graph at an outer page, such as a `ProgressBoard`. Child runs receive it as
+their landing URL, so a slice graph links back to the board rather than to the
+phase page. `None` keeps the existing behaviour: the phase page links to `/`
+on its own server, and a child graph links to its phase page when one exists
+(or to `/` on its own server when the phase has no page).
 
 ## Lifecycle
 
@@ -163,13 +171,21 @@ board.close()
 
 - `repos` are opaque row-group names. Every row method requires one of them
   and raises `ValueError` otherwise, so a typo never creates an invisible row.
-- `entry_started` and `entry_step` return `False` for an unplanned source;
+- `add_repo(name)` adds a row group after the board is live. The name must be
+  non-empty and unique.
+- `show_placeholders=False` starts every group with no row. Plan rows as they
+  become known instead of showing a `(resolving)` placeholder until the first
+  one arrives. The default is `True`.
+- `home_url` gives the board page and its history page an outer Home link, so
+  a nested page can return to a top-level board.
+- A planned row is `pending` until `entry_started` makes it `running`.
+  `entry_started` and `entry_step` return `False` for an unplanned source;
   `entry_final` raises `ValueError` for one. Plan every row before a phase
   starts.
 - `repo_outcome` records a group result after every row in the group is final.
   It raises `RuntimeError` while only the placeholder row exists. Call
   `entry_final` per row, then one `repo_outcome` per group.
-- `entry_planned` on an existing row resets it to `STARTING` and clears its
+- `entry_planned` on an existing row resets it to `PENDING` and clears its
   step, link, and terminal timestamps, so a re-plan cannot reuse a stale
   terminal state.
 - `clear_link` empties a row's drill-down link, for closing a phase whose page
@@ -187,6 +203,8 @@ live links read as phase drill-downs; phase pages keep the `graph` label.
 A phase handle serves its page and its child run graphs. Children receive an
 ephemeral port through the existing child flags, so each in-repo run DAG is
 served and the phase page links to it. The meta page links to the phase page.
+Set `home_url` on the board or the phase options when nested pages should link
+back to an outer page.
 
 Start each phase with `keep_alive=True` and keep the handle until the meta run
 ends, then close every phase handle together. That keeps the phase page and

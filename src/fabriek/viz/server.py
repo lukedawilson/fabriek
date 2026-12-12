@@ -416,7 +416,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                    audit_dir: str | None = None,
                    fanout=None,
                    fanout_url: str | None = None,
-                   fanout_id: str | None = None
+                   fanout_id: str | None = None,
+                   home_url: str | None = None
                    ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -434,6 +435,7 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_fanout = fanout
         viz_fanout_url = fanout_url
         viz_fanout_id = fanout_id
+        viz_home_url = home_url
         viz_view = runs_view.build_view_model(
             runs_root=runs_root, audit_dir=audit_dir, fanout=fanout)
 
@@ -520,7 +522,12 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
             base = f"/fanout/{self.viz_fanout.fanout_id}"
             normalized = path.rstrip("/") or "/"
             if normalized == base:
-                self._send(200, "text/html; charset=utf-8", FANOUT_PAGE)
+                page = FANOUT_PAGE
+                if self.viz_home_url:
+                    page = page.replace(
+                        '<cds-header-name href="/">',
+                        f'<cds-header-name href="{self.viz_home_url}">')
+                self._send(200, "text/html; charset=utf-8", page)
             elif normalized == base + "/data":
                 payload = self.viz_view.fanout_data()
                 if payload is None:
@@ -554,6 +561,10 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
                 self.send_error(404)
                 return
             page = self.viz_runs_page
+            if self.viz_home_url:
+                page = page.replace(
+                    '<cds-header-name href="/">',
+                    f'<cds-header-name href="{self.viz_home_url}">')
             if not self.viz_history:
                 page = page.replace(RUNS_BACK_MARKER, RUNS_BACK_LINK)
             self._send(200, "text/html; charset=utf-8", page)
@@ -715,7 +726,8 @@ def serve_viz(bus: VizBus, topology_mermaid: str, subject: str,
 
 
 def serve_history(port: int, runs_root: str | None = None,
-                  audit_dir: str | None = None, fanout=None
+                  audit_dir: str | None = None, fanout=None,
+                  home_url: str | None = None
                   ) -> tuple[_ReuseSafeServer, threading.Thread]:
     """Serve the historical runs view with no pipeline topology (BR-17).
 
@@ -724,5 +736,6 @@ def serve_history(port: int, runs_root: str | None = None,
     """
     handler = _handler_class(VizBus(), "", "", [], runs_page=RUNS_PAGE,
                              history=True, runs_root=runs_root,
-                             audit_dir=audit_dir, fanout=fanout)
+                             audit_dir=audit_dir, fanout=fanout,
+                             home_url=home_url)
     return _bind_server(handler, port)

@@ -18,6 +18,7 @@ from fabriek.engine.fanout_progress import (
     ABORTED,
     FAILED,
     PASSED,
+    PENDING,
     RUNNING,
     SKIPPED,
     STARTING,
@@ -72,11 +73,43 @@ class TestProgressLifecycle:
         assert len(snapshot["rows"]) == 1
         row = snapshot["rows"][0]
         assert row["source"] == "demo"
+        assert row["label"] == "plan demo.md"
         assert row["branch"] == "loop/fanout/demo"
-        assert row["state"] == "starting"
+        assert row["state"] == PENDING.lower()
         assert row["age"] != "-"
         assert snapshot["summary"]["runs"] == 1
         assert snapshot["summary"]["passed"] == 0
+
+    def test_show_placeholders_false_starts_empty_and_plans_on_demand(self):
+        progress = FanoutProgress(
+            "20261203T163341Z-82300", [ProgressRepo("api")],
+            show_placeholders=False)
+        assert progress.snapshot()["rows"] == []
+        progress.add_repo("web")
+        assert [repo.name for repo in progress.repos] == ["api", "web"]
+        assert progress.snapshot()["rows"] == []
+        progress.entry_planned("web", {
+            "slug": "story", "label": "Story title", "branch": "b"})
+        row = progress.snapshot()["rows"][0]
+        assert row["repo"] == "web"
+        assert row["source"] == "story"
+        assert row["label"] == "Story title"
+        assert row["state"] == PENDING.lower()
+
+    def test_add_repo_with_placeholders_adds_a_resolving_row(self):
+        progress = _progress("api")
+        progress.add_repo("web")
+        rows = progress.snapshot()["rows"]
+        assert [row["repo"] for row in rows] == ["api", "web"]
+        assert [row["source"] for row in rows] == [
+            "(resolving)", "(resolving)"]
+
+    def test_add_repo_rejects_empty_and_duplicate(self):
+        progress = _progress("api")
+        with pytest.raises(ValueError):
+            progress.add_repo("")
+        with pytest.raises(ValueError):
+            progress.add_repo("api")
 
     def test_second_planned_line_appends_in_emission_order(self):
         progress = _progress("api")
@@ -255,17 +288,21 @@ class TestHistoryHelpers:
         fake = (types.SimpleNamespace(server_address=("127.0.0.1", 1234)),
                 object())
 
-        def fake_serve_history(port, fanout=None):
+        def fake_serve_history(port, fanout=None, home_url=None):
             calls["port"] = port
             calls["fanout"] = fanout
+            calls["home_url"] = home_url
             return fake
 
         monkeypatch.setattr(
             fabriek.viz.server, "serve_history", fake_serve_history)
         progress = _progress("api")
-        result = fanout_progress.start_history(0, fanout=progress)
+        result = fanout_progress.start_history(
+            0, fanout=progress, home_url="http://outer/board")
         assert result is fake
-        assert calls == {"port": 0, "fanout": progress}
+        assert calls == {
+            "port": 0, "fanout": progress,
+            "home_url": "http://outer/board"}
 
     def test_open_fanout_page_prints_notice_on_false(self, monkeypatch, capsys):
         monkeypatch.setattr("webbrowser.open", lambda url: False)
@@ -400,7 +437,8 @@ class TestSnapshotMetadata:
         progress.entry_planned("api", {"slug": "a", "label": "a2",
                                        "branch": "b"})
         row = progress.snapshot()["rows"][0]
-        assert row["state"] == "starting"
+        assert row["state"] == PENDING.lower()
+        assert row["label"] == "a2"
         assert row["live"] == ""
 
 

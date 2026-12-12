@@ -36,6 +36,14 @@ def test_entry_lifecycle():
     assert entry.to_view_row()["state"] == "PASSED"
 
 
+def test_pending_entry_is_active_and_aborts():
+    entry = FanoutEntry(
+        repo="r", slug="a", state=FanoutEntryState.PENDING)
+    assert entry.state.active
+    entry.abort("repository finished")
+    assert entry.state is FanoutEntryState.ABORTED
+
+
 def test_finish_rejects_non_terminal_state():
     entry = _entry("r", "a")
     with pytest.raises(ValueError):
