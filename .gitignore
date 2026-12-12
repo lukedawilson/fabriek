@@ -24,7 +24,3 @@ fabriek/.fanout.yaml
 .deja/
 
 .fsm/
-
-# lifecycle model-checker downloads
-tools/lifecycle/.tools/
-tools/lifecycle/spec/_apalache-out/
