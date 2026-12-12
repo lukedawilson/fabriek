@@ -2,7 +2,7 @@ name: dotnet-node
 engine_min: 0.9.2
 description: .NET backend with a Node.js frontend
 isolation:
-  image: ghcr.io/lukedawilson/fabriek/dev-dotnet@sha256:bae483c59504d8cd564895ec30fa633f1b0130b432d0b46de6742f7ac8543a25
+  image: ghcr.io/lukedawilson/fabriek/dev-dotnet@sha256:4a8a5d37fa287ddbaf79204e73e03fbeaea58c6d76f2d32c293ac6645cf4a023
   seccomp_profile: bundled:chromium-userns
   cpus: 6
 caches:

@@ -309,6 +309,17 @@ def test_dockerfiles_carry_security_patches() -> None:
     assert "--version 10.0.402" not in dotnet
 
 
+def test_dotnet_image_drops_the_stale_cryptography_tool_bundle() -> None:
+    # SDK 10.0.405 ships DotnetTools/dotnet-user-jwts with a private copy of
+    # Microsoft.Bcl.Cryptography 10.0.2, which carries CVE-2026-128145 (fixed
+    # in 10.0.16). No fabriek pipeline runs the tool, so the bundle is removed
+    # from the image rather than suppressed in .trivyignore.
+    root = Path(__file__).resolve().parents[1]
+    dotnet = (root / "Dockerfile.dotnet").read_text()
+    assert "CVE-2026-128145" in dotnet
+    assert "DotnetTools/dotnet-user-jwts" in dotnet
+
+
 def test_browser_image_builds_the_local_dotnet_base() -> None:
     workflow = load_workflow()
     job = jobs(workflow)["trivy-image"]
