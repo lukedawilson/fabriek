@@ -15,6 +15,7 @@ layout itself.
 from __future__ import annotations
 
 import errno
+import html
 import json
 import os
 import queue
@@ -435,7 +436,8 @@ def _handler_class(bus: VizBus, topology_mermaid: str,
         viz_fanout = fanout
         viz_fanout_url = fanout_url
         viz_fanout_id = fanout_id
-        viz_home_url = home_url
+        viz_home_url = None if home_url is None else html.escape(
+            home_url, quote=True)
         viz_view = runs_view.build_view_model(
             runs_root=runs_root, audit_dir=audit_dir, fanout=fanout)
 
