@@ -18,11 +18,20 @@ from fabriek.core.fanout import (
 )
 from fabriek.core.orchestration import outcome_from_update
 from fabriek.core.run import (
+    LOOP_STATE_KEYS,
     Run,
     StepOutcome,
     loop_state_from_run_snapshot,
     run_snapshot_from_loop_state,
 )
+from fabriek.core.run.projection import FANOUT_KEYS
+
+RESERVED_STATE_KEYS = frozenset(LOOP_STATE_KEYS) | frozenset(FANOUT_KEYS)
+
+
+def _extra_key():
+    return st.text(min_size=1, max_size=6).filter(
+        lambda key: key not in RESERVED_STATE_KEYS)
 
 TERMINAL_ENTRY_STATES = [
     FanoutEntryState.PASSED,
@@ -45,7 +54,7 @@ verdicts = st.one_of(st.none(), st.sampled_from(["pass", "fail",
     notes=st.lists(st.text(max_size=10), max_size=4),
     artifacts=st.dictionaries(st.text(min_size=1, max_size=4),
                               st.text(max_size=10), max_size=4),
-    extra_key=st.text(min_size=1, max_size=6),
+    extra_key=_extra_key(),
     extra_value=st.integers(),
 )
 def test_run_projection_round_trip(subject, attempt, max_attempts, failed,

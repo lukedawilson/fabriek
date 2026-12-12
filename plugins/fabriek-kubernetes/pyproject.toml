@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fabriek-kubernetes"
+version = "0.1.0"
+description = "Kubernetes/AKS external execution backend plugin for Fabriek"
+requires-python = ">=3.12"
+dependencies = [
+  "fabriek>=2.0.0,<3",
+  "kubernetes==36.0.3",
+]
+
+[project.scripts]
+fabriek-kubernetes = "fabriek_kubernetes.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

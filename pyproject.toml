@@ -69,6 +69,16 @@ dependencies = [
     # carries CVE-2026-119203/-119204/-119205/-119206/-119207/-119208/-119209
     # (fixed in 6.21.4); pin a floor so the restore step's pip-audit stays green.
     "pypdf>=6.21.4",
+    # orjson is a transitive dep via lmnr (>=3.0.0,<4.0.0); lmnr imports it
+    # unconditionally, so it cannot be dropped while openhands-sdk depends on
+    # lmnr. No published orjson release is free of the PYSEC-2026-4403/-4405
+    # advisories (and 3.10+ carries -4406, 3.12+ carries -4404); these have no
+    # fix version in the advisory database. Pin the 3.11 line, which drops
+    # PYSEC-2026-107 (fixed in 3.11.6) and PYSEC-2026-4404, leaving the fewest
+    # advisories of any release, so a fresh resolve lands on 3.11.9 and the
+    # restore step's pip-audit re-checks it. The durable remediation is an
+    # upstream lmnr migration to the maintained meteorjson fork.
+    "orjson>=3.11.9,<3.12.0",
 ]
 
 [project.urls]

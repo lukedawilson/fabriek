@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
+import socket
 import sys
 import threading
 import time
@@ -23,6 +25,10 @@ if __package__:
     from .egress_policy import EgressPolicy, TargetEntry, match_target
 else:  # standalone container-mode entrypoint (run as a script)
     from egress_policy import EgressPolicy, TargetEntry, match_target
+
+_NAT64_RANGE = ipaddress.ip_network("64:ff9b::/96")
+_SIX_TO_FOUR_RANGE = ipaddress.ip_network("2002::/16")
+_TEREDO_RANGE = ipaddress.ip_network("2001::/32")
 
 
 @dataclass(frozen=True)
@@ -211,12 +217,59 @@ class EgressProxy:
         """Dial the upstream, applying the configured dial rewrite (D8).
         ``match_target`` already ran against the original hostname, and the
         request/Host header keep that hostname; only the upstream dial address
-        is rewritten."""
+        is rewritten.
+
+        When the policy requires public addresses, every resolved dial
+        address is checked before the connection is made, and the connection
+        uses the already checked numeric address. This catches a hostname that
+        resolves into a forbidden range (including alternate numeric IPv4
+        spellings) without a second lookup."""
         dial_host = self.dial_rewrites.get(host, host)
+        if self.policy.public_addresses_only:
+            return await self._open_public(dial_host, port)
         try:
             return await asyncio.open_connection(dial_host, port)
         except OSError:
             return None
+
+    async def _open_public(self, host: str, port: int):
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await loop.getaddrinfo(host, port,
+                                           type=socket.SOCK_STREAM)
+        except OSError:
+            return None
+        for family, _type, _proto, _canonical, sockaddr in infos:
+            try:
+                address = ipaddress.ip_address(
+                    str(sockaddr[0]).split("%", 1)[0])
+            except ValueError:
+                continue
+            if _forbidden_address(address):
+                continue
+            try:
+                return await asyncio.open_connection(
+                    sockaddr[0], port, family=family)
+            except OSError:
+                continue
+        return None
+
+
+def _forbidden_address(address: ipaddress.IPv4Address
+                       | ipaddress.IPv6Address) -> bool:
+    """True when a resolved dial address is not a public destination."""
+    if (address.is_loopback or address.is_link_local
+            or address.is_unspecified or address.is_private
+            or address.is_multicast or address.is_reserved):
+        return True
+    if address.version == 6:
+        mapped = address.ipv4_mapped
+        if mapped is not None and _forbidden_address(mapped):
+            return True
+        if (address in _NAT64_RANGE or address in _SIX_TO_FOUR_RANGE
+                or address in _TEREDO_RANGE):
+            return True
+    return False
 
 
 def _parse_request_line(line: bytes) -> tuple[str, str, str]:
@@ -316,10 +369,13 @@ def _append_event_file(path: Path, event: EnforcementEvent) -> None:
 
 def policy_to_json(policy: EgressPolicy) -> str:
     """Serialize a resolved policy for the container-mode entrypoint."""
-    return json.dumps({
+    data = {
         "class": policy.policy_class,
         "targets": [{"host": t.host, "port": t.port} for t in policy.targets],
-    }, sort_keys=True)
+    }
+    if policy.public_addresses_only:
+        data["public_addresses_only"] = True
+    return json.dumps(data, sort_keys=True)
 
 
 def policy_from_json(text: str) -> EgressPolicy:
@@ -330,6 +386,7 @@ def policy_from_json(text: str) -> EgressPolicy:
             TargetEntry(host=t["host"], port=t.get("port"))
             for t in data.get("targets", [])),
         policy_class=data.get("class", "allowlist"),
+        public_addresses_only=data.get("public_addresses_only") is True,
     )
 
 
@@ -337,7 +394,9 @@ def main(argv: list[str] | None = None) -> int:
     """Container-mode entrypoint: serve the policy on the internal network
     and append enforcement events to a mounted file until SIGTERM."""
     parser = argparse.ArgumentParser(description="fabriek egress proxy")
-    parser.add_argument("--policy", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--policy")
+    source.add_argument("--policy-file")
     parser.add_argument("--events", required=True)
     parser.add_argument("--dial-rewrites", default="{}")
     parser.add_argument("--host", default="127.0.0.1")
@@ -345,8 +404,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bind-timeout", type=float, default=5.0)
     args = parser.parse_args(argv)
 
+    if args.policy_file:
+        policy_text = Path(args.policy_file).read_text(encoding="utf-8")
+    else:
+        policy_text = args.policy
     proxy = EgressProxy(
-        policy=policy_from_json(args.policy),
+        policy=policy_from_json(policy_text),
         dial_rewrites=json.loads(args.dial_rewrites),
         event_file=Path(args.events),
     )

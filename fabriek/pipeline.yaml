@@ -131,7 +131,11 @@ steps:
     # bundles a stale wheel, and pip is not a pyproject pin dev can bump, so
     # the audit would otherwise deadlock on pip's own CVEs. Cheap no-op once
     # current; keeps the audit scoped to project pins only.
-    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev]" && .venv-sandbox/bin/python -m pip_audit --skip-editable
+    # AUDIT EXCEPTION: orjson (owner: @lukedawilson, expiry: 2027-03-11).
+    # Every published orjson release is flagged with no fix versions; orjson
+    # is an unconditional transitive of lmnr via openhands-sdk. Remove this
+    # exception when lmnr drops orjson or a fixed release ships.
+    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev]" && .venv-sandbox/bin/python -m pip_audit --skip-editable --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4406
     timeout: 600
     network: true
     mounts: [{path: ".", mode: rw}]

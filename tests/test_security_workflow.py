@@ -304,7 +304,7 @@ def test_dockerfiles_carry_security_patches() -> None:
         text = (root / name).read_text()
         assert "apt-get upgrade -y" in text, name
     dotnet = (root / "Dockerfile.dotnet").read_text()
-    assert "--version 10.0.404" in dotnet
+    assert "--version 10.0.405" in dotnet
     assert "--version 10.0.402" not in dotnet
 
 
