@@ -35,6 +35,7 @@ FAILED = "FAILED"
 ABORTED = "ABORTED"
 SKIPPED = "SKIPPED"
 
+PENDING = "PENDING"
 STARTING = "STARTING"
 RUNNING = "RUNNING"
 
@@ -55,6 +56,7 @@ _PLACEHOLDER = "(resolving)"
 _ORCHESTRATOR = "(orchestrator)"
 
 _ENTRY_STATE = {
+    PENDING: FanoutEntryState.PENDING,
     STARTING: FanoutEntryState.STARTING,
     RUNNING: FanoutEntryState.RUNNING,
     PASSED: FanoutEntryState.PASSED,
@@ -84,9 +86,11 @@ class FanoutProgress:
                  labels: Mapping[str, str] | None = None,
                  show_analytics: bool = True,
                  hint: str | None = None,
-                 live_label: str = "graph") -> None:
+                 live_label: str = "graph",
+                 show_placeholders: bool = True) -> None:
         self.fanout_id = fanout_id
         self.repos = list(repos)
+        self._show_placeholders = bool(show_placeholders)
         self._lock = threading.Lock()
         self._title = title
         self._labels = dict(labels) if labels else {}
@@ -103,11 +107,30 @@ class FanoutProgress:
         self._outcomes: dict[str, str] = {}
         self._aggregate = aggregate or Fanout.plan(
             [], backend_name="docker", fanout_id=fanout_id)
-        for repo in self.repos:
-            if not self._entries_for(repo.name):
+        if self._show_placeholders:
+            for repo in self.repos:
+                if not self._entries_for(repo.name):
+                    self._aggregate.entries.append(FanoutEntry(
+                        repo=repo.name, slug=_PLACEHOLDER,
+                        state=FanoutEntryState.STARTING, started_at=now))
+
+    def add_repo(self, name: str) -> None:
+        """Add a row group after construction.
+
+        ``ProgressBoard`` uses this when the consumer discovers another repo
+        or story group while the board is already live.
+        """
+        name = str(name)
+        if not name.strip():
+            raise ValueError("repo name must not be empty")
+        with self._lock:
+            if any(repo.name == name for repo in self.repos):
+                raise ValueError(f"repo {name!r} is already configured")
+            self.repos.append(ProgressRepo(name))
+            if self._show_placeholders and not self._entries_for(name):
                 self._aggregate.entries.append(FanoutEntry(
-                    repo=repo.name, slug=_PLACEHOLDER,
-                    state=FanoutEntryState.STARTING, started_at=now))
+                    repo=name, slug=_PLACEHOLDER,
+                    state=FanoutEntryState.STARTING, started_at=_utc_now()))
 
     def _entries_for(self, repo: str) -> list[FanoutEntry]:
         return [entry for entry in self._aggregate.entries
@@ -141,7 +164,7 @@ class FanoutProgress:
                     existing.label = str(payload["label"])
                 if payload.get("branch"):
                     existing.branch = str(payload["branch"])
-                existing.state = FanoutEntryState.STARTING
+                existing.state = FanoutEntryState.PENDING
                 existing.step = ""
                 existing.viz_url = ""
                 existing.finished_at = ""
@@ -152,7 +175,7 @@ class FanoutProgress:
                 slug=slug,
                 label=str(payload.get("label", "")),
                 branch=str(payload.get("branch", "")),
-                state=FanoutEntryState.STARTING,
+                state=FanoutEntryState.PENDING,
                 started_at=_utc_now(),
             )
             if not self._replace_placeholder(repo, entry):
@@ -268,6 +291,7 @@ class FanoutProgress:
                     rows_out.append({
                         "repo": entry.repo,
                         "source": entry.slug,
+                        "label": entry.label,
                         "branch": entry.branch,
                         "state": entry.state.value.lower(),
                         "step": (entry.step
@@ -324,11 +348,11 @@ def unique_fanout_id() -> str:
     return f"{new_fanout_id()}-{uuid.uuid4().hex[:4]}"
 
 
-def start_history(port: int, *, fanout: FanoutProgress | None = None
-                  ) -> tuple:
+def start_history(port: int, *, fanout: FanoutProgress | None = None,
+                  home_url: str | None = None) -> tuple:
     """Bind the history/landing server; the caller reads the bound port."""
     from fabriek.viz.server import serve_history
-    return serve_history(port, fanout=fanout)
+    return serve_history(port, fanout=fanout, home_url=home_url)
 
 
 def open_fanout_page(url: str, out: TextIO | None = None) -> None:

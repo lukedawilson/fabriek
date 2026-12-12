@@ -153,6 +153,7 @@ def test_options_are_frozen_with_documented_defaults():
     assert options.open_browser is False
     assert options.keep_alive is False
     assert options.fanout_id is None
+    assert options.home_url is None
     with pytest.raises(Exception):
         options.base_ref = "main"  # type: ignore[misc]
 
@@ -271,10 +272,10 @@ def test_cancel_during_start_setup_is_not_dropped(workspace, child,
     entered = threading.Event()
     release = threading.Event()
 
-    def slow_start_history(port, *, fanout=None):
+    def slow_start_history(port, *, fanout=None, home_url=None):
         entered.set()
         release.wait(timeout=5)
-        return real_start_history(port, fanout=fanout)
+        return real_start_history(port, fanout=fanout, home_url=home_url)
 
     monkeypatch.setattr(repo_fanout, "start_history", slow_start_history)
     run = ManifestFanoutRun(_options(_manifest(workspace)))
@@ -865,6 +866,10 @@ def test_progress_board_serves_rows_and_lifecycle():
             "(resolving)", "(resolving)"]
         assert _fetch(board.url + "/data")[0] == 200
         board.entry_planned("alpha", "phase-1", label="first")
+        row = board.snapshot["rows"][0]
+        assert row["source"] == "phase-1"
+        assert row["label"] == "first"
+        assert row["state"] == "pending"
         board.entry_started("alpha", "phase-1", viz_url="http://127.0.0.1:9")
         row = board.snapshot["rows"][0]
         assert row["source"] == "phase-1"
@@ -964,7 +969,7 @@ def test_progress_board_clear_link_and_replan_resets_a_row():
         assert board.snapshot["rows"][0]["live"] == ""
         board.entry_planned("alpha", "s")
         row = board.snapshot["rows"][0]
-        assert row["state"] == "starting"
+        assert row["state"] == "pending"
         assert row["live"] == ""
         assert board.clear_link("alpha", "ghost") is False
     finally:
@@ -998,6 +1003,44 @@ def test_progress_board_default_snapshot_has_no_title_or_labels():
         assert snapshot["show_analytics"] is True
     finally:
         board.close()
+
+
+def test_progress_board_can_add_repo_groups_after_construction():
+    board = ProgressBoard(
+        repos=["alpha"], show_placeholders=False, port=0)
+    try:
+        assert board.snapshot["rows"] == []
+        board.add_repo("beta")
+        assert board.snapshot["rows"] == []
+        board.entry_planned("beta", "story", label="Story title")
+        row = board.snapshot["rows"][0]
+        assert row["repo"] == "beta"
+        assert row["source"] == "story"
+        assert row["label"] == "Story title"
+        assert row["state"] == "pending"
+        with pytest.raises(ValueError):
+            board.add_repo("beta")
+        with pytest.raises(ValueError):
+            board.add_repo("")
+    finally:
+        board.close()
+
+
+def test_progress_board_home_url_replaces_header():
+    board = ProgressBoard(
+        repos=["alpha"], port=0,
+        home_url="https://meta.example/board")
+    try:
+        _status, body = _fetch(board.url)
+        assert '<cds-header-name href="https://meta.example/board">' in body
+    finally:
+        board.close()
+    default = ProgressBoard(repos=["alpha"], port=0)
+    try:
+        _status, body = _fetch(default.url)
+        assert '<cds-header-name href="/">' in body
+    finally:
+        default.close()
 
 
 def test_fanout_progress_default_snapshot_has_no_optional_metadata():
@@ -1089,10 +1132,10 @@ def test_close_during_start_setup_leaves_no_worker(workspace, child,
     real_start_history = repo_fanout.start_history
     entered = threading.Event()
 
-    def slow_start_history(port, *, fanout=None):
+    def slow_start_history(port, *, fanout=None, home_url=None):
         entered.set()
         time.sleep(0.2)
-        return real_start_history(port, fanout=fanout)
+        return real_start_history(port, fanout=fanout, home_url=home_url)
 
     monkeypatch.setattr(repo_fanout, "start_history", slow_start_history)
     run = ManifestFanoutRun(_options(_manifest(workspace)))
@@ -1169,6 +1212,19 @@ def test_explicit_empty_per_run_env_reaches_a_real_child():
 def test_options_reject_unsafe_fanout_id():
     with pytest.raises(ValueError):
         ManifestFanoutOptions(manifest="x", fanout_id="phase/1")
+
+
+@pytest.mark.parametrize("home_url", ["", "   ", "https://x\nnext",
+                                      "https://x\rnext"])
+def test_options_reject_unsafe_home_url(home_url):
+    with pytest.raises(ValueError):
+        ManifestFanoutOptions(manifest="x", home_url=home_url)
+
+
+def test_options_store_home_url():
+    options = ManifestFanoutOptions(
+        manifest="x", home_url="https://meta.example/board")
+    assert options.home_url == "https://meta.example/board"
 
 
 def test_progress_board_rejects_empty_and_duplicate_repos():
@@ -1312,6 +1368,31 @@ def test_per_run_env_reaches_only_its_own_children(workspace, child):
     result_b = run_b.wait(timeout=15)
     assert result_a.rows[0]["source"] == "root-a"
     assert result_b.rows[0]["source"] == "root-b"
+
+
+def test_home_url_replaces_the_phase_page_header(workspace, child):
+    child(_script())
+    run = ManifestFanoutRun(_options(
+        _manifest(workspace),
+        home_url="https://meta.example/board"))
+    run.start()
+    try:
+        _status, body = _fetch(run.viz_url)
+        assert '<cds-header-name href="https://meta.example/board">' in body
+    finally:
+        run.wait(timeout=15)
+        run.close()
+
+
+def test_home_url_reaches_child_landing_env(workspace, child):
+    var = "FABRIEK_FANOUT_LANDING_URL"
+    child(_env_child_script(var))
+    run = ManifestFanoutRun(_options(
+        _manifest(workspace), start_page=False,
+        home_url="https://meta.example/board"))
+    run.start()
+    result = run.wait(timeout=15)
+    assert result.rows[0]["source"] == "https://meta.example/board"
 
 
 def test_per_run_env_reaches_entry_grandchild(workspace, child):

@@ -168,6 +168,7 @@ rules below) is the authoritative styling (R30, R60).
 | `.status-failed` | Failed run status skin | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.status-field` | Status filter fieldset | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.status-interrupted` | Interrupted run status skin | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.status-pending` | Pending run status skin | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.status-success` | Success run status skin | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.status-unreadable` | Unreadable run status skin | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.metric-detail-body` | Lazy drill-down body | Component-class behaviour (status/layout skin); justified in the viz register |

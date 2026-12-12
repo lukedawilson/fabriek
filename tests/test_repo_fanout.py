@@ -654,8 +654,9 @@ class TestFanoutProgressRows:
         assert len(snapshot["rows"]) == 1
         row = snapshot["rows"][0]
         assert row["source"] == "demo"
+        assert row["label"] == "plan demo.md"
         assert row["branch"] == "loop/fanout/demo"
-        assert row["state"] == "starting"
+        assert row["state"] == "pending"
         assert row["age"] != "-"
         assert snapshot["summary"]["runs"] == 1
         assert snapshot["summary"]["passed"] == 0
@@ -1255,9 +1256,9 @@ repos:
         real_history = repo_fanout.start_history
         real_execute = repo_fanout.execute_repos
 
-        def spy_history(port, *, fanout=None):
+        def spy_history(port, *, fanout=None, home_url=None):
             order.append("serve")
-            return real_history(port, fanout=fanout)
+            return real_history(port, fanout=fanout, home_url=home_url)
 
         def spy_execute(*args, **kwargs):
             order.append("execute-start")

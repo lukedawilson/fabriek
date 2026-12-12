@@ -33,6 +33,7 @@ class FanoutOutcome(str, Enum):
 
 
 class FanoutEntryState(str, Enum):
+    PENDING = "PENDING"
     STARTING = "STARTING"
     RUNNING = "RUNNING"
     PASSED = "PASSED"
@@ -42,7 +43,9 @@ class FanoutEntryState(str, Enum):
 
     @property
     def active(self) -> bool:
-        return self in (FanoutEntryState.STARTING, FanoutEntryState.RUNNING)
+        return self in (FanoutEntryState.PENDING,
+                        FanoutEntryState.STARTING,
+                        FanoutEntryState.RUNNING)
 
 
 @dataclass

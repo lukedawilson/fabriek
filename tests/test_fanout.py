@@ -1785,9 +1785,10 @@ class TestInRepoLandingPage:
 
         calls = {}
 
-        def fake_start_history(port, *, fanout=None):
+        def fake_start_history(port, *, fanout=None, home_url=None):
             calls["port"] = port
             calls["fanout"] = fanout
+            calls["home_url"] = home_url
             httpd = _FakeBoundServer(bound_port)
             calls["server"] = httpd
             return httpd, object()

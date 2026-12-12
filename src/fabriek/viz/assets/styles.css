@@ -392,6 +392,7 @@ cds-accordion-item::part(content) { padding: 0; }
 .badge.status-failed { border-color: var(--cds-support-error); color: var(--cds-support-error); }
 .badge.status-running { border-color: var(--cds-interactive); color: var(--cds-interactive); }
 .badge.status-interrupted { border-color: var(--cds-support-warning); color: var(--cds-support-warning); }
+.badge.status-pending { border-color: var(--cds-border-strong-01); color: var(--cds-text-helper); }
 .badge.status-unreadable { border-color: var(--cds-border-strong-01); color: var(--cds-text-helper); }
 .empty { color: var(--cds-text-helper); font-style: italic; }
 .crumb { margin: 0; font-size: 12px; color: var(--cds-text-secondary); }
