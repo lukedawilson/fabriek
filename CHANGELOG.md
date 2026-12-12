@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0rc6] - 2026-12-12
+
+### Added
+
+- `fabriek.api` shows planned fanout rows before they start: `FanoutEntryState.PENDING`, a `label` field on fanout snapshot rows, `ProgressBoard.add_repo` and `show_placeholders`, and a `home_url` option on `ManifestFanoutOptions` and `ProgressBoard` so nested pages link back to an outer board.
+
+### Changed
+
+- A planned fanout row reports `pending` until `entry_started` marks it `running`; `entry_planned` on an existing row resets it to `pending` instead of `starting`.
+
 ## [2.0.0rc5] - 2026-12-10
 
 ### Added
