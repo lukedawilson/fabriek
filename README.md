@@ -167,11 +167,14 @@ for the development workflow and the OpenCode commands.
 
 ## License
 
-Fabriek is licensed under the [Apache License 2.0](LICENSE). Contributions are
-accepted under the [Contributor License Agreement](CLA.md).
+Fabriek is licensed under the
+[Apache License 2.0](https://github.com/lukedawilson/fabriek/blob/main/LICENSE).
+Contributions are accepted under the
+[Contributor License Agreement](https://github.com/lukedawilson/fabriek/blob/main/CLA.md).
 
 The Fabriek name and logo are trademarks of Luke Wilson. See
-[TRADEMARK.md](TRADEMARK.md) for the permitted uses.
+[TRADEMARK.md](https://github.com/lukedawilson/fabriek/blob/main/TRADEMARK.md)
+for the permitted uses.
 
 ---
 
