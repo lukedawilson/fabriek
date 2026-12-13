@@ -2902,3 +2902,10 @@ Created `aidlc-docs/construction/unit-15/nfr-requirements/nfr-requirements.md` a
 **User input**: "Approve Step 10A (Recommended)"
 
 **Decision**: The amended unit-15 code-generation plan, including Step 10A concurrency and lifecycle refactor, is approved for Code Generation Part 2. Step 10A is the next implementation step. Implementation remains delegated to the Fabriek dev loop. No plugin code, commit, push, or merge was performed by this approval step.
+
+## License change - Apache-2.0 core with a broad-grant CLA
+
+**Timestamp**: 2026-12-13T00:00:00Z
+**User input**: "Ok, I've decided, we go to apache 2.0 with broad-grant CLA" followed by "Make the changes, open a PR"
+
+**Decision**: FR-6.11 is superseded. The core and the built-in Docker backend are Apache-2.0; contributions are accepted under a broad-grant Contributor License Agreement (CLA.md); the trademark policy is TRADEMARK.md. This supersedes the AGPL-3.0 decision of 2026-11-30 and the licensing section of planning-docs/068. The unmerged unit-6-cloud-native control-plane branch is out of scope and must not be merged without resolving its license. Published AGPL artifacts remain AGPL for their recipients. No code changes.

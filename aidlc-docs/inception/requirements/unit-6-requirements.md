@@ -103,6 +103,9 @@ unit-6-requirement-verification-questions.md.
 
 ### Licensing (FR-6.11)
 
+> **Superseded 2026-12-13 by planning-docs/098:** the core is Apache-2.0 with
+> a broad-grant CLA. The AGPL-3.0 decision below is the historical record.
+
 - **FR-6.11 Licensing model**: AGPL-3.0 with commercial dual licensing (Licensing
   Decision gate answer B, recorded 2026-11-30). One codebase stays.
   - The repo LICENSE becomes AGPL-3.0 with unit 6 construction; file headers updated.

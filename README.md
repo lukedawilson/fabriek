@@ -165,6 +165,17 @@ it is the instruction set for both human and agent contributors - then see
 [CONTRIBUTING.md](https://github.com/lukedawilson/fabriek/blob/main/CONTRIBUTING.md)
 for the development workflow and the OpenCode commands.
 
+## License
+
+Fabriek is licensed under the
+[Apache License 2.0](https://github.com/lukedawilson/fabriek/blob/main/LICENSE).
+Contributions are accepted under the
+[Contributor License Agreement](https://github.com/lukedawilson/fabriek/blob/main/CLA.md).
+
+The Fabriek name and logo are trademarks of Luke Wilson. See
+[TRADEMARK.md](https://github.com/lukedawilson/fabriek/blob/main/TRADEMARK.md)
+for the permitted uses.
+
 ---
 
 Built on [OpenHands SDK](https://github.com/OpenHands/software-agent-sdk) and
