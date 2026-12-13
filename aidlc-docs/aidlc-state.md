@@ -66,6 +66,7 @@
 - [ ] User Stories - proposed SKIP (internal tooling; consistent with the original 2026-10-17 decision)
 - [x] Workflow Planning - approved 2026-11-30 (execution plan at aidlc-docs/inception/plans/execution-plan.md; unit-10 plan archived as execution-plan-unit-10-archived.md; stages: FD EXECUTE with EXTSRF probes first, NFR Requirements EXECUTE, NFR Design SKIP, Infrastructure Design EXECUTE, Code Generation + Build and Test EXECUTE)
 - [x] Licensing Decision - RESOLVED 2026-11-30: B (AGPLv3 + commercial dual licensing; one codebase, build unchanged; LICENSE becomes AGPL-3.0 with unit 6 construction; later open-core split remains available). Recorded in FR-6.11.
+- [x] Licensing Decision (supersession) - 2026-12-13: Apache-2.0 core with a broad-grant CLA (`planning-docs/098`). Supersedes the AGPL-3.0 answer recorded above.
 
 ---
 
@@ -466,6 +467,7 @@ runs as an OpenAI-compatible endpoint on the existing OpenHands runtime.
 
 ### unit-6 License flip (2026-12-01, ahead of generation)
 - [x] FR-6.11 executed early at user request: LICENSE = AGPL-3.0 text, pyproject license = "AGPL-3.0". Commit 8b77cb1, pushed. Published PyPI/GHCR artifacts stay Apache-2.0 (prospective).
+- [x] FR-6.11 superseded 2026-12-13 by planning-docs/098: core relicensed to Apache-2.0 with a broad-grant CLA. Published AGPL artifacts remain AGPL.
 
 ### unit-6 Proof-of-Concept closeout (2026-12-05)
 - [x] Unit 6 marked COMPLETE AND SUCCESSFUL as an AKS proof of concept.

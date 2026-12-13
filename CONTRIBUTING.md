@@ -12,3 +12,19 @@
   `tests/sample_ext.py`.
 - The local development environment is documented in
   [docs/development.md](docs/development.md).
+
+## License and contributions
+
+Fabriek is licensed under the Apache License 2.0. Contributions are accepted
+under the [Contributor License Agreement](CLA.md), which grants the project
+owner a broad license to your contribution while you keep your copyright.
+
+Every contribution must be your original work, or work you have the right to
+submit. If your employer owns the rights to work you create, you need your
+employer's permission before contributing.
+
+Sign the CLA on your first pull request by commenting with the exact text:
+
+```text
+I have read the CLA and I sign it
+```
