@@ -36,8 +36,10 @@ branding must be your own.
 ## Commercial use
 
 Commercial use of the source code is governed by the Apache License 2.0 and
-needs no trademark permission. Use of the Fabriek name or logo in connection
-with a commercial product or hosted service requires written permission.
+needs no trademark permission. The uses listed under "Uses that need no
+permission" remain permitted for commercial products and services. Any other
+use of the Fabriek name or logo in connection with a commercial product or
+hosted service requires written permission.
 
 To ask for permission, open an issue at
 https://github.com/lukedawilson/fabriek or contact the maintainer directly.
