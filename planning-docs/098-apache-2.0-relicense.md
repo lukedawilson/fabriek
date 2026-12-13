@@ -58,7 +58,9 @@ carry its own license.
 - [x] `TRADEMARK.md`: trademark policy (plan 097).
 - [x] AI-DLC records: mark FR-6.11 superseded and append the decision to
   `audit.md` without rewriting the historical decision.
-- [x] `CHANGELOG.md`: note the license change under the next release.
+- [x] `CHANGELOG.md`: no entry at PR time; the repository keeps no
+  `[Unreleased]` section, so the license change goes into the next release
+  section when it is prepared.
 - [ ] Release: publish the first Apache-2.0 release (2.0.0 final or a new RC).
 
 ## What does not change

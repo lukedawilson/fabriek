@@ -5,12 +5,6 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Changed
-
-- The project is now licensed under the Apache License 2.0. Releases 1.0.0a1 and 1.0.0a2 shipped under Apache-2.0; releases 1.0.0a3 through 2.0.0rc6 remain under AGPL-3.0 for their recipients. Contributions are accepted under the Contributor License Agreement in `CLA.md`; the Fabriek name and logo are covered by `TRADEMARK.md`.
-
 ## [2.0.0rc6] - 2026-12-12
 
 ### Added
