@@ -6,6 +6,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,18 @@ def test_docker_disk_commands_use_a_loop_mounted_ext4(worker) -> None:
 def test_invalid_disk_size_is_rejected(worker, size: str) -> None:
     with pytest.raises(worker.WorkerError):
         worker.docker_disk_commands(Path("/var/lib/docker.ext4"), size)
+
+
+def test_docker_info_probe_is_bounded_by_deadline(
+        worker, tmp_path: Path, monkeypatch) -> None:
+    fake = tmp_path / "docker"
+    fake.write_text("#!/bin/sh\nexec sleep 3\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ.get('PATH', '')}")
+    start = time.monotonic()
+    assert worker._probe_docker(start + 0.2) is None
+    assert time.monotonic() - start < 1.5
+    assert worker._probe_docker(time.monotonic() - 1) is None
 
 
 def test_prepare_git_env_does_not_write_the_token_to_disk(

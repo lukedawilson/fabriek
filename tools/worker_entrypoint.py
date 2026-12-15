@@ -157,6 +157,18 @@ def _log_tail(handle) -> str:
     return data[-4000:].strip()
 
 
+def _probe_docker(deadline: float) -> subprocess.CompletedProcess[str] | None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    try:
+        return subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            text=True, capture_output=True, timeout=remaining)
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def _start_dockerd(env: Mapping[str, str]):
     timeout = _positive_timeout(env)
     DOCKER_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -170,13 +182,13 @@ def _start_dockerd(env: Mapping[str, str]):
                 raise WorkerError(
                     f"dockerd exited before becoming ready "
                     f"(exit {process.returncode})\n{_log_tail(log)}")
-            probe = subprocess.run(
-                ["docker", "info", "--format", "{{.ServerVersion}}"],
-                text=True, capture_output=True)
-            if probe.returncode == 0:
+            probe = _probe_docker(deadline)
+            if probe is not None and probe.returncode == 0:
                 version = probe.stdout.strip()
                 _log(f"dockerd ready ({version})")
                 return process, log
+            if time.monotonic() >= deadline:
+                break
             time.sleep(0.5)
     except BaseException:
         _stop_dockerd(process, log)
