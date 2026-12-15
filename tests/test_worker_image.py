@@ -179,6 +179,32 @@ def test_docker_info_probe_is_bounded_by_deadline(
     assert worker._probe_docker(time.monotonic() - 1) is None
 
 
+def test_pin_docker_environment_forces_the_local_socket(worker) -> None:
+    env = worker._pin_docker_environment({
+        "PATH": "/bin", "DOCKER_HOST": "", "DOCKER_CONTEXT": ""})
+    assert env["DOCKER_HOST"] == "unix:///var/run/docker.sock"
+    assert "DOCKER_CONTEXT" not in env
+    with pytest.raises(worker.WorkerError):
+        worker._pin_docker_environment({"DOCKER_HOST": "tcp://1.2.3.4:2375"})
+    with pytest.raises(worker.WorkerError):
+        worker._pin_docker_environment({"DOCKER_CONTEXT": "remote"})
+
+
+def test_docker_probe_uses_the_pinned_socket(worker, tmp_path: Path) -> None:
+    fake = tmp_path / "docker"
+    fake.write_text("#!/bin/sh\nprintf '%s' \"$DOCKER_HOST\"\n",
+                    encoding="utf-8")
+    fake.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ.get('PATH', '')}",
+        "DOCKER_HOST": "unix:///var/run/docker.sock",
+    }
+    result = worker._probe_docker(time.monotonic() + 5, env=env)
+    assert result is not None
+    assert result.returncode == 0
+    assert result.stdout == "unix:///var/run/docker.sock"
+
+
 def test_spawn_command_uses_a_dedicated_process_group(
         worker, tmp_path: Path) -> None:
     child = worker._spawn_command(

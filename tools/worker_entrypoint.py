@@ -43,6 +43,8 @@ METADATA_DESTINATION = "169.254.169.254/32"
 
 DOCKER_DATA_ROOT = Path("/var/lib/docker")
 DOCKER_SOCKET_HOST = "unix:///var/run/docker.sock"
+DOCKER_HOST_ENV = "DOCKER_HOST"
+DOCKER_CONTEXT_ENV = "DOCKER_CONTEXT"
 DOCKER_LOG_PATH = Path("/var/log/dockerd.log")
 
 DOCKER_DISK_SIZE_ENV = "FABRIEK_WORKER_DOCKER_DISK_SIZE"
@@ -98,6 +100,24 @@ def dockerd_command() -> list[str]:
         "--host", DOCKER_SOCKET_HOST,
         "--storage-driver", "overlay2",
     ]
+
+
+def _pin_docker_environment(env: Mapping[str, str]) -> dict[str, str]:
+    """Force Docker clients to use the local daemon socket and reject
+    conflicting daemon selection inherited by the pod."""
+    child = dict(env)
+    context = child.pop(DOCKER_CONTEXT_ENV, "")
+    if context:
+        raise WorkerError(
+            f"{DOCKER_CONTEXT_ENV} is not supported in the worker; "
+            "docker must use the local daemon")
+    host = child.get(DOCKER_HOST_ENV, "")
+    if host and host != DOCKER_SOCKET_HOST:
+        raise WorkerError(
+            f"{DOCKER_HOST_ENV}={host!r} conflicts with the worker's local "
+            f"daemon at {DOCKER_SOCKET_HOST}")
+    child[DOCKER_HOST_ENV] = DOCKER_SOCKET_HOST
+    return child
 
 
 def docker_disk_commands(disk_image: Path, size: str) -> list[list[str]]:
@@ -232,14 +252,16 @@ def _log_tail(handle) -> str:
     return data[-4000:].strip()
 
 
-def _probe_docker(deadline: float) -> subprocess.CompletedProcess[str] | None:
+def _probe_docker(deadline: float, *, env: Mapping[str, str] | None = None
+                  ) -> subprocess.CompletedProcess[str] | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
     try:
         return subprocess.run(
             ["docker", "info", "--format", "{{.ServerVersion}}"],
-            text=True, capture_output=True, timeout=remaining)
+            text=True, capture_output=True, timeout=remaining,
+            env=dict(env) if env is not None else None)
     except subprocess.TimeoutExpired:
         return None
 
@@ -249,7 +271,8 @@ def _start_dockerd(env: Mapping[str, str]):
     DOCKER_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     log = open(DOCKER_LOG_PATH, "wb")
     process = subprocess.Popen(
-        dockerd_command(), stdout=log, stderr=subprocess.STDOUT)
+        dockerd_command(), stdout=log, stderr=subprocess.STDOUT,
+        env=dict(env))
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
@@ -257,7 +280,7 @@ def _start_dockerd(env: Mapping[str, str]):
                 raise WorkerError(
                     f"dockerd exited before becoming ready "
                     f"(exit {process.returncode})\n{_log_tail(log)}")
-            probe = _probe_docker(deadline)
+            probe = _probe_docker(deadline, env=env)
             if probe is not None and probe.returncode == 0:
                 version = probe.stdout.strip()
                 _log(f"dockerd ready ({version})")
@@ -592,6 +615,7 @@ def main(argv: Sequence[str] | None = None,
     identity = None
     previous_handlers = {}
     try:
+        child_env = _pin_docker_environment(child_env)
         _init_cgroups()
         _mount_docker_disk(child_env)
         dockerd, log = _start_dockerd(child_env)
