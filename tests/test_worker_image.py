@@ -146,6 +146,14 @@ def test_blocked_destinations_include_metadata_and_cluster_api(worker) -> None:
         })
 
 
+def test_blocked_destinations_fail_when_configured_host_does_not_resolve(
+        worker) -> None:
+    with pytest.raises(worker.WorkerError):
+        worker.blocked_destinations(
+            {"KUBERNETES_SERVICE_HOST": "api.internal"},
+            resolve_hosts=lambda _host: [])
+
+
 def test_firewall_commands_block_output_forward_and_docker_user(worker) -> None:
     commands = worker.firewall_commands(["169.254.169.254/32", "10.0.0.1/32"])
     expected_for = [

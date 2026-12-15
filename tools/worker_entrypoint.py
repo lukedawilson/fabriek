@@ -438,7 +438,8 @@ def _resolve_host_ips(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6A
     return addresses
 
 
-def blocked_destinations(env: Mapping[str, str]) -> list[str]:
+def blocked_destinations(env: Mapping[str, str], *,
+                         resolve_hosts=_resolve_host_ips) -> list[str]:
     destinations = [METADATA_DESTINATION]
     raw = env.get(BLOCKED_CIDRS_ENV, "")
     for token in raw.split(","):
@@ -457,9 +458,13 @@ def blocked_destinations(env: Mapping[str, str]) -> list[str]:
         try:
             addresses = [ipaddress.ip_address(host)]
         except ValueError:
-            addresses = _resolve_host_ips(host)
+            addresses = resolve_hosts(host)
+            if not addresses:
+                raise WorkerError(
+                    f"{KUBERNETES_SERVICE_HOST_ENV}={host!r} could not be "
+                    "resolved for the cluster API firewall rule")
     else:
-        addresses = _resolve_host_ips("kubernetes.default.svc")
+        addresses = resolve_hosts("kubernetes.default.svc")
         if not addresses:
             _log("cluster API address is unavailable; blocking metadata and "
                  f"{BLOCKED_CIDRS_ENV} destinations only")
