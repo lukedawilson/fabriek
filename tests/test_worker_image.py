@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -98,6 +100,46 @@ def test_docker_info_probe_is_bounded_by_deadline(
     assert worker._probe_docker(start + 0.2) is None
     assert time.monotonic() - start < 1.5
     assert worker._probe_docker(time.monotonic() - 1) is None
+
+
+def test_spawn_command_uses_a_dedicated_process_group(
+        worker, tmp_path: Path) -> None:
+    child = worker._spawn_command(
+        ["sh", "-c", "sleep 0.1"], tmp_path, dict(os.environ))
+    try:
+        assert os.getpgid(child.pid) == child.pid
+        assert child.wait(timeout=5) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
+
+
+def test_stop_process_group_kills_descendants_after_wrapper_exits(
+        worker, tmp_path: Path) -> None:
+    pidfile = tmp_path / "child.pid"
+    script = f"sleep 30 & echo $! > {shlex.quote(str(pidfile))}"
+    child = worker._spawn_command(
+        ["sh", "-c", script], tmp_path, dict(os.environ))
+    descendant_pid = None
+    try:
+        assert child.wait(timeout=5) == 0
+        deadline = time.monotonic() + 2
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        descendant_pid = int(pidfile.read_text(encoding="utf-8").strip())
+        assert worker._group_alive(child.pid)
+        worker._stop_process_group(child, grace=2.0, kill_wait=2.0)
+        deadline = time.monotonic() + 2
+        while worker._group_alive(child.pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not worker._group_alive(child.pid)
+    finally:
+        if descendant_pid is not None:
+            try:
+                os.kill(descendant_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def test_prepare_git_env_does_not_write_the_token_to_disk(

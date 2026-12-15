@@ -26,6 +26,8 @@ DEFAULT_DOCKER_DISK_SIZE = "30G"
 DEFAULT_DOCKER_READY_TIMEOUT = 120
 DEFAULT_GIT_NAME = "fabriek-worker"
 DEFAULT_GIT_EMAIL = "fabriek-worker@localhost"
+TERMINATE_GRACE_SECONDS = 10.0
+KILL_WAIT_SECONDS = 5.0
 
 DOCKER_DATA_ROOT = Path("/var/lib/docker")
 DOCKER_SOCKET_HOST = "unix:///var/run/docker.sock"
@@ -212,6 +214,59 @@ def _stop_dockerd(process: subprocess.Popen | None, log) -> None:
         log.close()
 
 
+def _spawn_command(argv: Sequence[str], workspace: Path,
+                   env: Mapping[str, str]) -> subprocess.Popen:
+    """Run the command in its own process group so signals and shutdown can
+    reach shell descendants, not only the immediate wrapper."""
+    return subprocess.Popen(
+        list(argv), cwd=str(workspace), env=dict(env), start_new_session=True)
+
+
+def _signal_process_group(pgid: int, signum: int) -> bool:
+    try:
+        os.killpg(pgid, signum)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError as exc:
+        _log(f"cannot signal process group {pgid}: {exc}")
+        return False
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _stop_process_group(
+        process: subprocess.Popen, *,
+        grace: float = TERMINATE_GRACE_SECONDS,
+        kill_wait: float = KILL_WAIT_SECONDS) -> None:
+    """Stop every process in the command's process group, even when the
+    immediate child has already exited and left descendants behind."""
+    pgid = process.pid
+    if process.poll() is not None and not _group_alive(pgid):
+        return
+    _signal_process_group(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if process.poll() is not None and not _group_alive(pgid):
+            return
+        time.sleep(0.05)
+    if _group_alive(pgid):
+        _signal_process_group(pgid, signal.SIGKILL)
+    deadline = time.monotonic() + kill_wait
+    while time.monotonic() < deadline:
+        if process.poll() is not None and not _group_alive(pgid):
+            return
+        time.sleep(0.05)
+
+
 def prepare_git_env(
         env: Mapping[str, str],
         *,
@@ -322,12 +377,11 @@ def main(argv: Sequence[str] | None = None,
         prepare_repository(workspace, child_env)
         argv_final = command_argv(args)
         _log(f"running: {shlex.join(argv_final)}")
-        child = subprocess.Popen(
-            argv_final, cwd=str(workspace), env=child_env)
+        child = _spawn_command(argv_final, workspace, child_env)
 
         def forward(signum, _frame) -> None:
             if child is not None and child.poll() is None:
-                child.send_signal(signum)
+                _signal_process_group(child.pid, signum)
 
         previous_handlers = {
             signal.SIGTERM: signal.signal(signal.SIGTERM, forward),
@@ -347,13 +401,8 @@ def main(argv: Sequence[str] | None = None,
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
-        if child is not None and child.poll() is None:
-            child.terminate()
-            try:
-                child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=5)
+        if child is not None:
+            _stop_process_group(child)
         _stop_dockerd(dockerd, log)
 
 
