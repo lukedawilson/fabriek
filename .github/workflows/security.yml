@@ -84,6 +84,8 @@ jobs:
             dockerfile: Dockerfile.dotnet-browser
           - name: dev-rust
             dockerfile: Dockerfile.rust
+          - name: worker
+            dockerfile: Dockerfile.worker
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the .NET base for the browser image

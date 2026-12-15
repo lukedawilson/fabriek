@@ -1,0 +1,53 @@
+# Worker image for running a full Fabriek run inside one Kata pod.
+#
+# The image carries the stock Fabriek package, a private Docker daemon and the
+# tools needed to clone the run repository at runtime. The repository, pipeline
+# and task sandbox image are not baked in: the pod clones the repository and
+# pulls its sandbox image itself, so the worker image stays standard.
+#
+# The pod needs at least 4 vCPUs: fabriek's provision container requests 4.
+
+FROM python:3.12-slim
+
+ARG FABRIEK_VERSION=2.0.0rc6
+ARG DOCKER_CE_VERSION=5:29.10.2-1~debian.13~trixie
+ARG CONTAINERD_IO_VERSION=2.4.3-1~debian.13~trixie
+ARG FABRIEK_UID=1000
+ARG FABRIEK_GID=1000
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    FABRIEK_WORKER_WORKSPACE=/workspace
+ENV HOME=/home/fabriek
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl git procps \
+    && install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/debian/gpg \
+        -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+        > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        docker-ce=${DOCKER_CE_VERSION} \
+        docker-ce-cli=${DOCKER_CE_VERSION} \
+        containerd.io=${CONTAINERD_IO_VERSION} \
+        e2fsprogs util-linux iptables iproute2 \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --gid ${FABRIEK_GID} fabriek \
+    && useradd --uid ${FABRIEK_UID} --gid ${FABRIEK_GID} \
+        --create-home --home-dir /home/fabriek --shell /bin/sh fabriek \
+    && usermod --append --groups docker fabriek \
+    && mkdir -p /workspace \
+    && chown fabriek:fabriek /workspace \
+    && git config --system --add safe.directory /workspace
+
+RUN python -m pip install --no-cache-dir "fabriek==${FABRIEK_VERSION}"
+
+COPY tools/worker_entrypoint.py /usr/local/bin/fabriek-worker
+RUN chmod 0755 /usr/local/bin/fabriek-worker
+
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/fabriek-worker"]

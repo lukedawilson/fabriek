@@ -75,8 +75,12 @@ gh pr view <n> --json state,isCrossRepository,headRefName,url
 Stop when the PR is not `OPEN` or `isCrossRepository` is true. This command
 pushes to the PR head branch, which must be local.
 
-The worktree must be clean (`git status --porcelain` is empty). Run
-`git fetch origin <headRefName>` unconditionally.
+Run `git fetch origin <headRefName>` unconditionally. A dirty worktree does
+not block triage: leave unrelated changes alone and stage only the files for
+each finding. Before modifying a file for a finding, require that file to
+have no pre-existing staged or unstaged changes; never modify or stage it
+while it does. Stop only when pre-existing changes cannot be untangled from
+the changes triage needs to make.
 
 If the current branch is not `headRefName`, first check whether another
 worktree already has it checked out:
@@ -89,8 +93,9 @@ git worktree list --porcelain | awk -v ref="refs/heads/$headRefName" '
 ```
 
 If that prints a path, use that worktree as the working directory for every
-later command and re-check that it is clean; do not run `git switch`. If it
-prints nothing, run `git switch <headRefName>`; if the switch fails, stop.
+later command and check for untangleable pre-existing changes; do not run
+`git switch`. If it prints nothing, run `git switch <headRefName>`; if the
+switch fails, stop.
 
 From the worktree that now owns the branch, if the local branch is behind
 `origin/<headRefName>`, run `git merge --ff-only origin/<headRefName>`. If it
