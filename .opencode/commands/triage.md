@@ -77,8 +77,10 @@ pushes to the PR head branch, which must be local.
 
 Run `git fetch origin <headRefName>` unconditionally. A dirty worktree does
 not block triage: leave unrelated changes alone and stage only the files for
-each finding. Stop only when pre-existing changes cannot be untangled from the
-changes triage needs to make.
+each finding. Before modifying a file for a finding, require that file to
+have no pre-existing staged or unstaged changes; never modify or stage it
+while it does. Stop only when pre-existing changes cannot be untangled from
+the changes triage needs to make.
 
 If the current branch is not `headRefName`, first check whether another
 worktree already has it checked out:
