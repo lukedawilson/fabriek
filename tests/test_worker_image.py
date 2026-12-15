@@ -6,6 +6,7 @@ import importlib.util
 import os
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -82,6 +83,82 @@ def test_docker_disk_commands_use_a_loop_mounted_ext4(worker) -> None:
         ["mkfs.ext4", "-q", "-F", "/var/lib/docker.ext4"],
         ["mount", "-o", "loop", "/var/lib/docker.ext4", "/var/lib/docker"],
     ]
+
+
+def test_loop_device_specs_include_control_and_loop_nodes(worker) -> None:
+    specs = worker.loop_device_specs()
+    control = specs[0]
+    assert control == (Path("/dev/loop-control"),
+                       stat.S_IFCHR | 0o600, 10, 237)
+    loops = specs[1:]
+    assert [spec[0] for spec in loops[:2]] == [
+        Path("/dev/loop0"), Path("/dev/loop1")]
+    assert all(stat.S_ISBLK(spec[1]) for spec in loops)
+    assert (loops[0][2], loops[0][3]) == (7, 0)
+    assert (loops[1][2], loops[1][3]) == (7, 1)
+
+
+def test_init_cgroups_moves_processes_and_enables_controllers(
+        worker, tmp_path: Path) -> None:
+    root = tmp_path / "cgroup"
+    root.mkdir()
+    (root / "cgroup.controllers").write_text(
+        "cpuset cpu io memory pids\n", encoding="utf-8")
+    (root / "cgroup.procs").write_text("123\n", encoding="utf-8")
+    (root / "cgroup.subtree_control").write_text("", encoding="utf-8")
+    worker._init_cgroups(root)
+    assert (root / "init").is_dir()
+    assert (root / "init" / "cgroup.procs").read_text(
+        encoding="utf-8").strip() == "123"
+    assert (root / "cgroup.subtree_control").read_text(
+        encoding="utf-8").strip() == "+cpuset +cpu +io +memory +pids"
+
+
+def test_init_cgroups_requires_cgroup_v2(worker, tmp_path: Path) -> None:
+    with pytest.raises(worker.WorkerError):
+        worker._init_cgroups(tmp_path)
+
+
+def test_identity_kwargs_drops_to_the_runner_user(worker) -> None:
+    assert worker._identity_kwargs((1000, 1000, (999,))) == {
+        "user": 1000, "group": 1000, "extra_groups": [999]}
+    assert worker._identity_kwargs(None) == {}
+
+
+def test_safe_directory_command_targets_the_workspace(worker) -> None:
+    assert worker.safe_directory_command(Path("/workspace")) == [
+        "git", "config", "--system", "--add", "safe.directory", "/workspace"]
+
+
+def test_blocked_destinations_include_metadata_and_cluster_api(worker) -> None:
+    destinations = worker.blocked_destinations({
+        "KUBERNETES_SERVICE_HOST": "10.0.0.1",
+        "FABRIEK_WORKER_BLOCKED_CIDRS": "10.0.0.0/16, 192.168.10.0/24",
+    })
+    assert "169.254.169.254/32" in destinations
+    assert "10.0.0.1/32" in destinations
+    assert "10.0.0.0/16" in destinations
+    assert "192.168.10.0/24" in destinations
+    with pytest.raises(worker.WorkerError):
+        worker.blocked_destinations({
+            "KUBERNETES_SERVICE_HOST": "10.0.0.1",
+            "FABRIEK_WORKER_BLOCKED_CIDRS": "not-a-cidr",
+        })
+
+
+def test_firewall_commands_block_output_forward_and_docker_user(worker) -> None:
+    commands = worker.firewall_commands(["169.254.169.254/32", "10.0.0.1/32"])
+    expected_for = [
+        "OUTPUT", "FORWARD", "DOCKER-USER"]
+    for chain in expected_for:
+        assert [
+            "iptables", "-w", "-I", chain, "1",
+            "-d", "169.254.169.254/32", "-j", "REJECT",
+        ] in commands
+        assert [
+            "iptables", "-w", "-I", chain, "1",
+            "-d", "10.0.0.1/32", "-j", "REJECT",
+        ] in commands
 
 
 @pytest.mark.parametrize("size", ["", "0G", "30GB", "30G;true", "-1G", "30g"])
@@ -295,5 +372,17 @@ def test_worker_dockerfile_installs_the_worker_runtime() -> None:
         assert package in text, package
     assert "ARG FABRIEK_VERSION=2.0.0rc6" in text
     assert 'fabriek==${FABRIEK_VERSION}' in text
+    assert "ARG DOCKER_CE_VERSION=5:29.10.2-1~debian.13~trixie" in text
+    assert "ARG CONTAINERD_IO_VERSION=2.4.3-1~debian.13~trixie" in text
+    assert "docker-ce=${DOCKER_CE_VERSION}" in text
+    assert "docker-ce-cli=${DOCKER_CE_VERSION}" in text
+    assert "containerd.io=${CONTAINERD_IO_VERSION}" in text
+    assert "groupadd --gid ${FABRIEK_GID} fabriek" in text
+    assert "useradd --uid ${FABRIEK_UID}" in text
+    assert "--home-dir /home/fabriek" in text
+    assert "usermod --append --groups docker fabriek" in text
+    assert "git config --system --add safe.directory /workspace" in text
+    assert "chown fabriek:fabriek /workspace" in text
+    assert "ENV HOME=/home/fabriek" in text
     assert "COPY tools/worker_entrypoint.py" in text
     assert "ENTRYPOINT" in text
