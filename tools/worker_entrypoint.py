@@ -243,6 +243,15 @@ def _group_alive(pgid: int) -> bool:
     return True
 
 
+def _forward_signal(process: subprocess.Popen | None, signum: int) -> None:
+    """Forward to the running command group; once the command is gone, leave
+    through main's finally block instead of swallowing the signal."""
+    if process is not None and process.poll() is None:
+        _signal_process_group(process.pid, signum)
+        return
+    raise SystemExit(128 + signum)
+
+
 def _stop_process_group(
         process: subprocess.Popen, *,
         grace: float = TERMINATE_GRACE_SECONDS,
@@ -380,8 +389,7 @@ def main(argv: Sequence[str] | None = None,
         child = _spawn_command(argv_final, workspace, child_env)
 
         def forward(signum, _frame) -> None:
-            if child is not None and child.poll() is None:
-                _signal_process_group(child.pid, signum)
+            _forward_signal(child, signum)
 
         previous_handlers = {
             signal.SIGTERM: signal.signal(signal.SIGTERM, forward),

@@ -115,6 +115,27 @@ def test_spawn_command_uses_a_dedicated_process_group(
             child.wait(timeout=5)
 
 
+def test_forward_signal_exits_when_the_command_child_has_finished(
+        worker, tmp_path: Path) -> None:
+    child = worker._spawn_command(
+        ["sh", "-c", "true"], tmp_path, dict(os.environ))
+    assert child.wait(timeout=5) == 0
+    with pytest.raises(SystemExit) as exc:
+        worker._forward_signal(child, signal.SIGTERM)
+    assert exc.value.code == 128 + signal.SIGTERM
+
+
+def test_forward_signal_reaches_a_running_command_group(
+        worker, tmp_path: Path) -> None:
+    child = worker._spawn_command(
+        ["sh", "-c", "sleep 30"], tmp_path, dict(os.environ))
+    try:
+        worker._forward_signal(child, signal.SIGTERM)
+        assert child.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        worker._stop_process_group(child, grace=2.0, kill_wait=2.0)
+
+
 def test_stop_process_group_kills_descendants_after_wrapper_exits(
         worker, tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
