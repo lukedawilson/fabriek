@@ -1,0 +1,205 @@
+"""Contract tests for the Kata worker image and its entrypoint."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools" / "worker_entrypoint.py"
+
+
+@pytest.fixture
+def worker():
+    spec = importlib.util.spec_from_file_location("worker_entrypoint", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _git(*args: str, cwd: Path | None = None) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=str(cwd) if cwd is not None else None,
+        check=True, text=True, capture_output=True)
+    return result.stdout.strip()
+
+
+def _init_repo(path: Path) -> str:
+    path.mkdir()
+    _git("init", "-q", "-b", "main", cwd=path)
+    _git("config", "user.name", "test", cwd=path)
+    _git("config", "user.email", "test@example.com", cwd=path)
+    (path / "file.txt").write_text("one\n", encoding="utf-8")
+    _git("add", "file.txt", cwd=path)
+    _git("commit", "-q", "-m", "one", cwd=path)
+    return _git("rev-parse", "HEAD", cwd=path)
+
+
+def _git_env(extra: dict[str, str]) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update({
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    })
+    env.update(extra)
+    return env
+
+
+def test_command_argv_defaults_to_fabriek_without_viz(worker) -> None:
+    assert worker.command_argv([]) == ["fabriek", "--no-viz"]
+    assert worker.command_argv(["--no-viz", "fabriek/pipeline.yaml"]) == [
+        "fabriek", "--no-viz", "fabriek/pipeline.yaml"]
+    assert worker.command_argv(
+        ["fabriek", "fabriek/pipeline.yaml", "--no-viz"]) == [
+            "fabriek", "fabriek/pipeline.yaml", "--no-viz"]
+    assert worker.command_argv(["sh", "-c", "true"]) == ["sh", "-c", "true"]
+
+
+def test_dockerd_command_uses_unix_socket_and_overlay2(worker) -> None:
+    argv = worker.dockerd_command()
+    assert "--host" in argv
+    assert "unix:///var/run/docker.sock" in argv
+    assert "--storage-driver" in argv
+    assert argv[argv.index("--storage-driver") + 1] == "overlay2"
+    assert not any("tcp://" in part for part in argv)
+
+
+def test_docker_disk_commands_use_a_loop_mounted_ext4(worker) -> None:
+    commands = worker.docker_disk_commands(
+        Path("/var/lib/docker.ext4"), "30G")
+    assert commands == [
+        ["truncate", "-s", "30G", "/var/lib/docker.ext4"],
+        ["mkfs.ext4", "-q", "-F", "/var/lib/docker.ext4"],
+        ["mount", "-o", "loop", "/var/lib/docker.ext4", "/var/lib/docker"],
+    ]
+
+
+@pytest.mark.parametrize("size", ["", "0G", "30GB", "30G;true", "-1G", "30g"])
+def test_invalid_disk_size_is_rejected(worker, size: str) -> None:
+    with pytest.raises(worker.WorkerError):
+        worker.docker_disk_commands(Path("/var/lib/docker.ext4"), size)
+
+
+def test_prepare_git_env_does_not_write_the_token_to_disk(
+        worker, tmp_path: Path) -> None:
+    child, askpass = worker.prepare_git_env(
+        {"FABRIEK_WORKER_GIT_TOKEN": "supersecret",
+         "FABRIEK_WORKER_GIT_USERNAME": "bot"},
+        askpass_dir=tmp_path)
+    assert askpass is not None
+    assert askpass.stat().st_mode & 0o777 == 0o700
+    text = askpass.read_text(encoding="utf-8")
+    assert "supersecret" not in text
+    assert "FABRIEK_WORKER_GIT_TOKEN" in text
+    assert child["GIT_ASKPASS"] == str(askpass)
+    assert child["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_prepare_git_env_without_token_disables_prompting(
+        worker, tmp_path: Path) -> None:
+    child, askpass = worker.prepare_git_env({}, askpass_dir=tmp_path)
+    assert askpass is None
+    assert child["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_prepare_repository_clones_and_checks_out_branch(
+        worker, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    sha = _init_repo(repo)
+    workspace = tmp_path / "workspace"
+    env = _git_env({
+        "FABRIEK_WORKER_REPO_URL": str(repo),
+        "FABRIEK_WORKER_BASE_SHA": sha,
+        "FABRIEK_WORKER_BRANCH": "loop/test-entry",
+        "FABRIEK_WORKER_GIT_NAME": "worker name",
+        "FABRIEK_WORKER_GIT_EMAIL": "worker@example.com",
+    })
+    worker.prepare_repository(workspace, env, askpass_dir=tmp_path)
+    assert _git("rev-parse", "--abbrev-ref", "HEAD", cwd=workspace) == (
+        "loop/test-entry")
+    assert _git("rev-parse", "HEAD", cwd=workspace) == sha
+    assert _git("config", "user.name", cwd=workspace) == "worker name"
+    assert _git("config", "user.email", cwd=workspace) == (
+        "worker@example.com")
+
+
+def test_prepare_repository_requires_base_and_branch(
+        worker, tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    with pytest.raises(worker.WorkerError):
+        worker.prepare_repository(workspace, {
+            "FABRIEK_WORKER_REPO_URL": "https://example.invalid/repo.git",
+        }, askpass_dir=tmp_path)
+    with pytest.raises(worker.WorkerError):
+        worker.prepare_repository(workspace, {
+            "FABRIEK_WORKER_REPO_URL": "https://example.invalid/repo.git",
+            "FABRIEK_WORKER_BASE_SHA": "abc123",
+        }, askpass_dir=tmp_path)
+
+
+def test_push_branch_pushes_committed_head(worker, tmp_path: Path) -> None:
+    origin = tmp_path / "origin.git"
+    origin.mkdir()
+    _git("init", "--bare", "-q", cwd=origin)
+    seed = tmp_path / "seed"
+    sha = _init_repo(seed)
+    _git("remote", "add", "origin", str(origin), cwd=seed)
+    _git("push", "-q", "origin", "main", cwd=seed)
+
+    workspace = tmp_path / "workspace"
+    env = _git_env({
+        "FABRIEK_WORKER_REPO_URL": str(origin),
+        "FABRIEK_WORKER_BASE_SHA": sha,
+        "FABRIEK_WORKER_BRANCH": "loop/result",
+    })
+    worker.prepare_repository(workspace, env, askpass_dir=tmp_path)
+    (workspace / "file.txt").write_text("two\n", encoding="utf-8")
+    _git("commit", "-q", "-am", "two", cwd=workspace)
+    new_sha = _git("rev-parse", "HEAD", cwd=workspace)
+    worker.push_branch(workspace, "loop/result", env, askpass_dir=tmp_path)
+    assert _git("rev-parse", "refs/heads/loop/result", cwd=origin) == new_sha
+
+
+def _publish_workflow() -> dict:
+    path = ROOT / ".github" / "workflows" / "publish-image.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_publish_workflow_builds_and_pushes_worker_image() -> None:
+    workflow = _publish_workflow()
+    triggers = workflow.get("on", workflow.get(True))
+    push_paths = triggers["push"]["paths"]
+    assert "Dockerfile.worker" in push_paths
+    assert "tools/worker_entrypoint.py" in push_paths
+    job = workflow["jobs"]["build-and-push"]
+    steps = job["steps"]
+    build = next(step for step in steps
+                 if step.get("name") == "Build and push (worker)")
+    inputs = build["with"]
+    assert inputs["file"] == "Dockerfile.worker"
+    assert inputs["push"] is True
+    assert inputs["platforms"] == "linux/amd64"
+    assert inputs["tags"] == "ghcr.io/lukedawilson/fabriek/worker:latest"
+    report = next(step for step in steps
+                  if step.get("name") == "Report digests for pinning")
+    assert "worker:latest" in report["run"]
+
+
+def test_worker_dockerfile_installs_the_worker_runtime() -> None:
+    text = (ROOT / "Dockerfile.worker").read_text(encoding="utf-8")
+    assert "FROM python:3.12-slim" in text
+    assert "apt-get upgrade -y" in text
+    for package in ("docker-ce", "docker-ce-cli", "containerd.io",
+                    "procps", "git", "e2fsprogs", "util-linux"):
+        assert package in text, package
+    assert "ARG FABRIEK_VERSION=2.0.0rc6" in text
+    assert 'fabriek==${FABRIEK_VERSION}' in text
+    assert "COPY tools/worker_entrypoint.py" in text
+    assert "ENTRYPOINT" in text

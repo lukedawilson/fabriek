@@ -190,13 +190,14 @@ def test_container_scan_builds_every_dockerfile() -> None:
     assert strategy.get("fail-fast") is False
     matrix = strategy.get("matrix", {})
     include = matrix.get("include")
-    assert isinstance(include, list) and len(include) == 4
+    assert isinstance(include, list) and len(include) == 5
     dockerfiles = {entry.get("dockerfile") for entry in include}
     assert dockerfiles == {
         "Dockerfile",
         "Dockerfile.dotnet",
         "Dockerfile.dotnet-browser",
         "Dockerfile.rust",
+        "Dockerfile.worker",
     }
     scans = [s for s in steps(job) if as_text(step_inputs(s).get("scan-type")) == "image"]
     assert len(scans) == 1
@@ -300,7 +301,8 @@ def test_zizmor_suppressions_are_scoped() -> None:
 def test_dockerfiles_carry_security_patches() -> None:
     root = Path(__file__).resolve().parents[1]
     for name in ("Dockerfile", "Dockerfile.dotnet",
-                 "Dockerfile.dotnet-browser", "Dockerfile.rust"):
+                 "Dockerfile.dotnet-browser", "Dockerfile.rust",
+                 "Dockerfile.worker"):
         text = (root / name).read_text()
         assert "apt-get upgrade -y" in text, name
     dotnet = (root / "Dockerfile.dotnet").read_text()
