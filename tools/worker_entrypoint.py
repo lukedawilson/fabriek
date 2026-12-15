@@ -193,11 +193,27 @@ def _init_cgroups(cgroup_root: Path = CGROUP_ROOT) -> None:
 
 def _run(argv: Sequence[str], *, cwd: Path | None = None,
          env: Mapping[str, str] | None = None,
-         check: bool = True, identity=None) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
-        list(argv), cwd=str(cwd) if cwd is not None else None,
+         check: bool = True, identity=None,
+         router: "_SignalRouter | None" = None
+         ) -> subprocess.CompletedProcess[str]:
+    process = subprocess.Popen(
+        list(argv),
+        cwd=str(cwd) if cwd is not None else None,
         env=dict(env) if env is not None else None,
-        text=True, capture_output=True, **_identity_kwargs(identity))
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True, **_identity_kwargs(identity))
+    if router is not None:
+        router.setup = process
+    try:
+        stdout, stderr = process.communicate()
+    except BaseException:
+        _stop_process_group(process)
+        raise
+    finally:
+        if router is not None and router.setup is process:
+            router.setup = None
+    result = subprocess.CompletedProcess(
+        list(argv), process.returncode, stdout, stderr)
     if check and result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         command = shlex.join(list(argv))
@@ -207,7 +223,7 @@ def _run(argv: Sequence[str], *, cwd: Path | None = None,
     return result
 
 
-def _mount_docker_disk(env: Mapping[str, str]) -> None:
+def _mount_docker_disk(env: Mapping[str, str], *, router=None) -> None:
     if os.path.ismount(DOCKER_DATA_ROOT):
         _log(f"{DOCKER_DATA_ROOT} is already mounted")
         return
@@ -223,7 +239,7 @@ def _mount_docker_disk(env: Mapping[str, str]) -> None:
     else:
         disk_image.parent.mkdir(parents=True, exist_ok=True)
     for argv in commands:
-        _run(argv)
+        _run(argv, router=router)
 
 
 def _positive_timeout(env: Mapping[str, str]) -> int:
@@ -252,21 +268,38 @@ def _log_tail(handle) -> str:
     return data[-4000:].strip()
 
 
-def _probe_docker(deadline: float, *, env: Mapping[str, str] | None = None
-                  ) -> subprocess.CompletedProcess[str] | None:
+def _probe_docker(deadline: float, *, env: Mapping[str, str] | None = None,
+                  router=None) -> subprocess.CompletedProcess[str] | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None
+    argv = ["docker", "info", "--format", "{{.ServerVersion}}"]
+    process = subprocess.Popen(
+        argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+        env=dict(env) if env is not None else None)
+    if router is not None:
+        router.setup = process
     try:
-        return subprocess.run(
-            ["docker", "info", "--format", "{{.ServerVersion}}"],
-            text=True, capture_output=True, timeout=remaining,
-            env=dict(env) if env is not None else None)
+        stdout, stderr = process.communicate(timeout=remaining)
     except subprocess.TimeoutExpired:
+        _signal_process_group(process.pid, signal.SIGKILL)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         return None
+    except BaseException:
+        _stop_process_group(process)
+        raise
+    finally:
+        if router is not None and router.setup is process:
+            router.setup = None
+    return subprocess.CompletedProcess(
+        argv, process.returncode, stdout, stderr)
 
 
-def _start_dockerd(env: Mapping[str, str]):
+def _start_dockerd(env: Mapping[str, str], *, router=None):
     timeout = _positive_timeout(env)
     DOCKER_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     log = open(DOCKER_LOG_PATH, "wb")
@@ -280,7 +313,7 @@ def _start_dockerd(env: Mapping[str, str]):
                 raise WorkerError(
                     f"dockerd exited before becoming ready "
                     f"(exit {process.returncode})\n{_log_tail(log)}")
-            probe = _probe_docker(deadline, env=env)
+            probe = _probe_docker(deadline, env=env, router=router)
             if probe is not None and probe.returncode == 0:
                 version = probe.stdout.strip()
                 _log(f"dockerd ready ({version})")
@@ -386,6 +419,22 @@ def _forward_signal(process: subprocess.Popen | None, signum: int) -> None:
     raise SystemExit(128 + signum)
 
 
+class _SignalRouter:
+    """Route shutdown signals to the active command or setup subprocess."""
+
+    def __init__(self) -> None:
+        self.command: subprocess.Popen | None = None
+        self.setup: subprocess.Popen | None = None
+
+    def forward(self, signum: int, _frame=None) -> None:
+        if self.command is not None and self.command.poll() is None:
+            _forward_signal(self.command, signum)
+            return
+        if self.setup is not None and self.setup.poll() is None:
+            _signal_process_group(self.setup.pid, signum)
+        raise SystemExit(128 + signum)
+
+
 def _stop_process_group(
         process: subprocess.Popen, *,
         grace: float = TERMINATE_GRACE_SECONDS,
@@ -415,8 +464,8 @@ def safe_directory_command(workspace: Path) -> list[str]:
             str(workspace)]
 
 
-def _configure_git_safe_directory(workspace: Path) -> None:
-    _run(safe_directory_command(workspace))
+def _configure_git_safe_directory(workspace: Path, *, router=None) -> None:
+    _run(safe_directory_command(workspace), router=router)
 
 
 def _resolve_host_ips(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
@@ -495,10 +544,10 @@ def firewall_commands(destinations: Sequence[str]) -> list[list[str]]:
     return commands
 
 
-def _apply_firewall(env: Mapping[str, str]) -> None:
+def _apply_firewall(env: Mapping[str, str], *, router=None) -> None:
     destinations = blocked_destinations(env)
     for argv in firewall_commands(destinations):
-        _run(argv, env=env)
+        _run(argv, env=env, router=router)
     _log("blocked egress destinations: " + ", ".join(destinations))
 
 
@@ -539,7 +588,8 @@ def prepare_repository(
         env: Mapping[str, str],
         *,
         askpass_dir: Path | None = None,
-        identity=None) -> None:
+        identity=None,
+        router=None) -> None:
     """Create an empty workspace or clone and check out the run branch."""
     workspace = Path(workspace)
     repo_url = env.get(REPO_URL_ENV, "").strip()
@@ -565,26 +615,26 @@ def prepare_repository(
     child_env, _ = prepare_git_env(
         env, askpass_dir=askpass_dir, identity=identity)
     _run(["git", "clone", "--no-checkout", repo_url, str(workspace)],
-         env=child_env, identity=identity)
+         env=child_env, identity=identity, router=router)
     _run(["git", "-C", str(workspace), "check-ref-format", "--branch", branch],
-         env=child_env, identity=identity)
+         env=child_env, identity=identity, router=router)
     present = _run(
         ["git", "-C", str(workspace), "cat-file", "-e", f"{base_sha}^{{commit}}"],
-        env=child_env, check=False, identity=identity)
+        env=child_env, check=False, identity=identity, router=router)
     if present.returncode == 0:
         checkout_ref = base_sha
     else:
         _run(["git", "-C", str(workspace), "fetch", "origin", base_sha],
-             env=child_env, identity=identity)
+             env=child_env, identity=identity, router=router)
         checkout_ref = "FETCH_HEAD"
     _run(["git", "-C", str(workspace), "checkout", "--force", "-B", branch,
-          checkout_ref], env=child_env, identity=identity)
+          checkout_ref], env=child_env, identity=identity, router=router)
     _run(["git", "-C", str(workspace), "config", "user.name",
           env.get(GIT_NAME_ENV, DEFAULT_GIT_NAME)], env=child_env,
-         identity=identity)
+         identity=identity, router=router)
     _run(["git", "-C", str(workspace), "config", "user.email",
           env.get(GIT_EMAIL_ENV, DEFAULT_GIT_EMAIL)], env=child_env,
-         identity=identity)
+         identity=identity, router=router)
     _log(f"checked out {branch} at {base_sha}")
 
 
@@ -594,7 +644,8 @@ def push_branch(
         env: Mapping[str, str],
         *,
         askpass_dir: Path | None = None,
-        identity=None) -> None:
+        identity=None,
+        router=None) -> None:
     """Push the workspace HEAD to origin/<branch>."""
     if not branch:
         raise WorkerError(f"{BRANCH_ENV} is required to push the result branch")
@@ -602,9 +653,10 @@ def push_branch(
     child_env, _ = prepare_git_env(
         env, askpass_dir=askpass_dir, identity=identity)
     _run(["git", "-C", str(workspace), "check-ref-format", "--branch", branch],
-         env=child_env, identity=identity)
+         env=child_env, identity=identity, router=router)
     _run(["git", "-C", str(workspace), "push", "--porcelain", "origin",
-          f"HEAD:refs/heads/{branch}"], env=child_env, identity=identity)
+          f"HEAD:refs/heads/{branch}"], env=child_env, identity=identity,
+         router=router)
     _log(f"pushed branch {branch}")
 
 
@@ -618,35 +670,34 @@ def main(argv: Sequence[str] | None = None,
     log = None
     child = None
     identity = None
+    router = _SignalRouter()
     previous_handlers = {}
     try:
+        previous_handlers = {
+            signal.SIGTERM: signal.signal(signal.SIGTERM, router.forward),
+            signal.SIGINT: signal.signal(signal.SIGINT, router.forward),
+        }
         child_env = _pin_docker_environment(child_env)
         _init_cgroups()
-        _mount_docker_disk(child_env)
-        dockerd, log = _start_dockerd(child_env)
-        _apply_firewall(child_env)
+        _mount_docker_disk(child_env, router=router)
+        dockerd, log = _start_dockerd(child_env, router=router)
+        _apply_firewall(child_env, router=router)
         identity = _runner_identity()
-        _configure_git_safe_directory(workspace)
-        prepare_repository(workspace, child_env, identity=identity)
+        _configure_git_safe_directory(workspace, router=router)
+        prepare_repository(
+            workspace, child_env, identity=identity, router=router)
         argv_final = command_argv(args)
         _log(f"running: {shlex.join(argv_final)}")
         child = _spawn_command(
             argv_final, workspace, child_env, identity=identity)
-
-        def forward(signum, _frame) -> None:
-            _forward_signal(child, signum)
-
-        previous_handlers = {
-            signal.SIGTERM: signal.signal(signal.SIGTERM, forward),
-            signal.SIGINT: signal.signal(signal.SIGINT, forward),
-        }
+        router.command = child
         status = child.wait()
         if status < 0:
             status = 128 - status
         _log(f"command exited with status {status}")
         if status == 0 and child_env.get(PUSH_ENV) == "1":
             push_branch(workspace, child_env.get(BRANCH_ENV, "").strip(),
-                        child_env, identity=identity)
+                        child_env, identity=identity, router=router)
         return status
     except WorkerError as exc:
         _log(str(exc))

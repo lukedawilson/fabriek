@@ -9,6 +9,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -224,6 +225,46 @@ def test_spawn_command_uses_a_dedicated_process_group(
         if child.poll() is None:
             child.kill()
             child.wait(timeout=5)
+
+
+def test_signal_router_forwards_to_active_setup_and_exits(
+        worker, tmp_path: Path) -> None:
+    router = worker._SignalRouter()
+    child = worker._spawn_command(
+        ["sh", "-c", "sleep 30"], tmp_path, dict(os.environ))
+    router.setup = child
+    try:
+        with pytest.raises(SystemExit) as exc:
+            router.forward(signal.SIGTERM)
+        assert exc.value.code == 128 + signal.SIGTERM
+        assert child.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        worker._stop_process_group(child, grace=1.0, kill_wait=1.0)
+
+
+def test_run_cancels_the_active_setup_process_on_signal(
+        worker, tmp_path: Path) -> None:
+    router = worker._SignalRouter()
+    previous = signal.signal(signal.SIGTERM, router.forward)
+    observed: list[bool] = []
+
+    def fire() -> None:
+        observed.append(router.setup is not None)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    timer = threading.Timer(0.2, fire)
+    timer.start()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            worker._run(["sh", "-c", "sleep 30"], router=router)
+        assert exc.value.code == 128 + signal.SIGTERM
+        assert observed == [True]
+        assert router.setup is None
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGTERM, previous)
+        if router.setup is not None:
+            worker._stop_process_group(router.setup, grace=1.0, kill_wait=1.0)
 
 
 def test_forward_signal_exits_when_the_command_child_has_finished(
