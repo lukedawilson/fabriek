@@ -144,6 +144,24 @@ def test_prepare_repository_requires_base_and_branch(
         }, askpass_dir=tmp_path)
 
 
+def test_prepare_repository_rejects_branches_outside_loop(
+        worker, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    sha = _init_repo(repo)
+    workspace = tmp_path / "workspace"
+    env = _git_env({
+        "FABRIEK_WORKER_REPO_URL": str(repo),
+        "FABRIEK_WORKER_BASE_SHA": sha,
+        "FABRIEK_WORKER_BRANCH": "worker/result",
+    })
+    with pytest.raises(worker.WorkerError, match="loop/"):
+        worker.prepare_repository(workspace, env, askpass_dir=tmp_path)
+    assert not workspace.exists()
+    with pytest.raises(worker.WorkerError, match="loop/"):
+        worker.push_branch(workspace, "worker/result", env,
+                           askpass_dir=tmp_path)
+
+
 def test_push_branch_pushes_committed_head(worker, tmp_path: Path) -> None:
     origin = tmp_path / "origin.git"
     origin.mkdir()

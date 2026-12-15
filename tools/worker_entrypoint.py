@@ -221,6 +221,15 @@ def prepare_git_env(
     return child, askpass
 
 
+def _require_loop_branch(branch: str) -> None:
+    """The stock CLI runs in place only on a loop/ branch; other branches
+    would fan out into another worktree and leave this checkout untouched."""
+    if not branch.startswith("loop/"):
+        raise WorkerError(
+            f"{BRANCH_ENV} must start with 'loop/' so fabriek runs in place "
+            f"in this checkout; got {branch!r}")
+
+
 def prepare_repository(
         workspace: Path,
         env: Mapping[str, str],
@@ -240,6 +249,7 @@ def prepare_repository(
     if not branch:
         raise WorkerError(
             f"{BRANCH_ENV} is required when {REPO_URL_ENV} is set")
+    _require_loop_branch(branch)
     if workspace.exists() and any(workspace.iterdir()):
         raise WorkerError(
             f"workspace {workspace} must be empty before cloning")
@@ -276,6 +286,7 @@ def push_branch(
     """Push the workspace HEAD to origin/<branch>."""
     if not branch:
         raise WorkerError(f"{BRANCH_ENV} is required to push the result branch")
+    _require_loop_branch(branch)
     child_env, _ = prepare_git_env(env, askpass_dir=askpass_dir)
     _run(["git", "-C", str(workspace), "check-ref-format", "--branch", branch],
          env=child_env)
