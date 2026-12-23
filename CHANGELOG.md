@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-23
+
+### Breaking
+
+- Run state moves to `loop-checkpoints-v2.sqlite` under `state_dir`. V2 never opens the legacy `loop-checkpoints.sqlite`; v1 run history and checkpoints are ignored, not migrated, rewritten, or deleted. A single warning at run start names the legacy path, and history reads only v2-created runs. (2.0.0a1)
+- The shared run, step, fanout, and view models move behind `fabriek.core` contracts. The backend boundary is an async contract with a run-scoped session. The container backend remains the built-in production default. (2.0.0a1)
+
+### Added
+
+- A public backend plugin API under `fabriek.plugin`: provider and session protocols, public request/result/capability/log/config value types, explicit `extensions:` registration with a static import audit, an error taxonomy, and an in-repo `run_conformance` seam. (2.0.0rc1)
+- Backend selection from the CLI: `--backend NAME` for runs and fanout, plus `fabriek backend list` and `fabriek backend inspect NAME`. Docker remains the default. (2.0.0rc1)
+- A bundled local host-process backend plugin for trusted local execution, selected by name. It is not a production default. (2.0.0rc1)
+- A public document loader contract under `fabriek.plugin.loaders`: `DocumentLoader`, `FanoutCapableLoader`, `DocumentLoaderRegistry`, `FanoutEntry`, `default_slug`, and `PluginUsageError`. Plugin-supplied fanout entries are validated before any worktree is created. (2.0.0rc3)
+- Backend open requests now carry a `workspace_policy` JSON string in `metadata`, resolved from the pipeline caches, sync excludes, declared read-write mounts, and the workspace gitignore rules. It is an additive metadata field; no public plugin class or capability changes. (2.0.0rc3)
+- A public programmatic API under `fabriek.api` for one cross-repo fanout phase and one progress board: `ManifestFanoutRun`, `ManifestFanoutOptions`, `FanoutResult`, `FanoutRow`, and `ProgressBoard`. Consumer code can start a phase, reuse the live phase page and child run graphs, read rows and per-repo outcomes, and close the page without shelling out to the CLI. (2.0.0rc4)
+- `fabriek run-status --json` prints run status as one JSON object on stdout; a missing run prints `{"status": "NO_RUN"}` and an error prints `{"status": "ERROR", "error": "<message>"}` with exit 1. (2.0.0rc4)
+- `ManifestFanoutOptions` and `ManifestFanoutRun` accept an immutable per-run `env` mapping. Values are passed to fanout child processes without changing the fabriek process environment; reserved fanout protocol variables are rejected. Concurrent phases can use different document roots. (2.0.0rc5)
+- `fabriek.api` shows planned fanout rows before they start: `FanoutEntryState.PENDING`, a `label` field on fanout snapshot rows, `ProgressBoard.add_repo` and `show_placeholders`, and a `home_url` option on `ManifestFanoutOptions` and `ProgressBoard` so nested pages link back to an outer board. (2.0.0rc6)
+
+### Changed
+
+- Every sandbox stage kind (command, sandbox action, and the agent terminal path) executes through the shared `StepExecutor`, and the checkpoint write/read path uses the shared run aggregate and projection mappers. (2.0.0a1)
+- Production stage execution records a live step attempt on the run aggregate at the same boundary as backend execution: command, sandbox-action, agent, brief, and host-side commit paths record start and completion, every failure path records `FAILED`/`CANCELLED`/`UNVERIFIABLE`, and the terminal run hydrates from the final state. The v2 checkpoint stores `step_attempts`, preserving invocation numbers, replay identity, execution facts, and explicitly written incomplete attempts. (2.0.0a1)
+- `Docker` is packaged as a peer backend package. Its session validates the materialised export in `prepare`, reports `exported=True` only when an execution wrote a declared-rw path, and delegates `cancel` to the peer backend; close remains the resource-reaping guarantee. Ctrl+C and the fanout SIGTERM path cancel the live run and session and still export and close. Shared execution values and helpers live in `fabriek.core.execution`; the `engine/isolation.py` compatibility facade is removed. Only the composition modules `engine/compose.py` and `engine/cli.py` import the backend package. (2.0.0a1)
+- Fanout progress rows are stored in the shared fanout aggregate behind the existing landing-page payload, and the viz routes read history, stats, detail, and fanout data through the shared read model. (2.0.0a1)
+- Backend plugins are configured through a top-level `backend_config` mapping in `pipeline.yaml`; the plugin owns validation and authentication, and no environment or Fabriek control-plane credentials are inherited. (2.0.0rc1)
+- `fabriek upgrade [VERSION]` installs the latest release, or exactly the version you name, and fails when the installed version does not match the requested one. (2.0.0rc2)
+- The `fabriek/.engine-version` pin is retired: `init` no longer writes it, `upgrade` no longer updates it, and `doctor` no longer checks it. Delete any existing `fabriek/.engine-version` when you upgrade. (2.0.0rc2)
+- `fabriek doctor` prints one informational line when a newer release is available; it never affects the exit code. (2.0.0rc2)
+- The fanout landing page shows the running step in a `Step` column while an entry runs; every other state still shows the state. (2.0.0rc3)
+- A backend export now runs before host-side built-in actions that read the workspace, such as `commit`, so a remote backend's changes are visible to the action. Export may be called more than once per run and must be idempotent. (2.0.0rc3)
+- The fanout page accepts optional title, metric labels, analytics visibility, hint, and live-link label metadata. Defaults preserve the existing page. (2.0.0rc4)
+- Backend providers receive the checkpoint thread ID as the stable `BackendOpenRequest.run_id` for the life of a run, including `--resume`. The engine may open multiple sessions for the same run ID, so provider lifecycle resource names must include a per-open component and must not use `run_id` alone. (2.0.0rc4)
+- A planned fanout row reports `pending` until `entry_started` marks it `running`; `entry_planned` on an existing row resets it to `pending` instead of `starting`. (2.0.0rc6)
+- Relicensed from AGPL-3.0 to Apache-2.0, with a Contributor License Agreement for contributions and a trademark policy. Releases 1.0.0a3 through 2.0.0rc6 remain AGPL-3.0 for their recipients; the change is prospective. (post-2.0.0rc6)
+
 ## [2.0.0rc6] - 2026-12-12
 
 ### Added
