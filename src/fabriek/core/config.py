@@ -42,6 +42,7 @@ DEFAULT_BRIEF_SECTIONS = [
 # `max_iterations`; parse-time normalization applies these after validation.
 BRIEF_PRODUCES = ["attempt-brief.md"]
 BRIEF_MAX_ITERATIONS = 12
+DEFAULT_VERDICT_RETRIES = 2  # same-step retries after a verdict-channel error
 
 # 047: the full SDK reasoning_effort literal, passed through verbatim. The
 # engine is provider-generic, so it validates shape only - whether a given
@@ -453,6 +454,7 @@ class StepConfig(BaseModel):
     timeout: float | None = Field(default=None, gt=0)  # seconds, command steps only
     terminal_timeout: float | None = Field(default=None, gt=0)  # seconds, agent steps only (032)
     finalize_nudge_turns: int | None = Field(default=None, gt=0)  # agent steps only (035)
+    verdict_retries: int | None = Field(default=None, ge=0)  # verdict agent steps only
     brief_inputs: BriefInputsSpec | None = None  # agent steps only (033)
     # 047 (D7) / 054 (D6): per-step opt-in override; unset falls back to the
     # effective profile's value (the named `llms:` profile, else the `llm:`
@@ -613,6 +615,12 @@ class StepConfig(BaseModel):
                     raise ValueError(
                         f"step {self.name!r}: 'command' steps cannot set {field!r}"
                     )
+        if self.verdict_retries is not None and not (
+                self.agent is not None and self.verdicts is not None):
+            raise ValueError(
+                f"step {self.name!r}: 'verdict_retries' requires an 'agent' "
+                "step with 'verdicts'"
+            )
         if (self.artifact is None) != (self.verdicts is None):
             raise ValueError(
                 f"step {self.name!r}: 'artifact' and 'verdicts' must appear together"

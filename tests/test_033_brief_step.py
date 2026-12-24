@@ -424,8 +424,10 @@ class TestBumpRegenerationGate:
                            retry_target="dev", brief_hashes={"brief": h},
                            artifacts={"brief": "B"})
         update = make_bump_node(runtime)(state)
-        assert update == {"attempt": 2, "step_verdicts": {}, "failed": False,
-                          "failure_class": None}
+        assert update == {
+            "attempt": 2, "step_verdicts": {}, "failed": False,
+            "failure_class": None,
+            "verdict_retry_counts": {"brief": 0, "dev": 0}}
 
     def test_changed_inputs_redirect_to_brief(self, runtime):
         step = runtime.cfg.steps[0]
@@ -471,8 +473,10 @@ class TestBumpRegenerationGate:
                            doc_sources={"plan.md": str(plan)},
                            brief_hashes={"brief": h}, artifacts={"brief": "B"})
         update = make_bump_node(runtime)(state)
-        assert update == {"attempt": 2, "step_verdicts": {}, "failed": False,
-                          "failure_class": None}
+        assert update == {
+            "attempt": 2, "step_verdicts": {}, "failed": False,
+            "failure_class": None,
+            "verdict_retry_counts": {"brief": 0, "dev": 0}}
 
     def test_no_brief_step_is_backward_compatible(self, tmp_path, fake_sandbox):
         state_dir = tmp_path / ".pr"; state_dir.mkdir()
@@ -486,8 +490,10 @@ class TestBumpRegenerationGate:
         state = make_state(attempt=1, step_verdicts={"dev": "fail"},
                            retry_target="dev", brief_hashes={})
         update = make_bump_node(rt)(state)
-        assert update == {"attempt": 2, "step_verdicts": {}, "failed": False,
-                          "failure_class": None}
+        assert update == {
+            "attempt": 2, "step_verdicts": {}, "failed": False,
+            "failure_class": None,
+            "verdict_retry_counts": {"dev": 0}}
 
 
 class TestDryRunBriefInputs:

@@ -13,8 +13,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from langgraph.graph import END
 
-from fabriek.core.config import load_config
+from fabriek.core.config import PipelineConfig, load_config
 from fabriek.engine.fanout import (
     FANOUT_SLUG_ENV,
     STEP_PREFIX,
@@ -24,7 +25,7 @@ from fabriek.engine.fanout import (
 from fabriek.engine.graph import _build_profile_llms, build_graph, run_pipeline
 from fabriek.engine.llm import build_llm
 from fabriek.engine.registry import Registry, default_registry, load_extensions
-from fabriek.engine.stages import Runtime
+from fabriek.engine.stages import Runtime, make_router
 from fabriek.viz import VizBus
 
 REFERENCE_YAML = """\
@@ -232,18 +233,62 @@ class TestRunPipeline:
         assert fake_agents.agents_called() == ["dev", "check", "review"]
         assert git(repo, "log", "-1", "--pretty=%s") == "init"
 
-    def test_missing_verdict_tool_fails_fast(self, repo, fake_agents):
+    def test_missing_verdict_tool_retries_same_step_then_succeeds(
+            self, repo, fake_agents):
         script_all_pass(fake_agents)
         fake_agents.set("check", [
             ("write", "ci-fix.md", "undecided prose"),
             ("write", "ci-fix.md", "VERDICT: PASS"),
         ])
         ok, attempts = run_pipeline("pipeline.yaml", args())
+        assert (ok, attempts) == (True, 1)
+        assert fake_agents.agents_called() == [
+            "dev", "check", "check", "review", "qa"]
+        retry_msg = fake_agents.messages_for("check")[1]
+        assert "no_verdict_tool" in retry_msg
+        assert "record_verdict" in retry_msg
+        assert "undecided prose" in retry_msg
+        assert not (repo / ".pr" / "last-error.md").exists()
+        values = _final_values(repo, _thread_id(repo))
+        assert values.get("retry_target") is None
+        assert values["verdict_retry_counts"] == {
+            "check": 0, "review": 0, "qa": 0}
+
+    def test_three_missing_verdicts_exhaust_the_default_and_fail(
+            self, repo, fake_agents):
+        script_all_pass(fake_agents)
+        fake_agents.set("check", [
+            ("write", "ci-fix.md", "still undecided"),
+        ])
+        ok, attempts = run_pipeline("pipeline.yaml", args())
+        assert (ok, attempts) == (False, 1)
+        assert fake_agents.agents_called() == [
+            "dev", "check", "check", "check"]
+        err = (repo / ".pr" / "last-error.md").read_text()
+        assert "no_verdict_tool" in err
+        assert "still undecided" in err
+        assert "after 2 verdict retries" in err
+        values = _final_values(repo, _thread_id(repo))
+        assert values["verdict_retry_counts"]["check"] == 2
+
+    def test_verdict_retries_zero_halts_on_first_missing_verdict(
+            self, repo, fake_agents):
+        (repo / "zero.yaml").write_text(REFERENCE_YAML.replace(
+            "  - name: check\n    agent: check\n",
+            "  - name: check\n    agent: check\n    verdict_retries: 0\n", 1))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", "add zero-retry pipeline")
+        script_all_pass(fake_agents)
+        fake_agents.set("check", [
+            ("write", "ci-fix.md", "undecided prose"),
+            ("write", "ci-fix.md", "VERDICT: PASS"),
+        ])
+        ok, attempts = run_pipeline("zero.yaml", args())
         assert (ok, attempts) == (False, 1)
         assert fake_agents.agents_called() == ["dev", "check"]
         err = (repo / ".pr" / "last-error.md").read_text()
         assert "no_verdict_tool" in err
-        assert "undecided prose" in err
+        assert "after 0 verdict retries" in err
 
     def test_stale_artifact_deleted_between_attempts(self, repo, fake_agents):
         script_all_pass(fake_agents)
@@ -815,6 +860,15 @@ def _thread_id(repo: Path) -> str:
     return tid
 
 
+def _final_values(repo: Path, tid: str) -> dict:
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    db = repo / ".pr" / "loop-checkpoints-v2.sqlite"
+    with SqliteSaver.from_conn_string(str(db)) as reader:
+        return reader.get_tuple(
+            {"configurable": {"thread_id": tid}}
+        ).checkpoint["channel_values"]
+
+
 class TestResumePrelude:
     def test_fresh_run_runs_prelude_step_once(self, repo, fake_agents,
                                               fake_sandbox):
@@ -991,3 +1045,133 @@ class TestStepEmission:
         emitted = [line for line in capsys.readouterr().out.splitlines()
                    if line.startswith(STEP_PREFIX)]
         assert emitted == []
+
+
+def _router_runtime(repo: Path, cfg):
+    return Runtime(
+        cfg=cfg, registry=default_registry(),
+        llm=build_llm(cfg.llm), agents_dir=repo / "sdk_agents",
+        state_dir=repo / ".pr", workspace=repo)
+
+
+class TestVerdictRetryRouter:
+    def _router(self, repo, cfg=None, step_index=1):
+        cfg = cfg or load_config(Path("pipeline.yaml"))
+        runtime = _router_runtime(repo, cfg)
+        return make_router(runtime, cfg.steps[step_index])
+
+    def _state(self, **over):
+        state = {
+            "failed": False, "attempt": 1, "max_attempts": 3,
+            "step_verdicts": {"check": None},
+            "retry_target": None,
+            "verdict_retry_counts": {"check": 1},
+        }
+        state.update(over)
+        return state
+
+    def test_pending_retry_self_loops_at_attempt_cap(self, repo):
+        router = self._router(repo)
+        state = self._state(attempt=3, max_attempts=3)
+        assert router(state) == "check"
+
+    def test_failed_at_budget_returns_end(self, repo):
+        router = self._router(repo)
+        state = self._state(
+            failed=True, failure_class="no_verdict_tool")
+        assert router(state) == END
+
+    def test_absent_counts_behave_as_zero(self, repo):
+        router = self._router(repo)
+        state = self._state(verdict_retry_counts={}, retry_target="check")
+        assert router(state) == "bump"
+
+    def test_capture_error_retry_on_one_step_verdict_pipeline_does_not_self_loop(
+            self, repo):
+        cfg = PipelineConfig.model_validate({
+            "name": "one", "llm": {"model": "m",
+                                      "api_key_env": "TEST_LLM_KEY"},
+            "agents_dir": "sdk_agents", "lockfiles": ["uv.lock"],
+            "steps": [{
+                "name": "check", "agent": "check",
+                "artifact": "ci-fix.md",
+                "verdicts": {"pass": "PASS", "fail": "FAIL"},
+                "on_pass": "success",
+                "on_fail": {"goto": "check", "retry": True},
+            }]})
+        router = self._router(repo, cfg=cfg, step_index=0)
+        state = {
+            "failed": False, "attempt": 1, "max_attempts": 3,
+            "step_verdicts": {"check": None},
+            "retry_target": "check",
+            "verdict_retry_counts": {},
+        }
+        assert router(state) == "bump"
+
+    def test_retry_pending_with_stale_retry_target_still_self_loops(
+            self, repo):
+        router = self._router(repo)
+        state = self._state(
+            verdict_retry_counts={"check": 1}, retry_target="dev")
+        assert router(state) == "check"
+
+
+class TestVerdictRetryGraphRuns:
+    def test_review_verdict_error_once_then_valid_reaches_next_step(
+            self, repo, fake_agents):
+        script_all_pass(fake_agents)
+        fake_agents.set("review", [
+            ("write", "review-findings.md", "undecided prose"),
+            ("write", "review-findings.md", "VERDICT: APPROVED"),
+        ])
+        ok, attempts = run_pipeline("pipeline.yaml", args())
+        assert (ok, attempts) == (True, 1)
+        assert fake_agents.agents_called() == [
+            "dev", "check", "review", "review", "qa"]
+        assert "review-findings.md" in fake_agents.messages_for("review")[1]
+
+    def test_hard_failed_resume_gets_a_fresh_retry_budget_and_clean_failure_class(
+            self, repo, fake_agents):
+        script_all_pass(fake_agents)
+        missing = ("write", "ci-fix.md", "still undecided")
+        fake_agents.set("check", [missing, missing, missing, missing, missing,
+                                  ("write", "ci-fix.md", "VERDICT: PASS")])
+        ok, attempts = run_pipeline("pipeline.yaml", args())
+        assert (ok, attempts) == (False, 1)
+        err = repo / ".pr" / "last-error.md"
+        assert err.exists() and "no_verdict_tool" in err.read_text()
+        values = _final_values(repo, _thread_id(repo))
+        assert values["failure_class"] == "no_verdict_tool"
+        assert values["verdict_retry_counts"]["check"] == 2
+
+        ok, attempts = run_pipeline(
+            "pipeline.yaml", args(plan=None, resume=_thread_id(repo)))
+        assert (ok, attempts) == (True, 1)
+        assert fake_agents.agents_called() == [
+            "dev", "check", "check", "check",
+            "check", "check", "check", "review", "qa"]
+        values = _final_values(repo, _thread_id(repo))
+        assert values["failure_class"] is None
+        assert values["verdict_retry_counts"]["check"] == 0
+        assert err.exists() and "no_verdict_tool" in err.read_text()
+
+    def test_pending_node_resume_keeps_the_retry_count(
+            self, repo, fake_agents):
+        script_all_pass(fake_agents)
+        fake_agents.set("check", [
+            ("verdict_error", "no_verdict_tool", "no call", "prose"),
+            ("crash",),
+            ("verdict_error", "no_verdict_tool", "no call", "prose"),
+            ("write", "ci-fix.md", "VERDICT: PASS"),
+        ])
+        with pytest.raises(KeyboardInterrupt):
+            run_pipeline("pipeline.yaml", args())
+        values = _final_values(repo, _thread_id(repo))
+        assert values["verdict_retry_counts"]["check"] == 1
+
+        ok, attempts = run_pipeline(
+            "pipeline.yaml", args(plan=None, resume=_thread_id(repo)))
+        assert (ok, attempts) == (True, 1)
+        last_msg = fake_agents.messages_for("check")[-1]
+        assert "verdict retry 2 of 2" in last_msg
+        assert "verdict retry 1 of 2" in last_msg

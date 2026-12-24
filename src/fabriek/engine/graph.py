@@ -74,7 +74,7 @@ def _merge_artifacts(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
 
 
 def _merge_counts(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
-    """Accumulate the per-step brief coverage retry counts (041)."""
+    """Merge per-step brief coverage and verdict-channel retry counts."""
     return {**a, **b}
 
 
@@ -131,6 +131,7 @@ class LoopState(TypedDict):
     thread_id: str
     brief_hashes: Annotated[dict[str, str], _merge_artifacts]  # step name -> input hash (033)
     brief_retries: Annotated[dict[str, int], _merge_counts]  # step name -> coverage retries used (041)
+    verdict_retry_counts: Annotated[dict[str, int], _merge_counts]  # step name -> verdict-channel retries used
     # Cross-repo fanout metadata (informational only; absent on old runs).
     fanout_id: NotRequired[str]
     fanout_repo: NotRequired[str]
@@ -493,7 +494,10 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                 # state: `notes` and `mechanical_notes` use operator.add, so
                 # re-passing them would duplicate their contents.
                 initial = {"failed": False, "resume_target": target,
-                           "failed_step": None, "resume_prefix": prefix}
+                           "failed_step": None, "resume_prefix": prefix,
+                           "failure_class": None,
+                           "verdict_retry_counts": {
+                               s.name: 0 for s in cfg.steps}}
             elif pending:
                 node = pending[0]
                 if node == "bump":

@@ -42,7 +42,8 @@ def _brief_missing_mock() -> str:
 def _merge_state(state, update):
     merged = dict(state)
     for key, value in update.items():
-        if key in ("artifacts", "brief_hashes", "brief_retries"):
+        if key in ("artifacts", "brief_hashes", "brief_retries",
+                   "verdict_retry_counts"):
             merged[key] = {**state.get(key, {}), **value}
         else:
             merged[key] = value
@@ -63,7 +64,8 @@ def _make_state(**over):
     state = {"subject": "unit u", "docs": {"plan.md": "THE PLAN"},
              "artifacts": {}, "attempt": 1, "max_attempts": 10, "notes": [],
              "failed": False, "step_verdicts": {}, "retry_target": None,
-             "thread_id": "t1", "brief_hashes": {}, "brief_retries": {}}
+             "thread_id": "t1", "brief_hashes": {}, "brief_retries": {},
+             "verdict_retry_counts": {}}
     state.update(over)
     return state
 

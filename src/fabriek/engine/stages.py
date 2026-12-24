@@ -39,7 +39,9 @@ from .brief_coverage import extract_anchors, missing_anchors
 from .brief_prompt import BRIEF_PROMPT_VERSION
 from fabriek.core.execution.companions import CompanionSet, companion_prompt_section
 from .completion import classify_completion, completion_evidence
-from fabriek.core.config import TERMINALS, PipelineConfig, Route, StepConfig, route_target
+from fabriek.core.config import (DEFAULT_VERDICT_RETRIES, TERMINALS,
+                                 PipelineConfig, Route, StepConfig,
+                                 route_target)
 from fabriek.core.failure import FailureClass
 from fabriek.core.paths import _has_wildcards
 from fabriek.core.orchestration import outcome_from_update
@@ -795,6 +797,35 @@ def verdict_map(step: StepConfig) -> dict[str, str]:
     return mapping
 
 
+def _verdict_retry_budget(step: StepConfig) -> int:
+    return (step.verdict_retries if step.verdict_retries is not None
+            else DEFAULT_VERDICT_RETRIES)
+
+
+def _verdict_retry_note(runtime: Runtime, step: StepConfig, attempt: int,
+                        retry_number: int, budget: int, code: FailureClass,
+                        detail: str, response: str | None) -> str:
+    keywords = ", ".join(f"`{keyword}`" for keyword in verdict_map(step))
+    heading = (f"## {step.name} output (attempt {attempt}, verdict retry "
+               f"{retry_number} of {budget} - no verdict recorded)")
+    note = (
+        f"{heading}\n\n"
+        f"{step.name} agent did not record a usable verdict on attempt "
+        f"{attempt} (verdict retry {retry_number} of {budget}): "
+        f"{code.value} - {detail}. Call the `{RECORD_VERDICT_TOOL}` tool "
+        f"exactly once with one of {keywords} and no prose verdict.\n\n"
+        f"{response if response is not None else '(no final response)'}")
+    return redact_values(note, runtime.secrets.values())
+
+
+def _unlink_step_outputs(runtime: Runtime, step: StepConfig) -> None:
+    names = list(step.produces)
+    if step.artifact is not None:
+        names.append(step.artifact)
+    for name in names:
+        (runtime.state_dir / name).unlink(missing_ok=True)
+
+
 def _unclear_target(runtime: Runtime, step: StepConfig) -> str:
     """Where the unclear-verdict retry loops to: on_fail's goto when that is
     a step, else the entry step (the consumer always looped back to dev)."""
@@ -913,12 +944,34 @@ def make_agent_node(runtime: Runtime, step: StepConfig):
             return {"step_verdicts": merged,
                     "notes": [_unclear_note(runtime, step, attempt, None,
                                             result.truncated, max_iterations)],
-                    "retry_target": _unclear_target(runtime, step)}
+                    "retry_target": _unclear_target(runtime, step),
+                    "verdict_retry_counts": {step.name: 0}}
 
         if result.verdict_error is not None:
+            count = (state.get("verdict_retry_counts") or {}).get(step.name, 0)
+            budget = _verdict_retry_budget(step)
+            if count < budget:
+                retry_number = count + 1
+                _unlink_step_outputs(runtime, step)
+                print(f"[{subject}] {step.name} verdict channel failed: "
+                      f"{result.verdict_error.code.value} on attempt "
+                      f"{attempt} (verdict retry {retry_number} of {budget}), "
+                      f"retrying.", flush=True)
+                merged = {**state["step_verdicts"], step.name: None}
+                return {
+                    "step_verdicts": merged,
+                    "notes": [_verdict_retry_note(
+                        runtime, step, attempt, retry_number, budget,
+                        result.verdict_error.code,
+                        result.verdict_error.detail, result.response)],
+                    "verdict_retry_counts": {step.name: retry_number},
+                    "failed": False,
+                }
             _write_structural_report(
                 runtime, result.verdict_error.code, step, attempt,
-                evidence=result.verdict_error.detail, prose=result.response)
+                evidence=(f"{result.verdict_error.detail} "
+                          f"(after {budget} verdict retries)"),
+                prose=result.response)
             print(f"[{subject}] {step.name} failed structurally: "
                   f"{result.verdict_error.code.value} on attempt {attempt}.",
                   flush=True)
@@ -956,14 +1009,16 @@ def make_agent_node(runtime: Runtime, step: StepConfig):
             if verdict == "pass":
                 print(f"[{subject}] {step.name} VERDICT: PASS on attempt {attempt}.",
                       flush=True)
-                update = {"step_verdicts": merged, "failed": False}
+                update = {"step_verdicts": merged, "failed": False,
+                          "verdict_retry_counts": {step.name: 0}}
                 if captures and result.response is not None:
                     update["artifacts"] = {step.name: result.response}
                 return update
             if verdict == "unverifiable":
                 print(f"[{subject}] {step.name} verdict: UNVERIFIABLE "
                       f"(moves on).", flush=True)
-                update = {"step_verdicts": merged, "failed": False}
+                update = {"step_verdicts": merged, "failed": False,
+                          "verdict_retry_counts": {step.name: 0}}
                 if captures and result.response is not None:
                     update["artifacts"] = {step.name: result.response}
                 return update
@@ -977,14 +1032,17 @@ def make_agent_node(runtime: Runtime, step: StepConfig):
                         f"{result.response or 'no captured response'}\n",
                         encoding="utf-8")
                     return {"step_verdicts": merged,
-                            "failed": True, "failed_step": step.name}
-                update = {"step_verdicts": merged, "failed": False}
+                            "failed": True, "failed_step": step.name,
+                            "verdict_retry_counts": {step.name: 0}}
+                update = {"step_verdicts": merged, "failed": False,
+                          "verdict_retry_counts": {step.name: 0}}
                 if captures and result.response is not None:
                     update["artifacts"] = {step.name: result.response}
                 return update
             print(f"[{subject}] {step.name} verdict: fail on attempt {attempt}.",
                   flush=True)
             update = {"step_verdicts": merged,
+                      "verdict_retry_counts": {step.name: 0},
                       "notes": [f"## {step.name} output (attempt {attempt})\n\n"
                                 f"{result.response}"]}
             if captures and result.response is not None:
@@ -1364,6 +1422,11 @@ def make_router(runtime: Runtime, step: StepConfig):
     def router(state: dict) -> str:
         if state["failed"]:
             return END
+        if (step.verdicts is not None
+                and (state.get("verdict_retry_counts") or {}).get(
+                    step.name, 0) > 0
+                and state["step_verdicts"].get(step.name) is None):
+            return step.name
         retryable_capture = step.kind in ("agent", "brief") and (
             step.artifact is not None or bool(step.produces))
         if (retryable_capture and state.get("retry_target")
@@ -1410,7 +1473,9 @@ def make_bump_node(runtime: Runtime):
         update = {"attempt": state["attempt"] + 1,
                   "step_verdicts": {},
                   "failure_class": None,
-                  "failed": False}
+                  "failed": False,
+                  "verdict_retry_counts": {
+                      s.name: 0 for s in runtime.cfg.steps}}
         # 033 regeneration gate: if a brief step's resolved inputs changed
         # since it was written (a mid-run edit to AGENTS.md or the unit plan),
         # re-enter that brief step so it regenerates once and refreshes its

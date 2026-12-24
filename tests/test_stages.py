@@ -283,14 +283,22 @@ class TestAgentNode:
         assert "check agent produced no final response on attempt 1" in note
         assert update["retry_target"] == "dev"  # on_fail's goto
 
-    def test_no_verdict_tool_is_structural_failure(self, runtime, fake_agents):
+    def test_no_verdict_tool_retries_with_corrective_note(
+            self, runtime, fake_agents):
         fake_agents.set("check", [("write", "ci-fix.md", "I am undecided")])
         update = make_agent_node(runtime, runtime.cfg.steps[1])(make_state())
-        assert update["failed"] is True
-        assert update["failure_class"] == "no_verdict_tool"
-        report = (runtime.state_dir / "last-error.md").read_text()
-        assert "no_verdict_tool" in report
-        assert "I am undecided" in report
+        assert update["failed"] is False
+        assert "retry_target" not in update
+        assert update["step_verdicts"] == {"check": None}
+        assert update["verdict_retry_counts"] == {"check": 1}
+        (note,) = update["notes"]
+        assert "no_verdict_tool" in note
+        assert "I am undecided" in note
+        assert "record_verdict" in note
+        assert "`PASS`" in note and "`FAIL`" in note
+        assert "verdict retry 1 of 2" in note
+        assert "attempt 1, verdict retry 1 of 2 - no verdict recorded" in note
+        assert not (runtime.state_dir / "last-error.md").exists()
 
     def test_unclear_retries_entry_step_when_no_fail_route(self, runtime, fake_agents):
         # review has no on_fail - the unclear-retry policy targets the entry step
@@ -303,13 +311,14 @@ class TestAgentNode:
         assert update["step_verdicts"] == {"check": "pass"}
         assert "notes" not in update
 
-    def test_truncated_without_verdict_is_structural(self, runtime, fake_agents):
+    def test_truncated_without_verdict_retries(self, runtime, fake_agents):
         fake_agents.set("check", [("write_truncated", "ci-fix.md", "partial findings")])
         update = make_agent_node(runtime, runtime.cfg.steps[1])(make_state())
-        assert update["failed"] is True
-        assert update["failure_class"] == "no_verdict_tool"
-        report = (runtime.state_dir / "last-error.md").read_text()
-        assert "partial findings" in report
+        assert update["failed"] is False
+        assert update["verdict_retry_counts"] == {"check": 1}
+        (note,) = update["notes"]
+        assert "partial findings" in note
+        assert "no_verdict_tool" in note
 
     def test_agent_failure_sets_failed(self, runtime, fake_agents):
         fake_agents.set("check", [("raise",)])
@@ -346,7 +355,7 @@ class TestAgentNode:
         assert "notes" not in update
         assert "UNVERIFIABLE (moves on)" in capsys.readouterr().out
 
-    def test_four_verdict_step_without_tool_call_is_structural(
+    def test_four_verdict_step_without_tool_call_retries(
             self, runtime, fake_agents):
         step = make_cfg([
             {"name": "qa", "agent": "qa", "artifact": "qa-report.md",
@@ -355,8 +364,10 @@ class TestAgentNode:
              "on_pass": "success"}]).steps[0]
         fake_agents.set("qa", [("write", "qa-report.md", "undecided")])
         update = make_agent_node(runtime, step)(make_state())
-        assert update["failed"] is True
-        assert update["failure_class"] == "no_verdict_tool"
+        assert update["failed"] is False
+        assert update["verdict_retry_counts"] == {"qa": 1}
+        (note,) = update["notes"]
+        assert "`UNVERIFIABLE`" in note and "`ENV`" in note
 
     def test_env_verdict_hard_fails_and_writes_last_error(self, runtime,
                                                           fake_agents):
@@ -682,11 +693,161 @@ class TestBumpNode:
         state = make_state(attempt=1, notes=["N1"], artifacts={"dev": "D1"},
                            step_verdicts={"check": "fail"})
         update = make_bump_node(runtime)(state)
-        assert _stage_view(update) == {"attempt": 2, "step_verdicts": {}, "failed": False,
-                          "failure_class": None}
+        assert _stage_view(update) == {
+            "attempt": 2, "step_verdicts": {}, "failed": False,
+            "failure_class": None,
+            "verdict_retry_counts": {"dev": 0, "check": 0, "review": 0}}
         assert "context" not in update  # message is rebuilt per run (027)
         for stale in ("ci-fix.md", "implementation-summary.md", "last-error.md"):
             assert not (runtime.state_dir / stale).exists()
+
+
+class TestVerdictChannelRetry:
+    def test_retry_removes_only_the_failed_steps_outputs(
+            self, runtime, fake_agents):
+        (runtime.state_dir / "implementation-summary.md").write_text("prior")
+        (runtime.state_dir / "ci-fix.md").write_text("stale")
+        fake_agents.set("check", [(
+            "verdict_error", "no_verdict_tool", "no call", "prose")])
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(make_state())
+        assert update["failed"] is False
+        assert not (runtime.state_dir / "ci-fix.md").exists()
+        assert (runtime.state_dir / "implementation-summary.md").exists()
+
+    @pytest.mark.parametrize("code", [
+        "no_verdict_tool", "invalid_verdict_value", "conflicting_verdict"])
+    def test_every_verdict_channel_error_routes_into_retry(
+            self, runtime, fake_agents, code):
+        fake_agents.set("check", [(
+            "verdict_error", code, "bad verdict channel", "prose")])
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(make_state())
+        assert update["failed"] is False
+        assert update["verdict_retry_counts"] == {"check": 1}
+        assert code in update["notes"][0]
+
+    def test_second_retry_shows_retry_two_of_two(self, runtime, fake_agents):
+        fake_agents.set("check", [(
+            "verdict_error", "no_verdict_tool", "no call", "prose")])
+        state = make_state(verdict_retry_counts={"check": 1},
+                           step_verdicts={"check": None})
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(state)
+        assert update["failed"] is False
+        assert update["verdict_retry_counts"] == {"check": 2}
+        assert "verdict retry 2 of 2" in update["notes"][0]
+
+    def test_exhausted_default_budget_halts_with_report(
+            self, runtime, fake_agents):
+        fake_agents.set("check", [(
+            "verdict_error", "no_verdict_tool", "no call", "final prose")])
+        state = make_state(verdict_retry_counts={"check": 2},
+                           step_verdicts={"check": None})
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(state)
+        assert update["failed"] is True
+        assert update["failure_class"] == "no_verdict_tool"
+        assert "retry_target" not in update
+        report = (runtime.state_dir / "last-error.md").read_text()
+        assert "no_verdict_tool" in report
+        assert "final prose" in report
+        assert "after 2 verdict retries" in report
+
+    def test_configured_zero_halts_on_first_error(self, runtime, fake_agents):
+        step = make_cfg([{
+            "name": "review", "agent": "review",
+            "artifact": "review-findings.md",
+            "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+            "verdict_retries": 0, "on_pass": "success"}]).steps[0]
+        rt = dataclasses.replace(runtime, cfg=make_cfg([step]))
+        fake_agents.set("review", [(
+            "verdict_error", "no_verdict_tool", "no call", "prose")])
+        update = make_agent_node(rt, step)(make_state())
+        assert update["failed"] is True
+        assert update["failure_class"] == "no_verdict_tool"
+        assert "after 0 verdict retries" in (
+            rt.state_dir / "last-error.md").read_text()
+
+    def test_configured_one_halts_on_second_error(self, runtime, fake_agents):
+        step = make_cfg([{
+            "name": "review", "agent": "review",
+            "artifact": "review-findings.md",
+            "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+            "verdict_retries": 1, "on_pass": "success"}]).steps[0]
+        rt = dataclasses.replace(runtime, cfg=make_cfg([step]))
+        fake_agents.set("review", [(
+            "verdict_error", "no_verdict_tool", "no call", "prose")])
+        first = make_agent_node(rt, step)(make_state())
+        assert first["failed"] is False
+        assert first["verdict_retry_counts"] == {"review": 1}
+        second = make_agent_node(rt, step)(make_state(
+            verdict_retry_counts={"review": 1},
+            step_verdicts={"review": None}))
+        assert second["failed"] is True
+
+    @pytest.mark.parametrize("text,expected", [
+        ("VERDICT: PASS", "pass"),
+        ("VERDICT: FAIL", "fail"),
+    ])
+    def test_terminal_verdict_clears_the_retry_count(
+            self, runtime, fake_agents, text, expected):
+        fake_agents.set("check", [("write", "ci-fix.md", text)])
+        state = make_state(verdict_retry_counts={"check": 1},
+                           step_verdicts={"check": None})
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(state)
+        assert update["step_verdicts"]["check"] == expected
+        assert update["verdict_retry_counts"] == {"check": 0}
+
+    def test_unverifiable_and_env_clear_the_retry_count(
+            self, runtime, fake_agents):
+        step = make_cfg([
+            {"name": "qa", "agent": "qa", "artifact": "qa-report.md",
+             "verdicts": {"pass": "PASS", "fail": "FAIL",
+                          "unverifiable": "UNVERIFIABLE", "env": "ENV"},
+             "on_pass": "success", "on_env": "success"}]).steps[0]
+        rt = dataclasses.replace(
+            runtime, cfg=make_cfg([step]))
+        state = make_state(verdict_retry_counts={"qa": 1},
+                           step_verdicts={"qa": None})
+        fake_agents.set("qa", [("write", "qa-report.md",
+                                "VERDICT: UNVERIFIABLE")])
+        update = make_agent_node(rt, step)(state)
+        assert update["step_verdicts"]["qa"] == "unverifiable"
+        assert update["verdict_retry_counts"] == {"qa": 0}
+        fake_agents.set("qa", [("write", "qa-report.md", "VERDICT: ENV")])
+        update = make_agent_node(rt, step)(state)
+        assert update["step_verdicts"]["qa"] == "env"
+        assert update["verdict_retry_counts"] == {"qa": 0}
+
+    def test_env_without_on_env_clears_the_retry_count(
+            self, runtime, fake_agents):
+        step = make_cfg([{
+            "name": "qa", "agent": "qa", "artifact": "qa-report.md",
+            "verdicts": {"pass": "PASS", "fail": "FAIL", "env": "ENV"},
+            "on_pass": "success"}]).steps[0]
+        rt = dataclasses.replace(runtime, cfg=make_cfg([step]))
+        fake_agents.set("qa", [("write", "qa-report.md", "VERDICT: ENV")])
+        update = make_agent_node(rt, step)(make_state(
+            verdict_retry_counts={"qa": 1}, step_verdicts={"qa": None}))
+        assert update["failed"] is True
+        assert update["verdict_retry_counts"] == {"qa": 0}
+
+    def test_capture_error_clears_the_retry_count(self, runtime, fake_agents):
+        state = make_state(verdict_retry_counts={"check": 1},
+                           step_verdicts={"check": None})
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(state)
+        assert update["verdict_retry_counts"] == {"check": 0}
+
+    def test_bump_zeroes_every_step_count(self, runtime):
+        state = make_state(attempt=1, verdict_retry_counts={
+            "dev": 3, "check": 2, "review": 1})
+        update = make_bump_node(runtime)(state)
+        assert update["verdict_retry_counts"] == {
+            "dev": 0, "check": 0, "review": 0}
+
+    def test_no_actions_still_halts_first_time(self, runtime, fake_agents):
+        fake_agents.set("check", [("no_actions", "narration")])
+        update = make_agent_node(runtime, runtime.cfg.steps[1])(make_state())
+        assert update["failed"] is True
+        assert update["failure_class"] == "no_actions"
+        assert "retry_target" not in update
 
 
 class TestSandboxActionNode:

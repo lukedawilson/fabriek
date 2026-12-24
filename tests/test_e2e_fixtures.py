@@ -244,11 +244,10 @@ class TestHistoricalFixtures:
         assert fake_agents.agents_called().count("qa") == 1
         assert "(agent dev loop)" in _log(consumer_repo)
 
-    def test_missing_verdict_tool_fails_fast_without_retry(self, consumer_repo,
-                                                           fake_agents):
-        """No record_verdict tool call is a structural failure: the run halts
-        on the first attempt instead of re-running the same refusal, and the
-        prose (display-only) is preserved in the report."""
+    def test_missing_verdict_tool_retries_same_step_then_succeeds(
+            self, consumer_repo, fake_agents):
+        """A missing record_verdict call retries the same step with a
+        corrective note instead of halting the run."""
         _passing_scripts(fake_agents, qa=[
             ("write", "qa-report.md",
              "The build looks mostly fine but I cannot decide.\n"
@@ -256,6 +255,41 @@ class TestHistoricalFixtures:
             ("write", "qa-report.md", "Decided.\n\nVERDICT: PASS\n"),
         ])
         rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        assert rc == 0
+        assert fake_agents.agents_called().count("qa") == 2
+        retry_message = fake_agents.messages_for("qa")[1]
+        assert "no_verdict_tool" in retry_message
+        assert "record_verdict" in retry_message
+        assert "Line two of findings." in retry_message
+        assert not (consumer_repo / "fabriek" / ".pr" / "last-error.md").exists()
+
+    def test_three_missing_verdicts_exhaust_the_default_and_exit_1(
+            self, consumer_repo, fake_agents):
+        _passing_scripts(fake_agents, qa=[
+            ("write", "qa-report.md", "Still cannot decide.\n"),
+        ])
+        rc = main([str(consumer_repo / "fabriek" / "pipeline.yaml"), "--plan", "plan.md", "--no-viz"])
+        assert rc == 1
+        assert fake_agents.agents_called().count("qa") == 3
+        report = (consumer_repo / "fabriek" / ".pr" / "last-error.md")
+        text = report.read_text()
+        assert "no_verdict_tool" in text
+        assert "after 2 verdict retries" in text
+
+    def test_verdict_retries_zero_halts_on_first_missing_verdict(
+            self, consumer_repo, fake_agents):
+        pipeline = consumer_repo / "fabriek" / "pipeline.yaml"
+        pipeline.write_text(pipeline.read_text().replace(
+            "  - name: qa\n    agent: qa\n",
+            "  - name: qa\n    agent: qa\n    verdict_retries: 0\n", 1))
+        subprocess.run(["git", "add", "-A"], cwd=consumer_repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "zero verdict retries"],
+                       cwd=consumer_repo, check=True)
+        _passing_scripts(fake_agents, qa=[
+            ("write", "qa-report.md", "Cannot decide.\n"),
+            ("write", "qa-report.md", "Decided.\n\nVERDICT: PASS\n"),
+        ])
+        rc = main([str(pipeline), "--plan", "plan.md", "--no-viz"])
         assert rc == 1
         assert fake_agents.agents_called().count("qa") == 1
         report = (consumer_repo / "fabriek" / ".pr" / "last-error.md")

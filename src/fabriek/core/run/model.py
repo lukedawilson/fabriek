@@ -289,6 +289,7 @@ class RunSnapshot:
     verified_state: Mapping[str, str] = field(default_factory=dict)
     brief_hashes: Mapping[str, str] = field(default_factory=dict)
     brief_retries: Mapping[str, int] = field(default_factory=dict)
+    verdict_retry_counts: Mapping[str, int] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
     mechanical_notes: tuple[str, ...] = ()
     failure_class: str | None = None
@@ -323,6 +324,7 @@ class Run:
         self.verified_state: dict[str, str] = {}
         self.brief_hashes: dict[str, str] = {}
         self.brief_retries: dict[str, int] = {}
+        self.verdict_retry_counts: dict[str, int] = {}
         self.notes: list[str] = []
         self.mechanical_notes: list[str] = []
         self.failure_class: str | None = None
@@ -489,6 +491,7 @@ class Run:
         run.verified_state = dict(snapshot.verified_state)
         run.brief_hashes = dict(snapshot.brief_hashes)
         run.brief_retries = dict(snapshot.brief_retries)
+        run.verdict_retry_counts = dict(snapshot.verdict_retry_counts)
         run.notes = list(snapshot.notes)
         run.mechanical_notes = list(snapshot.mechanical_notes)
         run.failure_class = snapshot.failure_class
@@ -579,6 +582,7 @@ class Run:
             verified_state=dict(self.verified_state),
             brief_hashes=dict(self.brief_hashes),
             brief_retries=dict(self.brief_retries),
+            verdict_retry_counts=dict(self.verdict_retry_counts),
             notes=tuple(self.notes),
             mechanical_notes=tuple(self.mechanical_notes),
             failure_class=self.failure_class,
