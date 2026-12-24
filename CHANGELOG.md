@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python onboarding recipes now record a baseline of existing pip-audit findings during dev setup and report only newly introduced findings as required audit fixes.
 
 ### Consumer adoption
-- Python repositories onboarded before this release must update their pipeline's dev setup command to capture the pip-audit baseline, update the restore command to compare current findings against that baseline using `fabriek/pip_audit_diff.py`, copy that script into `fabriek/`, and update the `AUDIT GATE` section of their dev agent prompt so baseline advisories are reported but only findings absent from the baseline are required fixes. Re-running `fabriek init` also regenerates these files.
+- Python repositories onboarded before this release must update their pipeline's dev setup command to capture the pip-audit baseline, update the restore command to compare current findings against that baseline using `fabriek/pip_audit_diff.py`, copy that script into `fabriek/`, and update the `AUDIT GATE` section of their dev agent prompt so baseline advisories are reported but only findings absent from the baseline are required fixes. Alternatively, move the existing `fabriek/` directory aside, run `fabriek init` to regenerate the files, and reconcile any local customizations.
 
 ## [2.0.1] - 2026-12-23
 
