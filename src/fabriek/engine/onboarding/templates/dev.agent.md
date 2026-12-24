@@ -78,12 +78,18 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
 ## AUDIT GATE
 
 - The restore step re-runs the install and a dependency audit on every pass.
-  A failing audit means a pin in the dependency manifest carries known CVEs;
-  it is a required fix, never "pre-existing" or "unrelated".
-- Fix it with a manifest edit, never a package-manager command (agent steps
-  are offline). Follow the floor-pin pattern: pin the vulnerable resolved
-  package to a CVE-free version, or pin the intermediate package to the last
-  release that admits it, so a fresh resolve lands on the fixed version.
+  The audit compares against the baseline captured when the workspace was
+  first installed and fails only on new findings. A new finding means a pin
+  or dependency change introduced known CVEs; it is a required fix, never
+  "pre-existing" or "unrelated".
+- Baseline findings predate this run and are reported for visibility only; do
+  not chase them unless your change resolves that package to a different
+  version.
+- Fix a new finding with a manifest edit, never a package-manager command
+  (agent steps are offline). Follow the floor-pin pattern: pin the vulnerable
+  resolved package to a CVE-free version, or pin the intermediate package to
+  the last release that admits it, so a fresh resolve lands on the fixed
+  version.
 - Restore re-audits the bumped pins on the next pass, so the loop
   self-corrects; report the audit as fixed only after that gate passes.
 

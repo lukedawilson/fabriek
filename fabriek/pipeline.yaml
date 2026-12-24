@@ -80,7 +80,28 @@ steps:
     on_pass: deps
 
   - name: deps
-    command: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"
+    # The baseline audit records the advisories already present when the
+    # manifest first installs (kept for the life of the workspace). Restore
+    # compares against it and fails only on advisories the run newly resolves.
+    command: |
+      set -e
+      python -m venv .venv-sandbox
+      .venv-sandbox/bin/pip install -e ".[dev]"
+      baseline=.venv-sandbox/pip-audit-baseline.json
+      if [ ! -s "$baseline" ]; then
+        rc=0
+        .venv-sandbox/bin/python -m pip_audit --skip-editable --format json > "$baseline.tmp" || rc=$?
+        if [ "$rc" -gt 1 ]; then
+          rm -f "$baseline.tmp"
+          exit "$rc"
+        fi
+        if ! .venv-sandbox/bin/python -m json.tool "$baseline.tmp" > /dev/null; then
+          rm -f "$baseline.tmp"
+          echo "pip-audit did not emit valid JSON" >&2
+          exit 1
+        fi
+        mv "$baseline.tmp" "$baseline"
+      fi
     timeout: 600
     rerun_on_resume: true            # a resume rebuilds the gitignored venv before re-entering
     mounts: [{ path: ".", mode: rw }]   # .venv-sandbox is a gitignored dir in the export
@@ -98,12 +119,13 @@ steps:
     finalize_nudge_turns: 10   # 035: one advisory "produce your final response now" turn at max_iterations - 10
     produces: implementation-summary.md   # hygiene-tracked, no verdict
     mounts: [{path: ".", mode: rw}]        # strict-by-default (Q4): declared, not implied
-    # The audit escalation dev must read (065): a restore/pip-audit failure is
-    # a required manifest edit, not a pre-existing issue to report past.
+    # The audit escalation dev must read (065): restore compares against the
+    # baseline captured at install, so a new registry advisory that fails the
+    # audit is a required manifest edit, not a pre-existing issue to report past.
     custom_prompt: >-
-      A restore or dependency-audit failure is a required fix, never
-      pre-existing or unrelated: edit the manifest with the floor-pin
-      pattern (AUDIT GATE)
+      A restore or dependency-audit failure is a required fix: restore only
+      fails on new advisories beyond the baseline recorded at install; edit
+      the manifest with the floor-pin pattern (AUDIT GATE)
     # No setup hook: the deps step (pre-dev) builds .venv-sandbox once per
     # run; goto dev retries re-enter clean, nothing re-installs at step entry.
     # Banned-command deny-list: custom entries append after the engine
@@ -122,16 +144,31 @@ steps:
 
   - name: restore
     # network-on restore step (open bootstrap) + audit escalation: pip-audit
-    # fails the step on a known-CVE pin. Under `open` that failure routes to
-    # `dev` like any restore failure; the dev step's custom_prompt and the
-    # AUDIT GATE section of sdk_agents/dev.agent.md bind it as a required
-    # manifest edit, and the bumped pin is audited again on the next pass, so
-    # the loop self-corrects.
+    # runs every pass, and pip_audit_diff.py fails the step only on advisories
+    # not already in the baseline recorded by the deps step. Under `open` that
+    # failure routes to `dev` like any restore failure; the dev step's
+    # custom_prompt and the AUDIT GATE section of sdk_agents/dev.agent.md bind
+    # it as a required manifest edit, and the bumped pin is audited again on
+    # the next pass, so the loop self-corrects. Baseline findings are printed
+    # but do not fail the step, so advisories published against already-pinned
+    # latest versions cannot deadlock the loop.
     # pip is upgraded first (bootstrap hygiene): the dev image's ensurepip
     # bundles a stale wheel, and pip is not a pyproject pin dev can bump, so
     # the audit would otherwise deadlock on pip's own CVEs. Cheap no-op once
     # current; keeps the audit scoped to project pins only.
-    command: .venv-sandbox/bin/python -m pip install --upgrade pip && .venv-sandbox/bin/python -m pip install -e ".[dev]" && .venv-sandbox/bin/python -m pip_audit --skip-editable
+    command: |
+      set -e
+      .venv-sandbox/bin/python -m pip install --upgrade pip
+      .venv-sandbox/bin/python -m pip install -e ".[dev]"
+      current=.venv-sandbox/pip-audit-current.json
+      trap 'rm -f "$current"' EXIT
+      rc=0
+      .venv-sandbox/bin/python -m pip_audit --skip-editable --format json > "$current" || rc=$?
+      if [ "$rc" -gt 1 ]; then
+        exit "$rc"
+      fi
+      .venv-sandbox/bin/python -m json.tool "$current" > /dev/null
+      .venv-sandbox/bin/python fabriek/pip_audit_diff.py .venv-sandbox/pip-audit-baseline.json "$current"
     timeout: 600
     network: true
     mounts: [{path: ".", mode: rw}]

@@ -378,10 +378,13 @@ manifest and lockfile disagree:
 | node | `npm ci` | `package-lock.json` |
 | python | `uv sync --locked` | `uv.lock` |
 
-The restore step also fails on known-CVE findings (per-toolchain thresholds:
-NuGetAudit at `error`, `npm audit --audit-level=high`, `pip-audit`). A human
-generates the lockfile once, on a network machine, and commits it - the
-engine never fetches on the agent's behalf.
+The restore step also checks known-CVE findings (per-toolchain thresholds:
+NuGetAudit at `error`, `npm audit --audit-level=high`, `pip-audit`). Python
+onboarding pipelines capture a `pip-audit` baseline in the venv at first
+install and compare each restore against it with `fabriek/pip_audit_diff.py`:
+pre-existing baseline advisories are printed but do not fail the step, and
+only new findings fail it. A human generates the lockfile once, on a network
+machine, and commits it - the engine never fetches on the agent's behalf.
 
 ## Banned commands (`forbidden_commands:`)
 

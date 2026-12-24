@@ -37,9 +37,16 @@ def test_python_recipe_gate_set_and_commands():
     steps = {s["name"]: s for s in doc["steps"]}
     assert list(steps) == ["brief", "dev", "restore", "test", "review", "qa",
                            "commit"]
-    assert steps["dev"]["setup"] == (
-        'python -m venv __VENV__ && __VENV__/bin/pip install -e '
-        '"__DEV_EXTRAS__"')
+    setup = steps["dev"]["setup"]
+    assert "python -m venv __VENV__" in setup
+    assert '__VENV__/bin/pip install -e "__DEV_EXTRAS__"' in setup
+    assert "baseline=__VENV__/.pip-audit-baseline.json" in setup
+    assert "pip_audit --skip-editable --format json" in setup
+    restore = steps["restore"]["command"]
+    assert "__VENV__/bin/python -m pip install --upgrade pip" in restore
+    assert '__VENV__/bin/python -m pip install -e "__DEV_EXTRAS__"' in restore
+    assert "fabriek/pip_audit_diff.py" in restore
+    assert "pip_audit_diff.py __VENV__/.pip-audit-baseline.json" in restore
     assert steps["test"]["command"] == (
         '__VENV__/bin/python -m pytest __TEST_PATH__ -q -m "__TEST_FILTER__"')
     assert steps["restore"]["network"] is True

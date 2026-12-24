@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from fabriek.engine.onboarding.templates import (
@@ -15,12 +17,18 @@ NAMES = [
     "qa.agent.md",
     "review.agent.md",
     "env.example",
+    "pip_audit_diff.py",
 ]
 
 
 def test_all_templates_load():
     for name in NAMES:
         assert load_template(name).strip()
+
+
+def test_pip_audit_diff_template_matches_repo_script():
+    repo_script = Path(__file__).resolve().parents[1] / "fabriek" / "pip_audit_diff.py"
+    assert repo_script.read_text(encoding="utf-8") == load_template("pip_audit_diff.py")
 
 
 def test_unknown_template_raises():
