@@ -338,6 +338,61 @@ def test_stop_process_group_kills_descendants_after_wrapper_exits(
                 pass
 
 
+def _write_proc_stat(
+        directory: Path, *, pid: int, comm: str, state: str,
+        pgrp: int) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "stat").write_text(
+        f"{pid} ({comm}) {state} 1 {pgrp} 1 0 0 0\n", encoding="utf-8")
+
+
+def _zombie_leader_proc_tree(tmp_path: Path, pgid: int) -> tuple[Path, Path]:
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    leader = proc / str(pgid)
+    _write_proc_stat(leader, pid=pgid, comm="leader", state="Z", pgrp=pgid)
+    (leader / "task").mkdir()
+    _write_proc_stat(
+        leader / "task" / str(pgid), pid=pgid, comm="leader", state="Z",
+        pgrp=pgid)
+    return proc, leader
+
+
+def test_group_has_live_member_checks_threads_under_zombie_leader(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    _write_proc_stat(
+        leader / "task" / "4322", pid=4322, comm="worker", state="S",
+        pgrp=4321)
+    assert worker._group_has_live_member(4321, proc_root=proc)
+
+
+def test_group_has_live_member_treats_all_zombie_tasks_as_dead(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    _write_proc_stat(
+        leader / "task" / "4322", pid=4322, comm="worker", state="Z",
+        pgrp=4321)
+    _write_proc_stat(
+        proc / "6000", pid=6000, comm="other", state="S", pgrp=6000)
+    assert not worker._group_has_live_member(4321, proc_root=proc)
+
+
+def test_group_has_live_member_ignores_disappearing_entries(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    (leader / "task" / "4322").mkdir()
+    (proc / "5000").mkdir()
+    assert not worker._group_has_live_member(4321, proc_root=proc)
+
+
+def test_group_has_live_member_treats_unreadable_task_state_as_live(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    (leader / "task" / "4322" / "stat").mkdir(parents=True)
+    assert worker._group_has_live_member(4321, proc_root=proc)
+
+
 def test_prepare_git_env_does_not_write_the_token_to_disk(
         worker, tmp_path: Path) -> None:
     child, askpass = worker.prepare_git_env(
