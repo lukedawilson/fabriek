@@ -5,9 +5,10 @@ Bumps `pyproject.toml` [project].version (the single source of truth) and
 updates CHANGELOG.md. The prepare flow (`--prepare`) creates a
 `release/v<version>` branch, commits only those two files, pushes the
 branch, and opens a pull request; merging that pull request triggers
-.github/workflows/release.yml, which tags the merge commit and publishes to
-PyPI. The legacy direct flow (without `--prepare`) tags immediately and
-pushes the current branch plus the tag.
+.github/workflows/release.yml, which tags the merge commit, publishes to
+PyPI, and publishes the worker image at the release version. The legacy
+direct flow (without `--prepare`) tags immediately and pushes the current
+branch plus the tag.
 
 Invariants (enforced here, not by convention):
 - tag == pyproject version == changelog heading (the release workflow
@@ -340,8 +341,9 @@ def create_pull_request(
     already pushed; a gh failure is reported with that fact, never hidden."""
     body = (
         f"{notes.rstrip()}\n\n"
-        f"Merging this pull request triggers release.yml, which tags {tag} "
-        "and publishes to PyPI.\n"
+        f"Merging this pull request triggers release.yml, which tags {tag}, "
+        "publishes to PyPI, and publishes the worker image at the release "
+        "version.\n"
     )
     try:
         proc = subprocess.run(
@@ -555,7 +557,7 @@ def main(argv: list[str] | None = None) -> int:
                     root, args.base, release_branch, tag, section)
                 print(f"Pull request: {url}")
                 print(f"Merging it triggers release.yml: tag {tag}, then "
-                      "PyPI and the GitHub Release.")
+                      "PyPI, the GitHub Release, and the worker image.")
             return 0
 
         (pyproject).write_text(
@@ -600,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"Released {tag}: committed, tagged, pushed origin {branch} + {tag}.")
-    print("The tag push triggers release.yml (test suite → PyPI → GitHub Release).")
+    print("The tag push triggers release.yml (test suite → PyPI → GitHub Release → worker image).")
     return 0
 
 

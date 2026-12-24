@@ -230,3 +230,31 @@ jobs:
           prerelease: ${{ needs.resolve.outputs.prerelease == 'true' }}
           body_path: release-notes.md
           files: dist/*
+
+  worker-image:
+    needs: [resolve, test, release]
+    if: needs.resolve.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.worker
+          push: true
+          platforms: linux/amd64
+          build-args: |
+            FABRIEK_VERSION=${{ needs.resolve.outputs.version }}
+          tags: |
+            ghcr.io/lukedawilson/fabriek/worker:latest
+            ghcr.io/lukedawilson/fabriek/worker:${{ needs.resolve.outputs.version }}

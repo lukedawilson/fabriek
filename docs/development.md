@@ -20,7 +20,8 @@ fabriek fabriek/pipeline.yaml --dry-run   # run the shipped pipeline
   on its own repo - dev -> test -> review -> qa -> commit, with the engine's own
   three agent definitions in `sdk_agents/`.
 - CI: `ci.yml` (unit + integration suite, ubuntu), `publish-image.yml`
-  (multi-arch dev image, amd64 + arm64), `release.yml` (PyPI publishing).
+  (multi-arch dev image, amd64 + arm64), `release.yml` (PyPI publishing and
+  the version-matched worker image).
 - Pre-publish tooling can point `FABRIEK_DEV_IMAGE` at a locally
   built dev image.
 
