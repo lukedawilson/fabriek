@@ -64,6 +64,16 @@ def run_upgrade(argv: list[str], *, env: dict | None = None) -> int:
         print(f"error: pipx install failed: {detail}", file=sys.stderr)
         return 1
 
+    # pipx resolves lmnr's orjson dependency alongside meteorjson; remove
+    # orjson from the engine venv so only the compat fork remains.
+    cleanup = subprocess.run(
+        [pipx, "runpip", "fabriek", "uninstall", "-y", "orjson"],
+        capture_output=True, text=True, check=False, env=env)
+    if cleanup.returncode != 0:
+        detail = (cleanup.stderr or "unknown error").strip()
+        print(f"error: orjson cleanup failed: {detail}", file=sys.stderr)
+        return 1
+
     cli = _resolve("fabriek", env)
     if cli is None:
         print("error: fabriek is not on PATH", file=sys.stderr)

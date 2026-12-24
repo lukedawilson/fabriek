@@ -55,8 +55,10 @@ def test_upgrade_installs_latest_without_pin(tmp_path, capsys):
     code = run_upgrade([], env=_env_with(bin_dir))
 
     assert code == 0
-    assert pipx_log.read_text().strip() == \
-        "install --force --pip-args=--pre fabriek"
+    assert pipx_log.read_text().strip().splitlines() == [
+        "install --force --pip-args=--pre fabriek",
+        "runpip fabriek uninstall -y orjson",
+    ]
     assert not (tmp_path / "fabriek" / ".engine-version").exists()
     assert "installed fabriek 0.10.4" in capsys.readouterr().out
 
@@ -154,10 +156,36 @@ def test_upgrade_with_version_installs_that_version(tmp_path, capsys):
     code = run_upgrade(["0.10.2"], env=_env_with(bin_dir))
 
     assert code == 0
-    assert pipx_log.read_text().strip() == \
-        "install --force --pip-args=--pre fabriek==0.10.2"
+    assert pipx_log.read_text().strip().splitlines() == [
+        "install --force --pip-args=--pre fabriek==0.10.2",
+        "runpip fabriek uninstall -y orjson",
+    ]
     assert not (tmp_path / "fabriek" / ".engine-version").exists()
     assert "installed fabriek 0.10.2" in capsys.readouterr().out
+
+
+def test_upgrade_orjson_cleanup_failure_is_loud(tmp_path, capsys):
+    pipx_log = tmp_path / "pipx.log"
+    bin_dir = _stub_env(
+        tmp_path,
+        pipx_body=(
+            f'echo "$*" >> "{pipx_log}"\n'
+            'if [ "$1" = "runpip" ]; then\n'
+            '  echo "cannot-uninstall-orjson" >&2\n'
+            '  exit 1\n'
+            'fi'
+        ),
+        cli_body='echo "fabriek 0.10.4"',
+    )
+
+    code = run_upgrade([], env=_env_with(bin_dir))
+
+    assert code == 1
+    assert "cannot-uninstall-orjson" in capsys.readouterr().err
+    assert pipx_log.read_text().strip().splitlines() == [
+        "install --force --pip-args=--pre fabriek",
+        "runpip fabriek uninstall -y orjson",
+    ]
 
 
 def test_upgrade_rejects_unparseable_version_before_pipx(tmp_path, capsys):
