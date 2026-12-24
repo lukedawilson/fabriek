@@ -180,16 +180,64 @@ class TestNodeStructuralFailure:
         assert "action_events=0" in report
         assert "tool-less narration" in report
 
-    def test_verdict_channel_failure_halts_without_bump(self, runtime,
-                                                        fake_agents):
+    def test_verdict_channel_failure_retries_then_exhausts(self, runtime,
+                                                           fake_agents):
         fake_agents.set("review", [(
             "verdict_error", "invalid_verdict_value",
             "value 'MAYBE' is not in the configured set", "findings")])
-        update = make_agent_node(runtime, runtime.cfg.steps[0])(make_state())
-        assert update["failed"] is True
-        assert update["failure_class"] == "invalid_verdict_value"
+        state = make_state()
+        node = make_agent_node(runtime, runtime.cfg.steps[0])
+        first = node(state)
+        assert first["failed"] is False
+        assert first["verdict_retry_counts"] == {"review": 1}
+        assert "retry_target" not in first
+        assert "verdict retry 1 of 2" in first["notes"][0]
+        assert not (runtime.state_dir / "last-error.md").exists()
+
+        state = make_state(step_verdicts=first["step_verdicts"],
+                           verdict_retry_counts=first["verdict_retry_counts"])
+        second = node(state)
+        assert second["failed"] is False
+        assert second["verdict_retry_counts"] == {"review": 2}
+        assert "verdict retry 2 of 2" in second["notes"][0]
+
+        state = make_state(step_verdicts=second["step_verdicts"],
+                           verdict_retry_counts=second["verdict_retry_counts"])
+        third = node(state)
+        assert third["failed"] is True
+        assert third["failure_class"] == "invalid_verdict_value"
         report = (runtime.state_dir / "last-error.md").read_text()
         assert "MAYBE" in report and "findings" in report
+        assert "after 2 verdict retries" in report
+
+    def test_verdict_retries_configured_count_bounds_exhaustion(
+            self, tmp_path, fake_sandbox, fake_agents):
+        cfg = make_cfg([{
+            "name": "review", "agent": "review",
+            "artifact": "review-findings.md",
+            "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+            "verdict_retries": 1, "on_pass": "success"}])
+        state_dir = tmp_path / ".pr"
+        state_dir.mkdir()
+        rt = Runtime(cfg=cfg, registry=default_registry(),
+                     llm=LLM(model="openai/test-model", api_key="sk-test"),
+                     agents_dir=tmp_path / "agents", state_dir=state_dir,
+                     workspace=tmp_path, sandbox=fake_sandbox,
+                     run=Run.start("plan plan.md", "pipeline.yaml", 3,
+                                   run_id="r1"))
+        fake_agents.set("review", [(
+            "verdict_error", "invalid_verdict_value",
+            "value 'MAYBE' is not in the configured set", "findings")])
+        node = make_agent_node(rt, cfg.steps[0])
+        first = node(make_state())
+        assert first["failed"] is False
+        assert first["verdict_retry_counts"] == {"review": 1}
+        second = node(make_state(step_verdicts=first["step_verdicts"],
+                                 verdict_retry_counts=first["verdict_retry_counts"]))
+        assert second["failed"] is True
+        assert second["failure_class"] == "invalid_verdict_value"
+        assert "after 1 verdict retries" in (
+            state_dir / "last-error.md").read_text()
 
     def test_structural_failure_router_ends_even_with_retry_target(self,
                                                                    runtime):

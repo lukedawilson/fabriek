@@ -5,7 +5,8 @@ import yaml
 from pydantic import ValidationError
 
 from fabriek.core.config import (BRIEF_MAX_ITERATIONS,
-                                        BRIEF_PRODUCES, PipelineConfig, Route,
+                                        BRIEF_PRODUCES, DEFAULT_VERDICT_RETRIES,
+                                        PipelineConfig, Route,
                                         SecretSpec, default_state_dir,
                                         load_config)
 
@@ -990,3 +991,57 @@ def test_rerun_on_resume_rejected_on_agent_step(tmp_path):
     with pytest.raises(ValidationError,
                        match="'rerun_on_resume' is only allowed on 'command'"):
         _load(tmp_path, data)
+
+
+class TestVerdictRetriesConfig:
+    def test_default_effective_budget_is_two(self, tmp_path):
+        data = _base()
+        data["steps"] = [{
+            "name": "review", "agent": "review",
+            "artifact": "review-findings.md",
+            "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+            "on_pass": "success"}]
+        step = _load(tmp_path, data).steps[0]
+        assert DEFAULT_VERDICT_RETRIES == 2
+        assert step.verdict_retries is None
+
+    @pytest.mark.parametrize("value", [0, 1, 5])
+    def test_explicit_non_negative_values_parse(self, tmp_path, value):
+        data = _base()
+        data["steps"] = [{
+            "name": "review", "agent": "review",
+            "artifact": "review-findings.md",
+            "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+            "verdict_retries": value,
+            "on_pass": "success"}]
+        assert _load(tmp_path, data).steps[0].verdict_retries == value
+
+    def test_negative_rejected(self, tmp_path):
+        data = _base()
+        data["steps"] = [{
+            "name": "review", "agent": "review",
+            "artifact": "review-findings.md",
+            "verdicts": {"pass": "APPROVED", "fail": "NEEDS CHANGES"},
+            "verdict_retries": -1,
+            "on_pass": "success"}]
+        with pytest.raises(ValidationError):
+            _load(tmp_path, data)
+
+    @pytest.mark.parametrize("step", [
+        {"name": "test", "command": "true", "verdict_retries": 1,
+         "on_pass": "success"},
+        {"name": "commit", "action": "commit", "verdict_retries": 1,
+         "on_pass": "success"},
+        {"name": "brief", "brief_inputs": {"include": ["AGENTS.md"]},
+         "verdict_retries": 1, "on_pass": "success"},
+        {"name": "dev", "agent": "dev", "verdict_retries": 1,
+         "on_pass": "success"},
+        {"name": "qa", "action": "commit", "artifact": "qa-report.md",
+         "verdicts": {"pass": "PASS", "fail": "FAIL"},
+         "verdict_retries": 1, "on_pass": "success"},
+    ])
+    def test_rejected_outside_agent_verdict_steps(self, tmp_path, step):
+        data = _base()
+        data["steps"] = [step]
+        with pytest.raises(ValidationError, match="verdict_retries"):
+            _load(tmp_path, data)

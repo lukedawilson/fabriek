@@ -2,8 +2,10 @@
 
 These classes are value objects: they name *why* an agent step failed
 structurally, never how the run should prose its way around the failure. A
-structural failure halts the step and the run - it never enters the retry
-path, because retrying re-runs the same refusal (FD-11, rule E-1).
+structural failure halts the step and the run without retry, except
+verdict-channel errors (no_verdict_tool, invalid_verdict_value,
+conflicting_verdict) from an active agent, which retry the same step up to
+verdict_retries (default 2) times before halting (FD-11, rule E-1).
 """
 
 from __future__ import annotations

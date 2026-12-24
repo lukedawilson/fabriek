@@ -214,7 +214,8 @@ def test_agent_and_command_attempt_semantics_are_distinct(
 def _merge_state(state, update):
     merged = dict(state)
     for key, value in update.items():
-        if key in ("artifacts", "brief_hashes", "brief_retries"):
+        if key in ("artifacts", "brief_hashes", "brief_retries",
+                   "verdict_retry_counts"):
             merged[key] = {**state.get(key, {}), **value}
         else:
             merged[key] = value
@@ -324,6 +325,7 @@ def test_terminal_run_hydrates_from_the_final_state():
         "notes": ["n"], "mechanical_notes": ["m"],
         "verified_state": {"test": "exit 0"},
         "brief_hashes": {"brief": "h"}, "brief_retries": {"brief": 1},
+        "verdict_retry_counts": {"review": 2},
         "retry_target": "dev", "failure_class": None,
         "commit_allowed": True, "state_dir": "/s", "tooling_paths": ["docs/"],
         "resume_target": None, "resume_prefix": [], "failed_step": None,
@@ -340,6 +342,7 @@ def test_terminal_run_hydrates_from_the_final_state():
     assert run.artifacts == {"dev": "body"} and run.notes == ["n"]
     assert run.verified_state == {"test": "exit 0"}
     assert run.brief_hashes == {"brief": "h"} and run.brief_retries == {"brief": 1}
+    assert run.verdict_retry_counts == {"review": 2}
     assert run.retry_target == "dev"
     assert [a.step_name for a in run.step_attempts] == ["dev"]
 

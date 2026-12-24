@@ -516,6 +516,7 @@ def _create_wal_run(root: Path):
             "outcome": "success", "failed": False, "failed_step": None,
             "retry_target": None, "step_verdicts": {}, "artifacts": {},
             "brief_retries": {},
+            "verdict_retry_counts": {},
         }
         blob = msgpack.packb({
             "v": 4, "ts": ts, "id": "cp-" + thread_id,

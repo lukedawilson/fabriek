@@ -38,6 +38,7 @@ RUNNER_USER = "fabriek"
 RUNNER_HOME = "/home/fabriek"
 DOCKER_GROUP = "docker"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC_ROOT = Path("/proc")
 LOOP_DEVICE_COUNT = 8
 METADATA_DESTINATION = "169.254.169.254/32"
 
@@ -407,7 +408,85 @@ def _group_alive(pgid: int) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    return _group_has_live_member(pgid)
+
+
+def _proc_stat_state_and_pgrp(stat: str) -> tuple[str, int] | None:
+    close = stat.rfind(")")
+    if close == -1:
+        return None
+    fields = stat[close + 2:].split()
+    if len(fields) < 3:
+        return None
+    try:
+        pgrp = int(fields[2])
+    except ValueError:
+        return None
+    return fields[0], pgrp
+
+
+def _thread_group_alive(task_dir: Path) -> bool:
+    try:
+        tasks = list(task_dir.iterdir())
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for task in tasks:
+        if not task.name.isdigit():
+            continue
+        try:
+            stat = (task / "stat").read_text(
+                encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        parsed = _proc_stat_state_and_pgrp(stat)
+        if parsed is None:
+            return True
+        state, _ = parsed
+        if state != "Z":
+            return True
+    return False
+
+
+def _group_has_live_member(
+        pgid: int, proc_root: Path = PROC_ROOT) -> bool:
+    """Return whether a non-zombie process or thread is left in the group.
+
+    Ignore zombies: a dead process waiting on a non-reaping init still
+    answers killpg(0) forever but can no longer run or be signalled. A zombie
+    thread-group leader can still have live threads under /proc/<pid>/task,
+    and unreadable task state is treated as live so shutdown still sends
+    SIGKILL.
+    """
+    proc = proc_root
+    if not proc.is_dir():
+        return True
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return True
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        parsed = _proc_stat_state_and_pgrp(stat)
+        if parsed is None:
+            continue
+        state, member_pgrp = parsed
+        if member_pgrp != pgid:
+            continue
+        if state != "Z":
+            return True
+        if _thread_group_alive(entry / "task"):
+            return True
+    return False
 
 
 def _forward_signal(process: subprocess.Popen | None, signum: int) -> None:

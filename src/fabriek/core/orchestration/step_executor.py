@@ -42,7 +42,10 @@ def outcome_from_update(
         fact = verified.get(key)
         if isinstance(fact, str) and fact.startswith("failed:"):
             return StepOutcome.FAILED, failure_class, None
-    if verdict is None and update.get("retry_target"):
+    if verdict is None and (
+            update.get("retry_target")
+            or any(int(v) > 0 for v in
+                   (update.get("verdict_retry_counts") or {}).values())):
         return StepOutcome.UNVERIFIABLE, failure_class, None
     artifact = (update.get("artifacts") or {}).get(step_name)
     return StepOutcome.PASSED, failure_class, artifact

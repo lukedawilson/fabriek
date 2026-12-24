@@ -57,7 +57,8 @@ def test_to_step_result_uses_attempt_identity_and_records_backend_result():
 
 
 def _update(*, verdict=None, failed=False, retry_target=None,
-            verified=None, artifacts=None, failure_class=None):
+            verified=None, artifacts=None, failure_class=None,
+            verdict_retry_counts=None):
     return {
         "failed": failed,
         "failure_class": failure_class,
@@ -65,6 +66,7 @@ def _update(*, verdict=None, failed=False, retry_target=None,
         "verified_state": dict(verified or {}),
         "artifacts": dict(artifacts or {}),
         "retry_target": retry_target,
+        "verdict_retry_counts": dict(verdict_retry_counts or {}),
     }
 
 
@@ -103,6 +105,29 @@ def test_unresolved_retry_target_never_passes():
     outcome, _failure_class, _artifact = outcome_from_update(
         "test", _update(retry_target="dev"))
     assert outcome is StepOutcome.UNVERIFIABLE
+
+
+def test_verdict_retry_update_is_unverifiable_without_retry_target():
+    outcome, failure_class, artifact = outcome_from_update(
+        "test", _update(verdict_retry_counts={"test": 1}))
+    assert outcome is StepOutcome.UNVERIFIABLE
+    assert failure_class is None
+    assert artifact is None
+
+
+def test_zero_retry_count_does_not_mark_unverifiable():
+    outcome, _failure_class, _artifact = outcome_from_update(
+        "test", _update(verdict_retry_counts={"test": 0}))
+    assert outcome is StepOutcome.PASSED
+
+
+def test_terminal_update_with_reset_count_keeps_its_outcome():
+    passed, _, _ = outcome_from_update(
+        "test", _update(verdict="pass", verdict_retry_counts={"test": 0}))
+    failed, _, _ = outcome_from_update(
+        "test", _update(verdict="fail", verdict_retry_counts={"test": 0}))
+    assert passed is StepOutcome.PASSED
+    assert failed is StepOutcome.FAILED
 
 
 def test_artifact_and_failure_class_flow_through():

@@ -5,12 +5,14 @@ from __future__ import annotations
 import importlib.util
 import os
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,27 @@ def worker():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture
+def exec_bin(tmp_path: Path):
+    """Return a directory that can execute fake binaries.
+
+    /tmp is noexec in the sandbox, so fall back to a temp directory under
+    the repo root when the pytest tmp path cannot run scripts.
+    """
+    probe = tmp_path / ".exec-probe"
+    probe.write_text("#!/bin/sh\n", encoding="utf-8")
+    probe.chmod(0o755)
+    if os.access(probe, os.X_OK):
+        yield tmp_path
+        return
+    bin_dir = ROOT / (".tmp-execbin-" + uuid.uuid4().hex)
+    bin_dir.mkdir()
+    try:
+        yield bin_dir
+    finally:
+        shutil.rmtree(bin_dir, ignore_errors=True)
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
@@ -177,11 +200,11 @@ def test_invalid_disk_size_is_rejected(worker, size: str) -> None:
 
 
 def test_docker_info_probe_is_bounded_by_deadline(
-        worker, tmp_path: Path, monkeypatch) -> None:
-    fake = tmp_path / "docker"
+        worker, exec_bin: Path, monkeypatch) -> None:
+    fake = exec_bin / "docker"
     fake.write_text("#!/bin/sh\nexec sleep 3\n", encoding="utf-8")
     fake.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("PATH", f"{exec_bin}:{os.environ.get('PATH', '')}")
     start = time.monotonic()
     assert worker._probe_docker(start + 0.2) is None
     assert time.monotonic() - start < 1.5
@@ -199,13 +222,13 @@ def test_pin_docker_environment_forces_the_local_socket(worker) -> None:
         worker._pin_docker_environment({"DOCKER_CONTEXT": "remote"})
 
 
-def test_docker_probe_uses_the_pinned_socket(worker, tmp_path: Path) -> None:
-    fake = tmp_path / "docker"
+def test_docker_probe_uses_the_pinned_socket(worker, exec_bin: Path) -> None:
+    fake = exec_bin / "docker"
     fake.write_text("#!/bin/sh\nprintf '%s' \"$DOCKER_HOST\"\n",
                     encoding="utf-8")
     fake.chmod(0o755)
     env = {
-        "PATH": f"{tmp_path}:{os.environ.get('PATH', '')}",
+        "PATH": f"{exec_bin}:{os.environ.get('PATH', '')}",
         "DOCKER_HOST": "unix:///var/run/docker.sock",
     }
     result = worker._probe_docker(time.monotonic() + 5, env=env)
@@ -313,6 +336,61 @@ def test_stop_process_group_kills_descendants_after_wrapper_exits(
                 os.kill(descendant_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def _write_proc_stat(
+        directory: Path, *, pid: int, comm: str, state: str,
+        pgrp: int) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "stat").write_text(
+        f"{pid} ({comm}) {state} 1 {pgrp} 1 0 0 0\n", encoding="utf-8")
+
+
+def _zombie_leader_proc_tree(tmp_path: Path, pgid: int) -> tuple[Path, Path]:
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    leader = proc / str(pgid)
+    _write_proc_stat(leader, pid=pgid, comm="leader", state="Z", pgrp=pgid)
+    (leader / "task").mkdir()
+    _write_proc_stat(
+        leader / "task" / str(pgid), pid=pgid, comm="leader", state="Z",
+        pgrp=pgid)
+    return proc, leader
+
+
+def test_group_has_live_member_checks_threads_under_zombie_leader(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    _write_proc_stat(
+        leader / "task" / "4322", pid=4322, comm="worker", state="S",
+        pgrp=4321)
+    assert worker._group_has_live_member(4321, proc_root=proc)
+
+
+def test_group_has_live_member_treats_all_zombie_tasks_as_dead(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    _write_proc_stat(
+        leader / "task" / "4322", pid=4322, comm="worker", state="Z",
+        pgrp=4321)
+    _write_proc_stat(
+        proc / "6000", pid=6000, comm="other", state="S", pgrp=6000)
+    assert not worker._group_has_live_member(4321, proc_root=proc)
+
+
+def test_group_has_live_member_ignores_disappearing_entries(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    (leader / "task" / "4322").mkdir()
+    (proc / "5000").mkdir()
+    assert not worker._group_has_live_member(4321, proc_root=proc)
+
+
+def test_group_has_live_member_treats_unreadable_task_state_as_live(
+        worker, tmp_path: Path) -> None:
+    proc, leader = _zombie_leader_proc_tree(tmp_path, 4321)
+    (leader / "task" / "4322" / "stat").mkdir(parents=True)
+    assert worker._group_has_live_member(4321, proc_root=proc)
 
 
 def test_prepare_git_env_does_not_write_the_token_to_disk(

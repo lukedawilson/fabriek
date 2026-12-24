@@ -1,6 +1,6 @@
 # Verdict channel retry - Plan
 
-> **Status: APPROVED**
+> **Status: COMPLETED**
 
 **Goal:** When an agent step with configured `verdicts:` ends with a verdict-channel structural failure (`no_verdict_tool`, `invalid_verdict_value`, or `conflicting_verdict`), retry that same step up to a per-step `verdict_retries` count (default 2) with a corrective note instead of halting the run. Once the retries are exhausted, the failure remains a structural halt.
 

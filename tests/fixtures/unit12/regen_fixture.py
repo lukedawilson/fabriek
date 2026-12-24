@@ -353,7 +353,8 @@ def write_edge_fixtures() -> None:
               "retry_target": None, "step_verdicts": {},
               "artifacts": {"review": "VERDICT: APPROVED\n",
                             "qa": "VERDICT: PASS\n"},
-              "brief_retries": {}}
+              "brief_retries": {},
+              "verdict_retry_counts": {}}
         blob = msgpack.packb({"v": 4, "ts": ts, "id": "cp-legacy",
                               "channel_values": cv, "channel_versions": {},
                               "versions_seen": {}, "updated_channels": []})

@@ -119,6 +119,7 @@ def test_projection_round_trip_preserves_known_and_unknown_keys():
         "retry_target": None,
         "brief_hashes": {"brief": "abc"},
         "brief_retries": {"brief": 1},
+        "verdict_retry_counts": {"review": 2},
         "artifacts": {"dev": "summary"},
         "state_dir": "/state",
         "commit_allowed": True,
@@ -131,6 +132,7 @@ def test_projection_round_trip_preserves_known_and_unknown_keys():
     }
     snapshot = run_snapshot_from_loop_state(state)
     assert snapshot.subject == "subj" and snapshot.attempt == 2
+    assert snapshot.verdict_retry_counts == {"review": 2}
     assert snapshot.fanout["id"] == "f1"
     rebuilt = loop_state_from_run_snapshot(snapshot)
     assert rebuilt["docs"] == {"plan": "body"}
@@ -145,12 +147,14 @@ def test_run_to_and_from_checkpoint_state_round_trips_fields():
     run.state_dir = "/state"
     run.commit_allowed = True
     run.record_verdict("review", "pass")
+    run.verdict_retry_counts = {"review": 1}
     run.notes.append("a note")
     run.request_retry("dev")
     state = run.to_checkpoint_state()
     restored = Run.from_checkpoint_state(state)
     assert restored.subject == "subj" and restored.max_attempts == 5
     assert restored.verdicts == {"review": "pass"}
+    assert restored.verdict_retry_counts == {"review": 1}
     assert restored.notes == ["a note"]
     assert restored.retry_target == "dev"
 
@@ -344,3 +348,10 @@ def test_terminal_hydration_writes_finished_at_into_the_checkpoint():
     assert run.status is RunStatus.SUCCEEDED
     assert run.finished_at
     assert run.to_checkpoint_state()["finished_at"] == run.finished_at
+
+
+def test_old_loop_state_without_verdict_retry_counts_hydrates_empty():
+    snapshot = run_snapshot_from_loop_state({"thread_id": "r1"})
+    assert snapshot.verdict_retry_counts == {}
+    rebuilt = loop_state_from_run_snapshot(snapshot)
+    assert rebuilt["verdict_retry_counts"] == {}
