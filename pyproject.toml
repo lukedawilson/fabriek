@@ -69,7 +69,17 @@ dependencies = [
     # carries CVE-2026-119203/-119204/-119205/-119206/-119207/-119208/-119209
     # (fixed in 6.21.4); pin a floor so the restore step's pip-audit stays green.
     "pypdf>=6.21.4",
+    # orjson, pulled transitively by lmnr (via openhands-sdk), has unpatched
+    # advisories on every published release. Replace it with the maintained
+    # meteorjson fork plus its orjson import-compat extra so existing
+    # `import orjson` calls inside dependencies resolve to meteorjson. uv
+    # excludes the upstream orjson distribution below; pip-based dogfood
+    # installs uninstall it after install (see fabriek/pipeline.yaml).
+    "meteorjson[orjson]>=3.13,<4",
 ]
+
+[tool.uv]
+exclude-dependencies = ["orjson"]
 
 [project.urls]
 Homepage = "https://github.com/lukedawilson/fabriek"

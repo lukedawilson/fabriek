@@ -87,6 +87,10 @@ steps:
       set -e
       python -m venv .venv-sandbox
       .venv-sandbox/bin/pip install -e ".[dev]"
+      # lmnr still declares orjson, but pyproject replaces it with
+      # meteorjson[orjson]; drop the vulnerable distribution pip also pulled
+      # so only the clean fork remains and the audit stays orjson-free.
+      .venv-sandbox/bin/pip uninstall -y orjson > /dev/null
       baseline=.venv-sandbox/pip-audit-baseline.json
       if [ ! -s "$baseline" ]; then
         rc=0
@@ -160,6 +164,7 @@ steps:
       set -e
       .venv-sandbox/bin/python -m pip install --upgrade pip
       .venv-sandbox/bin/python -m pip install -e ".[dev]"
+      .venv-sandbox/bin/pip uninstall -y orjson > /dev/null
       current=.venv-sandbox/pip-audit-current.json
       trap 'rm -f "$current"' EXIT
       rc=0
