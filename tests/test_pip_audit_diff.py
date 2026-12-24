@@ -23,6 +23,10 @@ def _vuln(vid: str, aliases: list[str] | None = None) -> dict:
     return {"id": vid, "aliases": list(aliases or [])}
 
 
+def _skipped(name: str, reason: str = "editable install") -> dict:
+    return {"name": name, "skip_reason": reason}
+
+
 def _run(tmp_path: Path, baseline: str | None, current: str):
     base = tmp_path / "baseline.json"
     cur = tmp_path / "current.json"
@@ -83,6 +87,30 @@ def test_resolved_finding_exits_zero(tmp_path: Path):
     res = _run(tmp_path, baseline, current)
     assert res.returncode == 0
     assert "no known vulnerabilities" in res.stdout
+
+
+def test_skipped_records_report_diagnostics_and_pass(tmp_path: Path):
+    baseline = _audit([_skipped("fabriek", "editable project"), _dep("pillow", "13.0.0")])
+    current = _audit([_skipped("fabriek", "editable project"), _dep("pillow", "13.0.0")])
+    res = _run(tmp_path, baseline, current)
+    assert res.returncode == 0
+    assert "skipped fabriek: editable project" in res.stdout
+    assert "no known vulnerabilities" in res.stdout
+
+
+def test_only_skipped_records_pass(tmp_path: Path):
+    audit = _audit([_skipped("fabriek", "editable project")])
+    res = _run(tmp_path, audit, audit)
+    assert res.returncode == 0
+    assert "skipped fabriek: editable project" in res.stdout
+    assert "no known vulnerabilities" in res.stdout
+
+
+def test_malformed_skip_record_fails_loudly(tmp_path: Path):
+    bad = _audit([{"name": "fabriek", "skip_reason": 3}])
+    res = _run(tmp_path, _audit([]), bad)
+    assert res.returncode == 2
+    assert "malformed dependency entry" in res.stderr
 
 
 def test_missing_baseline_fails_loudly(tmp_path: Path):

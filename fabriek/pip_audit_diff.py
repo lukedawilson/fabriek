@@ -30,10 +30,17 @@ def _load(path: Path, label: str) -> dict[str, set[str]]:
         if not isinstance(dep, dict):
             raise SystemExit(f"error: malformed dependency entry in {path}")
         name = dep.get("name")
+        if not isinstance(name, str):
+            raise SystemExit(
+                f"error: malformed dependency entry in {path}: {dep!r}")
+        if "skip_reason" in dep:
+            if not isinstance(dep["skip_reason"], str):
+                raise SystemExit(
+                    f"error: malformed dependency entry in {path}: {dep!r}")
+            continue
         version = dep.get("version")
         vulns = dep.get("vulns", [])
-        if not isinstance(name, str) or not isinstance(version, str) or not (
-                isinstance(vulns, list)):
+        if not isinstance(version, str) or not isinstance(vulns, list):
             raise SystemExit(
                 f"error: malformed dependency entry in {path}: {dep!r}")
         key = f"{name.lower()} {version}"
@@ -55,17 +62,23 @@ def _load(path: Path, label: str) -> dict[str, set[str]]:
     return findings
 
 
-def _entries(path: Path) -> list[tuple[str, str, str, list[str]]]:
+def _entries(
+    path: Path,
+) -> tuple[list[tuple[str, str, str, list[str]]], list[tuple[str, str]]]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     out: list[tuple[str, str, str, list[str]]] = []
+    skipped: list[tuple[str, str]] = []
     for dep in payload["dependencies"]:
         name = dep["name"]
+        if "skip_reason" in dep:
+            skipped.append((name, dep["skip_reason"]))
+            continue
         version = dep["version"]
         for vuln in dep.get("vulns", []):
             aliases = [a for a in vuln.get("aliases", [])
                        if isinstance(a, str)]
             out.append((name.lower(), version, vuln["id"], aliases))
-    return sorted(out)
+    return sorted(out), skipped
 
 
 def main(argv: list[str]) -> int:
@@ -78,14 +91,16 @@ def main(argv: list[str]) -> int:
     current_path = Path(argv[2])
     try:
         baseline = _load(baseline_path, "baseline")
-        current = _load(current_path, "current")
+        _load(current_path, "current")
     except SystemExit as exc:
         message = str(exc)
         if message.startswith("error: "):
             print(message, file=sys.stderr)
             return 2
         raise
-    entries = _entries(current_path)
+    entries, skipped = _entries(current_path)
+    for name, reason in skipped:
+        print(f"skipped {name}: {reason}")
     if not entries:
         print("no known vulnerabilities")
         return 0
