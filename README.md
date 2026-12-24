@@ -65,6 +65,7 @@ Docker engine does:
 
 ```bash
 pipx install --pip-args="--pre" fabriek   # latest release is currently a pre-release
+pipx runpip fabriek uninstall -y orjson   # drop the transitive orjson distribution
 fabriek --version
 ```
 
