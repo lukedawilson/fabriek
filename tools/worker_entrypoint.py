@@ -407,7 +407,35 @@ def _group_alive(pgid: int) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    return _group_has_live_member(pgid)
+
+
+def _group_has_live_member(pgid: int) -> bool:
+    """Ignore zombies: a dead process waiting on a non-reaping init still
+    answers killpg(0) forever but can no longer run or be signalled."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return True
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        close = stat.rfind(")")
+        if close == -1:
+            continue
+        fields = stat[close + 2:].split()
+        if len(fields) < 3 or fields[0] == "Z":
+            continue
+        try:
+            if int(fields[2]) == pgid:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _forward_signal(process: subprocess.Popen | None, signum: int) -> None:
