@@ -501,6 +501,7 @@ class TestDevAuditContract:
         for text in self._texts():
             assert "## AUDIT GATE" in text
             assert "floor-pin" in text.lower()
+            assert "baseline" in text.lower()
 
 
 class TestVerifiedStateAge:

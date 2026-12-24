@@ -370,6 +370,9 @@ def _write(root: Path, profile: Profile, pipeline: dict, texts: dict,
     for name in ("qa", "review"):
         (agents / f"{name}.agent.md").write_text(
             load_template(f"{name}.agent.md"), encoding="utf-8")
+    if "pip_audit_diff.py" in yaml.safe_dump(pipeline.get("steps", [])):
+        (out / "pip_audit_diff.py").write_text(
+            load_template("pip_audit_diff.py"), encoding="utf-8")
 
     for premise in profile.premise_files:
         path = root / premise.path

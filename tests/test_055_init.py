@@ -8,6 +8,7 @@ import yaml
 
 from fabriek.core.config import load_config
 from fabriek.engine.onboarding.init import detect, run_init
+from fabriek.engine.onboarding.templates import load_template
 from fabriek.engine.stages import validate_brief_inputs
 
 
@@ -73,15 +74,18 @@ def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     path = tmp_path / "fabriek" / "pipeline.yaml"
     cfg = load_config(path)
     steps = {s.name: s for s in cfg.steps}
-    assert steps["dev"].setup == (
-        'python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e '
-        '".[dev]"')
+    assert "python -m venv .venv-sandbox" in steps["dev"].setup
+    assert '.venv-sandbox/bin/pip install -e ".[dev]"' in steps["dev"].setup
+    assert "baseline=.venv-sandbox/.pip-audit-baseline.json" in steps["dev"].setup
     assert steps["test"].command == (
         '.venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"')
     assert cfg.profile == "python"
     assert not (tmp_path / "fabriek" / ".engine-version").exists()
     assert not (tmp_path / "trigger-fabriek.sh").exists()
     assert (tmp_path / "fabriek" / "sdk_agents" / "dev.agent.md").is_file()
+    script = tmp_path / "fabriek" / "pip_audit_diff.py"
+    assert script.is_file()
+    assert script.read_text(encoding="utf-8") == load_template("pip_audit_diff.py")
 
 
 def test_dotnet_init_renders_nine_steps_and_facts(tmp_path: Path):

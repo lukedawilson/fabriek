@@ -191,14 +191,18 @@ def real_topology() -> dict:
 # audits the pins, test is the exit-code gate. commit is the loop's action
 # step; success is the terminal.
 DEPS_LINES = (
-    '$ python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"',
+    "$ python -m venv .venv-sandbox",
+    '$ .venv-sandbox/bin/pip install -e ".[dev]"',
+    "$ .venv-sandbox/bin/python -m pip_audit --skip-editable --format json",
     "Successfully installed fabriek-0.10.5",
 )
 RESTORE_LINES = (
-    '$ .venv-sandbox/bin/python -m pip install --upgrade pip && '
-    '.venv-sandbox/bin/python -m pip install -e ".[dev]" && '
-    ".venv-sandbox/bin/python -m pip_audit --skip-editable",
-    "No known vulnerabilities found",
+    "$ .venv-sandbox/bin/python -m pip install --upgrade pip",
+    '$ .venv-sandbox/bin/python -m pip install -e ".[dev]"',
+    "$ .venv-sandbox/bin/python -m pip_audit --skip-editable --format json",
+    "$ .venv-sandbox/bin/python fabriek/pip_audit_diff.py "
+    ".venv-sandbox/.pip-audit-baseline.json .venv-sandbox/.pip-audit-current.json",
+    "no known vulnerabilities",
 )
 TEST_LINES = (
     '$ .venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"',

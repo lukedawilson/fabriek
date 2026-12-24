@@ -30,12 +30,42 @@ steps:
       - pip install
       - uv add
       - pip-compile
-    setup: 'python -m venv __VENV__ && __VENV__/bin/pip install -e "__DEV_EXTRAS__"'
+    setup: |
+      set -e
+      python -m venv __VENV__
+      __VENV__/bin/pip install -e "__DEV_EXTRAS__"
+      baseline=__VENV__/.pip-audit-baseline.json
+      if [ ! -s "$baseline" ]; then
+        rc=0
+        __VENV__/bin/python -m pip_audit --skip-editable --format json > "$baseline.tmp" || rc=$?
+        if [ "$rc" -gt 1 ]; then
+          rm -f "$baseline.tmp"
+          exit "$rc"
+        fi
+        if ! __VENV__/bin/python -m json.tool "$baseline.tmp" > /dev/null; then
+          rm -f "$baseline.tmp"
+          echo "pip-audit did not emit valid JSON" >&2
+          exit 1
+        fi
+        mv "$baseline.tmp" "$baseline"
+      fi
     mounts: [{path: ".", mode: rw}]
     on_pass: restore
   - name: restore
     kind: command
-    command: '__VENV__/bin/python -m pip install --upgrade pip && __VENV__/bin/python -m pip install -e "__DEV_EXTRAS__" && __VENV__/bin/python -m pip_audit --skip-editable'
+    command: |
+      set -e
+      __VENV__/bin/python -m pip install --upgrade pip
+      __VENV__/bin/python -m pip install -e "__DEV_EXTRAS__"
+      current=__VENV__/.pip-audit-current.json
+      trap 'rm -f "$current"' EXIT
+      rc=0
+      __VENV__/bin/python -m pip_audit --skip-editable --format json > "$current" || rc=$?
+      if [ "$rc" -gt 1 ]; then
+        exit "$rc"
+      fi
+      __VENV__/bin/python -m json.tool "$current" > /dev/null
+      __VENV__/bin/python fabriek/pip_audit_diff.py __VENV__/.pip-audit-baseline.json "$current"
     timeout: 600
     network: true
     egress: {presets: [package-registries]}
