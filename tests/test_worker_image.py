@@ -491,29 +491,42 @@ def test_push_branch_pushes_committed_head(worker, tmp_path: Path) -> None:
     assert _git("rev-parse", "refs/heads/loop/result", cwd=origin) == new_sha
 
 
-def _publish_workflow() -> dict:
-    path = ROOT / ".github" / "workflows" / "publish-image.yml"
+def _workflow(name: str) -> dict:
+    path = ROOT / ".github" / "workflows" / name
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def test_publish_workflow_builds_and_pushes_worker_image() -> None:
-    workflow = _publish_workflow()
+def test_publish_image_workflow_does_not_build_worker_image() -> None:
+    workflow = _workflow("publish-image.yml")
     triggers = workflow.get("on", workflow.get(True))
     push_paths = triggers["push"]["paths"]
-    assert "Dockerfile.worker" in push_paths
-    assert "tools/worker_entrypoint.py" in push_paths
-    job = workflow["jobs"]["build-and-push"]
-    steps = job["steps"]
-    build = next(step for step in steps
-                 if step.get("name") == "Build and push (worker)")
+    assert "Dockerfile.worker" not in push_paths
+    assert "tools/worker_entrypoint.py" not in push_paths
+    steps = workflow["jobs"]["build-and-push"]["steps"]
+    assert not any(step.get("with", {}).get("file") == "Dockerfile.worker"
+                   for step in steps)
+    report = next(step for step in steps
+                  if step.get("name") == "Report digests for pinning")
+    assert "worker" not in report["run"]
+
+
+def test_release_workflow_builds_and_pushes_worker_image() -> None:
+    workflow = _workflow("release.yml")
+    job = workflow["jobs"]["worker-image"]
+    assert job["needs"] == ["resolve", "test", "release"]
+    assert job["if"] == "needs.resolve.outputs.should_release == 'true'"
+    assert job["permissions"]["packages"] == "write"
+    build = next(step for step in job["steps"]
+                 if step.get("name") == "Build and push worker image")
     inputs = build["with"]
     assert inputs["file"] == "Dockerfile.worker"
     assert inputs["push"] is True
     assert inputs["platforms"] == "linux/amd64"
-    assert inputs["tags"] == "ghcr.io/lukedawilson/fabriek/worker:latest"
-    report = next(step for step in steps
-                  if step.get("name") == "Report digests for pinning")
-    assert "worker:latest" in report["run"]
+    assert "FABRIEK_VERSION=${{ needs.resolve.outputs.version }}" in \
+        inputs["build-args"]
+    tags = inputs["tags"].splitlines()
+    assert "ghcr.io/lukedawilson/fabriek/worker:latest" in tags
+    assert "ghcr.io/lukedawilson/fabriek/worker:${{ needs.resolve.outputs.version }}" in tags
 
 
 def test_worker_dockerfile_installs_the_worker_runtime() -> None:
@@ -523,7 +536,9 @@ def test_worker_dockerfile_installs_the_worker_runtime() -> None:
     for package in ("docker-ce", "docker-ce-cli", "containerd.io",
                     "procps", "git", "e2fsprogs", "util-linux"):
         assert package in text, package
-    assert "ARG FABRIEK_VERSION=2.0.0rc6" in text
+    assert "ARG FABRIEK_VERSION\n" in text
+    assert "ARG FABRIEK_VERSION=" not in text
+    assert "FABRIEK_VERSION build arg is required" in text
     assert 'fabriek==${FABRIEK_VERSION}' in text
     assert "ARG DOCKER_CE_VERSION=5:29.10.2-1~debian.13~trixie" in text
     assert "ARG CONTAINERD_IO_VERSION=2.4.3-1~debian.13~trixie" in text

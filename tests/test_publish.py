@@ -720,6 +720,13 @@ class TestPublishCommandFile:
             "publish happen after the PR merges"
         )
 
+    def test_mentions_worker_image_publication(self):
+        text = self.COMMAND_FILE.read_text().lower()
+        assert "worker image" in text, (
+            "the release flow also publishes the worker image at the "
+            "release version"
+        )
+
 
 class TestReleaseWorkflow:
     """release.yml is the post-merge publisher: it must tag the merged

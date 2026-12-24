@@ -204,6 +204,18 @@ def test_container_scan_builds_every_dockerfile() -> None:
     assert as_text(with_inputs(scans[0]).get("exit-code")) == "1"
 
 
+def test_trivy_image_passes_fabriek_version_to_worker_build() -> None:
+    workflow = load_workflow()
+    job = jobs(workflow)["trivy-image"]
+    resolve = next(s for s in steps(job)
+                   if s.get("name") == "Resolve the published Fabriek version")
+    assert resolve["if"] == "matrix.name == 'worker'"
+    assert "pypi.org/pypi/fabriek/json" in resolve["run"]
+    build = next(s for s in steps(job) if s.get("name") == "Build image")
+    assert "FABRIEK_VERSION" in build["run"]
+    assert "--build-arg" in build["run"]
+
+
 def test_codeql_scans_python_with_security_extended() -> None:
     workflow = load_workflow()
     job = jobs(workflow)["codeql"]

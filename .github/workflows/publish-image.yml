@@ -9,8 +9,6 @@ on:
       - "Dockerfile.dotnet"
       - "Dockerfile.dotnet-browser"
       - "Dockerfile.rust"
-      - "Dockerfile.worker"
-      - "tools/worker_entrypoint.py"
 
 permissions:
   contents: read
@@ -59,21 +57,13 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: ghcr.io/lukedawilson/fabriek/dev-rust:1.100
-      - name: Build and push (worker)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.worker
-          push: true
-          platforms: linux/amd64
-          tags: ghcr.io/lukedawilson/fabriek/worker:latest
       - name: Report digests for pinning
         run: |
           echo "Published platforms:"
           docker buildx imagetools inspect ghcr.io/lukedawilson/fabriek/dev:latest --format '{{range .Manifest.Manifests}}  - {{.Platform.OS}}/{{.Platform.Architecture}}{{println}}{{end}}'
           echo ""
           echo "Pinned digests:"
-          for IMAGE in dev:latest dev-dotnet:10.0 dev-dotnet-browser:10.0 dev-rust:1.100 worker:latest; do
+          for IMAGE in dev:latest dev-dotnet:10.0 dev-dotnet-browser:10.0 dev-rust:1.100; do
             DIGEST=$(docker buildx imagetools inspect ghcr.io/lukedawilson/fabriek/${IMAGE} --format '{{.Manifest.Digest}}')
             echo "ghcr.io/lukedawilson/fabriek/${IMAGE%%:*}@${DIGEST}"
           done

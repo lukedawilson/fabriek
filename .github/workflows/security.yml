@@ -91,8 +91,22 @@ jobs:
       - name: Build the .NET base for the browser image
         if: matrix.name == 'dev-dotnet-browser'
         run: docker build --file Dockerfile.dotnet --tag ghcr.io/lukedawilson/fabriek/dev-dotnet:10.0 .
+      - name: Resolve the published Fabriek version
+        if: matrix.name == 'worker'
+        id: fabriek-version
+        run: |
+          version=$(curl -fsS https://pypi.org/pypi/fabriek/json | python3 -c "import json, sys; print(json.load(sys.stdin)['info']['version'])")
+          test -n "$version"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Build image
-        run: docker build --file "${{ matrix.dockerfile }}" --tag "fabriek-scan:${{ github.sha }}" .
+        env:
+          FABRIEK_VERSION: ${{ steps.fabriek-version.outputs.version }}
+        run: |
+          args=()
+          if [ -n "${FABRIEK_VERSION}" ]; then
+            args+=(--build-arg "FABRIEK_VERSION=${FABRIEK_VERSION}")
+          fi
+          docker build --file "${{ matrix.dockerfile }}" "${args[@]}" --tag "fabriek-scan:${{ github.sha }}" .
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
