@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-24
+
+### Added
+- Agent steps with a verdict channel now retry verdict-channel failures. Each step retries twice by default and sends the previous response and the step's verdict keywords back to the agent; set a step's `verdict_retries` field to change the limit, or `0` to disable retries.
+
+### Changed
+- Python onboarding recipes now record a baseline of existing pip-audit findings during dev setup and report only newly introduced findings as required audit fixes.
+
+### Consumer adoption
+- Python repositories onboarded before this release must update their pipeline's dev setup command to capture the pip-audit baseline, update the restore command to compare current findings against that baseline using `fabriek/pip_audit_diff.py`, copy that script into `fabriek/`, and update the `AUDIT GATE` section of their dev agent prompt so baseline advisories are reported but only findings absent from the baseline are required fixes. Re-running `fabriek init` also regenerates these files.
+
 ## [2.0.1] - 2026-12-23
 
 ### Breaking
