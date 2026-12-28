@@ -7,6 +7,7 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
+  custom_dir: docs/overrides
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -32,6 +33,7 @@ theme:
 
 extra_css:
   - stylesheets/carbon.css
+  - stylesheets/home.css
 
 markdown_extensions:
   - admonition
@@ -46,6 +48,7 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - pymdownx.snippets
   - attr_list
+  - md_in_html
 
 exclude_docs: |
   specs/
