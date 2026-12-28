@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 INDEX = REPO / "docs" / "index.md"
 HOME_CSS = REPO / "docs" / "stylesheets" / "home.css"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
+RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 GITHUB = "https://github.com/lukedawilson/fabriek"
 PYPI = "https://pypi.org/project/fabriek/"
 MANUAL_PAGES = (
@@ -225,6 +226,14 @@ def test_loop_example_is_a_valid_pipeline():
     assert [step.name for step in config.steps] == ["dev", "test", "commit"]
     assert config.steps[1].on_fail.goto == "dev"
     assert config.steps[1].on_fail.retry is True
+
+
+def test_release_installs_docs_dependencies_for_rendering_tests():
+    config = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    steps = config["jobs"]["test"]["steps"]
+    install = next(step for step in steps if "pip install -e" in step.get("run", ""))
+
+    assert '.[dev,docs]' in install["run"]
 
 
 def test_nested_markdown_is_rendered_by_mkdocs(tmp_path):
