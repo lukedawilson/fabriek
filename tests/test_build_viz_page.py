@@ -8,8 +8,10 @@ changed, and the drift check failed until a second run healed it.
 """
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -163,3 +165,35 @@ def test_generated_page_keeps_the_default_seven_cell_table():
     for name in ("Repos", "Runs", "Passed", "Failed"):
         assert f">{name}<" in FANOUT_PAGE
     assert "Press ctrl+c in the terminal" in FANOUT_PAGE
+
+
+def test_viz_pages_carry_the_docs_favicon():
+    from fabriek.viz import page
+
+    docs_icon = (ROOT / "docs" / "assets" / "fabriek-favicon.svg").read_text(
+        encoding="utf-8")
+    shapes = re.findall(r'd="([^"]+)"', docs_icon)
+    assert shapes
+    for html in (page.PAGE, page.RUNS_PAGE, page.FANOUT_PAGE):
+        icons = re.findall(
+            r'<link rel="icon" type="image/svg\+xml" '
+            r'href="data:image/svg\+xml,([^"]+)">', html)
+        assert len(icons) == 1
+        icon = unquote(icons[0])
+        assert re.findall(r" d='([^']+)'", icon) == shapes
+
+
+def test_viz_headers_use_the_docs_logo():
+    from fabriek.viz import page
+
+    docs_logo = (
+        ROOT / "docs" / "assets" / "fabriek-logo-on-dark.svg"
+    ).read_text(encoding="utf-8")
+    shapes = re.findall(r' d="([^"]+)"', docs_logo)
+    assert shapes
+    for html in (page.PAGE, page.RUNS_PAGE, page.FANOUT_PAGE):
+        logo = re.search(
+            r'<cds-header-name href="/"><svg class="logo"[^>]*'
+            r'aria-label="fabriek">(.*?)</svg></cds-header-name>', html)
+        assert logo
+        assert re.findall(r' d="([^"]+)"', logo.group(1)) == shapes
