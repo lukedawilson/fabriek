@@ -246,6 +246,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Wait for the release to appear on PyPI
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS https://pypi.org/simple/fabriek/ 2>/dev/null | grep -Fq "fabriek-${VERSION}-"; then
+              echo "fabriek ${VERSION} is available on PyPI"
+              exit 0
+            fi
+            echo "waiting for fabriek ${VERSION} on PyPI (attempt ${attempt}/30)"
+            sleep 10
+          done
+          echo "timed out waiting for fabriek ${VERSION} on PyPI" >&2
+          exit 1
       - name: Build and push worker image
         uses: docker/build-push-action@v6
         with:
