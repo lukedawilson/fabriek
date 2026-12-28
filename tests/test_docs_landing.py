@@ -120,6 +120,35 @@ def test_landing_build_configuration_and_scoped_stylesheet_exist():
     assert ".fabriek-home" in HOME_CSS.read_text(encoding="utf-8")
 
 
+def test_brand_assets_are_wired_into_the_docs_and_readme():
+    config = yaml.load(
+        (REPO / "mkdocs.yml").read_text(encoding="utf-8"),
+        Loader=_MkDocsLoader,
+    )
+    css = (REPO / "docs" / "stylesheets" / "carbon.css").read_text(encoding="utf-8")
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+
+    assert config["theme"]["logo"] == "assets/fabriek-mark.svg"
+    assert config["theme"]["favicon"] == "assets/fabriek-favicon.svg"
+    for name in ("mark", "favicon", "logo-on-dark", "logo-on-light"):
+        assert (REPO / "docs" / "assets" / f"fabriek-{name}.svg").is_file()
+    for name in ("logo-on-dark", "logo-on-light"):
+        assert f"docs/assets/fabriek-{name}.svg" in readme
+        assert f'url("../assets/fabriek-{name}.svg")' in css
+
+
+def test_header_keeps_the_logo_when_the_page_scrolls():
+    header = (
+        REPO / "docs" / "overrides" / "partials" / "header.html"
+    ).read_text(encoding="utf-8")
+    css = (REPO / "docs" / "stylesheets" / "carbon.css").read_text(encoding="utf-8")
+
+    assert "page.title" not in header
+    assert """.md-header__title--active .md-header__topic {
+  opacity: 1;
+  transform: none;""" in css
+
+
 def test_primary_button_focus_preserves_its_text_color():
     css = HOME_CSS.read_text(encoding="utf-8")
 

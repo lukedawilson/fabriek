@@ -8,6 +8,8 @@ edit_uri: edit/main/docs/
 theme:
   name: material
   custom_dir: docs/overrides
+  logo: assets/fabriek-mark.svg
+  favicon: assets/fabriek-favicon.svg
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default

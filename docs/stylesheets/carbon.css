@@ -148,25 +148,42 @@ body {
 .md-header__topic {
   font-weight: 600;
 }
+/* The header shows the logo artwork in place of the site name, which stays in
+   the DOM as a visually hidden label. The artwork sits on the pixel grid at
+   24px tall, so do not scale it here. It also stands in for Material's own
+   logo button, which only shows on wide screens. */
 .md-header__topic::before {
   content: "";
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 10px;
-  align-self: center;
+  width: 113px;
+  height: 2.4rem; /* the header's height: the label takes no space */
   flex-shrink: 0;
-  background: var(--cds-interactive);
+  background: url("../assets/fabriek-logo-on-dark.svg") left center / 113px 24px no-repeat;
+}
+[data-md-color-scheme="default"] .md-header__topic::before {
+  background-image: url("../assets/fabriek-logo-on-light.svg");
+}
+.md-header__topic .md-ellipsis {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* Material fades the site name out on scroll; keep the logo in place. */
+.md-header__title--active .md-header__topic {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  z-index: 0;
+}
+.md-header .md-logo {
+  display: none;
 }
 .md-header__home,
 .md-header__home:hover,
 .md-header__home:focus {
   color: var(--cds-text-primary);
   text-decoration: none;
-}
-.md-header__home:hover .md-header__topic:first-child .md-ellipsis {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .md-header__button:hover {
   background: var(--cds-layer-hover-01);

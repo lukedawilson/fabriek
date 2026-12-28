@@ -1,4 +1,9 @@
-# fabriek
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lukedawilson/fabriek/main/docs/assets/fabriek-logo-on-dark.svg">
+    <img src="https://raw.githubusercontent.com/lukedawilson/fabriek/main/docs/assets/fabriek-logo-on-light.svg" alt="fabriek" height="56">
+  </picture>
+</h1>
 
 > **The code factory: gated, sandboxed, resumable agent loops over your codebase.**
 
