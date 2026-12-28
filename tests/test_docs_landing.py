@@ -10,6 +10,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 INDEX = REPO / "docs" / "index.md"
 HOME_CSS = REPO / "docs" / "stylesheets" / "home.css"
+CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 GITHUB = "https://github.com/lukedawilson/fabriek"
 PYPI = "https://pypi.org/project/fabriek/"
 MANUAL_PAGES = (
@@ -125,6 +126,14 @@ def test_primary_button_focus_preserves_its_text_color():
   background: var(--cds-interactive);
   color: var(--cds-layer-01);
 }""" in css
+
+
+def test_ci_installs_docs_dependencies_for_rendering_tests():
+    config = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    steps = config["jobs"]["test"]["steps"]
+    install = next(step for step in steps if step.get("name") == "Install")
+
+    assert '.[dev,docs]' in install["run"]
 
 
 def test_nested_markdown_is_rendered_by_mkdocs(tmp_path):
