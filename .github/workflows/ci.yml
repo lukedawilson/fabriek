@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,docs]"
       - name: Unit + PBT (no Docker)
         run: pytest tests/ -m "not docker" -q
       - name: Prepare integration image
