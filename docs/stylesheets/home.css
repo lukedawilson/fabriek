@@ -172,6 +172,10 @@ body:has(.fabriek-home) .md-content__inner {
   color: var(--cds-layer-01);
 }
 
+.md-typeset .home-button-primary:focus-visible {
+  outline-color: var(--cds-layer-01);
+}
+
 .md-typeset .home-button-quiet {
   border-color: transparent;
   background: transparent;

@@ -126,6 +126,9 @@ def test_primary_button_focus_preserves_its_text_color():
   background: var(--cds-interactive);
   color: var(--cds-layer-01);
 }""" in css
+    assert """.md-typeset .home-button-primary:focus-visible {
+  outline-color: var(--cds-layer-01);
+}""" in css
 
 
 def test_ci_installs_docs_dependencies_for_rendering_tests():
