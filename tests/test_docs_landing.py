@@ -12,6 +12,7 @@ from fabriek.core.config import PipelineConfig
 REPO = Path(__file__).resolve().parents[1]
 INDEX = REPO / "docs" / "index.md"
 HOME_CSS = REPO / "docs" / "stylesheets" / "home.css"
+HOME_JS = REPO / "docs" / "javascripts" / "home.js"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 GITHUB = "https://github.com/lukedawilson/fabriek"
@@ -77,7 +78,7 @@ def test_landing_front_matter_copy_and_project_links():
     assert set(front_matter.get("hide", [])) == {"navigation", "toc"}
     assert "The code factory for agentic software development" in text
     assert "carries the pitch" not in text
-    assert text.count(f"]({GITHUB})") == 2
+    assert text.count(f"]({GITHUB})") == 1
     assert text.count(f"]({PYPI})") == 2
 
 
@@ -117,6 +118,10 @@ def test_landing_build_configuration_and_scoped_stylesheet_exist():
         "stylesheets/carbon.css",
         "stylesheets/home.css",
     ]
+    assert HOME_JS.is_file()
+    assert '<script src="javascripts/home.js" defer></script>' in INDEX.read_text(
+        encoding="utf-8"
+    )
     assert HOME_CSS.is_file()
     assert ".fabriek-home" in HOME_CSS.read_text(encoding="utf-8")
 
@@ -189,23 +194,53 @@ def test_mobile_spacing_uses_a_consistent_scale():
     mobile = css.split("@media screen and (max-width: 38em) {", 1)[1]
 
     assert """.md-typeset .home-screenshot {
+  width: 100%;
   min-width: 0;
   margin: 0;""" in css
     assert """  .home-section {
     padding: 2rem 0;
   }""" in mobile
-    assert """  .home-observability,
-  .home-quickstart,
+    assert """  .home-split,
   .home-final {
     gap: 1.5rem;
   }""" in mobile
     assert """  .home-facts,
-  .home-step-grid,
   .home-feature-grid,
-  .home-manual-grid,
-  .home-loop-example {
+  .home-manual-grid {
     margin-top: 1.5rem;
   }""" in mobile
+
+
+def test_landing_visuals_sit_beside_their_copy_on_desktop_only():
+    text = INDEX.read_text(encoding="utf-8")
+    css = HOME_CSS.read_text(encoding="utf-8")
+    stacked = css.split("@media screen and (max-width: 60em) {", 1)[1]
+
+    for section in ("home-hero-split", "home-loop", "home-observability"):
+        assert f"home-split {section}" in text, section
+    assert """  .home-split {
+    grid-template-columns: minmax(0, 1fr);
+  }""" in stacked
+
+
+def test_example_run_matches_the_yaml_steps():
+    text = INDEX.read_text(encoding="utf-8")
+    example = text.split("```yaml\n", 1)[1].split("```", 1)[0]
+
+    for step in yaml.safe_load(example)["steps"]:
+        name = step["name"]
+        assert f'data-node="{name}"' in text, name
+        assert f'data-step="{name}"' in text, name
+
+
+def test_landing_motion_respects_reduced_motion():
+    css = HOME_CSS.read_text(encoding="utf-8")
+    script = HOME_JS.read_text(encoding="utf-8")
+    before = css.split("@media (prefers-reduced-motion: no-preference) {", 1)[0]
+
+    assert ".home-reveal {" not in before
+    assert "@media (prefers-reduced-motion: reduce) {" in css
+    assert 'matchMedia("(prefers-reduced-motion: reduce)")' in script
 
 
 def test_ci_installs_docs_dependencies_for_rendering_tests():
