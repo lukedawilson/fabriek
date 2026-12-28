@@ -212,7 +212,7 @@ body:has(.fabriek-home) .md-content__inner {
   overflow-wrap: anywhere;
 }
 
-.home-screenshot {
+.md-typeset .home-screenshot {
   min-width: 0;
   margin: 0;
   overflow: hidden;
@@ -368,6 +368,10 @@ body:has(.fabriek-home) .md-content__inner {
   gap: 1rem;
 }
 
+.home-loop-example {
+  margin-top: 1rem;
+}
+
 .home-command-panel {
   min-width: 0;
   overflow: hidden;
@@ -478,6 +482,36 @@ body:has(.fabriek-home) .md-content__inner {
   .home-hero,
   .home-section {
     width: calc(100% - 2rem);
+  }
+
+  .home-hero {
+    padding: 2rem 0 1rem;
+  }
+
+  .home-section {
+    padding: 2rem 0;
+  }
+
+  .home-section-media {
+    padding-top: .5rem;
+  }
+
+  .home-hero .home-actions {
+    margin-top: 1.25rem;
+  }
+
+  .home-observability,
+  .home-quickstart,
+  .home-final {
+    gap: 1.5rem;
+  }
+
+  .home-facts,
+  .home-step-grid,
+  .home-feature-grid,
+  .home-manual-grid,
+  .home-loop-example {
+    margin-top: 1.5rem;
   }
 
   .home-feature-grid,

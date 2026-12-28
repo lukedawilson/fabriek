@@ -83,12 +83,13 @@
 - `docs/index.md`: replace the entire 28-line documentation index with the semantic landing page specified and shown below.
 - `mkdocs.yml`: add `md_in_html`, load `stylesheets/home.css` after `stylesheets/carbon.css`, and set `theme.custom_dir` to `docs/overrides`.
 - `docs/stylesheets/carbon.css`: delete the obsolete `.md-typeset .adl-subtitle` block and add the visible header-home link's colour, hover, and focus rules.
+- `.github/workflows/ci.yml`: install the docs extra alongside dev dependencies so the real MkDocs rendering test has its required packages.
 
 **Create:**
 
 - `docs/stylesheets/home.css`: homepage-only layout, responsive grids, product panels, buttons, typography, and image presentation.
 - `docs/overrides/partials/header.html`: the pinned Material header partial with only the visible site-title wrapper changed from a `div` to a labelled homepage anchor.
-- `tests/test_docs_landing.py`: source contracts plus real MkDocs rendering checks for nested Markdown, the header homepage link on the index and manual pages, and primary-button focus contrast.
+- `tests/test_docs_landing.py`: source contracts plus real MkDocs rendering checks for nested Markdown, the header homepage link on the index and manual pages, primary-button focus contrast, CI docs dependencies, hover styling, and a schema-valid YAML example.
 
 **Delete:** none.
 
@@ -1046,10 +1047,13 @@ git commit -m "docs: turn index into product landing page"
 1. The coverage review found that nested Markdown was literal in the observability, quickstart, closing, and manual sections even though the source tests and strict build passed. Add `markdown="1"` to the five intervening wrappers and add a real MkDocs rendered-page regression test. The generated page now renders all headings and manual links.
 2. The technical review found that the generated action paragraphs needed flex layout and that the primary button's dark-scheme hover/focus text could lose contrast. The stylesheet now lays out the generated paragraphs and keeps the normal teal background and existing foreground colour on hover and focus rather than switching to the darker focus token.
 3. The retry copy now states that explicit routes can send failed checks and rejected reviews back for bounded retries; it no longer implies that every rejected review automatically retries.
-4. The final documentation suite has six tests. The fifth builds the site through the MkDocs API and checks rendered content; the sixth additions in that same rendered test check the clickable visible logo on the homepage and Architecture page, while a source assertion protects primary-button focus contrast.
+4. The final documentation suite has ten tests. Coverage includes the source contracts, a schema-valid YAML example, real MkDocs rendered output, the clickable visible logo on the homepage and Architecture page, CI docs dependencies, link hover styling, primary-button focus contrast, and the mobile spacing scale.
 5. At the user's request, `docs/overrides/partials/header.html` preserves the pinned Material header except for changing the visible title wrapper to a semantic homepage anchor. The book icon's existing link is unchanged. Browser navigation from Architecture to `/` by clicking the visible title passed.
 6. Direct Chrome checks passed at 1440 by 1100 in light mode, 768 by 1024, and exactly 390 by 844 in dark mode. Both images loaded at their intrinsic 1118-pixel width, grids collapsed at the intended breakpoints, the document did not overflow horizontally, keyboard focus had a two-pixel outline and correct button contrast, and manual-page sidebars remained visible.
-7. Final local verification command:
+7. Review follow-ups added the docs extra to the ordinary CI test environment and a contrasting `--cds-layer-01` outline for the primary button's focus-visible state. Both regressions have focused tests.
+8. At the user's request, landing-page links no longer underline on hover. THE LOOP includes a minimal agent, test, and commit pipeline whose YAML is parsed and validated with `PipelineConfig` in the test suite.
+9. Mobile browser measurements exposed Material's more specific 20-pixel figure margins alongside 60-pixel section padding and 50-pixel grid gaps. The homepage now resets figure margins with the correct specificity and uses 40-pixel section padding and 30-pixel stacked-content gaps at the mobile breakpoint. Direct 390-pixel verification measured zero figure margins and a 30-pixel observability transition.
+10. Final local verification command:
 
 ```bash
 uv run --frozen --extra dev --extra docs python -m pytest -q tests/test_docs_landing.py tests/test_plugin_docs.py tests/test_repo_ascii.py
@@ -1057,7 +1061,7 @@ uv run --frozen --extra docs python -m mkdocs build --strict
 git diff --check
 ```
 
-Expected: 19 tests pass, the strict build exits 0, and the diff check prints nothing. The local preview remains available at `http://127.0.0.1:8000/` while the preview server is running.
+Expected: 23 tests pass, the strict build exits 0, and the diff check prints nothing. The local preview remains available at `http://127.0.0.1:8000/` while the preview server is running.
 
 ## Acceptance Criteria
 
@@ -1070,8 +1074,10 @@ Expected: 19 tests pass, the strict build exits 0, and the diff check prints not
 7. All ten old index links plus Backend plugins and Programmatic API remain available in the manual directory.
 8. The visual design visibly adapts the viz's Carbon panels, tiles, labels, borders, square controls, and teal accents without importing its application CSS or OpenHands styling.
 9. Desktop, tablet, mobile, dark, light, keyboard, and non-homepage regression checks pass with browser evidence.
-10. The six documentation tests, existing plugin-docs tests, ASCII tests, strict MkDocs build, and `git diff --check` all pass.
+10. The ten documentation tests, existing plugin-docs tests, ASCII tests, strict MkDocs build, and `git diff --check` all pass.
 11. The visible fabriek text and square form a keyboard-focusable homepage link on both the landing page and manual pages, without changing the existing book-icon link.
+12. THE LOOP includes a minimal agent, test, and commit YAML pipeline that passes `PipelineConfig` validation.
+13. At exactly 390 pixels wide, figure margins are zero, section padding is 40 pixels, stacked-content gaps are 30 pixels, and the document does not overflow horizontally.
 
 ## Out of Scope
 

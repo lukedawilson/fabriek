@@ -52,6 +52,39 @@ hide:
 <article class="home-step-card"><p class="home-card-index">02 / VERIFY</p><h3>Enforce the outcome</h3><p>Route pass, fail, and unverifiable outcomes through explicit edges. Mechanical gates and validated verdicts decide what happens next.</p></article>
 <article class="home-step-card"><p class="home-card-index">03 / DELIVER</p><h3>Commit only when green</h3><p>Explicit routes can send failed checks and rejected reviews back for bounded retries. The commit action runs only after every gate passes.</p></article>
 </div>
+
+<div class="home-command-panel home-loop-example">
+<div class="home-panel-header"><span>EXAMPLE / PIPELINE.YAML</span><span>3 STEPS</span></div>
+<div class="home-command-body" markdown="1">
+
+```yaml
+name: my-loop
+
+llm:
+  model: openai/deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key_env: OPENAI_API_KEY
+
+agents_dir: sdk_agents
+lockfiles: [uv.lock]
+
+steps:
+  - name: dev
+    agent: dev
+    on_pass: test
+
+  - name: test
+    command: pytest -q
+    on_pass: commit
+    on_fail: { goto: dev, retry: true }
+
+  - name: commit
+    action: commit
+    params: { message: "feat: {subject}" }
+```
+
+</div>
+</div>
 </section>
 
 <section class="home-section" markdown="1">

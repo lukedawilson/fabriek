@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from fabriek.core.config import PipelineConfig
+
 REPO = Path(__file__).resolve().parents[1]
 INDEX = REPO / "docs" / "index.md"
 HOME_CSS = REPO / "docs" / "stylesheets" / "home.css"
@@ -143,12 +145,48 @@ def test_landing_links_do_not_underline_on_hover():
 }""" in css
 
 
+def test_mobile_spacing_uses_a_consistent_scale():
+    css = HOME_CSS.read_text(encoding="utf-8")
+    mobile = css.split("@media screen and (max-width: 38em) {", 1)[1]
+
+    assert """.md-typeset .home-screenshot {
+  min-width: 0;
+  margin: 0;""" in css
+    assert """  .home-section {
+    padding: 2rem 0;
+  }""" in mobile
+    assert """  .home-observability,
+  .home-quickstart,
+  .home-final {
+    gap: 1.5rem;
+  }""" in mobile
+    assert """  .home-facts,
+  .home-step-grid,
+  .home-feature-grid,
+  .home-manual-grid,
+  .home-loop-example {
+    margin-top: 1.5rem;
+  }""" in mobile
+
+
 def test_ci_installs_docs_dependencies_for_rendering_tests():
     config = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     steps = config["jobs"]["test"]["steps"]
     install = next(step for step in steps if step.get("name") == "Install")
 
     assert '.[dev,docs]' in install["run"]
+
+
+def test_loop_example_is_a_valid_pipeline():
+    text = INDEX.read_text(encoding="utf-8")
+
+    assert "```yaml\n" in text
+    example = text.split("```yaml\n", 1)[1].split("```", 1)[0]
+    config = PipelineConfig.model_validate(yaml.safe_load(example))
+
+    assert [step.name for step in config.steps] == ["dev", "test", "commit"]
+    assert config.steps[1].on_fail.goto == "dev"
+    assert config.steps[1].on_fail.retry is True
 
 
 def test_nested_markdown_is_rendered_by_mkdocs(tmp_path):
