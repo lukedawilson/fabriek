@@ -180,6 +180,46 @@ def test_canary_sdk_transport_call_merge_still_wrapped():
         "before wrapping - the shim would recurse. Update COMPAT-SHIMS.md.")
 
 
+def test_canary_sdk_retry_predicate_still_inverted():
+    """Canary for the provider-error retry inversion (COMPAT-SHIMS.md): passes
+    while the SDK still builds its retry predicate through
+    retry_mixin.retry_if_exception_type and its closed LLM_RETRY_EXCEPTIONS
+    tuple does not cover unclassified APIError (for example HTTP 499). Fails
+    once the SDK natively retries unclassified provider errors or stops
+    calling the module-level symbol - the predicate shim is then dead."""
+    import inspect
+
+    from litellm.exceptions import APIError
+    from openhands.sdk.llm.llm import LLM_RETRY_EXCEPTIONS
+    from openhands.sdk.llm.utils import retry_mixin
+    from openhands.sdk.llm.utils.retry_mixin import RetryMixin
+
+    from fabriek.engine import llm as engine_llm
+
+    assert getattr(retry_mixin.retry_if_exception_type,
+                   "_fabriek_provider_error_retry", False), (
+        "retry_mixin.retry_if_exception_type is no longer the engine's "
+        "provider-error retry wrapper - the retry inversion in "
+        "src/fabriek/engine/llm.py is dead. Update COMPAT-SHIMS.md.")
+    assert engine_llm._ORIGINAL_RETRY_IF_EXCEPTION_TYPE is not (
+        retry_mixin.retry_if_exception_type), (
+        "The engine did not capture the SDK's original "
+        "retry_if_exception_type before wrapping - the shim would recurse. "
+        "Update COMPAT-SHIMS.md.")
+    src = inspect.getsource(RetryMixin.retry_decorator)
+    assert "retry_if_exception_type(retry_exceptions)" in src, (
+        "RetryMixin.retry_decorator no longer builds its predicate through "
+        "the module-level retry_if_exception_type - the retry inversion in "
+        "src/fabriek/engine/llm.py is dead. Adopt the SDK's retry seam and "
+        "update COMPAT-SHIMS.md.")
+    assert not any(
+        isinstance(exc_type, type) and issubclass(APIError, exc_type)
+        for exc_type in LLM_RETRY_EXCEPTIONS), (
+        "LLM_RETRY_EXCEPTIONS now natively covers generic APIError - the "
+        "provider-error retry inversion in src/fabriek/engine/llm.py is dead "
+        "code. Remove it and update COMPAT-SHIMS.md.")
+
+
 def test_canary_responses_wrapper_still_validates_the_surfaced_shape(
         monkeypatch):
     """The Responses-path wrapper must enforce D-1 on the surfaced response,

@@ -3,7 +3,17 @@ never fall back to another env var (no silent fallbacks)."""
 
 import os
 
+from litellm.exceptions import (
+    AuthenticationError,
+    BadRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+    UnprocessableEntityError,
+)
+from openai import APIError as ProviderAPIError
 from openhands.sdk import LLM
+from openhands.sdk.llm.utils import retry_mixin
+from tenacity import retry_if_exception
 
 from fabriek.core.config import LlmConfig
 from fabriek.engine.provider_wire import (adapter_for,
@@ -151,6 +161,58 @@ def _merge_checked_transport_call(self, **kwargs):
 if not getattr(LLM._transport_call, "_fabriek_merge_checked", False):
     _merge_checked_transport_call._fabriek_merge_checked = True
     LLM._transport_call = _merge_checked_transport_call
+
+
+# The SDK retries only a closed exception tuple (LLM_RETRY_EXCEPTIONS), so
+# provider failures that litellm does not map to a listed type (for example
+# HTTP 499, which becomes a generic APIError) fail immediately instead of
+# being retried. Invert the check at the SDK retry boundary, scoped to
+# provider errors: every provider API error is retried unless it is a
+# deterministic client error. Non-provider exceptions and the SDK's existing
+# retry tuple keep their original classification. See COMPAT-SHIMS.md.
+_NON_RETRYABLE_PROVIDER_ERRORS = (
+    # BadRequestError covers ContextWindowExceededError and
+    # ContentPolicyViolationError.
+    BadRequestError,
+    AuthenticationError,
+    PermissionDeniedError,
+    NotFoundError,
+    UnprocessableEntityError,
+)
+_NON_RETRYABLE_HTTP_STATUS_CODES = frozenset(
+    {400, 401, 403, 404, 405, 413, 415, 422})
+
+
+def _is_retryable_provider_error(exc: BaseException) -> bool:
+    # litellm's provider exceptions all subclass openai.APIError (the generic
+    # litellm.exceptions.APIError is one of them, and status-mapped errors
+    # such as BadGatewayError subclass openai.APIStatusError directly).
+    if not isinstance(exc, ProviderAPIError):
+        return False
+    if isinstance(exc, _NON_RETRYABLE_PROVIDER_ERRORS):
+        return False
+    status_code = getattr(exc, "status_code", None)
+    if (isinstance(status_code, int)
+            and status_code in _NON_RETRYABLE_HTTP_STATUS_CODES):
+        return False
+    return True
+
+
+_ORIGINAL_RETRY_IF_EXCEPTION_TYPE = retry_mixin.retry_if_exception_type
+
+
+def _fabriek_retry_if_exception_type(exception_types):
+    def _predicate(exc: BaseException) -> bool:
+        return (isinstance(exc, exception_types)
+                or _is_retryable_provider_error(exc))
+
+    return retry_if_exception(_predicate)
+
+
+if not getattr(retry_mixin.retry_if_exception_type,
+               "_fabriek_provider_error_retry", False):
+    _fabriek_retry_if_exception_type._fabriek_provider_error_retry = True
+    retry_mixin.retry_if_exception_type = _fabriek_retry_if_exception_type
 
 
 def resolve_api_key(cfg: LlmConfig, environ=None) -> str:
