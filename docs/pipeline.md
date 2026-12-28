@@ -29,7 +29,7 @@ llm:
 #     api_key_env: REVIEW_API_KEY
 #     reasoning_effort: xhigh
 
-max_attempts: 10                                        # CLI --max-attempts overrides
+max_attempts: 20                                        # CLI --max-attempts overrides
 agents_dir: sdk_agents                                  # your <name>.agent.md files
 
 steps:

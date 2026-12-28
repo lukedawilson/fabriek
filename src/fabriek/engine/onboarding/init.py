@@ -317,7 +317,7 @@ def _render(profile: Profile, recipe: dict, detection: Detection,
         "name": answers["name"],
         "profile": answers["profile_ref"],
         "llm": dict(answers["llm"]),
-        "max_attempts": 10,
+        "max_attempts": 20,
         "agents_dir": "sdk_agents",
         "deps_policy": "locked" if detection.lockfiles else "open",
     }

@@ -2,7 +2,23 @@
 
 from unittest.mock import patch
 
+import httpx
 import pytest
+from litellm.exceptions import (
+    APIError,
+    AuthenticationError,
+    BadGatewayError,
+    BadRequestError,
+    ContextWindowExceededError,
+    NotFoundError,
+    PermissionDeniedError,
+    RateLimitError,
+    UnprocessableEntityError,
+)
+from openhands.sdk.llm.exceptions import (
+    LLMNoResponseError,
+    LLMRateLimitError,
+)
 from openhands.sdk.llm.message import Message, MessageToolCall, TextContent
 from openhands.sdk.llm.utils.model_features import get_features
 
@@ -272,3 +288,159 @@ class TestFileBackedKeyAndHeaders:
         with patch("fabriek.engine.llm.LLM") as mock_cls:
             build_llm(_cfg())
         assert mock_cls.call_args.kwargs["api_key"] == "sk-test"
+
+
+def _error_response(status_code: int) -> httpx.Response:
+    request = httpx.Request("POST", "https://provider.test/v1/chat")
+    return httpx.Response(status_code, request=request)
+
+
+class TestProviderErrorRetryClassification:
+    """The SDK retries only a closed exception tuple, so other provider
+    errors (for example HTTP 499) fell through as generic APIError and were
+    never retried. The engine inverts the check at the SDK retry boundary for
+    provider errors: retry everything except deterministic client errors, and
+    never retry non-provider exceptions."""
+
+    def _llm(self, monkeypatch):
+        monkeypatch.setenv(KEY, "sk-test")
+        llm = build_llm(_cfg())
+        llm.num_retries = 3
+        llm.retry_multiplier = 0
+        llm.retry_min_wait = 0
+        llm.retry_max_wait = 0
+        return llm
+
+    def _messages(self):
+        return [Message(role="user", content=[TextContent(text="hello")])]
+
+    def _transport_raises(self, monkeypatch, exc):
+        calls = []
+
+        def _fail(_self, **kwargs):
+            calls.append(kwargs)
+            raise exc
+
+        monkeypatch.setattr(
+            "fabriek.engine.llm._ORIGINAL_TRANSPORT_CALL", _fail)
+        return calls
+
+    def test_unclassified_provider_error_is_retried_and_raised_unchanged(
+            self, monkeypatch):
+        err = APIError(
+            status_code=499,
+            message="Error code: 499 - request closed before completion",
+            llm_provider="openai",
+            model="deepseek-flash")
+        llm = self._llm(monkeypatch)
+        calls = self._transport_raises(monkeypatch, err)
+
+        with pytest.raises(APIError) as excinfo:
+            llm.completion(self._messages())
+
+        assert len(calls) == 3
+        assert excinfo.value is err
+        assert "Error code: 499" in str(excinfo.value)
+
+    @pytest.mark.parametrize("exc", [
+        APIError(status_code=400, message="bad request",
+                 llm_provider="openai", model="m"),
+        APIError(status_code=405, message="method not allowed",
+                 llm_provider="openai", model="m"),
+        APIError(status_code=413, message="payload too large",
+                 llm_provider="openai", model="m"),
+        APIError(status_code=415, message="unsupported media type",
+                 llm_provider="openai", model="m"),
+        BadRequestError(message="invalid input", model="m",
+                        llm_provider="openai"),
+        ContextWindowExceededError(message="prompt is too long", model="m",
+                                   llm_provider="openai"),
+        AuthenticationError(message="bad credentials", llm_provider="openai",
+                            model="m"),
+        PermissionDeniedError(message="no permission", llm_provider="openai",
+                              model="m", response=_error_response(403)),
+        NotFoundError(message="missing model", model="m",
+                      llm_provider="openai"),
+        UnprocessableEntityError(message="unprocessable", model="m",
+                                 llm_provider="openai",
+                                 response=_error_response(422)),
+    ], ids=[
+        "api-error-400", "api-error-405", "api-error-413", "api-error-415",
+        "bad-request", "context-window", "authentication", "permission-denied",
+        "not-found", "unprocessable-entity",
+    ])
+    def test_deterministic_client_error_is_not_retried(self, monkeypatch, exc):
+        llm = self._llm(monkeypatch)
+        calls = self._transport_raises(monkeypatch, exc)
+
+        with pytest.raises(Exception):
+            llm.completion(self._messages())
+
+        assert len(calls) == 1
+
+    def test_bad_gateway_error_is_retried(self, monkeypatch):
+        err = BadGatewayError(message="Bad Gateway", llm_provider="openai",
+                              model="m")
+        llm = self._llm(monkeypatch)
+        calls = self._transport_raises(monkeypatch, err)
+
+        with pytest.raises(BadGatewayError) as excinfo:
+            llm.completion(self._messages())
+
+        assert len(calls) == 3
+        assert excinfo.value is err
+
+    def test_non_provider_listed_exception_still_retried(self, monkeypatch):
+        err = LLMNoResponseError("empty response")
+        llm = self._llm(monkeypatch)
+        calls = self._transport_raises(monkeypatch, err)
+
+        with pytest.raises(LLMNoResponseError):
+            llm.completion(self._messages())
+
+        assert len(calls) == 3
+
+    def test_sdk_retry_list_still_retries_rate_limit(self, monkeypatch):
+        err = RateLimitError(message="slow down", llm_provider="openai",
+                             model="m")
+        llm = self._llm(monkeypatch)
+        calls = self._transport_raises(monkeypatch, err)
+
+        with pytest.raises(LLMRateLimitError):
+            llm.completion(self._messages())
+
+        assert len(calls) == 3
+
+    def test_non_provider_exception_is_not_retried(self, monkeypatch):
+        err = AssertionError("engine bug")
+        llm = self._llm(monkeypatch)
+        calls = self._transport_raises(monkeypatch, err)
+
+        with pytest.raises(AssertionError) as excinfo:
+            llm.completion(self._messages())
+
+        assert len(calls) == 1
+        assert excinfo.value is err
+
+    def test_responses_path_retries_unclassified_provider_error(
+            self, monkeypatch):
+        err = APIError(
+            status_code=499,
+            message="Error code: 499 - request closed before completion",
+            llm_provider="openai",
+            model="deepseek-flash")
+        llm = self._llm(monkeypatch)
+        calls = []
+
+        def _fail(**kwargs):
+            calls.append(kwargs)
+            raise err
+
+        monkeypatch.setattr(
+            "openhands.sdk.llm.llm.litellm_responses", _fail)
+
+        with pytest.raises(APIError) as excinfo:
+            llm.responses(self._messages())
+
+        assert len(calls) == 3
+        assert excinfo.value is err

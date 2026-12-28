@@ -355,7 +355,7 @@ class TestCommandGate:
         _passing_scripts(fake_agents)
         _script_test(("fail", "boom\n"))
         assert self._run(consumer_repo) != 0
-        assert fake_agents.agents_called() == [BRIEF_AGENT_NAME] + ["dev"] * 10
+        assert fake_agents.agents_called() == [BRIEF_AGENT_NAME] + ["dev"] * 20
         assert "(agent dev loop)" not in _log(consumer_repo)
 
 
