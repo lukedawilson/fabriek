@@ -236,6 +236,26 @@ def test_release_installs_docs_dependencies_for_rendering_tests():
     assert '.[dev,docs]' in install["run"]
 
 
+def test_worker_image_waits_for_the_release_on_pypi():
+    config = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    steps = config["jobs"]["worker-image"]["steps"]
+    names = [step.get("name") for step in steps]
+    wait = next(
+        (
+            step
+            for step in steps
+            if "pypi.org/simple/fabriek" in step.get("run", "")
+        ),
+        None,
+    )
+
+    assert wait is not None
+    assert names.index(wait["name"]) < names.index("Build and push worker image")
+    assert wait["env"]["VERSION"] == "${{ needs.resolve.outputs.version }}"
+    assert "fabriek-${VERSION}-" in wait["run"]
+    assert "sleep" in wait["run"]
+
+
 def test_nested_markdown_is_rendered_by_mkdocs(tmp_path):
     from mkdocs.commands.build import build
     from mkdocs.config import load_config
