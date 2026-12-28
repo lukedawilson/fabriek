@@ -22,6 +22,10 @@ body:has(.fabriek-home) .md-content__inner {
   font-size: 1rem;
 }
 
+.md-typeset .fabriek-home a:hover {
+  text-decoration: none;
+}
+
 .fabriek-home *,
 .fabriek-home *::before,
 .fabriek-home *::after {
@@ -156,8 +160,6 @@ body:has(.fabriek-home) .md-content__inner {
   border-color: var(--cds-interactive);
   background: var(--cds-layer-hover-01);
   color: var(--cds-text-primary);
-  text-decoration: underline;
-  text-underline-offset: .2rem;
 }
 
 .md-typeset .home-button-primary {

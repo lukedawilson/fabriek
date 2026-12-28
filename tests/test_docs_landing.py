@@ -131,6 +131,18 @@ def test_primary_button_focus_preserves_its_text_color():
 }""" in css
 
 
+def test_landing_links_do_not_underline_on_hover():
+    css = HOME_CSS.read_text(encoding="utf-8")
+    button_hover = css.split(".md-typeset .home-button:hover {", 1)[1].split(
+        "}", 1
+    )[0]
+
+    assert "text-decoration: underline" not in button_hover
+    assert """.md-typeset .fabriek-home a:hover {
+  text-decoration: none;
+}""" in css
+
+
 def test_ci_installs_docs_dependencies_for_rendering_tests():
     config = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     steps = config["jobs"]["test"]["steps"]
