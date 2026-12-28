@@ -149,6 +149,15 @@ def test_header_keeps_the_logo_when_the_page_scrolls():
   transform: none;""" in css
 
 
+def test_mobile_menu_header_text_stays_light_in_both_schemes():
+    css = (REPO / "docs" / "stylesheets" / "carbon.css").read_text(encoding="utf-8")
+
+    assert """  .md-nav--primary .md-nav__title[for="__drawer"],
+  .md-nav__source {
+    color: #EEF1F3;
+  }""" in css
+
+
 def test_primary_button_focus_preserves_its_text_color():
     css = HOME_CSS.read_text(encoding="utf-8")
 

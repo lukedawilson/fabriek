@@ -242,6 +242,13 @@ body {
 .md-nav__title {
   color: var(--cds-text-primary);
 }
+/* The mobile menu's header is dark in both schemes, so its text stays light. */
+@media screen and (max-width: 76.2344em) {
+  .md-nav--primary .md-nav__title[for="__drawer"],
+  .md-nav__source {
+    color: #EEF1F3;
+  }
+}
 
 /* Footer */
 .md-footer {
