@@ -47,8 +47,9 @@ written justification otherwise. Dynamic inline positioning (`style.left` /
 | `.ln` | Rail/route segment | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.ln-back` | Dashed conditional route | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.ln-flow` | Solid flow rail | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.logo` | Brand logo | Component-class behaviour (status/layout skin); justified in the viz register |
+| `.logo-lit` | Teal tooth of the brand logo | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.lower` | Stages and event log row | Component-class behaviour (status/layout skin); justified in the viz register |
-| `.mark` | Brand mark square | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.meter` | Attempt segmented meter | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.mono` | Mono typography helper | Component-class behaviour (status/layout skin); justified in the viz register |
 | `.nidx` | Station index | Component-class behaviour (status/layout skin); justified in the viz register |

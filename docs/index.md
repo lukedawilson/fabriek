@@ -8,6 +8,8 @@ hide:
 <div class="fabriek-home" markdown="1">
 
 <section class="home-hero" markdown="1">
+<div class="home-split home-hero-split" markdown="1">
+<div class="home-split-copy" markdown="1">
 <p class="home-kicker">OPEN SOURCE / APACHE 2.0</p>
 
 # The code factory for agentic software development
@@ -18,8 +20,17 @@ hide:
 
 [Get started](setup.md){ .home-button .home-button-primary }
 [How it works](architecture.md){ .home-button }
-[GitHub](https://github.com/lukedawilson/fabriek){ .home-button .home-button-quiet }
 
+</div>
+</div>
+
+<figure class="home-screenshot home-screenshot-live" aria-label="Fabriek live run view">
+<div class="home-panel-header"><span><span class="home-mark" aria-hidden="true"></span>LIVE RUN</span><span>FABRIEK VIZ</span></div>
+<a class="home-screenshot-link" href="viz-pipeline.png" aria-label="Open the live pipeline screenshot at full size">
+<img src="viz-pipeline.png" alt="The fabriek live graph with pass and fail routing, run summary tiles, per-stage consoles, and event log" width="1118" height="917" loading="eager" fetchpriority="high">
+</a>
+<figcaption>Follow the run live: pipeline state, pass and fail routing, per-stage consoles, and the event log in one view.</figcaption>
+</figure>
 </div>
 
 <div class="home-facts">
@@ -30,27 +41,19 @@ hide:
 </div>
 </section>
 
-<section class="home-section home-section-media" aria-label="Fabriek live run view">
-<figure class="home-screenshot">
-<div class="home-panel-header"><span><span class="home-mark" aria-hidden="true"></span>LIVE RUN</span><span>FABRIEK VIZ</span></div>
-<a class="home-screenshot-link" href="viz-pipeline.png" aria-label="Open the live pipeline screenshot at full size">
-<img src="viz-pipeline.png" alt="The fabriek live graph with pass and fail routing, run summary tiles, per-stage consoles, and event log" width="1118" height="917" loading="eager" fetchpriority="high">
-</a>
-<figcaption>Follow the run live: pipeline state, pass and fail routing, per-stage consoles, and the event log in one view.</figcaption>
-</figure>
-</section>
-
-<section class="home-section" markdown="1">
+<section class="home-section home-split home-loop" markdown="1">
+<div class="home-split-copy" markdown="1">
 <p class="home-kicker">THE LOOP</p>
 
 ## One YAML file. A complete engineering loop.
 
 <p class="home-section-intro">Fabriek turns agent work into a pipeline you can inspect, control, and repeat. You define the stages and policies; the engine enforces the route.</p>
 
-<div class="home-step-grid">
-<article class="home-step-card"><p class="home-card-index">01 / DECLARE</p><h3>Describe the work</h3><p>Combine agent steps, mechanical commands, and trusted actions in one pipeline. Keep agent instructions in versioned files beside it.</p></article>
-<article class="home-step-card"><p class="home-card-index">02 / VERIFY</p><h3>Enforce the outcome</h3><p>Route pass, fail, and unverifiable outcomes through explicit edges. Mechanical gates and validated verdicts decide what happens next.</p></article>
-<article class="home-step-card"><p class="home-card-index">03 / DELIVER</p><h3>Commit only when green</h3><p>Explicit routes can send failed checks and rejected reviews back for bounded retries. The commit action runs only after every gate passes.</p></article>
+<div class="home-loop-steps">
+<article class="home-loop-step" data-step="dev"><p class="home-card-index">01 / DECLARE</p><h3>Describe the work</h3><p>Combine agent steps, mechanical commands, and trusted actions in one pipeline. Keep agent instructions in versioned files beside it.</p></article>
+<article class="home-loop-step" data-step="test"><p class="home-card-index">02 / VERIFY</p><h3>Enforce the outcome</h3><p>Route pass, fail, and unverifiable outcomes through explicit edges. Mechanical gates and validated verdicts decide what happens next.</p></article>
+<article class="home-loop-step" data-step="commit"><p class="home-card-index">03 / DELIVER</p><h3>Commit only when green</h3><p>Explicit routes can send failed checks and rejected reviews back for bounded retries. The commit action runs only after every gate passes.</p></article>
+</div>
 </div>
 
 <div class="home-command-panel home-loop-example">
@@ -84,6 +87,15 @@ steps:
 ```
 
 </div>
+<div class="home-run">
+<div class="home-run-header"><span>EXAMPLE RUN</span><span class="home-run-attempt">Attempt 2</span><button type="button" class="home-run-control" hidden>Replay</button></div>
+<div class="home-run-graph" role="img" aria-label="Example run: dev passes, test fails and routes back to dev, test passes on the second attempt, then commit runs">
+<div class="home-run-node" data-node="dev" data-state="pass"><span class="home-run-index">01</span><span class="home-run-name">dev</span><span class="home-run-state">pass</span></div>
+<div class="home-run-node" data-node="test" data-state="pass"><span class="home-run-index">02</span><span class="home-run-name">test</span><span class="home-run-state">pass</span></div>
+<div class="home-run-node" data-node="commit" data-state="pass"><span class="home-run-index">03</span><span class="home-run-name">commit</span><span class="home-run-state">pass</span></div>
+<div class="home-run-back"><span>fail</span></div>
+</div>
+</div>
 </div>
 </section>
 
@@ -104,8 +116,8 @@ steps:
 </div>
 </section>
 
-<section class="home-section home-observability" markdown="1">
-<div class="home-observability-copy" markdown="1">
+<section class="home-section home-split home-observability" markdown="1">
+<div class="home-split-copy" markdown="1">
 <p class="home-kicker">VISIBILITY</p>
 
 ## See the run, not just the final answer.
@@ -130,8 +142,8 @@ steps:
 </section>
 
 <div class="home-band" markdown="1">
-<section class="home-section home-quickstart" markdown="1">
-<div class="home-quickstart-copy" markdown="1">
+<section class="home-section home-split home-quickstart" markdown="1">
+<div class="home-split-copy" markdown="1">
 <p class="home-kicker">QUICKSTART</p>
 
 ## Your first loop.
@@ -244,3 +256,5 @@ fabriek fabriek/pipeline.yaml
 </section>
 
 </div>
+
+<script src="javascripts/home.js" defer></script>

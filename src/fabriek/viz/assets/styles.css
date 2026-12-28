@@ -115,7 +115,8 @@ button { font-family: inherit; border-radius: var(--adl-radius); }
   border-bottom: 1px solid var(--cds-border-subtle-01);
 }
 cds-header-name::part(link) { padding-inline: 0; }
-.mark { width: 10px; height: 10px; background: var(--cds-interactive); display: inline-block; margin-right: 10px; vertical-align: -1px; }
+.logo { display: block; margin-top: 1px; fill: var(--cds-text-primary); } /* margin centres it on whole pixels above the border */
+.logo-lit { fill: var(--cds-interactive); }
 .hdr-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .stream { display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
   letter-spacing: .08em; text-transform: uppercase; color: var(--cds-text-secondary); }
