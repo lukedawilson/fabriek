@@ -80,6 +80,7 @@ def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     assert steps["test"].command == (
         '.venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"')
     assert cfg.profile == "python"
+    assert cfg.max_attempts == 20
     assert not (tmp_path / "fabriek" / ".engine-version").exists()
     assert not (tmp_path / "trigger-fabriek.sh").exists()
     assert (tmp_path / "fabriek" / "sdk_agents" / "dev.agent.md").is_file()

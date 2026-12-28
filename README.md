@@ -114,7 +114,7 @@ llm:
   api_key_env: OPENAI_API_KEY
   reasoning_effort: medium
 
-max_attempts: 10
+max_attempts: 20
 agents_dir: sdk_agents
 
 steps:
