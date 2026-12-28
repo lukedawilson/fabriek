@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-28
+
+### Fixed
+- Unclassified provider API errors (for example HTTP 499 or 502 responses) are now retried within the existing retry budget instead of failing the step immediately; deterministic client errors (400, 401, 403, 404, 405, 413, 415, 422) are still not retried.
+
+### Changed
+- `fabriek init` now generates pipelines with `max_attempts: 20` instead of `10`.
+
 ## [2.1.0] - 2026-12-24
 
 ### Added
