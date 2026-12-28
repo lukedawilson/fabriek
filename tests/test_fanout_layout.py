@@ -23,7 +23,7 @@ def _page() -> str:
 def test_header_nav_and_root():
     page = _page()
     assert "<title>fabriek</title>" in page
-    assert ">fabriek</cds-header-name>" in page
+    assert '<cds-header-name href="/"><svg class="logo"' in page
     assert 'id="fanout-root"' in page
     assert 'id="fanout-link"' not in page
     assert ">Fanout</a>" not in page
