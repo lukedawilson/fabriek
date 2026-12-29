@@ -36,6 +36,9 @@ theme:
 extra_css:
   - stylesheets/carbon.css
 
+extra:
+  homepage: https://fabriek.io/
+
 markdown_extensions:
   - admonition
   - tables

@@ -72,6 +72,7 @@ def test_docs_build_configuration_excludes_landing_assets():
 
     assert "md_in_html" in config["markdown_extensions"]
     assert config["extra_css"] == ["stylesheets/carbon.css"]
+    assert config["extra"]["homepage"] == "https://fabriek.io/"
     assert not HOME_JS.exists()
     assert not HOME_CSS.exists()
 
@@ -170,8 +171,8 @@ def test_docs_build_links_manual_pages_and_homepage(tmp_path):
         assert f"]({page})" not in html, page
 
     for page_path, homepage_href in (
-        ("index.html", "."),
-        ("architecture/index.html", ".."),
+        ("index.html", "https://fabriek.io/"),
+        ("architecture/index.html", "https://fabriek.io/"),
     ):
         parser = _HeaderTitleParser()
         parser.feed((tmp_path / "site" / page_path).read_text(encoding="utf-8"))
