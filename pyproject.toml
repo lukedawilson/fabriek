@@ -82,7 +82,7 @@ dependencies = [
 exclude-dependencies = ["orjson"]
 
 [project.urls]
-Homepage = "https://github.com/lukedawilson/fabriek"
+Homepage = "https://fabriek.io/"
 Documentation = "https://docs.fabriek.io/"
 
 [project.scripts]

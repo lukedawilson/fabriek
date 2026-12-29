@@ -1,4 +1,4 @@
-"""Guards the pytest tooling configuration in pyproject.toml.
+"""Guards project metadata and pytest tooling in pyproject.toml.
 
 A spinning test must fail with a traceback, never hang a pytest run.
 """
@@ -12,6 +12,12 @@ PYPROJECT = ROOT / "pyproject.toml"
 
 def _data() -> dict:
     return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+
+
+def test_project_urls_point_to_marketing_and_docs_sites() -> None:
+    urls = _data()["project"]["urls"]
+    assert urls["Homepage"] == "https://fabriek.io/"
+    assert urls["Documentation"] == "https://docs.fabriek.io/"
 
 
 def test_dev_extra_includes_pytest_timeout() -> None:
