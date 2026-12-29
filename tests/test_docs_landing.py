@@ -23,8 +23,6 @@ MANUAL_PAGES = (
     "setup.md",
     "install-for-agents.md",
     "known-issues.md",
-    "plugin-api.md",
-    "api.md",
     "development.md",
 )
 
@@ -54,10 +52,15 @@ _MkDocsLoader.add_constructor(
 )
 
 
-def test_docs_home_retains_the_complete_manual_directory():
+def test_docs_home_restores_the_pre_landing_manual_index():
     text = INDEX.read_text(encoding="utf-8")
 
-    assert text.startswith("# fabriek manual\n")
+    assert text.startswith("# fabriek\n")
+    assert "The code factory: gated, sandboxed, resumable agent loops" in text
+    assert "{: .adl-subtitle }" in text
+    assert "The pages below are the manual." not in text
+    assert "README" not in text
+    assert "pitch" not in text
     assert ".fabriek-home" not in text
     assert "javascripts/home.js" not in text
     for page in MANUAL_PAGES:
@@ -163,7 +166,8 @@ def test_docs_build_links_manual_pages_and_homepage(tmp_path):
     build(config)
     html = (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
 
-    assert '<h1 id="fabriek-manual">fabriek manual</h1>' in html
+    assert '<h1 id="fabriek">fabriek</h1>' in html
+    assert '<p class="adl-subtitle">' in html
     assert "fabriek-home" not in html
     assert "javascripts/home.js" not in html
     for page in MANUAL_PAGES:
