@@ -8,6 +8,9 @@ on:
       - "mkdocs.yml"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"
+      - "tools/build_repo_badge.py"
+  schedule:
+    - cron: "23 4 * * *" # refresh the star and fork counts
   workflow_dispatch:
 
 permissions:
@@ -32,6 +35,10 @@ jobs:
         run: pip install ".[docs]"
       - name: Build
         run: mkdocs build --strict
+      - name: Build the repository badge
+        run: python tools/build_repo_badge.py --out site/assets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Add CNAME
         run: cp CNAME site/CNAME
       - uses: actions/upload-pages-artifact@v3

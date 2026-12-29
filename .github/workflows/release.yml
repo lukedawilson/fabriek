@@ -231,6 +231,20 @@ jobs:
           body_path: release-notes.md
           files: dist/*
 
+  # A release created with GITHUB_TOKEN triggers no other workflow, so the
+  # docs, which publish the version badge, are rebuilt from here.
+  docs:
+    needs: [resolve, release]
+    if: needs.resolve.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Rebuild the docs site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs.yml --ref main --repo "$GITHUB_REPOSITORY"
+
   worker-image:
     needs: [resolve, test, release]
     if: needs.resolve.outputs.should_release == 'true'

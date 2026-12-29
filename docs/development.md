@@ -63,6 +63,9 @@ mkdocs build --strict
 ```
 
 The site deploys to GitHub Pages from `.github/workflows/docs.yml` on every
-push that touches `docs/` or `mkdocs.yml`. Internal docs (`docs/specs/`,
+push that touches `docs/` or `mkdocs.yml`, after every release, and once a
+day. Each deploy also publishes `assets/repo-badge-on-dark.svg` and
+`assets/repo-badge-on-light.svg`, which show the latest release, stars, and
+forks (`tools/build_repo_badge.py`). Internal docs (`docs/specs/`,
 `docs/incidents/`, and the standalone analyses) are excluded from the site
 nav via `exclude_docs:` in `mkdocs.yml`.
