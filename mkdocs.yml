@@ -35,7 +35,6 @@ theme:
 
 extra_css:
   - stylesheets/carbon.css
-  - stylesheets/home.css
 
 markdown_extensions:
   - admonition
