@@ -510,7 +510,7 @@ def _print_next_steps(pipeline_path: Path) -> None:
              env file outside the workspace), or run `fabriek copilot-login`
              / `fabriek claude-login` for a subscription and use the
              api_key_secret file shape instead
-             (https://fabriek.io/install-for-agents/).
+             (https://docs.fabriek.io/install-for-agents/).
           2. Review fabriek/pipeline.yaml and the agent files under
              fabriek/sdk_agents/.
           3. Validate: fabriek fabriek/pipeline.yaml --dry-run

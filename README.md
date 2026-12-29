@@ -64,7 +64,7 @@ Docker engine does:
 | --- | --- |
 | Python | >= 3.12 |
 | Docker engine | Engine API >= 1.43 (Engine 24). Any compliant engine works - Docker Desktop, OrbStack, Colima, Rancher Desktop, podman docker-compat. On Windows, run under WSL2: the repo must live on the WSL filesystem, not /mnt/c. |
-| LLM API key | The env var named by your pipeline's `api_key_env` (e.g. `OPENAI_API_KEY`) must be set - a missing key fails fast, naming it. Alternatively, `fabriek copilot-login` authenticates a Copilot subscription, and a Claude Pro or Max subscription runs on Anthropic's own endpoint after `fabriek claude-login` (see [LLM providers](https://fabriek.io/llm-providers/)). |
+| LLM API key | The env var named by your pipeline's `api_key_env` (e.g. `OPENAI_API_KEY`) must be set - a missing key fails fast, naming it. Alternatively, `fabriek copilot-login` authenticates a Copilot subscription, and a Claude Pro or Max subscription runs on Anthropic's own endpoint after `fabriek claude-login` (see [LLM providers](https://docs.fabriek.io/llm-providers/)). |
 
 ### Installation
 
@@ -77,7 +77,7 @@ fabriek --version
 Install with **pipx**: the engine's venv lives outside the workspace, so it
 is unmounted from the sandbox and never agent-writable. On the first run the
 engine pulls the digest-pinned dev image and verifies its digest. Setup
-details and troubleshooting live in the [setup guide](https://fabriek.io/setup/).
+details and troubleshooting live in the [setup guide](https://docs.fabriek.io/setup/).
 
 ### Running a specific version
 
@@ -108,7 +108,7 @@ names; `--dry-run` loads and validates with no LLM, no Docker, and no state
 writes. Bundled profiles cover `python`, `dotnet-node`, and `rust`; for any
 other toolchain, pass your own profile and recipe files and point the
 profile's `isolation.image` at your image (see the
-[setup guide](https://fabriek.io/setup/)). A minimal pipeline looks like:
+[setup guide](https://docs.fabriek.io/setup/)). A minimal pipeline looks like:
 
 ```yaml
 name: my-construction-loop
@@ -147,22 +147,22 @@ steps:
 
 Every field - per-step isolation, mounts and egress, secrets, dependency
 policy, named LLM profiles - is in the
-[pipeline.yaml reference](https://fabriek.io/pipeline/).
+[pipeline.yaml reference](https://docs.fabriek.io/pipeline/).
 
 ## Documentation
 
 | Page | What it covers |
 | --- | --- |
-| [Architecture](https://fabriek.io/architecture/) | The five layers, one full run end to end, and the host-boundary security model |
-| [CLI](https://fabriek.io/cli/) | Run flags, resuming, the live view, reports, container management, and onboarding commands |
-| [pipeline.yaml](https://fabriek.io/pipeline/) | The complete configuration reference: steps, isolation, secrets, networking, dependency policy |
-| [Backend plugins](https://fabriek.io/plugin-api/) | The public backend plugin API: contract, registration, lifecycle, conformance, and an AKS walkthrough |
-| [LLM providers](https://fabriek.io/llm-providers/) | OpenAI-compatible endpoints (OpenAI, DeepSeek, and others), the GitHub Copilot subscription, and the Claude subscription |
-| [LLM credentials for installers](https://fabriek.io/install-for-agents/) | The credential decision tree: API key, Copilot subscription, or Claude subscription, with the exact `llm:` block for each |
-| [Authoring a loop](https://fabriek.io/authoring/) | From `init` to a committed pipeline: agent files, stage lineup, adaptation checklist |
-| [Setup and troubleshooting](https://fabriek.io/setup/) | Docker engines, the dev image, caching, error codes |
-| [Browser sandbox](https://fabriek.io/browser-sandbox/) | Running a browser inside the sandbox |
-| [Known issues](https://fabriek.io/known-issues/) | Container lifecycle edge cases |
+| [Architecture](https://docs.fabriek.io/architecture/) | The five layers, one full run end to end, and the host-boundary security model |
+| [CLI](https://docs.fabriek.io/cli/) | Run flags, resuming, the live view, reports, container management, and onboarding commands |
+| [pipeline.yaml](https://docs.fabriek.io/pipeline/) | The complete configuration reference: steps, isolation, secrets, networking, dependency policy |
+| [Backend plugins](https://docs.fabriek.io/plugin-api/) | The public backend plugin API: contract, registration, lifecycle, conformance, and an AKS walkthrough |
+| [LLM providers](https://docs.fabriek.io/llm-providers/) | OpenAI-compatible endpoints (OpenAI, DeepSeek, and others), the GitHub Copilot subscription, and the Claude subscription |
+| [LLM credentials for installers](https://docs.fabriek.io/install-for-agents/) | The credential decision tree: API key, Copilot subscription, or Claude subscription, with the exact `llm:` block for each |
+| [Authoring a loop](https://docs.fabriek.io/authoring/) | From `init` to a committed pipeline: agent files, stage lineup, adaptation checklist |
+| [Setup and troubleshooting](https://docs.fabriek.io/setup/) | Docker engines, the dev image, caching, error codes |
+| [Browser sandbox](https://docs.fabriek.io/browser-sandbox/) | Running a browser inside the sandbox |
+| [Known issues](https://docs.fabriek.io/known-issues/) | Container lifecycle edge cases |
 
 ## Contributing
 
