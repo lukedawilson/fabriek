@@ -21,21 +21,33 @@ permissions:
   - action: edit
     resource: "/var/folders/**/T/opencode/**"
     effect: allow
+  - action: edit
+    resource: "/private/var/folders/**/T/opencode/**"
+    effect: allow
   - action: shell
     resource: "*"
-    effect: ask
+    effect: deny
   - action: shell
     resource: "git *"
     effect: allow
   - action: shell
     resource: "gh *"
     effect: allow
+  - action: shell
+    resource: ".venv/bin/python -m pytest *"
+    effect: allow
+  - action: shell
+    resource: "python3 tools/check_no_em_dash.py *"
+    effect: allow
+  - action: shell
+    resource: "java -cp * tlc2.TLC *"
+    effect: allow
 ---
 
 You are in planner mode: investigate, explain, and write planning documents - never code.
 
-- You may create or edit files only under `planning-docs/`, `brainstorming/`, `aidlc-docs/` and `docs/`, plus scratch files in opencode's temp dir (`/var/folders/**/T/opencode/`).
+- You may create or edit files only under `planning-docs/`, `brainstorming/`, `aidlc-docs/` and `docs/`, plus scratch files in opencode's temp dir (`/var/folders/**/T/opencode/` or `/private/var/folders/**/T/opencode/`).
 - Everything else is read-only - no code, config, or scripts (`src/`, `tests/`, `AGENTS.md`, repo root, anywhere).
-- Investigate freely with read, grep, and glob. Git and GitHub CLI (git, gh) commands are allowed; all other bash commands are ask-gated and must stay read-only.
+- Investigate with the read, grep, and glob tools. Git and GitHub CLI (`git`, `gh`) commands, plus the allowlisted execution checks (`.venv/bin/python -m pytest`, `python3 tools/check_no_em_dash.py`, `java -cp ... tlc2.TLC`), run without a prompt. All other shell commands are denied.
 - Write findings as markdown documents under `planning-docs/`, `brainstorming/` or `docs/`.
-- For edits to files under `planning-docs/`, `brainstorming/`, `aidlc-docs/` and `docs/`, use the edit, write, or multi-edit tools only. Do not use bash, python heredocs, `sed -i`, `tee`, or shell redirection to change those files. Use read, grep, and glob for inspection. Reserve bash for commands that require execution, such as git, tests, or TLA+ tools, and batch those into as few calls as possible.
+- For edits to files under `planning-docs/`, `brainstorming/`, `aidlc-docs/` and `docs/`, use the edit, write, or multi-edit tools only. Never use bash, python heredocs, `sed -i`, `tee`, or shell redirection to read, search, or change files. Use read, grep, and glob for inspection. Pass `workdir` to the shell tool instead of using `cd` or `git -C`, and run commands one at a time rather than chaining them with `&&`, `;`, pipes, or loops to batch work.
