@@ -72,6 +72,31 @@ def test_badge_widens_with_its_content(tool):
     assert width(["v10.12.13", "1.2k", "345"]) > width(["v2.1.2", "0", "0"])
 
 
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "v2.1.2.post1",
+        "v1!2.0",
+        "v2.0a1.post1",
+        "v2.0b2.post1",
+        "v2.0rc1.post2.dev3",
+    ],
+)
+def test_every_version_the_release_guard_accepts_can_be_drawn(tool, tag):
+    root = ET.fromstring(tool.render([tag, "0", "0"], "#000"))
+
+    assert len(root.findall(f".//{SVG}path")) == 3 + len(tag) + 2
+
+
+def test_published_badge_carries_the_upstream_notices(tool):
+    svg = tool.render(["v2.1.2", "0", "0"], "#000")
+
+    assert "Copyright (c) 2025 GitHub Inc." in svg
+    assert "Permission is hereby granted, free of charge" in svg
+    assert 'THE SOFTWARE IS PROVIDED "AS IS"' in svg
+    assert "Copyright (c) 2017 IBM Corp." in svg
+
+
 def test_unsupported_characters_fail_loudly(tool):
     with pytest.raises(ValueError, match="'x'"):
         tool.render(["vx", "0", "0"], "#000")
