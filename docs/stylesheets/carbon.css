@@ -248,6 +248,49 @@ body {
   .md-nav__source {
     color: #EEF1F3;
   }
+
+  /* Section panels and the page contents use the same dark header. */
+  .md-nav--primary .md-nav__title {
+    background: #14151A;
+    color: #EEF1F3;
+  }
+
+  /* One list with section headings, instead of a panel for each section. */
+  .md-nav--primary .md-nav__item--section > .md-nav {
+    position: static;
+    display: block;
+    height: auto;
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .md-nav--primary .md-nav__item--section > .md-nav > .md-nav__title,
+  .md-nav--primary .md-nav__item--section > .md-nav__link .md-nav__icon {
+    display: none;
+  }
+
+  .md-nav--primary .md-nav__item--section > .md-nav > .md-nav__list {
+    overflow: visible;
+    padding-bottom: .4rem;
+    box-shadow: none;
+  }
+
+  .md-nav--primary .md-nav__item--section > .md-nav__link {
+    padding-bottom: .3rem;
+    color: var(--cds-text-primary);
+    font-weight: 600;
+    pointer-events: none;
+  }
+
+  .md-nav--primary .md-nav__item--section .md-nav__item {
+    border-top: 0;
+  }
+
+  .md-nav--primary .md-nav__item--section .md-nav__item > .md-nav__link {
+    padding-top: .35rem;
+    padding-bottom: .35rem;
+  }
 }
 
 /* Footer */

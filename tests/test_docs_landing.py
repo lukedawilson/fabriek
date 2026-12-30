@@ -130,6 +130,18 @@ def test_mobile_menu_header_text_stays_light_in_both_schemes():
   }""" in css
 
 
+def test_mobile_menu_shows_sections_as_one_readable_list():
+    css = (REPO / "docs" / "stylesheets" / "carbon.css").read_text(encoding="utf-8")
+
+    assert """  .md-nav--primary .md-nav__title {
+    background: #14151A;
+    color: #EEF1F3;
+  }""" in css
+    assert """  .md-nav--primary .md-nav__item--section > .md-nav {
+    position: static;
+    display: block;""" in css
+
+
 def test_ci_installs_docs_dependencies_for_rendering_tests():
     config = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     steps = config["jobs"]["test"]["steps"]
