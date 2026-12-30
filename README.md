@@ -63,6 +63,7 @@ Docker engine does:
 | Requirement | Detail |
 | --- | --- |
 | Python | >= 3.12 |
+| Git repository | A git repository whose `HEAD` contains the pipeline and plan: every run starts from `HEAD` in its own worktree. |
 | Docker engine | Engine API >= 1.43 (Engine 24). Any compliant engine works - Docker Desktop, OrbStack, Colima, Rancher Desktop, podman docker-compat. On Windows, run under WSL2: the repo must live on the WSL filesystem, not /mnt/c. |
 | LLM API key | The env var named by your pipeline's `api_key_env` (e.g. `OPENAI_API_KEY`) must be set - a missing key fails fast, naming it. Alternatively, `fabriek copilot-login` authenticates a Copilot subscription, and a Claude Pro or Max subscription runs on Anthropic's own endpoint after `fabriek claude-login` (see [LLM providers](https://docs.fabriek.io/llm-providers/)). |
 
@@ -101,6 +102,8 @@ fabriek init --profile python                     # writes the pipeline + agents
 
 # write the change you want in plans/my-change.md, then commit it with the pipeline
 git add .gitignore fabriek fabriek.env.example plans
+# profiles also write premise files: include them too (dotnet-node writes NuGet.Config)
+# git add NuGet.Config
 git commit -m "Add fabriek pipeline"
 
 export OPENAI_API_KEY=...   # whatever api_key_env names; the default model needs a DeepSeek key

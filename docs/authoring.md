@@ -87,12 +87,18 @@ that lead nowhere.
 
 ## Check your changes
 
-Commit first, because runs start from your last commit:
+Commit first, because runs start from your last commit. Include the pipeline,
+generated files, any profile premise files (for example `NuGet.Config` for
+`dotnet-node`), and the plan:
 
 ```bash
-git commit -am "Adjust the fabriek pipeline"
+git add .gitignore fabriek fabriek.env.example plans
+# include profile premise files too (for example NuGet.Config for dotnet-node)
+git commit -m "Add fabriek pipeline"
 fabriek fabriek/pipeline.yaml --plan plans/my-change.md --dry-run
+fabriek fabriek/pipeline.yaml --plan plans/my-change.md
 ```
 
-The dry run checks the pipeline's fields and routes. It does not check that the
-agent files exist or that your commands work.
+The dry run loads and prints the resolved plan with no LLM, no Docker, and no
+state writes. It checks the pipeline's fields and routes. It does not check
+that the agent files exist or that your commands work.

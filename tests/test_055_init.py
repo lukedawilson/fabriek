@@ -11,6 +11,39 @@ from fabriek.engine.onboarding.init import detect, run_init
 from fabriek.engine.onboarding.templates import load_template
 from fabriek.engine.stages import validate_brief_inputs
 
+PRODUCT_LEAKAGE_MARKERS = (
+    "unit of work in the fabriek library",
+    "LangGraph + OpenHands SDK",
+    "docs/pipeline.md",
+    "FakeAgents",
+    "tests/conftest.py",
+    "pytest",
+    "tests/",
+    "src/",
+    "dev->test->review->qa",
+    "`test` gate",
+    ".venv-sandbox",
+    "Python packages",
+    "pip install",
+    "uv add",
+    "pip-compile",
+    "baseline captured",
+    "floor-pin",
+    "CVE-free",
+    "module docstrings",
+    "type hints",
+    "fabriek fabriek/pipeline.yaml",
+    "OPENAI_API_KEY",
+    "shipped CLI",
+    "real loader",
+    "argparse",
+    "installed-package",
+    "_snapshot",
+    "sync_excludes",
+    "operation registry",
+    "run directory",
+)
+
 
 def _python_repo(root: Path) -> Path:
     (root / "pyproject.toml").write_text(
@@ -287,6 +320,69 @@ def test_init_custom_profile_and_recipe_paths(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(elsewhere)
     again = load_config(path)
     assert again.isolation.image == "ghcr.io/acme/go-dev:1.24"
+
+
+def _template_body_without_injected_sections(text: str) -> str:
+    """Return the prompt text outside recipe-rendered environment sections."""
+    before, sep, rest = text.partition("## SANDBOX NOTES")
+    assert sep
+    _, sep, rest = rest.partition("## IMPOSSIBLE SET")
+    assert sep
+    _, sep, rules = rest.partition("## RULES")
+    assert sep
+    return before + rules
+
+
+def _assert_neutral_generated_prompts(root: Path) -> None:
+    agents = root / "fabriek" / "sdk_agents"
+    texts = {}
+    for name in ("dev.agent.md", "qa.agent.md", "review.agent.md"):
+        text = (agents / name).read_text(encoding="utf-8")
+        texts[name] = text
+        checked = (
+            _template_body_without_injected_sections(text)
+            if name == "dev.agent.md" else text
+        )
+        for marker in PRODUCT_LEAKAGE_MARKERS:
+            assert marker not in checked, f"{name}: {marker}"
+        assert "{{" not in text, name
+    dev = texts["dev.agent.md"]
+    assert "SANDBOX NOTES" in dev.upper()
+    assert "IMPOSSIBLE SET" in dev.upper()
+    assert "your workspace mount for this step is rw" in dev
+
+
+def test_init_prompts_are_consumer_neutral_for_every_recipe(tmp_path: Path):
+    python_root = tmp_path / "python"
+    python_root.mkdir()
+    _python_repo(python_root)
+
+    dotnet_root = tmp_path / "dotnet"
+    dotnet_root.mkdir()
+    _dotnet_repo(dotnet_root)
+
+    rust_root = tmp_path / "rust"
+    rust_root.mkdir()
+    _rust_repo(rust_root)
+    (rust_root / "Cargo.lock").write_text("\n", encoding="utf-8")
+
+    custom_root = tmp_path / "custom"
+    custom_root.mkdir()
+    (custom_root / "README.md").write_text("# Fixture\n", encoding="utf-8")
+    (custom_root / "AGENTS.md").write_text("# Rules\n", encoding="utf-8")
+    profile = _custom_go_profile(custom_root)
+    recipe = _custom_go_recipe(custom_root)
+
+    cases = (
+        (python_root, ["--profile", "python"]),
+        (dotnet_root, ["--profile", "dotnet-node"]),
+        (rust_root, ["--profile", "rust"]),
+        (custom_root, ["--profile", str(profile), "--recipe", str(recipe)]),
+    )
+    for root, args in cases:
+        assert run_init([*args, "--yes", "--dir", str(root)]) == 0
+        load_config(root / "fabriek" / "pipeline.yaml")
+        _assert_neutral_generated_prompts(root)
 
 
 def test_init_flags_supply_detected_tokens_without_prompt(tmp_path: Path):
