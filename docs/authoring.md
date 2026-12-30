@@ -119,11 +119,18 @@ Adaptation checklist for a new repo:
     with `companions: [<name>]`; each is mounted at `/companions/<name>`
     for shared service code and never synced back.
 
-Validate before the first run - dry-run loads and prints the resolved plan
-with no LLM, no Docker, no state writes:
+Create the plan, commit the pipeline, agent files, generated files, and plan,
+then validate and run. Runs start from `HEAD` in their own worktree, so the
+pipeline and plan must be committed before the dry-run and are re-rooted into
+that worktree:
 
 ```bash
-fabriek fabriek/pipeline.yaml --dry-run
+git add .gitignore fabriek fabriek.env.example plans
+# include profile premise files too (for example NuGet.Config for dotnet-node)
+git commit -m "Add fabriek pipeline"
+fabriek fabriek/pipeline.yaml --plan plans/my-change.md --dry-run
+fabriek fabriek/pipeline.yaml --plan plans/my-change.md
 ```
 
-Then commit the tooling and run for real.
+Dry-run loads and prints the resolved plan with no LLM, no Docker, and no
+state writes.

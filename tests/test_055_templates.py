@@ -20,6 +20,39 @@ NAMES = [
     "pip_audit_diff.py",
 ]
 
+PRODUCT_LEAKAGE_MARKERS = (
+    "unit of work in the fabriek library",
+    "LangGraph + OpenHands SDK",
+    "docs/pipeline.md",
+    "FakeAgents",
+    "tests/conftest.py",
+    "pytest",
+    "tests/",
+    "src/",
+    "dev->test->review->qa",
+    "`test` gate",
+    ".venv-sandbox",
+    "Python packages",
+    "pip install",
+    "uv add",
+    "pip-compile",
+    "baseline captured",
+    "floor-pin",
+    "CVE-free",
+    "module docstrings",
+    "type hints",
+    "fabriek fabriek/pipeline.yaml",
+    "OPENAI_API_KEY",
+    "shipped CLI",
+    "real loader",
+    "argparse",
+    "installed-package",
+    "_snapshot",
+    "sync_excludes",
+    "operation registry",
+    "run directory",
+)
+
 
 def test_all_templates_load():
     for name in NAMES:
@@ -99,3 +132,76 @@ def test_agent_templates_carry_language_neutral_domain_contract_obligations():
         assert "no executable domain-contract validator" in text
         for forbidden in ("FF18", "FF19", "FF20", "Roslyn", ".cs"):
             assert forbidden not in text, forbidden
+
+
+def test_packaged_agent_templates_are_consumer_neutral():
+    for name in ("dev.agent.md", "qa.agent.md", "review.agent.md"):
+        text = load_template(name)
+        for marker in PRODUCT_LEAKAGE_MARKERS:
+            assert marker not in text, f"{name}: {marker}"
+
+
+def test_templates_describe_target_repository_and_pipeline_gates():
+    dev = load_template("dev.agent.md")
+    qa = load_template("qa.agent.md")
+    review = load_template("review.agent.md")
+    for text in (dev, qa, review):
+        assert "target repository" in text.lower()
+    for text in (dev, review):
+        assert "fabriek/pipeline.yaml" in text
+        assert "command gate" in text.lower()
+    assert "separate local result for each declared command gate" in dev.lower()
+    assert "recorded per-gate results" in review.lower()
+    assert "target application" in qa.lower()
+    assert "applicable public surface" in qa.lower()
+
+
+def test_agent_templates_retain_engine_contracts():
+    dev = render_dev_template(
+        load_template("dev.agent.md"),
+        impossible_set=["package fetches"],
+        sandbox_notes=["network is off"],
+    )
+    for phrase in (
+        "Previous attempt feedback",
+        "Mechanical gate output",
+        "verification matrix",
+        "test-driven",
+        "never write the produces file",
+        "engine files the artifact",
+        "domain-contract.json",
+        "## Domain contract scope",
+        "no executable domain-contract validator",
+    ):
+        assert phrase.lower() in dev.lower(), phrase
+
+    qa = load_template("qa.agent.md")
+    for phrase in (
+        "record_verdict",
+        "PASS",
+        "FAIL",
+        "UNVERIFIABLE",
+        "ENV",
+        "coverage subtraction",
+        "QA executes first-hand",
+        "outcome probes",
+        "concurrency probes",
+        "never write the report file",
+        "any project file",
+    ):
+        assert phrase.lower() in qa.lower(), phrase
+
+    review = load_template("review.agent.md")
+    for phrase in (
+        "record_verdict",
+        "APPROVED",
+        "NEEDS CHANGES",
+        "plan",
+        "fixed policies",
+        "pin the new behavior",
+        "repository-permitted stub",
+        "domain-contract.json",
+        "service/entity balance",
+        "no executable domain-contract validator",
+    ):
+        assert phrase.lower() in review.lower(), phrase

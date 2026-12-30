@@ -548,8 +548,9 @@ class TestDevAuditContract:
     def test_contract_has_an_audit_gate_section(self):
         for text in self._texts():
             assert "## AUDIT GATE" in text
-            assert "floor-pin" in text.lower()
-            assert "baseline" in text.lower()
+            assert "required fix" in text.lower()
+            assert "offline" in text.lower()
+            assert "manifest" in text.lower()
 
 
 class TestVerifiedStateAge:
