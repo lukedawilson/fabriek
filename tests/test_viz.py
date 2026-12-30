@@ -1101,6 +1101,29 @@ async function main() {
                                copied: copiedText } });
       continue;
     }
+    if (ev.type === "__open_stage") {
+      var osec = document.getElementById("stage-" + ev.node);
+      var owrap = osec.querySelector(".console-wrap");
+      owrap.scrollHeight = 0; owrap.clientHeight = 0; owrap.scrollTop = 0;
+      osec.setAttribute("open", "");
+      var stages = document.getElementById("stages");
+      stages.listeners["cds-accordion-item-toggled"]({ target: osec });
+      owrap.scrollHeight = 1000; owrap.clientHeight = 320;
+      continue;
+    }
+    if (ev.type === "__scroll_stage") {
+      var ssec = document.getElementById("stage-" + ev.node);
+      var swrap = ssec.querySelector(".console-wrap");
+      swrap.scrollTop = ev.top;
+      if (swrap.listeners["scroll"]) { swrap.listeners["scroll"](); }
+      continue;
+    }
+    if (ev.type === "__tail_snapshot") {
+      var tsec = document.getElementById("stage-" + ev.node);
+      var twrap = tsec.querySelector(".console-wrap");
+      snapshots.push({ tail: { scrollTop: twrap.scrollTop } });
+      continue;
+    }
     fire(ev);
     if (ev.type === "state") {
       snapshots.push({ ev: ev, badges: badges(), classes: nodeClasses(),
@@ -1254,6 +1277,26 @@ main();
         # no console lines: no clipboard write, informative title instead
         assert snaps[-1]["copy"]["text"] is None
         assert snaps[-1]["copy"]["title"] == "Nothing to copy"
+
+
+    def test_console_tails_immediately_after_open(self, node, tmp_path):
+        events = [
+            {"type": "run_started", "subject": "s", "max_attempts": 5,
+             "attempt": 1, "thread_id": "t"},
+            {"type": "console", "node": "dev", "text": "old line\n"},
+            {"type": "__open_stage", "node": "dev"},
+            {"type": "console", "node": "dev", "text": "new line\n"},
+            {"type": "__tail_snapshot", "node": "dev"},
+            {"type": "__scroll_stage", "node": "dev", "top": 100},
+            {"type": "console", "node": "dev", "text": "after scroll up\n"},
+            {"type": "__tail_snapshot", "node": "dev"},
+            {"type": "__scroll_stage", "node": "dev", "top": 900},
+            {"type": "console", "node": "dev", "text": "after scroll down\n"},
+            {"type": "__tail_snapshot", "node": "dev"},
+        ]
+        snaps = self._run_page(node, events, tmp_path)
+        tails = [item["tail"] for item in snaps if "tail" in item]
+        assert [item["scrollTop"] for item in tails] == [1000, 100, 1000]
 
 
     def test_step_header_shows_accumulated_time(self, node, tmp_path):
