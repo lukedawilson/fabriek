@@ -19,7 +19,6 @@ from openhands.sdk import LLM
 from openhands.sdk.tool import (Action, Observation, ToolAnnotations,
                                 ToolDefinition, ToolExecutor, register_tool)
 from pydantic import Field
-from openhands.tools.file_editor import FileEditorTool  # noqa: F401 - registers "file_editor"
 from openhands.tools.task_tracker import TaskTrackerTool  # noqa: F401 - registers "task_tracker"
 from openhands.tools.terminal import TerminalTool  # noqa: F401 - registers "terminal"
 
@@ -43,6 +42,19 @@ if TYPE_CHECKING:
 BRIEF_AGENT_NAME = "4f1c9e2b-7a3d-4e5f-8b6c-0d1a2f3c4d5e"
 
 
+HOST_SIDE_TOOL_NAMES = frozenset({"file_editor"})
+
+
+def check_tool_policy(tools: list[str], *, agent_name: str) -> None:
+    """Reject host-side SDK tools that bypass the sandbox."""
+    forbidden = [name for name in tools if name in HOST_SIDE_TOOL_NAMES]
+    if forbidden:
+        raise ValueError(
+            f"agent {agent_name!r} grants host-side tools {forbidden} that "
+            "bypass the sandbox; remove them from its frontmatter 'tools:' "
+            "allowlist")
+
+
 def check_required_tools(tools: list[str], required: tuple[str, ...],
                          *, agent_name: str) -> None:
     """Fail loudly when a step's contract needs a tool the agent file does not
@@ -54,9 +66,40 @@ def check_required_tools(tools: list[str], required: tuple[str, ...],
             f"{missing}; add them to its frontmatter 'tools:' allowlist")
 
 
+def validate_agent_definition(agent_def, *, agent_name: str,
+                              required_tools: tuple[str, ...] = ()) -> None:
+    """Shared frontmatter validation for run loading and dry-run preflight."""
+    check_tool_policy(agent_def.tools, agent_name=agent_name)
+    check_required_tools(agent_def.tools, required_tools,
+                         agent_name=agent_name)
+
+
+def validate_agent_files(cfg, agents_dir: Path | str) -> None:
+    """Validate every agent file referenced by the pipeline before execution."""
+    from openhands.sdk.subagent.schema import AgentDefinition
+
+    for step in cfg.steps:
+        if step.agent is None:
+            continue
+        path = Path(agents_dir) / f"{step.agent}.agent.md"
+        if not path.is_file():
+            raise FileNotFoundError(f"Agent file not found: {path}")
+        agent_def = AgentDefinition.load(path)
+        stem = path.name.removesuffix(".agent.md")
+        if agent_def.name != stem:
+            raise ValueError(
+                f"Agent file {path} name {agent_def.name!r} does not match "
+                f"filename {stem!r}")
+        required = ((RECORD_VERDICT_TOOL,) if step.verdicts is not None
+                    else ())
+        validate_agent_definition(agent_def, agent_name=step.agent,
+                                  required_tools=required)
+
+
 def validate_agent_contracts(cfg, agents_dir: Path | str) -> None:
-    """Load-time contract check (unit-11, B-2): a step configured with
-    ``verdicts:`` requires ``record_verdict`` in its agent's tool allowlist.
+    """Load-time contract check (unit-11, B-2): every existing agent file is
+    checked against the tool policy, and a step configured with ``verdicts:``
+    requires ``record_verdict`` in its agent's tool allowlist.
 
     A missing agent file is left to ``load_agent`` (which fails fast naming
     it); this check only inspects files that exist so graph construction stays
@@ -64,14 +107,16 @@ def validate_agent_contracts(cfg, agents_dir: Path | str) -> None:
     from openhands.sdk.subagent.schema import AgentDefinition
 
     for step in cfg.steps:
-        if step.agent is None or step.verdicts is None:
+        if step.agent is None:
             continue
         path = Path(agents_dir) / f"{step.agent}.agent.md"
         if not path.is_file():
             continue
         agent_def = AgentDefinition.load(path)
-        check_required_tools(agent_def.tools, (RECORD_VERDICT_TOOL,),
-                             agent_name=step.agent)
+        required = ((RECORD_VERDICT_TOOL,) if step.verdicts is not None
+                    else ())
+        validate_agent_definition(agent_def, agent_name=step.agent,
+                                  required_tools=required)
 
 
 def load_agent(agents_dir: Path | str, name: str, llm: LLM,
@@ -106,7 +151,8 @@ def load_agent(agents_dir: Path | str, name: str, llm: LLM,
         raise ValueError(
             f"Agent file {path} name {agent_def.name!r} does not match "
             f"filename {stem!r}")
-    check_required_tools(agent_def.tools, required_tools, agent_name=name)
+    validate_agent_definition(agent_def, agent_name=name,
+                              required_tools=required_tools)
     return agent_definition_to_factory(agent_def)(llm)
 
 

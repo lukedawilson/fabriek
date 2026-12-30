@@ -68,6 +68,9 @@ def repo(tmp_path):
     _git(repo, "init", "-q")
     (repo / "fabriek").mkdir()
     (repo / "fabriek" / "pipeline.yaml").write_text(MINIMAL_YAML)
+    (repo / "fabriek" / "sdk_agents").mkdir()
+    (repo / "fabriek" / "sdk_agents" / "dev.agent.md").write_text(
+        "---\nname: dev\ntools: [terminal]\n---\n# Dev\n")
     (repo / "plan-a.md").write_text("# Plan A")
     (repo / "plan-b.md").write_text("# Plan B")
     _git(repo, "add", "-A")
@@ -1049,6 +1052,19 @@ class TestRunFanoutCompanions:
         err = capsys.readouterr().err
         assert "platform" in err
         assert "does not exist" in err
+
+    def test_dry_run_missing_agent_file_fails(
+            self, repo, monkeypatch, capsys):
+        (repo / "fabriek" / "sdk_agents" / "dev.agent.md").unlink()
+        monkeypatch.chdir(repo)
+
+        code = run_fanout(["fabriek/pipeline.yaml", "--plan", "plan-a.md",
+                           "--dry-run"])
+
+        assert code == 1
+        err = capsys.readouterr().err
+        assert "Agent file not found" in err
+        assert "dev.agent.md" in err
 
 
 class TestWorktreePrefix:

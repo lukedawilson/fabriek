@@ -94,14 +94,15 @@ unless you load its extension and select it. See
   one writable folder.
 - **Your LLM provider sees your code.** Requests include whatever the agent
   reads.
-- **Tools other than `terminal` run on your machine.** This includes custom tools
-  and the SDK's `file_editor`. An agent can use one only if its prompt file lists
+- **Tools other than `terminal` run on your machine.** This includes custom tools.
+  The SDK's `file_editor` is also host-side; Fabriek rejects a prompt that lists
   it.
 - **An agent sees the secrets you give it.** Output is scrubbed, but the agent
   has already read the value.
 - **The commit depends on your routes.** The engine follows the pipeline as
   written. The generated pipelines commit when QA cannot verify a change. Set
-  `on_unverifiable: failure` on the `qa` step to stop instead.
+  `on_unverifiable: failure` on the `qa` step to stop instead; leaving it out
+  also stops the run.
 
 ## Tightening a pipeline
 

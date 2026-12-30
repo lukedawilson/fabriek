@@ -1172,6 +1172,12 @@ def _run_fanout(argv: list[str]) -> int:
                            args, page_active=page_active),
                        worktree_prefix=args.worktree_prefix)
     if args.dry_run:
+        from .agents import validate_agent_files
+        try:
+            validate_agent_files(cfg, pipeline.resolve().parent / cfg.agents_dir)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"fabriek: {exc}", file=sys.stderr)
+            return 1
         check_plan_conflicts(plan)
         print(render_plan(plan))
         _print_companion_preflight(cfg, pipeline, repo_root)

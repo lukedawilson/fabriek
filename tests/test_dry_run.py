@@ -178,6 +178,14 @@ class TestDryRunFailures:
         assert "Agent file not found" in result.stderr
         assert "Traceback (most recent call last)" not in result.stderr
 
+    def test_file_editor_agent_tool_rejected(self, repo):
+        (repo / "sdk_agents" / "dev.agent.md").write_text(
+            "---\nname: dev\ntools: [terminal, file_editor]\n---\n# Dev\n")
+        result = run_cli(repo, "pipeline.yaml", "--dry-run")
+        assert result.returncode == 1
+        assert "file_editor" in result.stderr
+        assert "Traceback (most recent call last)" not in result.stderr
+
     def test_unknown_route_target(self, repo):
         (repo / "route.yaml").write_text(
             DRY_RUN_YAML.replace("on_pass: test", "on_pass: nope"))

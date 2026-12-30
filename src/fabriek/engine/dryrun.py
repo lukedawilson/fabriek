@@ -13,8 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fabriek.core.config import PipelineConfig, StepConfig, load_config
-from fabriek.core.verdict import RECORD_VERDICT_TOOL
-from .agents import check_required_tools
+from .agents import validate_agent_files
 from fabriek.core.execution.companions import CompanionSet, resolve_companions
 from .hostboundary import check_orchestrator_install, check_tooling_integrity
 from .loaders import resolve_docs
@@ -29,23 +28,13 @@ from .secrets import scan_env_files
 
 def _validate_agents(cfg: PipelineConfig, agents_dir: Path) -> None:
     """Every `agent:` step must resolve to an existing file under agents_dir
-    (the same fail-fast `load_agent` enforces at run time).
+    and pass the shared agent validation (the same checks `load_agent`
+    enforces at run time).
 
     The brief prompt is engine-embedded (046), so a native ``brief_inputs:``
     step (kind 'brief') has `agent is None` and is exempt from the agents_dir
     lookup - it never reads a vendored file."""
-    from openhands.sdk.subagent.schema import AgentDefinition
-
-    for step in cfg.steps:
-        if step.agent is None:
-            continue
-        path = agents_dir / f"{step.agent}.agent.md"
-        if not path.is_file():
-            raise FileNotFoundError(f"Agent file not found: {path}")
-        if step.verdicts is not None:
-            agent_def = AgentDefinition.load(path)
-            check_required_tools(agent_def.tools, (RECORD_VERDICT_TOOL,),
-                                 agent_name=step.agent)
+    validate_agent_files(cfg, agents_dir)
 
 
 def _validate_actions(cfg: PipelineConfig, registry: Registry) -> None:
