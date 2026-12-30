@@ -69,3 +69,23 @@ anything agent-writable out of that process:
 Net: the host executes nothing from the workspace, reads only git-clean
 control files, and the only agent-writable host-consumed thing left is the
 code the loop is building.
+
+### Limitations
+
+- **Containers share the host kernel.** The sandbox is a hardened Docker
+  container, not a virtual machine. An exploit in the kernel or the container
+  runtime could escape it.
+- **Networked steps can leak code.** `setup:` hooks run with the network on,
+  and a step can opt in with `network: true`. Either can execute code an agent
+  wrote, so either could send workspace data out. The `egress:` allowlist
+  limits which hosts a `network: true` step can reach; it does not apply to
+  `setup:`. See [per-stage networking](pipeline.md#per-stage-networking).
+- **The model provider sees your code.** LLM calls go from the host to the
+  provider you configure, and include whatever the agent reads.
+- **The commit gate is only as strong as your routes.** The engine follows the
+  pipeline as written. The pipelines `init` generates set
+  `on_unverifiable: commit` on the `qa` step, so they commit when QA cannot
+  verify a change. Point it at `failure` to stop the run instead.
+
+The hardening details and residual risks are in the
+[security notes](setup.md#6-security-notes).
