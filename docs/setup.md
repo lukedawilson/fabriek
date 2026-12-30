@@ -1,272 +1,124 @@
-# Setup and troubleshooting
+# Install
 
-The fabriek sandbox is **always on**: the agent `terminal`
-tool and command steps run inside a Docker-based, kernel-enforced boundary.
-There is no opt-out - the `isolation:` section configures the sandbox, it never
-disables it. This guide covers the host-side setup: the Docker engine, the
-dev image, caching, troubleshooting, and the security model. The
-`pipeline.yaml` contract lives in the
-[pipeline reference](pipeline.md).
+You need Python 3.12 or newer, a Docker engine, and access to an LLM.
 
 ## 1. Prerequisites
 
-Install a compliant Docker engine with **Engine API >= 1.43** (Engine 24):
+Install a Docker engine with **Engine API 1.43 or newer** (Engine 24):
 
-- **macOS** - [Docker Desktop](https://www.docker.com/products/docker-desktop/).
-- **Windows** - WSL2 with an Ubuntu distro. Enable Docker Desktop's WSL
-  integration (or run Docker Engine inside the distro) and keep the repo on
-  the WSL filesystem (`~/dev/...`), not `/mnt/c`: bind-mounting a 9p path
-  into containers breaks permissions and is slow. Everything else is the
-  plain Linux setup.
-- **Linux** - Docker Engine, [OrbStack](https://orbstack.dev/),
-  [Colima](https://github.com/abiosoft/colima), or a podman docker-compat
-  machine.
+| Platform | Options |
+| --- | --- |
+| **Linux** | Docker Engine, OrbStack, Colima, or podman with Docker compatibility |
+| **macOS** | Docker Desktop, OrbStack, or Colima |
+| **Windows** | WSL2 with Ubuntu. Turn on Docker Desktop's WSL integration, or run Docker Engine inside the distro. |
 
-Verify the engine:
+On Windows, keep the repo on the WSL filesystem (`~/dev/...`), not under
+`/mnt/c`. Mounting a Windows path into a container breaks permissions and is
+slow.
+
+Check the engine:
 
 ```bash
 docker run --rm hello-world
-docker version --format '{{.Server.APIVersion}}'   # must be >= 1.43
-docker info --format '{{.OSType}}'                 # must be "linux"
+docker version --format '{{.Server.APIVersion}}'   # 1.43 or newer
+docker info --format '{{.OSType}}'                 # must print "linux"
 ```
 
-If the API is older, or `OSType` is not `linux`, the pipeline refuses to run
-with a fail-fast message pointing here.
-
-## 2. First run
-
-On first run the pipeline probes the daemon, then pulls the **digest-pinned**
-dev image (`ghcr.io/lukedawilson/fabriek/dev`) and verifies its
-digest - the supply-chain check refuses to continue on a mismatch. Later runs
-reuse the local image cache; the pull is retried (bounded) only on
-connection/timeout errors, never on auth/not-found.
-
-If the pinned digest constant is empty, startup fails fast with `AE-SBX-005`.
-For a pre-publish dev loop, point the
-engine at any image (tag or digest) via an environment override:
+Then install fabriek with pipx:
 
 ```bash
-export FABRIEK_DEV_IMAGE=ghcr.io/lukedawilson/fabriek/dev:latest
+pipx install fabriek
+pipx runpip fabriek uninstall -y orjson   # unpatched advisories; fabriek ships a replacement
+fabriek --version
 ```
 
-The override wins over the pinned digest and over any per-pipeline
-`isolation.image:` - it is the explicit, never-silent escape hatch.
+Use pipx rather than a virtualenv inside your repo. Fabriek refuses to run if
+it is installed inside the workspace, because an agent could then change it.
 
-## 3. Onboarding: init and doctor
+Next: [your first run](first-run.md).
 
-A new consumer repo starts with one command:
+## 2. The dev image
+
+Steps run in a container image. The first run pulls the image your profile
+names and checks its digest; a mismatch stops the run. Later runs use the
+local copy.
+
+To use a different image:
+
+| How | Scope |
+| --- | --- |
+| `isolation.image:` in `pipeline.yaml` | This pipeline |
+| `FABRIEK_DEV_IMAGE` environment variable | Every run in this shell; overrides everything else |
+
+See [Custom toolchains](toolchains.md) for what an image must contain.
+
+## 3. Check your setup
 
 ```bash
-fabriek init --profile python        # or: --profile dotnet-node, rust
-fabriek init --profile ./my-profile.yaml --recipe python
-fabriek init --profile ./my-profile.yaml --recipe ./my-recipe.yaml
+fabriek doctor          # check the host and the repo
+fabriek doctor --fast   # skip the slower network checks
+fabriek doctor --fix    # apply the safe, reversible fixes
 ```
 
-`init` detects solution files, `package.json` directories, lockfiles, README,
-AGENTS.md, and a conformance script; asks only what it cannot detect; and
-writes `fabriek/pipeline.yaml`, the agent files, missing premise files,
-gitignore additions, and an env-file template. It refuses to overwrite an
-existing `fabriek/` directory. See [Authoring a loop](authoring.md) for what
-the generated layout looks like.
+Doctor reports two kinds of problem. **Hard** failures will stop a run: Docker
+is missing or too old, the folder is not a git repo, or it contains a `.env`
+file. **Warnings** may not, such as an unset API key. Each one prints its fix.
 
-### Custom images and unsupported toolchains
-
-The engine ships profiles for a few toolchains; everything else is a
-consumer profile and, when the built-in step shapes do not fit, a consumer
-recipe. Both are plain YAML files passed to `init` by path.
-
-A profile carries the toolchain's environment (image, caches, premise files,
-gitignore additions, doctor checks). Point it at any image:
-
-```yaml
-name: my-go
-engine_min: 0.9.2
-description: Go project
-isolation:
-  image: ghcr.io/acme/go-dev:1.24
-  cpus: 2
-caches:
-  - .go-build
-```
-
-A recipe carries the step workflow (`brief`/`dev`/`restore`/`test`/... plus
-the final `commit`), with `__TOKEN__` placeholders that detection or prompts
-fill in. Write one when the toolchain's install and test commands differ from
-the bundled recipes:
-
-```yaml
-name: go
-placeholders:
-  __GOMOD__: .
-steps:
-  - name: dev
-    kind: agent
-    agent: dev
-    setup: cd __GOMOD__ && go mod download
-    mounts: [{path: ".", mode: rw}]
-  - name: test
-    kind: command
-    command: cd __GOMOD__ && go test ./...
-    mounts: [{path: ".", mode: rw}]
-  - name: commit
-    kind: action
-    action: commit
-    params: {message: "feat: construct {subject} (agent dev loop)"}
-```
-
-`init --profile ./my-profile.yaml --recipe ./my-recipe.yaml` renders the
-pipeline from both. `init` stores a path profile relative to the pipeline
-directory, so the committed pipeline resolves from any working directory.
-For an existing pipeline, two quicker knobs: `isolation.image:` in
-`pipeline.yaml` (see [pipeline.md](pipeline.md#isolation)) overrides just
-the image, and the `FABRIEK_DEV_IMAGE` environment variable
-(section 2) wins over everything, per run.
-
-`doctor` probes the host and repo before every run. Run it yourself: the CLI
-never runs doctor or upgrade for you.
-
-```bash
-fabriek doctor --fast      # per-run gate: hard failures abort
-fabriek doctor --json      # machine-readable results
-```
-
-Hard checks: engine import/version, the engine runtime is available with API
->= 1.43 and a Linux OSType, the workspace is a git repo, and no `.env*`
-files exist. Warnings: profile-contributed probes, premise files, the LLM
-key env var, declared secret env vars, and compose-service reachability.
-`--fast` skips checks needing more than one quick network round trip.
-Doctor prints one informational line when a newer release exists, and that
-line never affects the exit code.
-
-`fabriek upgrade [VERSION]` installs the latest release with pipx, or
-exactly VERSION when one is named. Run it when you want a newer engine or a
-specific version; it does not touch the repo.
-
-Secrets live in the host environment. A run reads the process environment by
-default; pass `--env FILE` to load a host env file outside the workspace. A
-named-but-missing file fails loudly, and values already set in the process
-environment win over the file.
+Fabriek never runs doctor for you.
 
 ## 4. Caching
 
-There is no stamp cache: every `setup:` hook re-runs fresh at the step
-boundary (first entry, `goto dev` retries, all of it). To keep per-run warm-up
-to minutes, declare toolchain stores in the top-level `caches:` list (see
-[caches and sync-excludes](pipeline.md#caches-and-sync-excludes)) - the
-engine resolves each to a host-side dir under
-`~/.fabriek/state/caches/<name>` and bind-mounts it rw into the
-export, so a fetch re-uses already-downloaded packages instead of re-fetching
-them.
+A step's `setup:` command runs every time the step starts, including retries.
+Declare your package manager's download folder as a cache so that it does not
+fetch everything again:
 
-Declare a neutral store per toolchain (e.g. `.nuget-packages`, `qa/.browsers`,
-a node cache dir) and point the toolchain at it with its cache env var (e.g.
-`NUGET_PACKAGES`, `PIP_CACHE_DIR`, `npm_config_cache`) in the declaring step's
-`env:` block - the provision container runs with that step's env.
+```yaml
+caches: [.pip-cache]
 
-Stores are content-addressed by design, so sharing them across repos is correct
-and is the point. Cache pruning is manual for now: delete the dirs under
-`~/.fabriek/state/caches/`.
+steps:
+  - name: dev
+    agent: dev
+    setup: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"
+    env: { PIP_CACHE_DIR: "{export}/.pip-cache" }
+    mounts: [{ path: ., mode: rw }]
+```
+
+Caches live in `~/.fabriek/state/caches/<name>` and are shared between
+repositories that use the same name. An agent that can write to a cache in one
+repository can affect another, so give a cache its own name if you do not want
+to share it. To clear a cache, delete its folder.
 
 ## 5. Troubleshooting
 
-Run `fabriek doctor --fast` first: it names the likeliest host-side cause and the fix command.
+Run `fabriek doctor --fast` first. It names the likely cause and the fix.
 
-Every fail-fast error points here (`AE-SBX-<NNN>`):
+- An error with an `AE-SBX` code: see [Error codes](errors.md).
+- A credential error: see [LLM providers](llm-providers.md#when-a-login-stops-working).
+- "is not tracked in HEAD": commit `fabriek/pipeline.yaml`, then run again.
+- "worktree was dirty at run start": the run finished but did not commit. See
+  [Known issues](known-issues.md).
 
-| Code | Cause | Fix |
-| --- | --- | --- |
-| AE-SBX-001 | `docker` not on PATH | install an engine (section 1) |
-| AE-SBX-002 | daemon unreachable | start your engine (section 1) |
-| AE-SBX-003 | engine API < 1.43 | upgrade Docker (section 1) |
-| AE-SBX-004 | `OSType` != linux | switch Docker Desktop to Linux containers (section 1) |
-| AE-SBX-005 | no pinned digest, no env override | set `FABRIEK_DEV_IMAGE` (section 2) |
-| AE-SBX-006 | image pull failed after retries | check connectivity/credentials (section 2) |
-| AE-SBX-007 | post-pull digest mismatch | supply-chain check failed; re-pull |
-| AE-SBX-008 | git mutation blocked | set `isolation.allow_git_mutations: true` (see the [pipeline reference](pipeline.md#isolation)) |
-| AE-SBX-009 | `setup:` command failed | inspect its output tail; the run halts (no stamp concept) |
-| AE-SBX-010 | container create/start/exec failure | inspect the docker error |
-| AE-SBX-012 | daemon lost mid-run | restart the engine; cleanup is best-effort |
-| AE-SBX-013 | networked container create/route failure | inspect the docker error; a step declared `network: true` but no bridge container started (see [per-stage networking](pipeline.md#per-stage-networking)) |
-| AE-SBX-019 | sandbox infrastructure failure (daemon-side) | check the named container with `docker inspect <container>`, plus `docker info` and `docker system df`; restart the engine if the daemon reports I/O errors |
-| AE-SBX-020 | egress proxy start/attach failed | inspect the daemon stderr tail in the message (it names the real cause, e.g. "Address already in use") |
+To see the full Python traceback, set `FABRIEK_TRACEBACK=1`.
 
-The audit trail of every sandboxed execution is at
-`~/.fabriek/state/sandbox-audit.jsonl` (rotates at 5 MB); run state
-is under `~/.fabriek/runs/`.
+## Upgrade
 
-The orphan-container reaper keeps a host-side registry at
-`~/.fabriek/state/container-registry.jsonl` and, at startup, removes
-engine exec containers whose owning process is gone (a crashed run can no
-longer leak `sleep infinity` containers).
+```bash
+fabriek upgrade           # latest release
+fabriek upgrade 2.1.2     # a specific version
+```
 
-**Linux-host note**: containers run as root inside the container, so
-bind-mounted writes can land root-owned in your workspace. Recover with
-`sudo chown -R $USER <workspace>`.
+To use another version once, without changing the installed one:
 
-## 6. Security notes
+```bash
+pipx run --spec "fabriek==2.1.1" fabriek doctor
+```
 
-This is **kernel-level sandboxing** - the host kernel enforces the boundary via
-namespaces, cgroups, capability checks and seccomp-BPF syscall filters. The
-execution container runs `--network none` (no egress) by default, `--read-only`
-rootfs, `--cap-drop ALL`, and mounts a fresh `.git`-free export of the
-workspace - writes land only in the step's declared-`rw` `mounts:`. A step that
-declares `network: true` runs in a bridge-network container whose traffic is
-forced through an engine-run per-policy egress proxy and reaches only its
-`egress:` allowlist; network access otherwise exists only in the trusted
-provision phase. The Docker socket is never mounted. The host-side `commit`
-action, the LangGraph runtime, LLM calls, and the viz server stay host-side;
-consumer actions run inside the sandbox like command steps.
+### Upgrading from version 1
 
-Git hooks during the commit action are **mitigated**, not a residual risk: the
-commit action runs `git -c core.hooksPath=<trusted dir>`, so repo hooks in
-`.git/hooks` never execute. Residual risks: an agent can mutate setup outputs
-inside the writable workspace (the git-mutation guard and the dirty-at-start
-commit gate limit persistence), and an explicit in-workspace `state_dir`
-choice is the author's accepted exposure.
-
-A `network: true` command step is an agent-influence channel: an agent can
-plant files (e.g. tests) that the networked command step then executes,
-granting the agent indirect egress. A `network: true` agent step grants direct
-egress for that stage. The networked container stays `--read-only` +
-`--cap-drop ALL`, so the blast radius is data exfiltration and reachability,
-not host compromise. Pipeline authors should reserve networked stages for
-those that need them (QA, integration).
-
-The full host-boundary model is in
-[Architecture](architecture.md#host-boundary-security-model).
-
-## 7. Secrets migration checklist
-
-The `secrets:` contract lives in the
-[pipeline reference](pipeline.md#secrets). When converting an existing repo:
-
-1. Replace secret-bearing workspace files with `secrets:` refs and host env.
-2. Read the values from environment variables in scripts (`qa/common.sh`), not
-   from a committed `.env`.
-3. Delete the `.env` file - the run refuses to start while it exists.
-4. Add the `secrets:` block and the per-step `secrets: [...]` opt-in.
-5. Run `--dry-run` (validates schema/refs) then a full run against the real
-   service with no `.env` in the workspace.
-6. Prefer a mechanical `command` step for secret-consuming work:
-   the LLM and the secret never meet. Reserve `agent` + `secrets` for steps
-   whose job genuinely requires the agent to exercise them.
-## 8. V2 data boundary and local backend
-
-Version 2 writes run state only to `loop-checkpoints-v2.sqlite` under the
-pipeline's `state_dir`, and never opens the legacy `loop-checkpoints.sqlite`.
-V1 run history and checkpoints are ignored: they are not migrated, rewritten,
-or automatically deleted. When a legacy checkpoint is present, the engine
-prints one warning at run start naming the path (never its content) and then
-continues with v2 state.
-
-To reclaim space from v1 data, delete the legacy file yourself after you no
-longer need it:
+Version 2 keeps its state in a new file and ignores version 1 history. The
+first run prints a warning with the path of the old file. Delete that file when
+you no longer need it:
 
 ```bash
 rm ~/.fabriek/runs/<pipeline-hash>/loop-checkpoints.sqlite
 ```
-
-The local run backend is internal and code-selected: the container backend is
-the only supported production backend. There is no backend CLI flag, no
-environment selector, and no public plugin API in v2. A test-only host-process
-backend proves the seam; it is not selectable by users.

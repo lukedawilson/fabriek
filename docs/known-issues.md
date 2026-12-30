@@ -1,56 +1,44 @@
 # Known issues
 
-## Unregistered containers
+## The run passed but did not commit
 
-Containers that predate the engine's container registry carry no registry
-record, so `fabriek containers` classifies them `unregistered`.
-Ownership is unproven, so `containers --reap` never removes them
-automatically: they surface in the report and are removed only after
-ownership is proven from the audit log.
+If the worktree has uncommitted changes when a run starts, the `commit` step is
+skipped, so that it cannot pick up work that is not its own. This often happens
+when you run a plan again after an interrupted run.
 
-## Verifying container ownership
+Check the worktree, then commit the changes yourself or discard them:
 
-Before removing any loop container:
-
-1. Use `fabriek containers --json` to resolve each engine container
-   to its registry record, owner pid, and a `live`/`orphaned`/`stale-entry`
-   verdict. Do not reason from `ps` output or static CPU time: I/O-bound
-   steps (restore, test) burn almost no CPU while healthy, so a step that
-   looks hung is usually just waiting on network or disk.
-2. Run state lives under `~/.fabriek/runs/<pipeline-hash>/` (or the
-   pipeline's explicit `state_dir`), not inside the workspace.
-3. If ownership cannot be proven, leave the container alone and surface it
-   to the owner instead of removing it.
-
----
-
-A run started over a dirty worktree skips its auto-commit by design (the
-human commits); restarting over a killed run's uncommitted changes is
-expected to skip the commit step.
-
-## Fanout worktree missing a late-committed plan
-
-`fabriek <pipeline> --plan <path>` creates one worktree per plan and
-re-roots the `--plan` path into that worktree. An existing worktree is
-reused, not recreated. If the worktree was created before the plan file
-was committed, the parent still accepts the path because it exists in the
-current checkout, but the child reads the re-rooted path from the older
-worktree and aborts with:
-
-```text
-Plan doc not found: <worktree>/<plan path>
+```bash
+git -C ../fanout-<plan> status
 ```
 
-The child opens the backend before it resolves the plan, so the failed
-run can still start and close a sandbox before exiting.
+## "Plan doc not found" for a plan that exists
 
-To recover, commit the plan first, then either fast-forward the existing
-worktree to the current base:
+A run reads the plan from its worktree. If the worktree was created before you
+committed the plan, the plan is not there.
 
-```text
-git -C <worktree> merge --ff-only <base branch>
+Commit the plan, then bring the worktree up to date:
+
+```bash
+git -C ../fanout-<plan> merge --ff-only <your-branch>
 ```
 
-or remove the worktree and its branch, then rerun the fanout. The preflight
-does not currently prove that a document is tracked in the base commit or
-present in a reused worktree.
+Or remove the worktree and its branch, then run again.
+
+## Containers marked "unregistered"
+
+`fabriek containers` shows this for containers that have no record of which run
+started them. `--reap` never removes them.
+
+Before you remove one yourself, make sure that nothing is using it:
+
+1. Run `fabriek containers --json` and look for a matching live run.
+2. Do not judge by CPU use. A step that is waiting on the network or disk looks
+   idle.
+3. If you cannot tell, leave it alone.
+
+## Files owned by the wrong user
+
+Containers run with your user ID. If you find files owned by root in a worktree,
+they came from something else, such as a container you started yourself. Fix
+them with `sudo chown -R $USER <worktree>`.

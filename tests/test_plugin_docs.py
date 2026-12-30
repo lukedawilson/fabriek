@@ -20,7 +20,7 @@ REQUIRED = (
     "Conformance",
     "Packaging and selection",
     "Trust boundary",
-    "AKS walkthrough",
+    "Building a remote backend",
 )
 
 
@@ -58,16 +58,20 @@ def test_docs_site_navigation_and_readme_link_the_page():
     assert "plugin-api" in readme
 
 
-def test_aks_walkthrough_is_labelled_a_host_only_scaffold():
+def test_remote_backend_guide_lists_what_a_plugin_must_provide():
     text = DOC.read_text(encoding="utf-8")
-    assert "host-only scaffold" in text
-    for missing in (
-        "Kubernetes API client",
+    for responsibility in (
         "pod or Job creation",
         "workspace upload",
         "remote durable status",
     ):
-        assert missing in text
+        assert responsibility in text
+    assert "Do not copy your own process\nenvironment into it" in text
+
+
+def test_doc_says_the_local_backend_has_no_sandbox():
+    text = DOC.read_text(encoding="utf-8")
+    assert "It has no sandbox" in text
 
 
 def test_doc_links_the_bundled_local_plugin_as_the_example():

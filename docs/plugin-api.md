@@ -1,4 +1,4 @@
-# Plugin API
+# Backend plugins
 
 Fabriek can run its pipeline execution through a backend plugin. A plugin
 supplies execution mechanics and execution facts; Fabriek keeps pipeline
@@ -9,8 +9,22 @@ Plugins are **trusted in-process code with the operator's privileges**. They
 are not sandboxed by the plugin API, and they own their sandboxing,
 authentication, and support.
 
-The bundled container adapter remains the built-in default. The repository also
-ships a bundled local host-process plugin under `src/fabriek/plugins/local/`.
+The built-in Docker backend is the default.
+
+## The bundled local backend
+
+Fabriek includes a second backend, `local`, that runs each step as an ordinary
+process on your machine. **It has no sandbox:** steps can read your files and use
+your network, whatever `mounts:` and `egress:` say. Use it to test a pipeline, or
+as an example to copy, and only with commands and agents you trust.
+
+It is never used unless you load its extension and select it:
+
+```yaml
+extensions:
+  - fabriek.plugins.local:LocalBackendExtension
+backend: local
+```
 
 ## Minimal working example
 
@@ -24,8 +38,7 @@ before writing your own:
 - `LocalBackendExtension.register` submits the provider through
   `registry.add_backend`, exactly the path an external plugin uses.
 
-Copy its shape and replace the session execution mechanics with your AKS
-calls. Register the plugin through the pipeline `extensions:` list and select
+Copy its shape and replace the parts that start processes. Register the plugin through the pipeline `extensions:` list and select
 it with `--backend`.
 
 ## Public import surface
@@ -420,211 +433,58 @@ API does not sandbox a plugin, and Fabriek does not claim to. A plugin owns the
 sandboxing, network policy, resource limits, authentication, and support for
 the execution it provides. Only install plugins you trust.
 
-## AKS walkthrough
+## Building a remote backend
 
-**This walkthrough is a host-only scaffold, not an AKS execution backend.**
-The sample checks only that the configured kubeconfig path exists, then runs
-the command as a local host process. It does not call the Kubernetes API, use
-the kubeconfig for authentication, or execute anything on a cluster. It shows
-the shape of the public contract, not a working AKS backend.
+To run steps on a cluster or another machine, start from the
+[bundled local plugin](https://github.com/lukedawilson/fabriek/tree/main/src/fabriek/plugins/local)
+and replace its process calls. Your plugin is responsible for:
 
-**1. Package the plugin.** Create a distribution that depends on `fabriek` and
-exposes one module:
+- creating an API client and authenticating, for example with Kubernetes
+- pod or Job creation, and waiting for each command to finish
+- streaming logs back as ordered `LogEvent` values
+- workspace upload before the first command, and download in `export`
+- enforcing the mounts and network rules, if you want them to apply
+- cancellation, timeouts, and cleaning up after a failure
+- remote durable status, if a run must survive losing its connection
 
-```text
-my_aks_plugin/__init__.py
-my_aks_plugin/extension.py
-pyproject.toml
-```
+Pass a command only the variables in `request.env`. Do not copy your own process
+environment into it: that contains your LLM key.
 
-```toml
-[project]
-name = "my-aks-plugin"
-version = "0.1.0"
-dependencies = ["fabriek"]
-```
+**1. Package it** as a distribution that depends on `fabriek`.
 
-**2. Implement the provider and session.**
-
-```python
-# my_aks_plugin/extension.py
-import asyncio
-import os
-import time
-
-from fabriek.plugin import (
-    API_VERSION,
-    BackendAuthenticationError,
-    BackendCapabilities,
-    BackendConfigurationError,
-    BackendError,
-    BackendResult,
-    ExportReport,
-    LogEvent,
-    PreparedWorkspace,
-)
-
-
-class AksProvider:
-    name = "aks"
-    api_version = API_VERSION
-    capabilities = BackendCapabilities(cancellation=True,
-                                       workspace_export=True)
-
-    def open(self, request):
-        return AksSession(request)
-
-
-class AksSession:
-    backend_name = "aks"
-
-    def __init__(self, request):
-        self._request = request
-        self._root = None
-        self._process = None
-        self._events = []
-        self._sequence = 0
-
-    def _config(self, key):
-        return self._request.config.get(key)
-
-    def _require_kubeconfig(self):
-        path = self._config("kubeconfig")
-        if not path or not os.path.isfile(os.path.expanduser(path)):
-            raise BackendAuthenticationError(
-                "aks backend needs backend_config.kubeconfig")
-        return os.path.expanduser(path)
-
-    def _emit(self, message, step=None):
-        self._sequence += 1
-        self._events.append(LogEvent(sequence=self._sequence,
-                                     message=message, step=step))
-
-    async def logs(self):
-        for event in list(self._events):
-            yield event
-
-    async def prepare(self, request):
-        self._require_kubeconfig()
-        self._root = request.workspace
-        return PreparedWorkspace(root=self._root)
-
-    async def provision(self, command, env):
-        if not command:
-            return
-        await self._run(command, env, timeout=600.0)
-
-    async def execute(self, request):
-        return await self._run(request.command, request.env,
-                               timeout=request.timeout or 600.0,
-                               step=request.step)
-
-    async def _run(self, command, env, *, timeout, step=None):
-        self._require_kubeconfig()
-        self._emit("start", step)
-        child_env = dict(os.environ)
-        child_env.update(env)
-        start = time.monotonic()
-        self._process = await asyncio.create_subprocess_shell(
-            command, cwd=self._root, env=child_env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE)
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                self._process.communicate(), timeout=timeout)
-            timed_out = False
-        except asyncio.TimeoutError:
-            self._process.kill()
-            await self._process.communicate()
-            stdout, stderr, timed_out = b"", b"", True
-        code = None if timed_out else self._process.returncode
-        self._emit("done", step)
-        return BackendResult(
-            exit_code=code,
-            stdout=stdout.decode("utf-8", "replace"),
-            stderr=stderr.decode("utf-8", "replace"),
-            duration_seconds=time.monotonic() - start,
-            timed_out=timed_out,
-            wrote_workspace=True,
-            backend_name=self.backend_name)
-
-    async def export(self, request):
-        return ExportReport(exported=True, detail="workspace is the run tree")
-
-    async def cancel(self, reason):
-        if self._process is not None and self._process.returncode is None:
-            self._process.kill()
-
-    async def close(self):
-        self._process = None
-
-
-class MyExtension:
-    name = "aks"
-
-    def register(self, registry):
-        registry.add_backend(AksProvider(), source="my_aks_plugin:MyExtension")
-```
-
-The session deliberately reads only `PluginConfig` and documented execution
-inputs. It never receives the ambient Fabriek control-plane token.
-
-The scaffold does **not** implement:
-
-- Kubernetes API client creation or kubeconfig authentication;
-- pod or Job creation, log streaming from a cluster, or remote cancellation;
-- PVC creation, workspace upload, workspace download, or artifact export;
-- remote durable status, reconnection, or crash recovery;
-- cluster resource cleanup, quotas, network policy, or sandboxing.
-
-To make it a real AKS backend, replace `_run` with Kubernetes API calls that
-create a Job or Pod, stream its logs, wait for completion, copy the workspace
-back, and delete the remote resources in `close` only after a successful
-export has preserved the workspace elsewhere or the operator explicitly
-abandons it. The conformance seam below proves
-the plugin contract; it does not prove cluster execution.
-
-**3. Test it with the conformance seam.**
+**2. Test it** with the conformance check:
 
 ```python
 from fabriek.plugin import PluginConfig, run_conformance
 
-from my_aks_plugin.extension import AksProvider
+from my_backend.extension import MyProvider
 
 
-def test_conformance(tmp_path):
-    kubeconfig = tmp_path / "config"
-    kubeconfig.write_text("apiVersion: v1\n")
-    result = run_conformance(
-        AksProvider(),
-        PluginConfig({"kubeconfig": str(kubeconfig)}))
+def test_conformance():
+    result = run_conformance(MyProvider(), PluginConfig({"namespace": "agents"}))
     assert result.passed, result.failures
 ```
 
-Provider-specific live checks stay in the plugin's own tests.
+This tests the interface. It does not prove that your cluster works, so add your
+own tests for that.
 
-**4. Register and select it.** Install the plugin outside the workspace (the
-host refuses workspace-resident extension modules), list it in the pipeline,
-and select it:
+**3. Install it** outside the workspace:
+
+```bash
+pipx inject fabriek my-backend
+```
+
+**4. Select it:**
 
 ```yaml
 extensions:
-  - my_aks_plugin:MyExtension
-
-backend: aks
-
+  - my_backend.extension:MyExtension
+backend: my-backend
 backend_config:
-  kubeconfig: /home/operator/.kube/config
+  namespace: agents
 ```
 
 ```bash
-fabriek backend list
-fabriek backend inspect aks
-fabriek fabriek/pipeline.yaml --backend aks
+fabriek backend inspect my-backend
+fabriek fabriek/pipeline.yaml --plan plans/my-change.md --backend my-backend
 ```
-
-The same selection applies to every entry of a fanout invocation.
-
-**5. Own the trust boundary.** Document the credentials the plugin reads, the
-commands it runs, its network access, its resource limits, and its support
-expectations. Fabriek will not sandbox the plugin for you.

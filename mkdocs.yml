@@ -60,16 +60,36 @@ exclude_docs: |
   run-time-analysis-containerised-loop.md
   vps-dev-feasibility.md
 
+not_in_nav: |
+  install-for-agents.md
+
 nav:
   - Home: index.md
-  - Architecture: architecture.md
-  - CLI: cli.md
-  - pipeline.yaml: pipeline.md
-  - Backend plugins: plugin-api.md
-  - Programmatic API: api.md
-  - LLM providers: llm-providers.md
-  - Authoring a loop: authoring.md
-  - Setup and troubleshooting: setup.md
-  - Browser sandbox: browser-sandbox.md
-  - Known issues: known-issues.md
-  - Development: development.md
+  - Get started:
+      - Install: setup.md
+      - Your first run: first-run.md
+      - Writing a plan: plans.md
+      - How it works: architecture.md
+  - Guides:
+      - Adapting the pipeline: authoring.md
+      - Agent prompts: agent-prompts.md
+      - LLM providers: llm-providers.md
+      - Custom toolchains: toolchains.md
+      - Browser sandbox: browser-sandbox.md
+      - Running several plans: fanout.md
+  - Security:
+      - Security model: security.md
+      - Files and network: permissions.md
+      - Secrets: secrets.md
+  - Reference:
+      - CLI: cli.md
+      - pipeline.yaml: pipeline.md
+      - Error codes: errors.md
+      - Environment and files: environment.md
+      - Known issues: known-issues.md
+  - Extend:
+      - Actions, tools, and loaders: extensions.md
+      - Backend plugins: plugin-api.md
+      - Python API: api.md
+  - Contribute:
+      - Development: development.md

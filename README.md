@@ -9,7 +9,7 @@
 
 Describe your pipeline in one YAML file - agent steps, mechanical test gates, and
 trusted actions - and `fabriek` runs it end to end: agent and command steps get
-kernel-level sandboxing via Docker, verdicts route the graph, every boundary is
+kernel-enforced sandboxing via Docker, verdicts route the graph, every boundary is
 checkpointed, and nothing gets committed until every gate passes.
 
 ![The live graph view - pipeline graph with fail loopbacks, summary tiles, per-stage consoles, and event log](https://raw.githubusercontent.com/lukedawilson/fabriek/main/docs/viz-pipeline.png)
@@ -167,18 +167,18 @@ policy, named LLM profiles - is in the
 
 ## Documentation
 
-| Page | What it covers |
+| Start here | What it covers |
 | --- | --- |
-| [Architecture](https://docs.fabriek.io/architecture/) | The five layers, one full run end to end, and the host-boundary security model |
-| [CLI](https://docs.fabriek.io/cli/) | Run flags, resuming, the live view, reports, container management, and onboarding commands |
-| [pipeline.yaml](https://docs.fabriek.io/pipeline/) | The complete configuration reference: steps, isolation, secrets, networking, dependency policy |
-| [Backend plugins](https://docs.fabriek.io/plugin-api/) | The public backend plugin API: contract, registration, lifecycle, conformance, and an AKS walkthrough |
-| [LLM providers](https://docs.fabriek.io/llm-providers/) | OpenAI-compatible endpoints (OpenAI, DeepSeek, and others), the GitHub Copilot subscription, and the Claude subscription |
-| [LLM credentials for installers](https://docs.fabriek.io/install-for-agents/) | The credential decision tree: API key, Copilot subscription, or Claude subscription, with the exact `llm:` block for each |
-| [Authoring a loop](https://docs.fabriek.io/authoring/) | From `init` to a committed pipeline: agent files, stage lineup, adaptation checklist |
-| [Setup and troubleshooting](https://docs.fabriek.io/setup/) | Docker engines, the dev image, caching, error codes |
-| [Browser sandbox](https://docs.fabriek.io/browser-sandbox/) | Running a browser inside the sandbox |
-| [Known issues](https://docs.fabriek.io/known-issues/) | Container lifecycle edge cases |
+| [Install](https://docs.fabriek.io/setup/) | Docker, pipx, the dev image, and troubleshooting |
+| [Your first run](https://docs.fabriek.io/first-run/) | From `init` to a merged branch |
+| [Writing a plan](https://docs.fabriek.io/plans/) | How to tell the agents what to build |
+| [Security model](https://docs.fabriek.io/security/) | What is enforced, by what, and the limits |
+| [LLM providers](https://docs.fabriek.io/llm-providers/) | API keys, GitHub Copilot, and Claude |
+| [pipeline.yaml](https://docs.fabriek.io/pipeline/) | Every field |
+| [CLI](https://docs.fabriek.io/cli/) | Every command and flag |
+| [Backend plugins](https://docs.fabriek.io/plugin-api/) | Run steps somewhere other than Docker |
+
+The [full manual](https://docs.fabriek.io/) has the rest.
 
 ## Contributing
 

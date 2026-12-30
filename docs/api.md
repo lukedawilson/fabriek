@@ -1,4 +1,4 @@
-# Programmatic API
+# Python API
 
 `fabriek.api` exposes one cross-repo fanout phase and one progress board as
 Python objects. It is a thin facade over the CLI fanout path: the phase page,
@@ -115,7 +115,7 @@ installs a SIGTERM handler that cancels the run and exits like a SIGTERM.
 
 ## Environment files
 
-`_load_env_file` writes process-global `os.environ`. Concurrent phases with
+`env_file` sets variables for the whole process. Concurrent phases with
 different env files in one process are therefore unsupported: use one env
 file per process. A later phase with a different file does not replace values
 that are already set.
