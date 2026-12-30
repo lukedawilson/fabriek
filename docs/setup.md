@@ -205,7 +205,7 @@ bind-mounted writes can land root-owned in your workspace. Recover with
 
 ## 6. Security notes
 
-This is **kernel-level sandboxing** - the host kernel enforces the boundary via
+This is **kernel-enforced sandboxing** - the host kernel enforces the boundary via
 namespaces, cgroups, capability checks and seccomp-BPF syscall filters. The
 execution container runs `--network none` (no egress) by default, `--read-only`
 rootfs, `--cap-drop ALL`, and mounts a fresh `.git`-free export of the
