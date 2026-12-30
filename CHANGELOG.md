@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] - 2026-12-30
+
+### Added
+- Generated dev and review agent prompts now include manual domain-contract checks for units that carry `aidlc-docs/construction/<unit>/functional-design/domain-contract.json`.
+
+### Fixed
+- Agent prompts that grant the host-side `file_editor` tool are now rejected during run loading and dry-run validation; agents edit files through `terminal`.
+- `fabriek fanout --dry-run` now validates referenced agent prompt files and fails when one is missing, matching single-pipeline dry-run validation.
+- Stage consoles in the live view now start tailing immediately after they are opened, pause when you scroll up, and resume when you scroll back to the bottom.
+- `fabriek init` now generates agent prompts tailored to the target repository and pipeline-declared command gates instead of the Fabriek library, CLI, and test fixtures.
+
+### Consumer adoption
+- Remove `file_editor` from every agent prompt `tools:` list; prompts that grant it now fail validation because the tool edits files on the host outside the sandbox. Use `terminal` for file edits.
+
 ## [2.1.2] - 2026-12-28
 
 ### Changed
