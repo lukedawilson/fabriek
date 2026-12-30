@@ -69,8 +69,8 @@ Docker engine does:
 ### Installation
 
 ```bash
-pipx install --pip-args="--pre" fabriek   # latest release is currently a pre-release
-pipx runpip fabriek uninstall -y orjson   # drop the transitive orjson distribution
+pipx install fabriek
+pipx runpip fabriek uninstall -y orjson   # unpatched advisories; fabriek ships a replacement
 fabriek --version
 ```
 
@@ -98,10 +98,19 @@ cd <your-repo>
 fabriek init --profile python                     # writes the pipeline + agents
 # or: --profile dotnet-node, rust
 # or any toolchain image: --profile ./my-profile.yaml --recipe ./my-recipe.yaml
-export OPENAI_API_KEY=...                                  # whatever api_key_env names
-fabriek fabriek/pipeline.yaml --dry-run  # validate - no LLM, no Docker
-fabriek fabriek/pipeline.yaml            # run it
+
+# write the change you want in plans/my-change.md, then commit it with the pipeline
+git add .gitignore fabriek fabriek.env.example plans
+git commit -m "Add fabriek pipeline"
+
+export OPENAI_API_KEY=...   # whatever api_key_env names; the default model needs a DeepSeek key
+fabriek fabriek/pipeline.yaml --plan plans/my-change.md --dry-run  # validate - no LLM, no Docker
+fabriek fabriek/pipeline.yaml --plan plans/my-change.md            # run it
 ```
+
+Runs start from `HEAD` in their own git worktree, so the pipeline and the plan
+must be committed first. The `python` profile expects a `tests/` folder and a
+`[dev]` extra that installs `pytest` and `pip-audit`.
 
 `init` scaffolds `fabriek/pipeline.yaml` plus the agent files it
 names; `--dry-run` loads and validates with no LLM, no Docker, and no state
@@ -121,20 +130,24 @@ llm:
 
 max_attempts: 20
 agents_dir: sdk_agents
+lockfiles: [uv.lock]
 
 steps:
   - name: dev
     agent: dev
+    mounts: [{ path: ., mode: rw }]
     produces: implementation-summary.md
     on_pass: test
 
   - name: test
     command: .venv-sandbox/bin/python -m pytest tests/ -q
+    mounts: [{ path: ., mode: rw }]
     on_pass: review
     on_fail: { goto: dev, retry: true }
 
   - name: review
     agent: review
+    mounts: [{ path: ., mode: ro }]
     artifact: review-findings.md
     verdicts: { pass: APPROVED, fail: NEEDS CHANGES }
     on_pass: commit
