@@ -9,7 +9,7 @@
 
 Describe your pipeline in one YAML file - agent steps, mechanical test gates, and
 trusted actions - and `fabriek` runs it end to end: agent and command steps get
-kernel-level sandboxing via Docker, verdicts route the graph, every boundary is
+kernel-enforced sandboxing via Docker, verdicts route the graph, every boundary is
 checkpointed, and nothing gets committed until every gate passes.
 
 ![The live graph view - pipeline graph with fail loopbacks, summary tiles, per-stage consoles, and event log](https://raw.githubusercontent.com/lukedawilson/fabriek/main/docs/viz-pipeline.png)
