@@ -197,6 +197,13 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
   - Code-class: test failures or import errors pointing at your files. Fix
     and re-run.
 
+## DOMAIN CONTRACT
+
+- A contracted unit is a unit subject to the domain-contract requirement in the AI-DLC domain-standards extension (units whose Functional Design begins on or after the requirement's effective date, plus any legacy unit that voluntarily adds a contract). Legacy pre-extension units are exempt and not retrofitted.
+- For a contracted unit, keep `aidlc-docs/construction/<unit>/functional-design/domain-contract.json` (schema at `tools/domain-contract.schema.json`), the generated blocks in `domain-entities.md` (`domain-contract:entity-inventory`) and `erd.md` (`domain-contract:erd` and `domain-contract:ownership`), and the production Python code under `src/` synchronized: declared types, public properties, and `{name, arity}` methods must match production bidirectionally; `scope.files` and the code-generation plan's `## Domain contract scope` section must match the production file set; operations, call surface, entry points, and counts must agree with production. Derive the marked blocks deterministically from the contract and activate `status` from `design` to `implemented` in the same change once every declared type, member, and property resolves.
+- There is no executable domain-contract validator yet: check the contract against the schema and the domain-standards rules manually, and report the checks and file evidence in your final response; do not claim a validator or automated conformance pass.
+- When production code disagrees with the contract (missing or extra types/methods/properties, mismatched files or call surface, service-owned domain operations, or service/entity imbalance), fix the code or report a standards/design conflict. Never silently rewrite approved design semantics or stale prose to make the contract check pass.
+
 ## CONVENTIONS
 
 - Follow README.md and docs/pipeline.md strictly - the fixed policies are binding (file-artifact

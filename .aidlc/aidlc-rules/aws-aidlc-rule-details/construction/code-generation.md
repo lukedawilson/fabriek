@@ -47,6 +47,7 @@ This stage generates code for each unit of work through two integrated parts:
   - Deployment Artifacts Generation
 - [ ] Number each step sequentially
 - [ ] Include story mapping references
+- [ ] For any unit with `aidlc-docs/construction/{unit-name}/functional-design/domain-contract.json`, include a `## Domain contract scope` section listing the exact repo-relative production source files matching `scope.files` in the contract; legacy pre-extension units with no contract are exempt, and a legacy unit that added a contract is included; there is no executable domain-contract validator yet, so stage review checks this section against the contract
 - [ ] Add checkboxes [ ] for each step
 
 ## Step 3: Include Unit Generation Context
@@ -112,6 +113,7 @@ This stage generates code for each unit of work through two integrated parts:
   - **Build/Config Files**: Workspace root
 - [ ] Follow unit story requirements
 - [ ] Respect dependencies and interfaces
+- [ ] For any contracted unit, keep production code synchronized with `domain-contract.json`: declared types, public properties, and `{name, arity}` methods match production bidirectionally; `scope.files` and the plan's `## Domain contract scope` match the production file set; operations, call surface, entry points, and counts agree with production; refresh the generated `domain-contract:entity-inventory`, `domain-contract:erd`, and `domain-contract:ownership` blocks in `domain-entities.md` and `erd.md` from the contract; activate `status` from `design` to `implemented` in the same change once every declared type, member, and property resolves; record the domain-contract review checks in the stage review artifact. If production code disagrees with the approved design's contract, fix the code or report a standards/design conflict, never silently rewrite approved design semantics
 
 ## Step 12: Update Progress
 - [ ] Mark the completed step as [x] in the unit code generation plan
