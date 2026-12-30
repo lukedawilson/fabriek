@@ -47,7 +47,7 @@ def test_readme_install_uninstalls_orjson_after_pipx_install():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     block = readme.split("### Installation", 1)[1].split("```bash", 1)[1]
     block = block.split("```", 1)[0]
-    install = block.index('pipx install --pip-args="--pre" fabriek')
+    install = block.index("pipx install fabriek")
     uninstall = block.index("pipx runpip fabriek uninstall -y orjson")
     version = block.index("fabriek --version")
     assert install < uninstall < version, block
