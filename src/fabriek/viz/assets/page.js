@@ -453,6 +453,10 @@
     copyBtn.addEventListener("click", function () {
       copyConsole(console, copyBtn);
     });
+    wrap._followTail = true;
+    wrap.addEventListener("scroll", function () {
+      wrap._followTail = nearBottom(wrap);
+    });
     wrap.appendChild(copyBtn);
     wrap.appendChild(console);
 
@@ -567,14 +571,14 @@
   function tailSection(section) {
     if (section.getAttribute("open") === null) { return; }
     var sp = scrollPortOf(section);
-    if (sp) { sp.scrollTop = sp.scrollHeight; }
+    if (sp) { sp._followTail = true; sp.scrollTop = sp.scrollHeight; }
   }
 
   function appendConsole(section, html) {
     var pre = consoleOf(section);
     var sp = scrollPortOf(section);
     if (!pre) { return; }
-    var stick = section.getAttribute("open") !== null && nearBottom(sp);
+    var stick = section.getAttribute("open") !== null && sp._followTail !== false;
     var ph = pre.querySelector(".stage-placeholder");
     if (ph) { pre.removeChild(ph); }
     if (pre.querySelectorAll(".cline").length >= MAX_CONSOLE) {

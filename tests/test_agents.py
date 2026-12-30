@@ -62,6 +62,13 @@ class TestLoadAgent:
         with pytest.raises(ValueError):
             load_agent(agents_dir, "bad", llm)
 
+    def test_file_editor_tool_rejected(self, agents_dir, llm):
+        """A prompt cannot opt into the SDK's host-side file editor."""
+        make_agent(agents_dir, "bad",
+                   "name: bad\ntools: [terminal, file_editor]\n", "# Body")
+        with pytest.raises(ValueError, match="file_editor"):
+            load_agent(agents_dir, "bad", llm)
+
     def test_empty_tools_builds_infra_only(self, agents_dir, llm):
         """`tools: []` yields no capability tools - only the SDK-default
         infra (FinishTool + ThinkTool) and no regex filtering (BR-1.3,

@@ -94,8 +94,8 @@ unless you load its extension and select it. See
   one writable folder.
 - **Your LLM provider sees your code.** Requests include whatever the agent
   reads.
-- **Tools other than `terminal` run on your machine.** This includes custom tools
-  and the SDK's `file_editor`. An agent can use one only if its prompt file lists
+- **Tools other than `terminal` run on your machine.** This includes custom tools.
+  The SDK's `file_editor` is also host-side; Fabriek rejects a prompt that lists
   it.
 - **An agent sees the secrets you give it.** Output is scrubbed, but the agent
   has already read the value.

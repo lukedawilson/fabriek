@@ -26,9 +26,9 @@ You review a change to the billing service against its plan.
 | `terminal` | Any agent that reads files or runs commands. It runs in the sandbox. |
 | `record_verdict` | Any agent whose step has `verdicts:` |
 
-Do not list `file_editor`, a tool from the underlying SDK. Fabriek accepts it, but
-it edits files on your machine directly, outside the sandbox. Agents can edit files
-through `terminal`.
+Do not list `file_editor`, a tool from the underlying SDK. Fabriek rejects a
+prompt that lists it, because it edits files on your machine directly, outside the
+sandbox. Agents edit files through `terminal`.
 
 To add your own, see [Custom tools](extensions.md#custom-tools).
 
