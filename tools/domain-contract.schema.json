@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["schemaVersion", "unit", "status", "scope", "types", "relationships", "operations", "callSurface", "counts"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "unit": { "type": "string", "minLength": 1, "pattern": "^unit-[0-9]+$" },
+    "status": { "type": "string", "enum": ["design", "implemented"] },
+    "scope": {
+      "type": "object",
+      "required": ["files"],
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^src/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.py$"
+          }
+        }
+      }
+    },
+    "types": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["fullName", "file", "role", "properties", "methods"],
+        "additionalProperties": false,
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*$"
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^src/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.py$"
+          },
+          "role": {
+            "type": "string",
+            "enum": ["entity", "value-object", "domain-service", "application-service", "interface", "static-helper", "enum"]
+          },
+          "properties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+          },
+          "methods": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "required": ["name", "arity"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+                "arity": { "type": "integer" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "cardinality", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*$"
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*$"
+          },
+          "cardinality": { "type": "string", "enum": ["1", "0..1", "1..*", "0..*"] },
+          "label": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "owner", "kind", "placement", "targetEntities", "entryPoints", "entityPlacementAttempt", "cohesionViolation"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*[.][A-Za-z_][A-Za-z0-9_]*[(][0-9]+[)]$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["entity-behaviour", "value-object-behaviour", "domain-service", "application-service"]
+          },
+          "placement": { "type": "integer" },
+          "targetEntities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*$"
+            }
+          },
+          "entryPoints": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*[.][A-Za-z_][A-Za-z0-9_]*[(][0-9]+[)]$"
+            }
+          },
+          "entityPlacementAttempt": {
+            "type": "object",
+            "required": ["type", "member"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "type": "string" },
+              "member": { "type": "string" }
+            }
+          },
+          "cohesionViolation": { "type": "string" }
+        }
+      }
+    },
+    "callSurface": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["from", "to"],
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*[.][A-Za-z_][A-Za-z0-9_]*[(][0-9]+[)]$"
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:`[0-9]+)?)*[.][A-Za-z_][A-Za-z0-9_]*[(][0-9]+[)]$"
+          }
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["entities", "valueObjects", "domainServices", "applicationServices", "interfaces", "staticHelpers", "enums", "methods"],
+      "additionalProperties": false,
+      "properties": {
+        "entities": { "type": "integer" },
+        "valueObjects": { "type": "integer" },
+        "domainServices": { "type": "integer" },
+        "applicationServices": { "type": "integer" },
+        "interfaces": { "type": "integer" },
+        "staticHelpers": { "type": "integer" },
+        "enums": { "type": "integer" },
+        "methods": { "type": "integer" }
+      }
+    }
+  }
+}

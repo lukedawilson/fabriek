@@ -75,3 +75,27 @@ def test_dev_and_qa_templates_forbid_writing_the_artifact():
     qa = load_template("qa.agent.md")
     assert "never write the report file" in qa.lower()
     assert "engine files the artifact" in qa.lower()
+
+
+def test_agent_templates_carry_language_neutral_domain_contract_obligations():
+    dev = load_template("dev.agent.md")
+    review = load_template("review.agent.md")
+    for phrase in (
+        "domain-contract.json",
+        "## Domain contract scope",
+        "domain-contract:entity-inventory",
+        "domain-contract:erd",
+        "domain-contract:ownership",
+    ):
+        assert phrase in dev, phrase
+    for phrase in (
+        "domain-contract.json",
+        "domain-entities.md",
+        "erd.md",
+        "service/entity balance",
+    ):
+        assert phrase in review, phrase
+    for text in (dev, review):
+        assert "no executable domain-contract validator" in text
+        for forbidden in ("FF18", "FF19", "FF20", "Roslyn", ".cs"):
+            assert forbidden not in text, forbidden

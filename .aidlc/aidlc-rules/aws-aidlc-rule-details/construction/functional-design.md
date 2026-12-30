@@ -69,6 +69,9 @@ Design detailed business logic for the unit, technology-agnostic and focused pur
 - Create `aidlc-docs/construction/{unit-name}/functional-design/business-logic-model.md`
 - Create `aidlc-docs/construction/{unit-name}/functional-design/business-rules.md`
 - Create `aidlc-docs/construction/{unit-name}/functional-design/domain-entities.md`
+- For any unit whose Functional Design begins on or after 2026-12-30 (legacy pre-extension units with existing functional-design artifacts are exempt and not retrofitted; a legacy unit that voluntarily adds a contract is checked the same way), create `aidlc-docs/construction/{unit-name}/functional-design/domain-contract.json` conforming to the domain-contract JSON Schema at `tools/domain-contract.schema.json`
+- Create `aidlc-docs/construction/{unit-name}/functional-design/erd.md`; keep deterministic contract-derived blocks fresh: `<!-- domain-contract:entity-inventory:begin/end -->` in `domain-entities.md` (Type, Role, Properties, Methods, File), and `<!-- domain-contract:erd:begin/end -->` (Mermaid `erDiagram`) and `<!-- domain-contract:ownership:begin/end -->` (operation/ownership/justification table) in `erd.md`
+- There is no executable domain-contract renderer or validator yet: author the marked blocks deterministically from the contract, check the contract against `tools/domain-contract.schema.json` and its internal consistency rules, and record the check evidence in the stage review artifact; the review also checks declared-versus-production surface, block freshness, stale `Type.Member` and type-section `Member(...)` claims, operation ownership and justifications, entry-point reachability, and service/entity balance
 - If unit includes frontend/UI: Create `aidlc-docs/construction/{unit-name}/functional-design/frontend-components.md`
   - Component hierarchy and structure
   - Props and state definitions for each component
@@ -95,7 +98,7 @@ stale analysis after a design change is blocking.
 
 ### Stage Review Gate
 
-Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`.
+Before presenting the completion message, run the mandatory stage review defined in `.aidlc/aidlc-rules/aws-aidlc-rule-details/extensions/review/stage-review/stage-review.md` with the matching profile. The gate must be `PASS` or `PASS WITH MINOR`. When it is `CHANGES REQUIRED`, present only Request Changes. Record the review status, artifact path, reviewer, and ledger delta in `aidlc-docs/aidlc-state.md` and `aidlc-docs/audit.md`. For functional design, the review evidence includes the `domain-contract.json` schema and internal consistency check, the generated block freshness check in `domain-entities.md` and `erd.md`, the stale member-reference checks, and the operation ownership/justification/entry-point and service/entity balance checks for every contracted unit; there is no executable domain-contract validator yet, so the reviewer records these checks and their evidence.
 
 ### Step 7: Present Completion Message
 - Present completion message in this structure:

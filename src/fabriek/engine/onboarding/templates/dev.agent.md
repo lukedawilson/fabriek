@@ -99,6 +99,13 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
   make it pass, then refactor (red, green, refactor). Never write
   implementation code before a test exists to pin its behavior.
 
+## DOMAIN CONTRACT
+
+- A contracted unit is a unit subject to the repo's domain-contract requirement (a unit whose Functional Design carries `aidlc-docs/construction/<unit>/functional-design/domain-contract.json`, or a unit that begins Functional Design under the domain-contract rules). Legacy pre-extension units are exempt and not retrofitted; a legacy unit that voluntarily adds a contract is checked the same way.
+- For a contracted unit, keep the domain contract (JSON Schema 2020-12), the generated blocks in `domain-entities.md` (`domain-contract:entity-inventory`) and `erd.md` (`domain-contract:erd` and `domain-contract:ownership`), and the production source files synchronized: declared types, public properties, and `{name, arity}` methods must match production bidirectionally; `scope.files` and the code-generation plan's `## Domain contract scope` section must match the repo-relative production file set; operations, call surface, entry points, and counts must agree with production. Derive the marked blocks deterministically from the contract and activate `status` from `design` to `implemented` in the same change once every declared type, member, and property resolves.
+- There is no executable domain-contract validator yet: check the contract against the repo's domain-contract schema and rules manually, and report the checks and file evidence in your final response; do not claim a validator or automated conformance pass.
+- When production code disagrees with the contract (missing or extra types/methods/properties, mismatched files or call surface, service-owned domain operations, or service/entity imbalance), fix the code or report a standards/design conflict. Never silently rewrite approved design semantics or stale prose to make the contract check pass.
+
 ## STOP WHEN GREEN
 
 - The moment your final response is written AND the full suite has passed
