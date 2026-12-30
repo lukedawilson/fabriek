@@ -83,17 +83,22 @@ described by the plan.
 
 ## AUDIT GATE
 
-- When the pipeline declares a restore or dependency audit gate, that gate
-  re-runs installation and audit on every pass under the pipeline's dependency
-  policy. A finding reported by the audit means your change introduced a
-  dependency issue; it is a required fix, never "pre-existing" or
+- A restore-only gate re-runs installation or dependency fetching on every
+  pass; it does not audit dependencies and reports no dependency findings.
+- When the pipeline declares a dependency audit gate, that gate re-runs
+  installation and audit on every pass under the pipeline's dependency policy.
+  Distinguish reported findings from gate-failing findings: fix only findings
+  that fail the declared audit policy, not informational findings that the
+  gate reports without failing.
+- A finding that fails the audit gate means your change introduced a
+  dependency-policy violation; it is a required fix, never "pre-existing" or
   "unrelated".
-- Fix findings through edits to the repository's manifests or lockfiles, never
-  through a package-manager command (agent steps are offline). The dependency
-  policy in your context defines which dependencies you may use and what to
-  declare when one is missing.
-- When the audit gate reports a finding, fix it before the next pass; report
-  the audit as fixed only after that gate passes.
+- Fix failing findings through edits to the repository's manifests or
+  lockfiles, never through a package-manager command (agent steps are
+  offline). The dependency policy in your context defines which dependencies
+  you may use and what to declare when one is missing.
+- When the audit gate reports a failing finding, fix it before the next pass;
+  report the audit as fixed only after that gate passes.
 
 ## TEST-FIRST
 

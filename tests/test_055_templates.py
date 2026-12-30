@@ -205,3 +205,11 @@ def test_agent_templates_retain_engine_contracts():
         "no executable domain-contract validator",
     ):
         assert phrase.lower() in review.lower(), phrase
+
+
+def test_dev_audit_gate_distinguishes_restore_only_gates_and_failing_findings():
+    dev = " ".join(load_template("dev.agent.md").lower().split())
+    assert "restore-only gate" in dev
+    assert "does not audit dependencies" in dev
+    assert "fix only findings that fail the declared audit policy" in dev
+    assert "informational findings" in dev
