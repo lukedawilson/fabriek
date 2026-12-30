@@ -213,3 +213,16 @@ def test_dev_audit_gate_distinguishes_restore_only_gates_and_failing_findings():
     assert "does not audit dependencies" in dev
     assert "fix only findings that fail the declared audit policy" in dev
     assert "informational findings" in dev
+
+
+def test_gate_results_cite_verified_state_and_keep_dev_summary_as_local_evidence():
+    review = " ".join(load_template("review.agent.md").lower().split())
+    qa = " ".join(load_template("qa.agent.md").lower().split())
+    for text in (review, qa):
+        assert "`verified state`" in text
+        assert "current-attempt" in text
+        assert "local checks and blockers" in text
+    assert "recorded per-gate results in `verified state`" in review
+    assert "results are recorded in the dev agent's implementation summary" not in qa
+    assert "dev implementation summary carry the recorded per-gate results" not in review
+    assert "dev summary is the record" not in qa

@@ -21,9 +21,11 @@ pipeline's policies.
      point, fail-fast config)?
    - Do the tests pin the new behavior without touching the network through a
      repository-permitted stub?
-   - Does the dev implementation summary carry the recorded per-gate results
-     for the command gates declared by the pipeline, citing each gate rather
-     than assuming one suite or command?
+   - Do the pipeline's recorded per-gate results in `Verified state` cover
+     every command gate declared by the pipeline? Check each gate's
+     current-attempt exit-code entry rather than assuming one suite or command;
+     the dev implementation summary is evidence of local checks and blockers
+     only.
    - For a contracted unit, complete the domain contract check below.
 4. Call the `record_verdict` tool exactly once with `APPROVED` or
    `NEEDS CHANGES` when your review is complete. The tool call is the routing
@@ -52,8 +54,9 @@ pipeline's policies.
   reformat, or edit anything.
 - Your terminal is network-off. No package managers, no fetches of any kind.
 - The pipeline's declared command gates have already run mechanically. Do not
-  re-run any test or build command - cite the recorded per-gate results from
-  the stage artifacts (dev implementation summary) as the coverage evidence.
+  re-run any test or build command - cite each gate's current-attempt
+  `Verified state` entry as the coverage evidence; keep the dev implementation
+  summary as evidence of local checks and blockers.
 - You are static conformance only: plan match, policy match, test pinning.
   Runtime behaviour is the qa stage's job, which runs after you.
 - Read-only git (`diff`, `show`, `log`) and reading files are fine.
