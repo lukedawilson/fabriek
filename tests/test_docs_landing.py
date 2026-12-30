@@ -14,15 +14,27 @@ HOME_JS = REPO / "docs" / "javascripts" / "home.js"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 MANUAL_PAGES = (
+    "setup.md",
+    "first-run.md",
+    "plans.md",
     "architecture.md",
     "authoring.md",
+    "agent-prompts.md",
+    "llm-providers.md",
+    "toolchains.md",
+    "browser-sandbox.md",
+    "fanout.md",
+    "security.md",
+    "permissions.md",
+    "secrets.md",
     "cli.md",
     "pipeline.md",
-    "llm-providers.md",
-    "browser-sandbox.md",
-    "setup.md",
-    "install-for-agents.md",
+    "errors.md",
+    "environment.md",
     "known-issues.md",
+    "extensions.md",
+    "plugin-api.md",
+    "api.md",
     "development.md",
 )
 

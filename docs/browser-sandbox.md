@@ -1,10 +1,28 @@
 # Running a browser inside the sandbox
 
-Getting a browser running inside the engine sandbox is a first-class config
-surface: declare one value, select the browser-ready image, and supply the
-browser binary inside the workspace. This page is the full recipe - what the
-engine provides, what the consumer supplies, why `--no-sandbox` is the wrong
-answer, and how to prove the sandbox actually engaged.
+To drive Chromium from a step, for example with Playwright, you need three
+things: a seccomp profile that lets Chromium start its own sandbox, an image with
+the libraries it needs, and the browser itself, installed in the workspace.
+
+```yaml
+isolation:
+  image: ghcr.io/lukedawilson/fabriek/dev-dotnet-browser@sha256:...
+  seccomp_profile: bundled:chromium-userns
+
+caches: [qa/.browsers]
+
+steps:
+  - name: render
+    command: python qa/render.py
+    setup: npx playwright-core install chromium
+    env: { PLAYWRIGHT_BROWSERS_PATH: "{export}/qa/.browsers" }
+    mounts: [{ path: ., mode: rw }]
+    network: true
+    egress: { class: browser }
+```
+
+`class: browser` allows every host. If your page loads assets from a few known
+hosts, list those instead. The rest of this page explains each part.
 
 ## What the engine provides
 
@@ -42,19 +60,18 @@ answer, and how to prove the sandbox actually engaged.
     image: ghcr.io/lukedawilson/fabriek/dev-dotnet-browser@sha256:...
   ```
 
-The engine does **not** vendor Chromium (size); the consumer brings the
+The engine does **not** vendor Chromium (size); you supply the
 binary.
 
-## What the consumer supplies
+## What you supply
 
 The browser binary and its system libraries live inside the workspace, where
 the sandbox's single workspace mount makes them visible:
 
 - **Install the browser into the workspace.** Use Playwright's
   `playwright-core install chromium` (or an equivalent bare-binary download)
-  so the binary lands under the workspace rather than the host. The consumer
-  repos already do this for their render steps, normally in the browser
-  step's setup hook so agent turns never fetch packages.
+  so the binary lands under the workspace rather than the host. Do it in the
+  step's `setup:` command, so that an agent never has to download it.
 
 The binary alone is not enough: the chromium headless shell links against a
 set of system shared libraries (glib, nss, the X11 client set, gbm,
@@ -66,8 +83,7 @@ no root and the syslibs have nowhere to go. They therefore live in the
 engine's `dev-dotnet-browser` image (the `playwright install-deps chromium`
 package set for Debian trixie: t64 variants where they exist, e.g.
 `libglib2.0-0t64`, `libasound2t64`, with `libxcomposite1` the unt64
-exception); a consumer on a different base builds the same apt set into its
-own image. A launch that dies with
+exception); if you use a different base image, install the same packages in it. A launch that dies with
 `error while loading shared libraries: libglib-2.0.so.0` means the pinned
 image is missing this set.
 - **Network on the browser step only.** A step that launches Chromium to

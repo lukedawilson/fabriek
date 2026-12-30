@@ -3,7 +3,7 @@
 ```bash
 git clone git@github.com:lukedawilson/fabriek.git
 cd fabriek
-pipx install --pip-args="--pre" fabriek # engine venv OUTSIDE the workspace (self-check)
+pipx install fabriek                          # the engine must live outside the repo
 export OPENAI_API_KEY=...                     # set your LLM key in the host env (no .env in the repo)
 python -m pytest tests/ -q                    # full suite; Docker tests make real LLM calls
 python -m pytest tests/ -q -m "not docker"    # fast suite (in-repo .venv is for tests only)
