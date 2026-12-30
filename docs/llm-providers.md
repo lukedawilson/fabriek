@@ -1,14 +1,18 @@
 # LLM providers
 
-Every step, profile, and gate works identically on either provider style:
-API-key endpoints speak the OpenAI-compatible wire format, and the Claude
-subscription runs on litellm's native Anthropic path.
+The `llm:` block in `pipeline.yaml` sets the model and how to log in. Choose one:
 
-| Provider | Setup |
+| You have | Do this |
 | --- | --- |
-| **Any OpenAI-compatible endpoint** | API key via `api_key_env` + `base_url` in the `llm:` block: OpenAI, DeepSeek, or any OpenAI-compatible API. |
-| **GitHub Copilot subscription** | `fabriek copilot-login` once, then point the `llm:` block at `https://api.githubcopilot.com` with the file-backed token. |
-| **Claude subscription** | `fabriek claude-login` once, then point the `llm:` block at `https://api.anthropic.com` with the file-backed token. |
+| An API key for OpenAI, DeepSeek, or another OpenAI-compatible service | Set [`api_key_env`](#openai-compatible-endpoints) |
+| A GitHub Copilot subscription | Run `fabriek copilot-login`, then [point at the token file](#github-copilot-subscription) |
+| A Claude Pro or Max subscription | Run `fabriek claude-login`, then [point at the token file](#claude-subscription) |
+
+Use exactly one of `api_key_env` and `api_key_secret`. `init` writes
+`api_key_env`, so remove that line if you use a subscription.
+
+Requests go from your machine to the provider. Steps in the sandbox never
+receive the key.
 
 ## OpenAI-compatible endpoints
 
@@ -21,20 +25,16 @@ llm:
   reasoning_effort: medium
 ```
 
-- `api_key_env` names the host env var the engine reads at run start; a
-  missing key fails fast, naming it.
-- `base_url` can point at any OpenAI-compatible API. The `llm:` block takes
-  exactly one of `api_key_env` or `api_key_secret`; see
-  [secrets](pipeline.md#secrets) for the file-backed shape.
-- `reasoning_effort` is opt-in and forwarded per
-  [the reference](pipeline.md#reasoning-effort-opt-in). A thinking model
-  without an effort level is invalid config and fails fast.
+- `api_key_env` is the **name** of an environment variable, not the key. The name
+  does not have to match the provider: here, `OPENAI_API_KEY` must hold a DeepSeek
+  key.
+- `base_url` can point at any OpenAI-compatible API.
+- A model that always reasons needs a `reasoning_effort`. See
+  [Reasoning effort](pipeline.md#reasoning-effort).
 
 ## GitHub Copilot subscription
 
-Copilot runs as an OpenAI-compatible endpoint on the existing runtime - no
-new driver, no MCP, no subprocess. Log in once, then point an `llm:` block at
-the endpoint:
+Log in once, then point the `llm:` block at Copilot:
 
 ```bash
 fabriek copilot-login    # device flow; writes the token (mode 600)
@@ -103,8 +103,7 @@ Copilot specifics:
 
 ## Claude subscription
 
-A Claude Pro or Max subscription runs on Anthropic's own endpoint through
-litellm's native Anthropic path - no new driver, no MCP, no subprocess. The
+A Claude Pro or Max subscription runs on Anthropic's own endpoint. The
 credential is the Claude Code OAuth token: subscription metering applies to
 it, while an API key bills at pay-as-you-go rates.
 `fabriek claude-login` runs the same OAuth flow and writes the
@@ -140,8 +139,8 @@ llms:
 Working models and what they accept:
 
 - `claude-opus-5-5` (pro default) and `claude-sonnet-5-5` (flash) are the
-  current working set. Effort: both accept `low`/`medium`/`high`/`xhigh`/
-  `max`.
+  current working set. Effort: both accept `low`/`medium`/`high`/
+  `xhigh`.
 
 Claude specifics:
 
@@ -162,3 +161,35 @@ Claude specifics:
 - The token expires. When the engine's fail-fast names the credential file,
   re-run `fabriek claude-login`.
 - `model:` stays required.
+
+## When a login stops working
+
+| What you see | What to do |
+| --- | --- |
+| "environment variable is required" | Set the variable named by `api_key_env`, or pass `--env FILE` |
+| The token file is missing | Run the login command again |
+| 401 or 403 from Copilot | Delete `~/.fabriek/auth/copilot.json`, then run `fabriek copilot-login` |
+| 401 from Claude | The token has expired. Run `fabriek claude-login`. |
+| 400 `invalid apiVersion` from Copilot | Remove `X-GitHub-Api-Version` from `headers:` |
+| "missing required Authorization header" from Copilot | Add the `openai/` prefix to the model name |
+
+Fabriek does not refresh tokens. When one expires, log in again and resume the
+run.
+
+## Using several models
+
+Declare the others under `llms:`, then choose one on a step:
+
+```yaml
+llms:
+  strong:
+    model: openai/gpt-5.6-luna
+    base_url: https://api.openai.com/v1
+    api_key_env: REVIEW_API_KEY
+    reasoning_effort: xhigh
+
+steps:
+  - name: review
+    agent: review
+    llm: strong
+```
