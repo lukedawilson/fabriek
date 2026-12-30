@@ -30,8 +30,7 @@ describes the `python` profile; the others differ slightly.
 4. **Edit the agent prompts.** Check that they describe your project. See
    [Agent prompts](agent-prompts.md).
 5. **Decide what happens when QA is unsure.** The generated pipeline commits
-   anyway. Set `on_unverifiable: failure` on `qa` to stop instead; leaving it
-   out also stops the run.
+   anyway. Set `on_unverifiable: failure` on `qa` to stop instead.
 
 **Then consider these:**
 

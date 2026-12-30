@@ -630,7 +630,7 @@ class TestRouter:
         router = make_router(runtime, cfg.steps[1])
         assert router(make_state(step_verdicts={"qa": "unverifiable"})) == "commit"
 
-    def test_unverifiable_falls_back_to_halt_and_never_retries(self, runtime):
+    def test_unverifiable_falls_back_to_on_pass_and_never_retries(self, runtime):
         cfg = make_cfg([
             {"name": "dev", "agent": "dev", "on_pass": "qa"},
             {"name": "qa", "agent": "qa", "artifact": "qa-report.md",
@@ -641,9 +641,9 @@ class TestRouter:
         ])
         runtime = dataclasses.replace(runtime, cfg=cfg)
         router = make_router(runtime, cfg.steps[1])
-        # unset on_unverifiable -> END halt; never on_pass or on_fail bump retry
+        # unset on_unverifiable -> on_pass; never on_fail's bump retry
         assert router(make_state(attempt=1,
-                                 step_verdicts={"qa": "unverifiable"})) == END
+                                 step_verdicts={"qa": "unverifiable"})) == "commit"
 
     def test_env_routes_on_env(self, runtime):
         cfg = make_cfg([

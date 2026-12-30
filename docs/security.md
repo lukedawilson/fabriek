@@ -101,8 +101,7 @@ unless you load its extension and select it. See
   has already read the value.
 - **The commit depends on your routes.** The engine follows the pipeline as
   written. The generated pipelines commit when QA cannot verify a change. Set
-  `on_unverifiable: failure` on the `qa` step to stop instead; leaving it out
-  also stops the run.
+  `on_unverifiable: failure` on the `qa` step to stop instead.
 
 ## Tightening a pipeline
 

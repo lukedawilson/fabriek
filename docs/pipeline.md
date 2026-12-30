@@ -103,7 +103,7 @@ Every step has a `name` and exactly one of these:
 | --- | --- |
 | `on_pass` | Go to the next step, or finish after the last one |
 | `on_fail` | The run fails |
-| `on_unverifiable` | The run stops |
+| `on_unverifiable` | **Treated as a pass** |
 | `on_env` | The run stops, and the agent's report is saved |
 
 A route is a step name, `success`, `failure`, or a retry:
@@ -153,8 +153,7 @@ verdicts: { pass: PASS, fail: FAIL, unverifiable: UNVERIFIABLE, env: ENV }
 `pass` and `fail` are required. `unverifiable` means the agent could not check.
 `env` means that something outside the code is broken, such as a service that is
 down. The verdict comes from the `record_verdict` tool, never from the agent's
-prose. When `on_unverifiable` is left out, an `unverifiable` verdict stops the
-run.
+prose.
 
 ### Command steps
 

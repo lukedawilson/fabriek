@@ -1443,7 +1443,7 @@ def make_router(runtime: Runtime, step: StepConfig):
         if verdict == "unverifiable":
             if step.on_unverifiable is not None:
                 return resolve(step.on_unverifiable)
-            return END
+            return resolve(step.on_pass)
         if verdict == "env":
             return resolve(step.on_env) if step.on_env is not None else END
         if verdict == "fail":
