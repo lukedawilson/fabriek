@@ -38,7 +38,6 @@ llms:
     api_key_env: OPENAI_API_KEY
     reasoning_effort: medium
 
-max_attempts: 20                     # CLI --max-attempts overrides
 agents_dir: sdk_agents               # resolved relative to the pipeline file's dir
 # Supply-chain dial: this repo's dogfood loop still runs the bootstrap
 # protocol (its restore step is an open install; no committed lockfile yet -

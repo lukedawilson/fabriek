@@ -19,7 +19,7 @@ llm:
 
 agents_dir: sdk_agents
 additional_files: [../AGENTS.md]
-max_attempts: 10
+max_attempts: 20
 deps_policy: locked
 lockfiles: [uv.lock]
 
@@ -66,7 +66,7 @@ steps:
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `max_attempts` | number | `3` | Attempts for the whole run. `init` writes `20`. |
+| `max_attempts` | number | `20` | Attempts for the whole run. |
 | `additional_files` | list of paths | none | Files that every agent receives |
 | `llms` | map | none | Other models that a step can choose by name |
 | `deps_policy` | `locked`, `open` | `locked` | Whether agents may add dependencies. See [Dependency policy](#dependency-policy). |

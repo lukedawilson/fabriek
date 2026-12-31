@@ -31,7 +31,7 @@ llm:
   api_key_env: OPENAI_API_KEY
 
 state_dir: .pr
-max_attempts: 3
+max_attempts: 20
 agents_dir: sdk_agents
 deps_policy: open
 
@@ -94,7 +94,7 @@ def test_full_schema_example_round_trips(tmp_path):
     assert cfg.extensions == ["fabriek.engine.extensions.aidlc:AidlcExtension"]
     assert cfg.additional_files == ["coding-standards-ddd.yaml"]
     assert cfg.state_dir == ".pr"
-    assert cfg.max_attempts == 3
+    assert cfg.max_attempts == 20
     assert cfg.agents_dir == "sdk_agents"
 
     assert cfg.llm.model == "openai/deepseek-flash"
@@ -128,7 +128,7 @@ def test_minimal_config_applies_defaults(tmp_path):
     assert cfg.additional_files == []
     assert cfg.state_dir == default_state_dir(tmp_path / "pipeline.yaml")
     assert cfg.isolation is None
-    assert cfg.max_attempts == 3
+    assert cfg.max_attempts == 20
     step = cfg.steps[0]
     assert step.action is None
     assert step.command is None

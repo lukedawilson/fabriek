@@ -740,7 +740,7 @@ class PipelineConfig(BaseModel):
     companions: dict[str, CompanionSpec] = {}
     state_dir: str = ".pr"  # default relocated to ~/.fabriek/runs/<hash>/ at load
     secrets: dict[str, SecretSpec] = {}  # ref name -> locator; values never appear here
-    max_attempts: int = 3
+    max_attempts: int = 20
     agents_dir: str
     steps: list[StepConfig] = Field(min_length=1)
     # 021 supply-chain dependency dial: `locked` (default) = the human-owned
