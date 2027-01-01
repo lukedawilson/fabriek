@@ -15,6 +15,7 @@ import os
 import platform
 import secrets
 import shutil
+import stat
 import signal
 import subprocess
 import sys
@@ -52,6 +53,46 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def copy_regular_file_no_follow(source: Path, destination: Path) -> None:
+    source = Path(source)
+    destination = Path(destination)
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    if no_follow is None:
+        raise RuntimeError(
+            "refusing to copy scan output without O_NOFOLLOW support")
+    try:
+        source_fd = os.open(source, os.O_RDONLY | no_follow)
+    except OSError as exc:
+        raise RuntimeError(
+            f"refusing to copy scan output {source}: "
+            f"{exc.strerror or exc}") from exc
+    destination_fd = -1
+    try:
+        if not stat.S_ISREG(os.fstat(source_fd).st_mode):
+            raise RuntimeError(f"refusing non-regular scan output: {source}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            destination_fd = os.open(
+                destination,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | no_follow,
+                0o600,
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                f"refusing to write scan output {destination}: "
+                f"{exc.strerror or exc}") from exc
+        with os.fdopen(source_fd, "rb") as source_stream:
+            source_fd = -1
+            with os.fdopen(destination_fd, "wb") as destination_stream:
+                destination_fd = -1
+                shutil.copyfileobj(source_stream, destination_stream)
+    finally:
+        if source_fd >= 0:
+            os.close(source_fd)
+        if destination_fd >= 0:
+            os.close(destination_fd)
 
 
 def select_release_target(config: dict, system: str | None = None,
@@ -595,8 +636,16 @@ def main(argv: list[str] | None = None) -> int:
     artifacts_dir.joinpath("run.txt").write_text(
         sanitize_text(output_text, (upstream_key, client_token)), encoding="ascii")
     report_source = output_dir / "report.sarif"
-    if report_source.is_file():
-        shutil.copyfile(report_source, artifacts_dir / "report.sarif")
+    report_present = False
+    report_copy_error = None
+    if report_source.exists() or report_source.is_symlink():
+        try:
+            copy_regular_file_no_follow(
+                report_source, artifacts_dir / "report.sarif")
+            report_present = True
+        except (OSError, RuntimeError) as exc:
+            report_copy_error = sanitize_text(
+                str(exc), (upstream_key, client_token))
     ledger.write(artifacts_dir / "calls.json")
     elapsed = round(time.monotonic() - started, 6)
     run_record = {
@@ -609,7 +658,8 @@ def main(argv: list[str] | None = None) -> int:
         "artifacts_dir": str(artifacts_dir),
         "scan_exit_code": return_code,
         "scan_timed_out": timed_out,
-        "report_present": report_source.is_file(),
+        "report_present": report_present,
+        "report_copy_error": report_copy_error,
         "hard_run_timeout_seconds": int(config["run_timeout_seconds"]),
         "per_call_timeout_seconds": int(config["request_timeout_seconds"]),
         "elapsed_seconds": elapsed,

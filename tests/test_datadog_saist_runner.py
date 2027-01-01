@@ -186,3 +186,45 @@ def test_benign_control_uses_owner_only_file_mode():
         encoding="utf-8")
     assert "0o666" not in source
     assert "0o600" in source
+
+
+def test_copy_report_rejects_source_symlink(tmp_path):
+    assert runner is not None
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    source = tmp_path / "report.sarif"
+    source.symlink_to(outside)
+    destination = tmp_path / "copied" / "report.sarif"
+    try:
+        runner.copy_regular_file_no_follow(source, destination)
+    except RuntimeError as exc:
+        assert "refusing" in str(exc)
+    else:
+        raise AssertionError("expected source symlink to be rejected")
+    assert not destination.exists()
+
+
+def test_copy_report_rejects_destination_symlink(tmp_path):
+    assert runner is not None
+    source = tmp_path / "source.sarif"
+    source.write_text("sarif", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep", encoding="utf-8")
+    destination = tmp_path / "report.sarif"
+    destination.symlink_to(outside)
+    try:
+        runner.copy_regular_file_no_follow(source, destination)
+    except RuntimeError as exc:
+        assert "refusing" in str(exc)
+    else:
+        raise AssertionError("expected destination symlink to be rejected")
+    assert outside.read_text(encoding="utf-8") == "keep"
+
+
+def test_copy_report_copies_regular_file(tmp_path):
+    assert runner is not None
+    source = tmp_path / "report.sarif"
+    source.write_text("sarif", encoding="utf-8")
+    destination = tmp_path / "out" / "report.sarif"
+    runner.copy_regular_file_no_follow(source, destination)
+    assert destination.read_text(encoding="utf-8") == "sarif"
