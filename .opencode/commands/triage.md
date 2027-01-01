@@ -94,8 +94,26 @@ git worktree list --porcelain | awk -v ref="refs/heads/$headRefName" '
 
 If that prints a path, use that worktree as the working directory for every
 later command and check for untangleable pre-existing changes; do not run
-`git switch`. If it prints nothing, run `git switch <headRefName>`; if the
-switch fails, stop.
+`git switch`.
+
+If it prints nothing, check whether any pre-existing local change conflicts
+with `<headRefName>`:
+
+```bash
+{ git diff --name-only --no-renames HEAD; git ls-files --others --exclude-standard; } | sort -u |
+while IFS= read -r dirty_path; do
+  if git cat-file -e "<headRefName>:$dirty_path" 2>/dev/null &&
+     ! git diff --quiet HEAD <headRefName> -- "$dirty_path"; then
+    echo "$dirty_path"
+  fi
+done
+```
+
+If that prints a path, switching branches would conflict with pre-existing
+changes: stop. If it prints nothing, run `git switch --merge <headRefName>`;
+stop if that fails. Local changes unrelated to the target branch are preserved.
+If the switch stages a preserved pre-existing change, unstage it with
+`git reset -- <path>` before making any finding commit.
 
 From the worktree that now owns the branch, if the local branch is behind
 `origin/<headRefName>`, run `git merge --ff-only origin/<headRefName>`. If it
