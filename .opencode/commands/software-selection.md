@@ -54,7 +54,7 @@ Weights: 5 = critical (disqualifying if scored ≤2), 4 = important, 3 = signifi
 
 Research each candidate from **live sources** - pricing pages, docs, GitHub. Never rely on training data. For every claim, cite the source URL. Score against criteria (1-5). Flag deal-breakers (score ≤2 on any weight-5 criterion).
 
-Publish the longlist to a shared, live document (e.g. HackMD, Notion, Google Docs) as the working document.
+Keep the longlist in a working document in the repository.
 
 🛑 **GATE - Present the scored longlist. Do NOT proceed to Phase 3 until explicitly approved.**
 
@@ -92,7 +92,7 @@ For EACH remaining candidate, search ALL of the following and adjust scores per 
 
 Record per-criterion community-adjusted scores with the delta from official scores, key quotes, and any deal-breakers surfaced. If community data kills a candidate, explain why.
 
-Update the shared doc with community verification findings and adjusted scores.
+Update the working document with community verification findings and adjusted scores.
 
 🛑 **GATE - Present community-adjusted scores. Do NOT proceed to Phase 4 until explicitly approved.**
 
@@ -127,11 +127,10 @@ Score each criterion against the real experience. Adjust any paper-score that th
 ## Phase 6: Recommend
 
 Present final scores, cost projections, and recommendation. Write the results to:
-1. A shared doc (update the longlist doc)
+1. The working document (update the longlist document)
 2. A `spikes/` directory in the repo
 
 ## Outputs
 - `spikes/<name>-test-plan.md` - what to test and how
 - `spikes/<name>-spike/` - test app(s)
 - `spikes/<name>-spike-results.md` - final recommendation
-- Shared doc - live, shareable
