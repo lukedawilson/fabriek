@@ -871,21 +871,21 @@ class TestReleaseWorkflow:
         assert '"--is-ancestor"' in text
         assert "already_published" in text
 
-    def test_attack_harness_job_waits_for_release_resolution(self):
+    def test_attack_harness_is_commented_out_of_release_workflow(self):
         loaded = yaml.safe_load(self.WORKFLOW.read_text())
         jobs = loaded["jobs"]
-        assert "attack-harness" in jobs
-        job = jobs["attack-harness"]
-        assert job["needs"] == ["resolve", "test"]
-        assert job["if"] == "needs.resolve.outputs.should_release == 'true'"
-        assert job["uses"] == "./.github/workflows/attack-harness.yml"
+        assert "attack-harness" not in jobs
+        text = self.WORKFLOW.read_text()
+        assert "# attack-harness:" in text
+        assert "#   uses: ./.github/workflows/attack-harness.yml" in text
+        assert "uses: ./.github/workflows/attack-harness.yml" not in (
+            loaded["jobs"]["release"]
+        )
 
-    def test_release_waits_for_attack_harness_before_tagging(self):
+    def test_release_does_not_wait_for_attack_harness(self):
         loaded = yaml.safe_load(self.WORKFLOW.read_text())
         jobs = loaded["jobs"]
-        assert jobs["release"]["needs"] == ["resolve", "test", "attack-harness"]
-        job_order = list(jobs)
-        assert job_order.index("attack-harness") < job_order.index("release")
+        assert jobs["release"]["needs"] == ["resolve", "test"]
         release_steps = jobs["release"]["steps"]
         names = [step.get("name") for step in release_steps]
         assert "Create and push the release tag" in names
@@ -893,16 +893,8 @@ class TestReleaseWorkflow:
         assert set(jobs["docs"]["needs"]) == {"resolve", "release"}
         assert set(jobs["worker-image"]["needs"]) == {"resolve", "test", "release"}
 
-    def test_publish_command_mentions_attack_harness(self):
+    def test_publish_command_does_not_mention_attack_harness(self):
         text = (
             REPO_ROOT / ".opencode" / "commands" / "publish.md"
         ).read_text()
-        front_matter = text.split("---", 2)[1]
-        description_line = next(
-            line for line in front_matter.splitlines()
-            if line.startswith("description:")
-        )
-        assert "attack harness" in description_line.lower()
-        post_merge = text.split("The release happens after the PR merges.", 1)[1]
-        post_merge_paragraph = post_merge.split("\n\n", 1)[0]
-        assert "attack harness" in post_merge_paragraph.lower()
+        assert "attack harness" not in text.lower()

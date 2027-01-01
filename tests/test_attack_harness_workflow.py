@@ -1,4 +1,4 @@
-"""Contract tests for the attack harness workflow and its release wiring."""
+"""Contract tests for the manual attack harness workflow."""
 
 from __future__ import annotations
 
@@ -67,12 +67,18 @@ def step_inputs(step: dict) -> dict:
     return value
 
 
-def test_triggers_are_dispatch_and_call_only() -> None:
+def test_triggers_are_workflow_dispatch_only() -> None:
     workflow = load_workflow()
     assert workflow.get("name") == "Attack harness"
     declared = triggers(workflow)
-    assert set(declared) == {"workflow_dispatch", "workflow_call"}
-    for forbidden in ("pull_request", "push", "schedule", "issues"):
+    assert set(declared) == {"workflow_dispatch"}
+    for forbidden in (
+        "workflow_call",
+        "pull_request",
+        "push",
+        "schedule",
+        "issues",
+    ):
         assert forbidden not in declared
 
 
@@ -164,10 +170,6 @@ def test_workflow_has_no_secrets_or_provider_credentials() -> None:
     assert "${{ secrets" not in text
     for name in PROVIDER_CREDENTIAL_NAMES:
         assert name not in text
-    workflow = load_workflow()
-    call_config = triggers(workflow)["workflow_call"]
-    if isinstance(call_config, dict):
-        assert "secrets" not in call_config
 
 
 def test_zizmor_does_not_suppress_the_new_workflow() -> None:
