@@ -109,17 +109,17 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Install the package (non-editable) with dev extras.
-#    Dev extras include pytest + hypothesis, which local runs invoke via
-#    `.venv/bin/python -m pytest tests/ -q`.
+# 5. Install the package (non-editable) with dev and docs extras.
+#    Dev and docs extras include pytest, hypothesis, and mkdocs, which
+#    local runs invoke via `.venv/bin/python -m pytest tests/ -q`.
 # ---------------------------------------------------------------------------
-"$VENV/bin/pip" install ".[dev]"
+"$VENV/bin/pip" install ".[dev,docs]"
 
 # ---------------------------------------------------------------------------
 # 6. Smoke check that the test runner works.
 # ---------------------------------------------------------------------------
-if ! "$VENV/bin/python" -c 'import pytest, hypothesis' >/dev/null 2>&1; then
-  echo "error: .venv/bin/python lacks pytest/hypothesis" >&2
+if ! "$VENV/bin/python" -c 'import pytest, hypothesis, mkdocs' >/dev/null 2>&1; then
+  echo "error: .venv/bin/python lacks pytest/hypothesis/mkdocs" >&2
   exit 1
 fi
 
