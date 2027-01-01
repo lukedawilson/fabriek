@@ -198,4 +198,8 @@ def test_authoring_docs_list_prepare_for_python_without_qa_prepare():
     flat = " ".join(text.split())
     assert "`prepare`" in text
     assert "qa-prepare" not in text
-    assert "goes back to `prepare`" in flat
+    assert "A failure in `prepare`" not in flat
+    assert (
+        "A failure in `restore`, `test`, `review`, or `qa` goes back to "
+        "`prepare`." in flat
+    )

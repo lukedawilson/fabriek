@@ -16,9 +16,8 @@ helps you fit it to yours.
 | `qa` | agent | ro | off | Checks that the change does what the plan asked |
 | `commit` | action | - | - | Commits to the run's branch |
 
-A failure in `prepare`, `restore`, `test`, `review`, or `qa` goes back to
-`prepare`. This table describes the `python` profile; the others differ
-slightly.
+A failure in `restore`, `test`, `review`, or `qa` goes back to `prepare`.
+This table describes the `python` profile; the others differ slightly.
 
 ## A checklist
 
