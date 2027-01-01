@@ -1,4 +1,4 @@
-"""Unit tests for the bounded DeepSeek / datadog-saist advisory pilot runner."""
+"""Unit tests for the bounded DeepSeek / datadog-saist scan runner."""
 from __future__ import annotations
 
 import importlib.util

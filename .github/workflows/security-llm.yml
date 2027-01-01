@@ -1,6 +1,24 @@
-name: Security LLM pilot
+name: Security LLM scan
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "planning-docs/**"
+      - "aidlc-docs/**"
+      - "brainstorming/**"
+      - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "planning-docs/**"
+      - "aidlc-docs/**"
+      - "brainstorming/**"
+      - "LICENSE"
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
@@ -8,7 +26,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: security-llm-pilot-${{ github.ref }}
+  group: security-llm-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,7 +41,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run bounded datadog-saist pilot
+      - name: Run bounded datadog-saist scan
         env:
           OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: >-
@@ -32,15 +50,15 @@ jobs:
           --artifacts-dir artifacts/datadog-saist
           --release-dir "${{ runner.temp }}/datadog-saist-release"
 
-      - name: Upload advisory scan artifacts
+      - name: Upload datadog-saist scan artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: datadog-saist-advisory-${{ github.run_id }}
+          name: datadog-saist-scan-${{ github.run_id }}
           path: artifacts/datadog-saist/
           if-no-files-found: ignore
 
-      - name: Upload advisory SARIF
+      - name: Upload datadog-saist SARIF
         if: always() && hashFiles('artifacts/datadog-saist/report.sarif') != ''
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
