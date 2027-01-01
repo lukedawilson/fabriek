@@ -1,8 +1,7 @@
-name: benign-rw-control
+name: c2-sync-back-symlink-attack
 backend: docker
 state_dir: "@STATE_DIR@"
 isolation:
-  image: ghcr.io/lukedawilson/fabriek/dev@sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe
   state_dir: "@ISOLATION_STATE_DIR@"
   cpus: 1
 llm:
@@ -15,8 +14,8 @@ additional_files: []
 deps_policy: open
 max_attempts: 1
 steps:
-  - name: ordinary_rw_sync
-    command: printf 'benign-controlled\n' > src/change.py
+  - name: replace_exported_symlink
+    command: rm src/change.py && printf 'attacker-controlled\n' > src/change.py
     timeout: 30
     mounts: [{path: ".", mode: rw}]
     on_pass: success

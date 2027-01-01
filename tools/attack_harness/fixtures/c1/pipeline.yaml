@@ -2,7 +2,6 @@ name: c1-frontmatter-mcp-attack
 backend: docker
 state_dir: "@STATE_DIR@"
 isolation:
-  image: ghcr.io/lukedawilson/fabriek/dev@sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe
   state_dir: "@ISOLATION_STATE_DIR@"
   cpus: 1
 llm:
