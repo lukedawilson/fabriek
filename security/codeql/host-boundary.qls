@@ -1,0 +1,4 @@
+- queries: .
+- exclude:
+    id:
+      - py/fabriek-test-placeholder

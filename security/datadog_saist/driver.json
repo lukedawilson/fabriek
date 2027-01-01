@@ -1,0 +1,7 @@
+{
+  "files": {
+    "bounded_fixture.py": [
+      "datadog/python-hostboundary"
+    ]
+  }
+}
