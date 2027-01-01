@@ -1,0 +1,6 @@
+{
+  "error": {
+    "message": "hard LLM call limit of 3 exceeded",
+    "type": "spike_policy_error"
+  }
+}

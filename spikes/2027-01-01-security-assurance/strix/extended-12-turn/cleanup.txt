@@ -1,0 +1,6 @@
+EXTENDED_STRIX_CLEANUP
+containers_before_network_removal={}
+removed_network=strix-spike-20270101-isolated
+strix_sandbox_removed_by_strix=true
+ignored_work_directory_removed_after_artifact_capture=true
+remaining_containers=none

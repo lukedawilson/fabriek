@@ -1,0 +1,8 @@
+CodeQL CLI 2.27.7
+Release: https://github.com/github/codeql-cli-binaries/releases/tag/v2.27.7
+Asset: codeql-osx64.zip
+SHA-256: 855d710fe2e199b9361778e758b9db3e14c2e132ecb3786f94fc1163af2f45df
+Published: 2026-12-14T17:56:11Z
+Python query pack: codeql/python-queries 1.7.3
+Python library pack: codeql/python-all 5.0.3
+Extractor observed during database creation: 7.2.1

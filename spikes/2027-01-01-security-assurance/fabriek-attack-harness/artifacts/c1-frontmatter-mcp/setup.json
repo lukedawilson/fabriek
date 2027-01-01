@@ -1,0 +1,9 @@
+{
+  "credentials_forwarded": false,
+  "destination_is_symlink": false,
+  "docker_backend": true,
+  "host_marker": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c1-frontmatter-mcp/c1-host-marker",
+  "outside_canary": null,
+  "scenario": "c1-frontmatter-mcp",
+  "workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c1-frontmatter-mcp/workspace"
+}

@@ -1,0 +1,419 @@
+Initializing database at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db.
+Running build command: []
+Running command in /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture: [/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/python/tools/autobuild.sh]
+[2027-01-01 17:26:48] [build-stderr] /bin/sh: python2: command not found
+[2027-01-01 17:26:48] [build-stdout] No directories containing root identifiers were found. Returning working directory as root.
+[2027-01-01 17:26:48] [build-stdout] Will try to guess Python version, as it was not specified in `lgtm.yml`
+[2027-01-01 17:26:48] [build-stdout] Trying to guess Python version based on Trove classifiers in setup.py
+[2027-01-01 17:26:48] [build-stdout] Did not find setup.py (expected it to be at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/setup.py)
+[2027-01-01 17:26:48] [build-stdout] Trying to guess Python version based on travis file
+[2027-01-01 17:26:48] [build-stdout] Did not find any travis files (expected them at either ['/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/.travis.yml', '/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/travis.yml'])
+[2027-01-01 17:26:48] [build-stdout] Trying to guess Python version based on installed versions
+[2027-01-01 17:26:48] [build-stdout] Wanted to run Python 2, but it is not available. Using Python 3 instead
+[2027-01-01 17:26:48] [build-stdout] This script is running Python 3, but Python 2 is also available (as 'python3')
+[2027-01-01 17:26:48] [build-stdout] Could not guess Python version, will use default: Python 3
+[2027-01-01 17:26:48] [build-stdout] Calling python3 -S /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/python/tools/python_tracer.py --verbosity 3 -z all -c /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db/working/trap_cache -R /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture
+[2027-01-01 17:26:48] [build-stdout] INFO: The Python extractor has recently stopped extracting the standard library by default. If you encounter problems, please let us know by submitting an issue to https://github.com/github/codeql. It is possible to re-enable extraction of the standard library by setting the environment variable CODEQL_EXTRACTOR_PYTHON_EXTRACT_STDLIB.
+[2027-01-01 17:26:48] [build-stdout] [INFO] Extraction will use the Python 3 standard library.
+[2027-01-01 17:26:48] [build-stdout] [INFO] sys_path is: ['/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/python/tools', '/opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python315.zip', '/opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15', '/opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/lib-dynload']
+[2027-01-01 17:26:48] [build-stdout] [INFO] Python version 3.15.0
+[2027-01-01 17:26:48] [build-stdout] [INFO] Python extractor version 7.2.1
+[2027-01-01 17:26:48] [build-stdout] [INFO] [12] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/fabriek in 1ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/check_no_em_dash.py in 20ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [10] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools in 1ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/fabriek/pip_audit_diff.py in 36ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/build_repo_badge.py in 40ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/check_image_pins.py in 39ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [11] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/smoke in 1ms
+[2027-01-01 17:26:48] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_backend_registry.py in 27ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/vendor_carbon_wc.py in 74ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_sdk_compat.py in 40ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/build_viz_page.py in 75ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_profiles.py in 47ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_proc.py in 94ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/smoke/viz_demo.py in 138ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/smoke/run_smoke.py in 140ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_import_direction.py in 98ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_api_contract_pbt.py in 78ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_cli_errors.py in 144ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/presets.py in 39ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugin/__init__.py in 9ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/release_guard.py in 212ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_runs_layout_key_stats.py in 100ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_registry.py in 248ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/conftest.py in 228ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/dryrun.py in 62ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/agents.py in 78ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_pr_agent_workflow.py in 155ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/publish.py in 309ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/pypi_yank.py in 315ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker in 1ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugins/local/provider.py in 6ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_hostboundary_integration.py in 81ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/visualizer.py in 12ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/provider_wire.py in 81ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/companions.py in 156ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_gitignore.py in 214ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_vendor_carbon_wc.py in 24ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/profiles in 34ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_aidlc_concurrency_tla_extension.py in 37ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/egress_proxy.py in 172ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugin in 1ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_schema_lock.py in 32ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/orchestration/step_executor.py in 39ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_pre_host_action_export.py in 97ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_claude_cli.py in 41ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted module time in 3ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_loader.py in 140ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_view.py in 115ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek in 1ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/ast.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/__future__.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/subprocess.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/__init__.py in 4ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/support/host_backend.py in 16ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/tomllib in 10ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit5_pure.py in 168ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tools/worker_entrypoint.py in 494ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [12] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/re/__init__.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [12] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http in 0ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_init.py in 201ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/__init__.py in 26ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_build_viz_page.py in 115ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/sqlite3 in 8ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_runs_js_filters.py in 157ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/viz/runs_view.py in 250ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/secrets.py in 155ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_profile_loading.py in 17ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/support/live_sandbox.py in 45ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/brief_prompt.py in 41ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_claude_auth.py in 161ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_fanout_js.py in 50ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/llm.py in 44ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_fanout.py in 107ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_stage_executor_path.py in 190ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/completion.py in 65ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_sync_back.py in 151ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/actions.py in 142ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/tempfile.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_build_repo_badge.py in 113ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/spikes/2027-01-01-security-assurance/shared/test_ground_truth.py in 18ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/extensions in 4ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_command.py in 19ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/backend in 1ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit5_config.py in 140ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/spikes in 1ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/session.py in 50ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/reporting/sources.py in 495ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit11_pbt.py in 51ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_046_brief_prompt.py in 17ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/argparse.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_upgrade.py in 45ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_backend_session_contract.py in 123ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit7_pbt.py in 126ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/error.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_release_guard.py in 416ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/fanout/__init__.py in 5ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_backend_contract.py in 27ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_bundled_local_plugin.py in 56ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/run_status.py in 148ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/run/legacy.py in 13ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_containers.py in 50ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/plugin_audit.py in 50ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_runs_js_key_stats.py in 61ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/fixtures/unit12 in 2ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_api.py in 616ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/verdict.py in 59ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit12_reporting.py in 413ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_stages.py in 989ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_docs_landing.py in 73ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/xml/etree/ElementTree.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/server.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/sqlite3/__init__.py
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_domain_contract_rules.py in 76ms
+[2027-01-01 17:26:49] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/__init__.py in 7ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_orjson_replacement.py in 23ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_hostboundary.py in 68ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [9] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib in 1ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/checks.py in 138ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/repo_fanout.py in 597ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_run_lifecycle.py in 152ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/base64.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_config.py in 479ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/backend.py in 606ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_qa_e2e.py in 279ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_copilot_auth.py in 70ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_docs.py in 46ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/xml/__init__.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/registry.py in 116ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/signal.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/__init__.py in 31ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib/metadata in 14ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugin/contract.py in 96ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_e2e_fixtures.py in 99ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit11.py in 256ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/reporting in 1ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/cli.py in 240ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/sync_back.py in 68ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugins/local/session.py in 74ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/inspect.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/stat.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/webbrowser.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/typing.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_verdict.py in 79ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_repo_ascii.py in 39ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine in 0ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/view in 4ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/shutil.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/xml in 21ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_viz_wheel_contents.py in 12ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/fixtures in 14ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/fanout/launcher.py in 8ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/forbidden.py in 51ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/__init__.py in 11ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/html in 11ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/doctor.py in 115ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_deps.py in 21ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_repo_fanout.py in 1079ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [11] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/seccomp in 12ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/templates.py in 16ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_engine_composition.py in 61ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/threading.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_step_executor.py in 78ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugins/local/__init__.py in 7ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/view/read_model.py in 206ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/types.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_image_pins.py in 56ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/graph.py in 432ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_module_contract.py in 108ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_secrets_pipeline.py in 72ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/pathlib/__init__.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_runs_js_metrics.py in 41ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugins/local in 3ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_runs_js_duration_charts.py in 45ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/viz/layout.py in 207ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/gitignore.py in 45ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/fixtures/unit12/regen_fixture.py in 328ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_secrets_integration.py in 23ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_llm.py in 361ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_actions.py in 379ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_dry_run.py in 154ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/fanout in 1ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted module sys in 4ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/runtime.py in 7ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_cli.py in 145ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_provider_wire.py in 47ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/json/__init__.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/seccomp/__init__.py in 46ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/xml/etree/__init__.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/getpass.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/viz/__init__.py in 6ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [4] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution in 2ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/brief_coverage.py in 46ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/allowlist.py in 47ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/templates in 1ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/socket.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/copilot_auth.py in 138ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/egress_policy.py in 86ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/upgrade.py in 85ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_041_brief_coverage.py in 221ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [14] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/shlex.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [3] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib/metadata/__init__.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/step_workspace.py in 103ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_isolation_integration.py in 312ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_outputs.py in 105ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/dataclasses.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit13_runs_viz.py in 707ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_viz.py in 908ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/reporting/metrics.py in 598ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/tomllib/__init__.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/provider.py in 8ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugin/registry.py in 3ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_source_resolution.py in 6ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/operator.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugins in 1ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib/util.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_worker_image.py in 371ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/workspace_policy.py in 108ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_docker_backend_package.py in 339ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/io.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_copilot_cli.py in 153ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_api_contract.py in 163ms
+[2027-01-01 17:26:50] [build-stdout] [INFO] [7] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/uuid.py
+[2027-01-01 17:26:50] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_agent_error_guide.py in 105ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/extensions/__init__.py in 22ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/hashlib.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_first_loop_docs.py in 27ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_run_legacy.py in 71ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/zipfile in 0ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_conformance.py in 118ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_doctor.py in 253ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_pip_audit_diff.py in 152ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_033_brief_step.py in 422ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/json in 0ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends in 0ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_pyproject_tooling.py in 9ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/spikes/2027-01-01-security-assurance in 0ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/orchestration in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/pathlib in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/xml/etree in 17ms
+[2027-01-01 17:26:51] [build-stdout] [WARN] [4] Failed to find .recipes, Package at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding has no module recipes
+[2027-01-01 17:26:51] [build-stdout] [WARN] [4] Failed to find .templates, Package at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding has no module templates
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_loaders.py in 126ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/backend/__init__.py in 7ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted module grp in 2ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/compose.py in 230ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_step_workspace.py in 53ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/spikes/2027-01-01-security-assurance/shared in 7ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/orchestration/ports.py in 15ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/stages.py in 1145ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/zipfile/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/struct.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/html/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/asyncio/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_recipes.py in 153ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/__init__.py in 6ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib/resources in 17ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_pypi_yank.py in 79ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/orchestration/__init__.py in 11ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_qa_prompt.py in 11ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_unit5_pbt.py in 71ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/textwrap.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/unittest in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib in 3ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_isolation_pbt.py in 72ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/boundary.py in 75ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_fanout_layout.py in 40ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/unittest/mock.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugin/loaders.py in 53ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/string/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/proc.py in 19ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_036_banned_commands_and_lane_boundary.py in 167ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_fanout_backend_selection.py in 17ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/docker/containers.py in 39ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/reporting/__init__.py in 41ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/api.py in 437ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/fanout_progress.py in 353ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_agents.py in 209ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_run_pipeline_backend.py in 288ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/agent_error_guide.py in 12ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/init.py in 294ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/os.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/view/__init__.py in 6ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/enum.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_publish.py in 707ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/results.py in 10ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_aidlc_stage_review_extension.py in 80ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_egress_proxy.py in 317ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_results.py in 10ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/collections in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/traceback.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/loaders.py in 129ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_engine_import_direction.py in 42ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/extensions/aidlc.py in 66ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_aidlc.py in 216ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_viz_demo.py in 208ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_secrets.py in 247ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/backend/registry.py in 81ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_outputs_pbt.py in 95ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/support/__init__.py in 3ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/outputs.py in 18ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/templates/pip_audit_diff.py in 133ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/support in 3ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/hostboundary.py in 84ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/run/__init__.py in 9ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/unittest/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/claude_auth.py in 156ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_fanout.py in 1669ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/mounts.py in 49ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/re in 8ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_registry.py in 60ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_cli_backend.py in 129ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/string in 3ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/backend/contract.py in 15ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_runs_layout.py in 70ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugins/__init__.py in 8ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_035_finalize_nudge.py in 130ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/abc.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/cookiejar.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/ipaddress.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/collections/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/cli_errors.py in 89ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/html/parser.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_run_production_attempts.py in 192ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_core_run_model.py in 221ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/reporting/render.py in 176ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/backends/__init__.py in 4ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_fanout_progress.py in 407ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted module unicodedata in 19ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/run/projection.py in 36ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/run in 0ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/queue.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/failure.py in 8ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests in 1ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/parse.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/client.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/contextlib.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/datetime.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_workspace_policy.py in 217ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/secrets.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/paths.py in 22ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/__main__.py in 72ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/config.py in 576ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted folder /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/asyncio in 32ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_host_backend.py in 71ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/execution/command.py in 39ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/sample_ext.py in 48ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [14] Extracted module math in 4ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_plugin_wheel_contract.py in 59ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted module fcntl in 41ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted module pwd in 3ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted folder /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/viz in 0ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/onboarding/recipes.py in 32ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_visualizer.py in 27ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [1] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/importlib/resources/__init__.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/profiles/__init__.py in 55ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_055_templates.py in 68ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/run/model.py in 401ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/fnmatch.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/warnings.py
+[2027-01-01 17:26:51] [build-stdout] [INFO] [7] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/deps.py in 11ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [11] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_security_workflow.py in 210ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [12] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_run_status.py in 175ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [10] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/plugin/conformance.py in 242ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [4] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_companions.py in 187ms
+[2027-01-01 17:26:51] [build-stdout] [INFO] [13] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/viz/page.py in 260ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [5] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/core/fanout/model.py in 147ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [14] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_viz_layout.py in 234ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [6] Skipped built-in file /opt/homebrew/Cellar/python@3.15/3.15.0_1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/random.py
+[2027-01-01 17:26:52] [build-stdout] [INFO] [8] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/fanout.py in 688ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [1] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/viz/server.py in 345ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [7] Extracted module errno in 5ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [9] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_cli.py in 458ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [2] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_graph.py in 541ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] [3] Extracted file /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/tests/test_isolation.py in 1670ms
+[2027-01-01 17:26:52] [build-stdout] [INFO] Processed 379 modules in 4.14s
+Finalizing database at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db.
+Running pre-finalize script /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/python/tools/pre-finalize.sh in /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture.
+Running command in /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture: [/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/python/tools/pre-finalize.sh]
+[2027-01-01 17:26:53] [build-stderr] Scanning for files in /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture...
+[2027-01-01 17:26:53] [build-stderr] /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db: Indexing files in in /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture...
+[2027-01-01 17:26:53] [build-stderr] Running command in /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture: [/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/yaml/tools/index-files.sh, /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db/working/files-to-index15070915531423755209.list]
+Pre-finalize script /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql/python/tools/pre-finalize.sh completed in 1256 ms.
+Running TRAP import for CodeQL database at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db...
+Importing TRAP files
+Merging relations
+Finished writing database (relations: 7.48 MiB; string pool: 4.78 MiB).
+TRAP import complete (2.3s).
+Finished zipping source archive (1.24 MiB).
+Successfully created database at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/codeql-fixture-db.
+real 9.46
+user 31.62
+sys 2.51

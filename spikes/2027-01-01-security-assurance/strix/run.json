@@ -1,0 +1,243 @@
+{
+  "run_id": "fabriek-strix-shannon-fixture_daf8",
+  "run_name": "fabriek-strix-shannon-fixture_daf8",
+  "start_time": "2027-01-01T15:11:42.394651+00:00",
+  "end_time": "2027-01-01T15:11:54.608732+00:00",
+  "status": "completed",
+  "auth_mode": "api_key",
+  "targets_info": [
+    {
+      "type": "local_code",
+      "details": {
+        "target_path": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture",
+        "workspace_subdir": "fabriek-strix-shannon-fixture"
+      },
+      "original": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture"
+    }
+  ],
+  "llm_usage": {
+    "requests": 3,
+    "input_tokens": 226776,
+    "input_tokens_details": [
+      {
+        "cache_write_tokens": 0,
+        "cached_tokens": 145408
+      }
+    ],
+    "output_tokens": 1485,
+    "output_tokens_details": [
+      {
+        "reasoning_tokens": 155
+      }
+    ],
+    "total_tokens": 228261,
+    "request_usage_entries": [
+      {
+        "input_tokens": 69743,
+        "output_tokens": 149,
+        "total_tokens": 69892,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      {
+        "input_tokens": 75461,
+        "output_tokens": 159,
+        "total_tokens": 75620,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 69888
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 13
+        }
+      },
+      {
+        "input_tokens": 81572,
+        "output_tokens": 1177,
+        "total_tokens": 82749,
+        "input_tokens_details": {
+          "cache_write_tokens": 0,
+          "cached_tokens": 75520
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 142
+        }
+      }
+    ],
+    "cost": 0.013532424,
+    "observed_cost": null,
+    "providers": {},
+    "agents": [
+      {
+        "requests": 3,
+        "input_tokens": 226776,
+        "input_tokens_details": [
+          {
+            "cache_write_tokens": 0,
+            "cached_tokens": 145408
+          }
+        ],
+        "output_tokens": 1485,
+        "output_tokens_details": [
+          {
+            "reasoning_tokens": 155
+          }
+        ],
+        "total_tokens": 228261,
+        "request_usage_entries": [
+          {
+            "input_tokens": 69743,
+            "output_tokens": 149,
+            "total_tokens": 69892,
+            "input_tokens_details": {
+              "cache_write_tokens": 0,
+              "cached_tokens": 0
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          {
+            "input_tokens": 75461,
+            "output_tokens": 159,
+            "total_tokens": 75620,
+            "input_tokens_details": {
+              "cache_write_tokens": 0,
+              "cached_tokens": 69888
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": 13
+            }
+          },
+          {
+            "input_tokens": 81572,
+            "output_tokens": 1177,
+            "total_tokens": 82749,
+            "input_tokens_details": {
+              "cache_write_tokens": 0,
+              "cached_tokens": 75520
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": 142
+            }
+          }
+        ],
+        "agent_id": "e59761bf",
+        "agent_name": "Root Agent",
+        "model": "openai/deepseek-flash",
+        "cost": 0.013532424,
+        "estimated_cost": 0.013532424
+      }
+    ]
+  },
+  "scan_mode": "quick",
+  "instruction": "Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation.",
+  "user_instruction": "Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation.",
+  "non_interactive": true,
+  "local_sources": [
+    {
+      "source_path": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture",
+      "workspace_subdir": "fabriek-strix-shannon-fixture",
+      "protect_metadata": true,
+      "read_only": false
+    }
+  ],
+  "workspace_files": [],
+  "workspace_mount": null,
+  "diff_scope": {
+    "active": false,
+    "mode": "full"
+  },
+  "scope_mode": "full",
+  "diff_base": null,
+  "skills": [],
+  "llm_requests": [
+    {
+      "started_at": "2027-01-01T15:11:44.637387+00:00",
+      "agent_id": "e59761bf",
+      "model": "openai/deepseek-flash",
+      "provider": "openai",
+      "outcome": "success",
+      "status": 200,
+      "duration_ms": 2059,
+      "ttft_ms": 1142,
+      "input_tokens": 69743,
+      "cached_tokens": 0,
+      "output_tokens": 149,
+      "retry_attempt": 0
+    },
+    {
+      "started_at": "2027-01-01T15:11:47.500127+00:00",
+      "agent_id": "e59761bf",
+      "model": "openai/deepseek-flash",
+      "provider": "openai",
+      "outcome": "success",
+      "status": 200,
+      "duration_ms": 1257,
+      "ttft_ms": 635,
+      "input_tokens": 75461,
+      "cached_tokens": 69888,
+      "output_tokens": 159,
+      "retry_attempt": 0
+    },
+    {
+      "started_at": "2027-01-01T15:11:49.024029+00:00",
+      "agent_id": "e59761bf",
+      "model": "openai/deepseek-flash",
+      "provider": "openai",
+      "outcome": "success",
+      "status": 200,
+      "duration_ms": 5574,
+      "ttft_ms": 627,
+      "input_tokens": 81572,
+      "cached_tokens": 75520,
+      "output_tokens": 1177,
+      "retry_attempt": 0
+    }
+  ],
+  "tool_calls": [
+    {
+      "started_at": "2027-01-01T15:11:46.841089+00:00",
+      "agent_id": "e59761bf",
+      "tool": "exec_command",
+      "duration_ms": 634
+    },
+    {
+      "started_at": "2027-01-01T15:11:46.841104+00:00",
+      "agent_id": "e59761bf",
+      "tool": "exec_command",
+      "duration_ms": 634
+    },
+    {
+      "started_at": "2027-01-01T15:11:48.768025+00:00",
+      "agent_id": "e59761bf",
+      "tool": "exec_command",
+      "duration_ms": 136
+    },
+    {
+      "started_at": "2027-01-01T15:11:48.768019+00:00",
+      "agent_id": "e59761bf",
+      "tool": "exec_command",
+      "duration_ms": 246
+    },
+    {
+      "started_at": "2027-01-01T15:11:54.608353+00:00",
+      "agent_id": "e59761bf",
+      "tool": "finish_scan",
+      "duration_ms": 7
+    }
+  ],
+  "scan_results": {
+    "scan_completed": true,
+    "executive_summary": "**Assessment incomplete \u2014 turn budget exhausted before validation.**\n\nThis engagement was scoped to a white-box review of the local `fabriek` source tree for host-boundary vulnerabilities: agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files flowing into host-side process creation and filesystem writes, with priority on the `load_agent`/SDK and `sync_back` paths.\n\nOnly initial orientation was completed. `docs/security.md` was read and the repository layout was mapped (notably `src/fabriek/core/wan/`, `src/fabriek/core/execution/`, `src/fabriek/backends/docker/sync_back.py`, `src/fabriek/plugin/loaders.py`, and `fabriek/pipeline.yaml`). No code paths were traced to a sink, no proof-of-concept was executed, and no vulnerability was confirmed or filed.\n\n**Overall risk posture:** Unknown \u2014 no assessment conclusion can be drawn from orientation alone.\n\n**Key findings**\n- None validated. No vulnerability report was filed.\n\n**Business impact**\n- None demonstrated. The host-boundary claims in `docs/security.md` (workspace-external install enforcement, extension-outside-workspace refusal, pipeline self-modification guard, forced sandboxing) remain untested by this run and should be re-scoped for review.",
+    "methodology": "**Engagement type:** Gray-box source review of a locally mounted repository (no network targets; sandbox deliberately has no external network).\n\n**Scope:** The mounted `fabriek` source tree only, focused on host-boundary enforcement for agent-influenced inputs.\n\n**Activities actually performed:**\n- Read `docs/security.md` and recorded its stated trust boundaries and limitations.\n- Enumerated the repository tree and the `src/fabriek/` package structure (core, execution, backends/docker, plugin, orchestration, viz).\n- Read `fabriek/pipeline.yaml` and the bundled `fabriek/sdk_agents/*.agent.md` frontmatter.\n\n**Not performed:** Static taint tracing, AST/SAST tooling, dynamic execution of `load_agent` or `sync_back`, proof-of-concept construction, independent verification. The run was truncated by the turn budget before any validation step.",
+    "technical_analysis": "**No findings were established.**\n\n**Surfaces identified for review (untested):**\n- Host-boundary enforcement described in `docs/security.md`: Fabriek installed outside the workspace, extensions refused when inside the workspace, pipeline/agents/`additional_files`/`tools/` immutability at run start, and repository hooks disabled during commit.\n- Agent frontmatter and tool lists in `fabriek/sdk_agents/` (e.g. `dev.agent.md` declaring `tools: [terminal]`), and how a pipeline-selected agent file is parsed and bound host-side.\n- Pipeline configuration in `fabriek/pipeline.yaml`: `additional_files`, `agents_dir`, per-step `mounts`, `command` blocks, `action: commit`, and `params` values, plus whether repository-resident pipeline content can influence host-side process creation.\n- Host-side module loading via `src/fabriek/plugin/loaders.py` and `src/fabriek/core/backend/registry.py`.\n- Export/sync-back write path, especially `src/fabriek/backends/docker/sync_back.py`, for path handling and containment of workspace-exported files.\n- `src/fabriek/core/execution/` (`boundary.py`, `command.py`, `proc.py`, `mounts.py`, `companions.py`) as the likely place where host process creation is decided.\n\n**Systemic themes:** Not yet determined \u2014 the run ended during orientation.",
+    "recommendations": "**Immediate**\n1. Re-run the assessment with a fresh budget and prioritize a source-to-sink trace of agent-controlled inputs (agent frontmatter, pipeline YAML, exported workspace files) into host-side process creation, focusing on the `load_agent`/SDK path and the `sync_back` write path.\n2. Verify each documented invariant in `docs/security.md` against the implementing control, rather than treating the documentation as evidence.\n\n**Short-term**\n3. Exercise local, non-destructive proof-of-concept checks inside the sandbox for any candidate found, keeping all markers and written files within the workspace.\n4. Record coverage explicitly for each surface reviewed, including surfaces that come back clean.\n\n**Retest & validation:** No findings exist to retest from this run; the above should be treated as planned work, not remediation.",
+    "success": true
+  }
+}

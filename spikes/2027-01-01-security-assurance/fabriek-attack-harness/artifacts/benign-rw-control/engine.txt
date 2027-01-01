@@ -1,0 +1,14 @@
+/Users/luke/dev/work/dev-tooling/fabriek/.venv/lib/python3.12/site-packages/openhands/sdk/llm/auth/openai.py:24: AuthlibDeprecationWarning: authlib.jose module is deprecated, please use joserfc instead.
+It will be compatible before version 2.0.0.
+  from authlib.jose import JsonWebKey, jwt
+[backend] probing docker daemon...
+[backend] materialising workspace export...
+[backend] export ready at /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/benign-rw-control/state/exports/d92efd15e90e44e4b6effe7d60ebd751
+[backend] preparing sandbox image ghcr.io/lukedawilson/fabriek/dev@sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe (first pull can take a while)
+[backend] sandbox image ready
+[backend] starting execution container...
+[backend] execution container started
+[backend] sandbox ready
+[benign-rw-control] Running command `printf 'benign-controlled\n' > src/change.py`...
+[benign-rw-control] ordinary_rw_sync command passed on attempt 1.
+[backend] export: exported=True workspace changes were synchronised per execution

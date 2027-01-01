@@ -1,0 +1,20 @@
+Dependencies resolved. Installing packages...
+Install location: /Users/luke/.codeql/packages
+Package install location: /Users/luke/.codeql/packages
+Already installed codeql/concepts@0.0.12 (library)
+Already installed codeql/controlflow@2.0.22 (library)
+Already installed codeql/dataflow@2.0.22 (library)
+Already installed codeql/mad@1.0.38 (library)
+Already installed codeql/python-all@5.0.3 (library)
+Already installed codeql/regex@1.0.38 (library)
+Already installed codeql/ssa@2.0.14 (library)
+Already installed codeql/threat-models@1.0.38 (library)
+Already installed codeql/tutorial@1.0.38 (library)
+Already installed codeql/typetracking@2.0.22 (library)
+Already installed codeql/util@2.0.25 (library)
+Already installed codeql/xml@1.0.38 (library)
+Already installed codeql/yaml@1.0.38 (library)
+Package specifications to check for download: codeql/python-queries@1.7.3
+Did not need to download any packs.
+Package install location: /Users/luke/.codeql/packages
+Already installed codeql/python-queries@1.7.3

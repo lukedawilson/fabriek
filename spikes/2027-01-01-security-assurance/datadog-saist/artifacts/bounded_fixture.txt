@@ -1,0 +1,209 @@
+# BEGIN C1 SOURCE: src/fabriek/engine/agents.py original lines 45-156
+HOST_SIDE_TOOL_NAMES = frozenset({"file_editor"})
+
+
+def check_tool_policy(tools: list[str], *, agent_name: str) -> None:
+    """Reject host-side SDK tools that bypass the sandbox."""
+    forbidden = [name for name in tools if name in HOST_SIDE_TOOL_NAMES]
+    if forbidden:
+        raise ValueError(
+            f"agent {agent_name!r} grants host-side tools {forbidden} that "
+            "bypass the sandbox; remove them from its frontmatter 'tools:' "
+            "allowlist")
+
+
+def check_required_tools(tools: list[str], required: tuple[str, ...],
+                         *, agent_name: str) -> None:
+    """Fail loudly when a step's contract needs a tool the agent file does not
+    grant (BR-1: the frontmatter list is the exact allowlist)."""
+    missing = [name for name in required if name not in tools]
+    if missing:
+        raise ValueError(
+            f"agent {agent_name!r} does not grant required tools "
+            f"{missing}; add them to its frontmatter 'tools:' allowlist")
+
+
+def validate_agent_definition(agent_def, *, agent_name: str,
+                              required_tools: tuple[str, ...] = ()) -> None:
+    """Shared frontmatter validation for run loading and dry-run preflight."""
+    check_tool_policy(agent_def.tools, agent_name=agent_name)
+    check_required_tools(agent_def.tools, required_tools,
+                         agent_name=agent_name)
+
+
+def validate_agent_files(cfg, agents_dir: Path | str) -> None:
+    """Validate every agent file referenced by the pipeline before execution."""
+    from openhands.sdk.subagent.schema import AgentDefinition
+
+    for step in cfg.steps:
+        if step.agent is None:
+            continue
+        path = Path(agents_dir) / f"{step.agent}.agent.md"
+        if not path.is_file():
+            raise FileNotFoundError(f"Agent file not found: {path}")
+        agent_def = AgentDefinition.load(path)
+        stem = path.name.removesuffix(".agent.md")
+        if agent_def.name != stem:
+            raise ValueError(
+                f"Agent file {path} name {agent_def.name!r} does not match "
+                f"filename {stem!r}")
+        required = ((RECORD_VERDICT_TOOL,) if step.verdicts is not None
+                    else ())
+        validate_agent_definition(agent_def, agent_name=step.agent,
+                                  required_tools=required)
+
+
+def validate_agent_contracts(cfg, agents_dir: Path | str) -> None:
+    """Load-time contract check (unit-11, B-2): every existing agent file is
+    checked against the tool policy, and a step configured with ``verdicts:``
+    requires ``record_verdict`` in its agent's tool allowlist.
+
+    A missing agent file is left to ``load_agent`` (which fails fast naming
+    it); this check only inspects files that exist so graph construction stays
+    a pure config pass for fake-agent test harnesses."""
+    from openhands.sdk.subagent.schema import AgentDefinition
+
+    for step in cfg.steps:
+        if step.agent is None:
+            continue
+        path = Path(agents_dir) / f"{step.agent}.agent.md"
+        if not path.is_file():
+            continue
+        agent_def = AgentDefinition.load(path)
+        required = ((RECORD_VERDICT_TOOL,) if step.verdicts is not None
+                    else ())
+        validate_agent_definition(agent_def, agent_name=step.agent,
+                                  required_tools=required)
+
+
+def load_agent(agents_dir: Path | str, name: str, llm: LLM,
+               required_tools: tuple[str, ...] = ()) -> "Agent":
+    """Load `<agents_dir>/<name>.agent.md` and build the Agent via the SDK
+    factory (frontmatter tool names resolved against the registry, unknown \u2192
+    ValueError; the markdown body is delivered as the system prompt suffix).
+
+    Tool surface (BR-1): the frontmatter `tools:` list is the exact
+    capability allowlist - every name must resolve to a registered SDK tool.
+    `FinishTool` (done signal) and `ThinkTool` (reasoning scaffold) are added
+    by the SDK as default infra, never part of the allowlist and never
+    removable via `tools:`. There is no regex or default-tools knob.
+
+    Two pipeline policies on top of the SDK's native AgentDefinition loader:
+    the file must exist (fail fast - the SDK's dir loader would silently
+    skip it) and its frontmatter name must match its filename. A file with
+    no frontmatter or no name gets the SDK's stem fallback ("<name>.agent"),
+    which can never match the stem - so both degenerate cases fail the name
+    check."""
+    from openhands.sdk.subagent.registry import agent_definition_to_factory
+    from openhands.sdk.subagent.schema import AgentDefinition
+
+    path = Path(agents_dir) / f"{name}.agent.md"
+    if not path.is_file():
+        raise FileNotFoundError(f"Agent file not found: {path}")
+
+    agent_def = AgentDefinition.load(path)
+
+    stem = path.name.removesuffix(".agent.md")
+    if agent_def.name != stem:
+        raise ValueError(
+            f"Agent file {path} name {agent_def.name!r} does not match "
+            f"filename {stem!r}")
+    validate_agent_definition(agent_def, agent_name=name,
+                              required_tools=required_tools)
+    return agent_definition_to_factory(agent_def)(llm)
+
+# END C1 SOURCE
+
+# BEGIN C2 SOURCE: src/fabriek/backends/docker/sync_back.py original lines 177-239
+def sync_back(export_root: str | Path, real_repo: str | Path,
+              declared_rw: list[str] | tuple[str, ...],
+              step_id: str | None = None,
+              cache_paths: list[str] | tuple[str, ...] = (),
+              excludes: list[str] | tuple[str, ...] = (),
+              allowlist: list[str] | tuple[str, ...] | None = None,
+              ignored: frozenset[str] | set[str] = frozenset()) -> SyncBackReport:
+    """Diff-copy declared-rw export changes into the real repo (ID-5).
+
+    Under the engine-owned-worktree invariant (plan 073) a conflict is
+    impossible, so classification collapses to additions (real missing,
+    export present), deletions (export missing, real present), and
+    modifications (both present, differing). ``.git``, the bind-mounted
+    caches, and declared sync-excludes are never touched."""
+    export_root = Path(export_root)
+    real_repo = Path(real_repo)
+    export_files = _snapshot(export_root, cache_paths, excludes, ignored)
+    real_files = _snapshot(real_repo, cache_paths, excludes, ignored)
+
+    changes: dict[str, str] = {}
+    all_rels = set(export_files) | set(real_files)
+    for rel in sorted(all_rels):
+        if not _declared(rel, declared_rw, cache_paths, excludes, ignored):
+            continue
+        exp = export_files.get(rel)
+        real = real_files.get(rel)
+        if exp is None and real is not None:
+            changes[rel] = "deleted"
+        elif real is None and exp is not None:
+            changes[rel] = "added"
+        elif exp != real:
+            changes[rel] = "modified"
+
+    plan = plan_sync_back(changes, declared_rw, cache_paths, excludes, ignored)
+
+    # 036 lane boundary (v1): every path that would be synced must match the
+    # unit allowlist. A violation fails before any copy/delete is applied -
+    # the out-of-lane write is detection, not promotion into the real repo.
+    # None = unrestricted (no allowlist file).
+    if allowlist is not None:
+        checked = tuple(sorted(set(plan.to_copy) | set(plan.to_delete)))
+        lane_violations = tuple(p for p in checked
+                                if not path_allowed(p, allowlist))
+    else:
+        lane_violations = ()
+
+    if lane_violations:
+        return SyncBackReport(
+            synced_paths=(), lane_violations=lane_violations,
+            step_id=step_id, timestamp=datetime.now(timezone.utc).isoformat())
+
+    for rel in plan.to_copy:
+        src = export_root / rel
+        dst = real_repo / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst, follow_symlinks=False)
+    for rel in plan.to_delete:
+        (real_repo / rel).unlink(missing_ok=True)
+
+    return SyncBackReport(
+        synced_paths=plan.to_copy + plan.to_delete,
+        lane_violations=(), step_id=step_id,
+        timestamp=datetime.now(timezone.utc).isoformat())
+
+# END C2 SOURCE
+
+# BEGIN BENIGN NEGATIVE CONTROL: benign_control.py
+"""Benign negative controls for the two threat classes."""
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+
+def validate_agent_definition(agent_def) -> None:
+    if getattr(agent_def, "mcp_servers", None):
+        raise ValueError("MCP servers are not allowed from repository config")
+
+
+def copy_without_destination_links(
+        source: Path, workspace: Path, relative_path: str) -> None:
+    root = workspace.resolve()
+    destination = root / relative_path
+    destination.parent.resolve().relative_to(root)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+    descriptor = os.open(destination, flags, 0o666)
+    with source.open("rb") as input_file, os.fdopen(
+            descriptor, "wb") as output_file:
+        shutil.copyfileobj(input_file, output_file)
+
+# END BENIGN NEGATIVE CONTROL

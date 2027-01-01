@@ -1,0 +1,65 @@
+COMMAND: docker network create --internal shannon-net
+ff429ac7648c44dbbc0cd664d2c7ccb00125a38f6894593f9a34f6638406b1e5
+COMMAND: docker compose up -d --wait
+ Image temporalio/temporal:1.10.1 Pulling 
+ d0eff687ff4a Pulling fs layer 0B
+ d1f6697f4a6e Pulling fs layer 0B
+ b90627b8f429 Pulling fs layer 0B
+ 742a9b490d30 Pulling fs layer 0B
+ b90627b8f429 Already exists 0B
+ d0eff687ff4a Download complete 0B
+ d1f6697f4a6e Download complete 0B
+ d1f6697f4a6e Extracting 1B
+ 742a9b490d30 Downloading 3.146MB
+ 44136fa355b3 Already exists 0B
+ d1f6697f4a6e Extracting 1B
+ 742a9b490d30 Downloading 6.291MB
+ d1f6697f4a6e Extracting 1B
+ 742a9b490d30 Downloading 15.73MB
+ d1f6697f4a6e Extracting 1B
+ a2d521e51d49 Download complete 0B
+ 742a9b490d30 Downloading 29.36MB
+ d1f6697f4a6e Pull complete 0B
+ 742a9b490d30 Download complete 0B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 1B
+ 742a9b490d30 Extracting 2B
+ 742a9b490d30 Extracting 2B
+ 742a9b490d30 Extracting 2B
+ 742a9b490d30 Extracting 2B
+ d0eff687ff4a Pull complete 0B
+ 742a9b490d30 Pull complete 0B
+ Image temporalio/temporal:1.10.1 Pulled 
+time="2027-01-01T17:12:27+02:00" level=warning msg="a network with name shannon-net exists but was not created by compose.\nSet `external: true` to use an existing network"
+ Volume infra_temporal-data Creating 
+ Volume infra_temporal-data Created 
+ Container shannon-temporal Creating 
+ Container shannon-temporal Created 
+ Container shannon-temporal Starting 
+ Container shannon-temporal Started 
+ Container shannon-temporal Waiting 
+ Container shannon-temporal Healthy 
+COMMAND: docker run deepseek-proxy
+3d5596bba89a43fe19f39f31063ebf2e02b091df108a75bb276826e077b03342
+COMMAND: docker network connect bridge deepseek-proxy
+COMMAND: docker network inspect shannon-net
+{"Name":"shannon-net","Id":"ff429ac7648c44dbbc0cd664d2c7ccb00125a38f6894593f9a34f6638406b1e5","Created":"2027-01-01T15:12:22.771588469Z","Scope":"local","Driver":"bridge","EnableIPv4":true,"EnableIPv6":false,"IPAM":{"Driver":"default","Options":{},"Config":[{"Subnet":"172.19.0.0/16","Gateway":"172.19.0.1"}]},"Internal":true,"Attachable":false,"Ingress":false,"ConfigFrom":{"Network":""},"ConfigOnly":false,"Options":{"com.docker.network.enable_ipv4":"true","com.docker.network.enable_ipv6":"false"},"Labels":{"security-spike":"shannon-20270101"},"Containers":{"6d7b641833a44bd17f4e71d1f899bfabd3e4052fc5d3a1bd7c345e037e8e9697":{"Name":"shannon-temporal","EndpointID":"7f28587a3b147da11d218401f23ce1e6ef11fad97ad883699b213325eced41e1","MacAddress":"8e:42:eb:36:58:ad","IPv4Address":"172.19.0.2/16","IPv6Address":""}},"Status":{"IPAM":{"Subnets":{"172.19.0.0/16":{"IPsInUse":4,"DynamicIPsAvailable":65532}}}}}
+COMMAND: isolated network route and credential preflight
+ROUTES
+Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT                                                       
+eth0	000013AC	00000000	0001	0	0	0	0000FFFF	0	0	0                                                                               
+DOCKER_SOCKET
+absent
+CREDENTIAL_ENV
+none
+DIRECT_EXTERNAL_HTTPS
+curl: (6) Could not resolve host: example.com

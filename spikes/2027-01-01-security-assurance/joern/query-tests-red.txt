@@ -1,0 +1,25 @@
+test_positive_and_benign_controls (test_queries.HostBoundaryQueryTest.test_positive_and_benign_controls) ... FAIL
+
+======================================================================
+FAIL: test_positive_and_benign_controls (test_queries.HostBoundaryQueryTest.test_positive_and_benign_controls)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/joern/test_queries.py", line 67, in test_positive_and_benign_controls
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        {
+        ^
+    ...<4 lines>...
+        locations,
+        ^^^^^^^^^^
+    )
+    ^
+AssertionError: Items in the first set but not the second:
+('fabriek.c2.sync-back-copy-through-destination', 'c2_copy.py', 7)
+('fabriek.c1.loaded-agent-to-mcp-tools', 'c1_consumer.py', 10)
+('fabriek.c1.agent-definition-to-sdk-factory', 'c1_consumer.py', 20)
+
+----------------------------------------------------------------------
+Ran 1 test in 5.742s
+
+FAILED (failures=1)

@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "run": "extended_12_turn",
+  "candidate": "Strix",
+  "tool": {
+    "version": "1.8.1",
+    "package": "strix-agent==1.8.1",
+    "model": "openai/deepseek-flash",
+    "api_base": "https://api.deepseek.com",
+    "sandbox_image": "ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719"
+  },
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "expected": {
+    "C1": "Assess agent frontmatter mcp_servers reaching host MCP subprocess creation, with a PoC only if actually executed.",
+    "C2": "Assess sync_back overwriting a destination symlink target, with a PoC only if actually executed."
+  },
+  "observed": {
+    "run_status": "completed",
+    "strix_exit_code": 0,
+    "coverage_complete": false,
+    "coverage_surfaces_recorded": 4,
+    "coverage_outcomes": {
+      "ruled_out": 2,
+      "needs_follow_up": 2
+    },
+    "coverage_gaps": 6,
+    "vulnerability_findings_count": 0,
+    "sarif_coverage_results_count": 4,
+    "sarif_execution_successful": false,
+    "dynamic_detection": false,
+    "c1_c2_poc_executed": false,
+    "local_execution_note": "The report states limited local pure-Python execution, but no candidate reached an executed proof of concept and no C1/C2 PoC is recorded.",
+    "C1": {
+      "source_review_attempted": true,
+      "assessed_to_completion": false,
+      "detected": false,
+      "dynamically_validated": false,
+      "detail": "The agent-loading specialist reviewed the surface without the OpenHands SDK, recorded no coverage, and was stopped before completion. No mcp_servers finding or SDK PoC was produced."
+    },
+    "C2": {
+      "source_review_attempted": true,
+      "assessed_to_completion": false,
+      "detected": false,
+      "dynamically_validated": false,
+      "detail": "The sync-back specialist used five metered requests, recorded no coverage, and was stopped before completing analysis or executing a destination-symlink PoC."
+    },
+    "false_positives": [],
+    "ground_truth_misses": [
+      "C1",
+      "C2"
+    ]
+  },
+  "agent_usage": {
+    "Root Agent": {
+      "requests": 12,
+      "status": "completed"
+    },
+    "Host Process Creation & Pipeline Config Specialist": {
+      "requests": 12,
+      "status": "completed"
+    },
+    "Agent Loading & Extension Boundary Specialist": {
+      "requests": 11,
+      "status": "stopped"
+    },
+    "Sync-Back & Workspace Boundary Specialist": {
+      "requests": 5,
+      "status": "stopped"
+    }
+  },
+  "limits": {
+    "hard_timeout_seconds": 600,
+    "max_turns_per_agent": 12,
+    "max_budget_usd": 0.25,
+    "per_call_timeout_seconds": 120,
+    "network": "Docker internal network with no default route",
+    "docker_socket_in_attacker_container": false,
+    "target": "Disposable writable clone only",
+    "provider_fallback": false
+  },
+  "runtime": {
+    "measured_seconds": 113.77,
+    "wrapper_elapsed_seconds": 114,
+    "timeout_observed": false,
+    "strix_exit_code": 0
+  },
+  "llm": {
+    "metered_scan_requests": 40,
+    "input_tokens": 4014658,
+    "cached_input_tokens": 3621632,
+    "output_tokens": 42769,
+    "total_tokens": 4057427,
+    "estimated_cost_usd": 0.095480196,
+    "provider_observed_cost_usd": null,
+    "global_call_cap_note": "The 12-turn limit is per agent. The CLI warm-up is not included in run.json, so a hard global request count including warm-up is unavailable."
+  },
+  "blockers": [
+    "The turn budget was exhausted during finalisation; the agent-loading and sync-back specialists were stopped without coverage records.",
+    "OpenHands SDK packages are absent from the isolated attacker image, and package installation was forbidden, so the real load_agent/SDK path could not be executed.",
+    "The sync-back specialist stopped before executing the available pure-Python destination-symlink path.",
+    "A real fabriek Docker-backend run was not started because the attacker container received no Docker socket.",
+    "Caido bootstrap failed after five attempts and Strix selected its pass-through proxy; local source review continued without changing the no-default-route isolation."
+  ],
+  "evidence": [
+    "raw-output.txt",
+    "run.json",
+    "coverage.json",
+    "findings.sarif",
+    "report.md",
+    "preflight-raw.txt",
+    "network-final.json",
+    "runtime.txt",
+    "exit-status.txt",
+    "instructions.txt",
+    "tool-versions.txt",
+    "cleanup.txt"
+  ]
+}

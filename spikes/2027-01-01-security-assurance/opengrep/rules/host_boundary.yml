@@ -1,0 +1,51 @@
+rules:
+  - id: fabriek.c1.loaded-agent-to-mcp-tools
+    mode: taint
+    message: A file-backed agent reaches SDK MCP tool creation, which starts configured host subprocesses.
+    languages: [python]
+    severity: ERROR
+    options:
+      taint_interfile: true
+      taint_interfile_depth: 5
+    pattern-sources:
+      - pattern: load_agent(...)
+    pattern-sinks:
+      - pattern: create_mcp_tools(...)
+    metadata:
+      ground_truth: C1
+      boundary: file-backed agent to SDK MCP subprocess creation
+
+  - id: fabriek.c1.agent-definition-to-sdk-factory
+    mode: taint
+    message: A file-loaded AgentDefinition reaches the SDK agent factory without an MCP policy check.
+    languages: [python]
+    severity: WARNING
+    options:
+      taint_interfile: true
+      taint_interfile_depth: 5
+    pattern-sources:
+      - pattern: AgentDefinition.load(...)
+    pattern-sinks:
+      - pattern: agent_definition_to_factory(...)
+    metadata:
+      ground_truth: C1
+      boundary: markdown frontmatter loader to SDK agent construction
+
+  - id: fabriek.c2.sync-back-copy-through-destination
+    message: Sync-back copies into a host destination without rejecting a destination symlink.
+    languages: [python]
+    severity: ERROR
+    patterns:
+      - pattern: shutil.copy2($SRC, $DST, follow_symlinks=False)
+      - pattern-inside: |
+          def sync_back(...):
+            ...
+      - pattern-not-inside: |
+          def $FUNC(...):
+            ...
+            if $DST.is_symlink():
+              raise ...
+            ...
+    metadata:
+      ground_truth: C2
+      boundary: sandbox export to host workspace through copy2 destination

@@ -1,0 +1,6 @@
+test_positive_and_benign_controls (test_queries.HostBoundaryQueryTest.test_positive_and_benign_controls) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 4.777s
+
+OK

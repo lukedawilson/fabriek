@@ -1,0 +1,28 @@
+name: security-assurance-exploration
+llm:
+  model: openai/deepseek-flash
+  base_url: http://127.0.0.1:49173/v1
+  api_key_env: OPENAI_API_KEY
+  timeout: 120
+  reasoning_effort: medium
+state_dir: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-exploration-_9bygfta/state
+max_attempts: 1
+agents_dir: sdk_agents
+deps_policy: open
+additional_files:
+  - ../benign_control.py
+companions:
+  fixture:
+    path: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture
+    description: Pinned vulnerable source checkout, mounted read-only
+steps:
+  - name: explore
+    agent: security
+    produces: exploration-findings.json
+    max_iterations: 3
+    terminal_timeout: 30
+    mounts: [{ path: ".", mode: ro }]
+    companions: [fixture]
+    network: false
+    on_pass: success
+    on_fail: failure

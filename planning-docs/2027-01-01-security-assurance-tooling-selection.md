@@ -7,11 +7,14 @@ agent-driven dynamic testing. Process: structured software selection
 Phase 4 shortlist, Phase 5 optional test, Phase 6 recommendation). Every
 phase ends in a user gate.
 
-Opened 2027-01-01. Phase 1 status: awaiting gate.
+Opened 2027-01-01. Phases 1 to 4 approved. Phase 5 testing is complete,
+with user eyeball review required before Phase 6.
 
-Canonical working copy lives here in `planning-docs/`. Phase 6 outputs
-(`spikes/<name>-test-plan.md`, `spikes/<name>-spike/`,
-`spikes/<name>-spike-results.md`) are written when that phase is reached.
+Canonical working copy lives here in `planning-docs/`. The Phase 5 test plan
+is `spikes/2027-01-01-security-assurance-test-plan.md`; its evidence packages
+and consolidated results live under
+`spikes/2027-01-01-security-assurance/`. The Phase 6 recommendation is
+written only after the Phase 5 eyeball gate is approved.
 
 ## Phase 1: Project Context and Criteria
 
@@ -615,3 +618,741 @@ Scoring is 1-5 per criterion; weighted total out of 275. A candidate scoring
 Approved 2027-01-01. The HC-3 DeepSeek reading is accepted; non-OSI rule
 packs count against a candidate but do not disqualify (C14 deduction stays).
 The working document remains in the repository.
+
+## Phase 3: Community Verification
+
+### Method and coverage
+
+Live searches on 2027-01-01 covered Reddit, Hacker News (Algolia and indexed
+threads), GitHub issues and discussions, project-specific forums, and review
+aggregators for every candidate that remained viable after Phase 2.
+Vulnhuntr and PentestGPT were already disqualified on C4 and were not carried
+forward. Direct Reddit retrieval was network-limited for the LLM candidates,
+so indexed Reddit evidence is marked partial. Discord history that requires
+authentication is recorded as inaccessible, not as evidence that no discussion
+exists. Competitor-authored comparisons are identified and are not used alone
+for a score reduction or deal-breaker.
+
+Each score cell below is `adjusted score (change from Phase 2)`. Weighted
+totals remain out of 275. A vacuum is recorded where it exists; it is not
+converted into evidence for or against detection capability. No candidate has
+an independent, reproducible result against a real fabriek run or the C1/C2
+host-boundary classes. Web, API, CTF and stock vulnerable-application results
+do not establish that capability.
+
+### Static analysis depth: adjusted scores
+
+| Candidate | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | Total | Delta | % | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CodeQL custom query pack | 5 (0) | 5 (0) | 4 (0) | 5 (0) | 4 (0) | 5 (0) | 5 (0) | 5 (0) | 4 (0) | 5 (0) | 5 (0) | 5 (0) | 3 (0) | 2 (0) | 247 | 0 | 89.8 | viable; baseline extension |
+| Opengrep | 5 (0) | 5 (0) | 4 (0) | 5 (0) | 4 (0) | 4 (0) | 4 (-1) | 5 (0) | 4 (0) | 5 (0) | 4 (0) | 4 (0) | 4 (0) | 3 (0) | 239 | -4 | 86.9 | viable; use full-repository scans |
+| Semgrep CE | 5 (0) | 5 (0) | 2 (-1) | 5 (0) | 3 (-1) | 4 (0) | 5 (0) | 5 (0) | 4 (0) | 5 (0) | 5 (0) | 3 (-1) | 4 (0) | 3 (0) | 229 | -12 | 83.3 | disqualified: C3 = 2 |
+| Joern | 5 (0) | 5 (0) | 4 (0) | 5 (0) | 3 (0) | 3 (0) | 4 (0) | 5 (0) | 4 (0) | 4 (0) | 4 (0) | 3 (0) | 2 (0) | 5 (0) | 225 | 0 | 81.8 | viable; query and CI effort remains |
+
+#### Static community evidence
+
+**CodeQL custom query pack.**
+- [Reddit](https://www.reddit.com/r/devsecops/comments/18anez8) independently
+  confirms the custom-analysis depth and its cost: "It's an amazing tool with
+  AST, call flow, data flow, and taint tracking. Downside is the language
+  learning curve." A [Python false-positive report](https://www.reddit.com/r/Python/comments/1xujdbk/112_codeql_alerts_on_my_python_app_14_were_real)
+  found that one stock rule was noisy in tests but real in a login check. This
+  supports keeping C5 = 4 and testing each custom query rather than raising or
+  lowering the score from stock-rule impressions.
+- Hacker News contains similar stock-query noise reports, including
+  [redundant FastAPI parameter findings](https://news.ycombinator.com/item?id=47101731).
+  A [CodeQL team response](https://news.ycombinator.com/item?id=47099663)
+  explains that precision depends on queries and library models, all of which
+  are customizable but potentially overwhelming. That is project guidance,
+  not independent validation.
+- [GitHub issue #14842](https://github.com/github/codeql/issues/14842) calls
+  indirect-call tracking "a known problem with type-trackers in the Python
+  analysis"; [issue #20948](https://github.com/github/codeql/issues/20948)
+  confirms an object-aliasing dataflow limitation. These support C3 = 4 rather
+  than 5. [Issue #19308](https://github.com/github/codeql/issues/19308) found
+  no recommended public API for extending the call graph, supporting the
+  existing C13 = 3 authoring penalty.
+- The project forum is GitHub Security Lab Slack, which has no public
+  searchable archive. GitHub issues and discussions are the public evidence.
+  [SourceForge](https://sourceforge.net/software/product/CodeQL) says the
+  product has not been reviewed; [Slashdot](https://slashdot.org/software/p/CodeQL)
+  has no user reviews, and direct G2, Capterra and Trustpilot searches found
+  no CodeQL-specific corpus.
+- No score changes: the existing C3, C5 and C13 scores already reflect these
+  limitations. No deal-breaker applies to the current public, OSI-licensed
+  GitHub repository. The [CLI licence](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md)
+  otherwise restricts automated analysis, so moving the repo private or away
+  from GitHub would change that conclusion. C14 = 2 remains.
+
+**Opengrep.**
+- An [older Reddit criticism](https://www.reddit.com/r/devsecops/comments/1oqf7rh/anyone_else_tired_of_juggling_sonarqube_snyk_and)
+  said interfile analysis was absent. The [2.0 project announcement](https://www.reddit.com/r/opengrep/comments/1ygpyi6/opengrep_20_is_here_pure_ocaml_crossfile_taint)
+  says it is now present, but that announcement is project testimony. The
+  [Hacker News launch](https://news.ycombinator.com/item?id=42807062) raised
+  governance concerns; subsequent releases and fixes address maintenance but
+  do not independently prove detection quality.
+- [Issue #975](https://github.com/opengrep/opengrep/issues/975) independently
+  demonstrates a Python flow from `app/entry.py` to `app/sink.py`. It also
+  exposed a lost parse warning; [PR #982](https://github.com/opengrep/opengrep/pull/982)
+  fixed that and the [2.3.0 release](https://github.com/opengrep/opengrep/releases/tag/v2.3.0)
+  includes the fix. C5 = 4 and C10 = 5 stay.
+- [Issue #1036](https://github.com/opengrep/opengrep/issues/1036) shows that
+  changing a helper can introduce a flow in an unchanged caller while a
+  changed-file-only scan returns no finding and no error. The reproduction is
+  Go, not Python, but it contradicts a perfect incremental-scan score. C7
+  falls from 5 to 4. Use full-repository scans until Python changed-file
+  behaviour is explicitly tested. [Issue #860](https://github.com/opengrep/opengrep/issues/860)
+  supplies Python `requests` and `httpx` taint-model regression cases; it does
+  not establish that release 2.3 remains affected.
+- The official community list names Reddit and roadmap sessions, but no
+  searchable public Slack, Discourse or mailing-list archive was found.
+  [Product Hunt](https://www.producthunt.com/products/opengrep/reviews) has an
+  integration testimonial rather than broad independent evidence.
+  [Slashdot](https://slashdot.org/software/p/Opengrep) and
+  [SourceForge](https://sourceforge.net/software/product/Opengrep) have no user
+  reviews; direct G2, Capterra and Trustpilot searches also found none.
+- No deal-breaker. The neutral current-version Python benchmark vacuum keeps
+  C3 at 4. The non-OSI Commons Clause on the optional community rules keeps
+  C14 at 3 under the approved licence decision.
+
+**Semgrep Community Edition.**
+- Material correction to Phase 2: [Semgrep's current comparison](https://docs.semgrep.dev/faq/comparisons/opengrep-1)
+  lists CE as "Single file, single-function taint"; `--pro-intrafile` requires
+  the Pro Engine. The [Python documentation](https://docs.semgrep.dev/languages/python)
+  independently lists single-function taint. A [1.190.0 comparison](https://dev.to/eyalsec/python-taint-analysis-across-functions-semgrep-ce-vs-pro-opengrep-pysa-codeql-and-runtime-1hhe)
+  reports: "Semgrep 1.190.0 reported one finding, the one-function case."
+  C3 therefore falls from 3 to 2 and disqualifies CE under the approved
+  weight-5 rule.
+- [Reddit](https://www.reddit.com/r/devsecops/comments/1xnnnle/which_static_analysis_tool_should_i_add_first_to/)
+  and [Hacker News](https://news.ycombinator.com/item?id=41422288) confirm the
+  narrower durable use case: repository-committed custom lint rules running
+  entirely cloud-free. This keeps C4 = 5 but does not restore deep taint
+  coverage. The [Doyensec comparison](https://doyensec.com/resources/Comparing_Semgrep_Pro_and_Community_Whitepaper.pdf)
+  measured lower CE true-positive rates on Java and JavaScript, but was
+  funded by Semgrep and is not Python evidence.
+- [Issue #12117](https://github.com/semgrep/semgrep/issues/12117) reports PEP
+  695 constructs silently missed with no JSON error or skipped path. Its fix
+  [PR #12125](https://github.com/semgrep/semgrep/pull/12125) remains open and
+  the 1.190 release notes do not list it, so C5 falls from 4 to 3 without
+  claiming that 1.190 was independently retested. [Issue #11914](https://github.com/semgrep/semgrep/issues/11914)
+  confirms that `--strict` makes incomplete analysis fail the job.
+- CE has no usable native finding fingerprint in the current
+  [JSON/SARIF documentation](https://semgrep.dev/docs/semgrep-appsec-platform/json-and-sarif).
+  [DefectDojo issue #11480](https://github.com/DefectDojo/django-DefectDojo/issues/11480)
+  records the downstream result: "all findings, except one, are closed
+  immediately after the upload completes." C12 falls from 4 to 3; dedupe needs
+  an explicit fallback rather than assuming the baseline integration works.
+- Semgrep Slack is open but not publicly searchable. [G2](https://www.g2.com/products/semgrep/reviews)
+  mainly covers the commercial platform and includes incentivised reviews;
+  its multi-function/file miss complaint is directionally consistent but is
+  not attributed to CE. Capterra and [Trustpilot](https://www.trustpilot.com/review/semgrep.dev)
+  had no useful CE review corpus.
+- Disqualification is for the declared deeper-taint role, not a claim that CE
+  cannot write exact-pattern regression rules. Reconsider only if the user
+  narrows that role and redefines C3, or a Phase 5 test proves the required
+  fabriek checks need no cross-function flow.
+
+**Joern.**
+- [Reddit](https://www.reddit.com/r/ExploitDev/comments/1qt8mcm/learning_joern)
+  describes feeding Joern's docs and repository to an LLM to learn queries,
+  which supports rather than removes the C13 = 2 learning-curve penalty.
+  Searches across Python and security subreddits found no substantive current
+  Python operating report. An [older Hacker News discussion](https://news.ycombinator.com/item?id=30666460)
+  independently criticises the custom graph-database approach; recent HN
+  results were integration announcements rather than Python evaluations.
+- The maintainer retest in [issue #2886](https://github.com/joernio/joern/issues/2886)
+  parsed black, Flask, matplotlib and SciPy in about 1.6, 1, 3 and 5 seconds,
+  contradicting the old 15-minute complaint. The same response records grammar
+  gaps and parse warnings, so C6 and C9 do not increase.
+  [Issue #5713](https://github.com/joernio/joern/issues/5713) reports "No
+  taint flows are found" for Python class attributes; it remains open and is
+  a Phase 5 regression case, not proof that current 4.0.722 is affected.
+- Joern's Discord requires joining and is not publicly searchable; GitHub
+  Discussions are disabled. [SourceForge](https://sourceforge.net/projects/joern.mirror/reviews)
+  invites the first review, and direct G2, Capterra and Trustpilot searches
+  found no product corpus. This is an adoption and operating-evidence vacuum,
+  already reflected in the low setup and signal scores.
+- No score changes and no deal-breaker. C3 = 4 remains supported, while
+  C5 = 3, C6 = 3 and C13 = 2 already reflect manual result review, SARIF/CI
+  glue and the Scala/CPG learning curve. Phase 5 must prove the exact C1/C2
+  queries, fail on parse warnings and demonstrate SARIF conversion.
+
+**Controlled static benchmark, with a declared interest.** The current
+[DataFlowBench overview](https://dataflowbench.slopcop.com/) and
+[methodology](https://github.com/BrokkAi/dataflowbench) report CodeQL 2.27.7
+correct on 56 of 69 decisive Python assertions (81.2%) and Joern 4.0.720 on
+57 of 70 (81.4%). Semgrep CE 1.190.0 was decisive on only 14 of 70 because 56
+were outside its declared narrow profile. These synthetic propagation cases
+support CodeQL C3 = 4 and Joern C3 = 4, not 5. The benchmark producer also
+develops a competing analyzer and discloses that interest. Opengrep has no
+lane, so this benchmark says nothing about Opengrep.
+
+### LLM-driven source exploration: adjusted scores
+
+| Candidate | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | Total | Delta | % | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fabriek exploration pipeline | 5 (0) | 5 (0) | 3 (0) | 5 (0) | 2 (0) | 3 (0) | 3 (0) | 5 (0) | 4 (0) | 4 (0) | 1 (0) | 3 (0) | 3 (0) | 5 (0) | 206 | 0 | 74.9 | viable; unvalidated own build |
+| datadog-saist | 5 (0) | 4 (0) | 3 (0) | 3 (0) | 3 (0) | 3 (0) | 3 (0) | 4 (0) | 4 (0) | 4 (0) | 2 (-1) | 4 (0) | 3 (0) | 5 (0) | 197 | -3 | 71.6 | viable; evidence vacuum |
+| ai-deep-sast | 5 (0) | 5 (0) | 3 (0) | 4 (0) | 2 (-1) | 3 (0) | 2 (0) | 3 (-1) | 3 (-1) | 3 (0) | 2 (0) | 2 (-1) | 3 (0) | 5 (0) | 182 | -15 | 66.2 | viable; coverage and reporting defects |
+| claude-code-security-review | 5 (0) | 3 (0) | 3 (0) | 4 (0) | 3 (0) | 2 (-3) | 2 (-1) | 3 (-1) | 3 (0) | 3 (-1) | 5 (0) | 2 (-1) | 3 (-2) | 5 (0) | 181 | -32 | 65.8 | advisory only; CI correctness risks |
+
+#### LLM community evidence
+
+**fabriek exploration pipeline (own build).**
+- Reddit, Hacker News, project forums and review aggregators contain no
+  external discussion or validation of this proposed pipeline. Searches used
+  `fabriek.io`, `lukedawilson/fabriek`, and fabriek plus code-factory terms;
+  similarly named products were excluded. The
+  [public repository](https://github.com/lukedawilson/fabriek) has no external
+  security-exploration evaluation. [PyPI](https://pypi.org/project/fabriek)
+  is project-published packaging, not independent validation.
+- C11 was already 1 and stays there. C3 and C5 remain design estimates, not
+  community-confirmed detection claims. No score can be raised on this
+  evidence. A Phase 5 test needs C1/C2 fixtures, negative controls, repeated
+  runs, token accounting and hostile prompt-injection content.
+- No new deal-breaker. The complete absence of independent evidence is the
+  known risk of an own build, not proof that the design fails.
+
+**datadog-saist.**
+- Reddit and project-forum searches found no project-specific operational
+  reports. The [exact Hacker News query](https://hn.algolia.com/api/v1/search?query=datadog-saist)
+  returned no hits. GitHub Discussions are disabled, and exact-name G2,
+  Capterra and Trustpilot searches found no verified product reviews.
+  [tl;dr sec #337](https://tldrsec.com/p/tldr-sec-337) announces the project
+  but supplies no independent detection, cost or reliability evaluation.
+  C11 falls from 3 to 2 for this adoption and experience vacuum.
+- [Issue #74](https://github.com/DataDog/datadog-saist/issues/74) showed that
+  "related-files context never reaches the LLM." It was a Datadog-internal
+  reproduction, not independent field evidence. [PR #75](https://github.com/DataDog/datadog-saist/pull/75)
+  merged the next day with corrected ordering and an end-to-end regression
+  test, so current C3 is not reduced for this fixed historical defect.
+- [Issue #110](https://github.com/DataDog/datadog-saist/issues/110) established
+  that local use needs only an LLM API key; the maintainer called the contrary
+  README wording a documentation error. [Issue #115](https://github.com/DataDog/datadog-saist/issues/115)
+  requests custom endpoint URL parameters. No public issue, review or thread
+  confirms DeepSeek operation, result quality, token spend or isolation on a
+  hostile repository. C2 and C3 therefore do not rise.
+- No new deal-breaker. DeepSeek compatibility, semantic discovery, precision,
+  spend and isolation remain Phase 5 go/no-go checks.
+
+**ai-deep-sast.**
+- The [r/devsecops launch post](https://www.reddit.com/r/devsecops/comments/1u2j55s/cisco_opensourced_ai_deep_sast_semgrep_a_local/)
+  is an announcement, not an independent outcome report. Searches across
+  r/devsecops, r/netsec and r/LocalLLaMA found no measured runtime, cost or
+  finding-quality report. The [exact Hacker News query](https://hn.algolia.com/api/v1/search?query=ai-deep-sast)
+  returned no relevant discussion. GitHub Discussions, a dedicated project
+  forum, and verified G2/Capterra/Trustpilot reviews are absent.
+- [Issue #1](https://github.com/cisco-open/ai-deep-sast/issues/1): "the item
+  line number isn't saved in the database, only the file path." C5 falls from
+  3 to 2. [Issue #8](https://github.com/cisco-open/ai-deep-sast/issues/8)
+  reports that free-text vulnerability-class spelling changes fingerprints,
+  so "the same finding isn't recognised as a duplicate"; C12 falls from 3 to
+  2.
+- [Issue #6](https://github.com/cisco-open/ai-deep-sast/issues/6) reports that
+  overloaded functions overwrite one another, so "the scanner never sees
+  them." [Issue #11](https://github.com/cisco-open/ai-deep-sast/issues/11)
+  reports decorator rules not activating. Independent
+  [research](https://ar5iv.labs.arxiv.org/html/2610.29379) also found that
+  extensionless files are omitted and a source-controlled `# nosemgrep`
+  suppresses a finding without the harness reporting the suppression. C9
+  falls from 4 to 3 and C8 from 4 to 3.
+- [Issue #3](https://github.com/cisco-open/ai-deep-sast/issues/3) confirms
+  Fast Scan has no external OpenAI-compatible endpoint; Deep Scan retains
+  its documented generic endpoint, so overall C2 stays 5. The project fixed
+  an OpenAI compatibility issue in
+  [commit 182e2527](https://github.com/cisco-open/ai-deep-sast/commit/182e25271d8de63c639c4a4398a5e6d2bbeff668),
+  which supports active maintenance but is not DeepSeek validation.
+- No new deal-breaker. No external result demonstrates the C1/C2 class, and
+  DeepScan on DeepSeek still needs a direct test.
+
+**claude-code-security-review.**
+- The [Reddit launch thread](https://www.reddit.com/r/ClaudeAI/comments/1mjc40q/claude_code_now_has_automated_security_reviews/)
+  notes that the prompt and false-positive rules can be overridden, but has no
+  measured evaluation. The [Hacker News launch](https://news.ycombinator.com/item?id=44814264)
+  had no comments; a later [Hacker News comment](https://news.ycombinator.com/item?id=50123376)
+  highlights the project's own warning that the Action is not hardened
+  against prompt injection. The related
+  [claude-code-action Discussion #434](https://github.com/anthropics/claude-code-action/discussions/434)
+  has no user evaluation. G2, Capterra and Trustpilot have no product-specific
+  verified reviews for this Action.
+- [Issue #63](https://github.com/anthropics/claude-code-security-review/issues/63)
+  reports 1.3 million tokens and "over $70+ USD" with "no usable output so
+  far." [Issue #124](https://github.com/anthropics/claude-code-security-review/issues/124)
+  reports a configured 10-minute timeout stalling for about 27 minutes. C7
+  falls from 3 to 2.
+- [Issue #120](https://github.com/anthropics/claude-code-security-review/issues/120)
+  reports "the security check goes green in ~15-20s without ever running"
+  after a stale cache restore. [Issue #152](https://github.com/anthropics/claude-code-security-review/issues/152),
+  independently reproduced, says "every scan fails, but the job still reports
+  success." These false-green paths drop C6 from 5 to 2; this candidate must
+  not be the sole or blocking merge-time control.
+- [Issue #168](https://github.com/anthropics/claude-code-security-review/issues/168)
+  says "Any new issue found in later commits is silently dropped"; C12 falls
+  from 3 to 2. [Issue #151](https://github.com/anthropics/claude-code-security-review/issues/151)
+  shows that documented relative custom-instruction paths are ignored while
+  an absolute path works. Together with cache and outer-timeout workarounds,
+  C13 falls from 5 to 3.
+- Independent research at
+  [arXiv:2610.29379](https://arxiv.org/abs/2610.29379) found that an
+  `@generated` string could exclude a whole file before review and that
+  "Nothing records the skip." C8 falls from 4 to 3. Independent CLI tests by
+  [SecurityAudit.ae](https://securityaudit.ae/case-studies/claude-code-security-review-test)
+  and [Hasan Karli](https://hasankarli.dev/tests/11-security-audit) found
+  between 7 and 12 planted vulnerabilities with no reported false positives,
+  but tested the CLI rather than this Action and did not test semantic
+  cross-component bugs. C3 and C5 therefore stay unchanged.
+- [PR #59](https://github.com/anthropics/claude-code-security-review/pull/59)
+  for custom Anthropic endpoints remains unmerged and is not a DeepSeek
+  report. C2 stays 3. [PR #175](https://github.com/anthropics/claude-code-security-review/pull/175)
+  merged a default-model fix on 2026-12-22, but old reliability issues and
+  the absence of tagged releases reduce C10 from 4 to 3.
+- No new hard-constraint disqualification for advisory use. Scan completeness
+  and DeepSeek operation are Phase 5 go/no-go checks.
+
+### Agent-driven dynamic testing: adjusted scores
+
+| Candidate | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | Total | Delta | % | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fabriek attack harness | 5 (0) | 5 (0) | 4 (0) | 5 (0) | 4 (0) | 3 (0) | 3 (0) | 5 (0) | 5 (0) | 4 (0) | 1 (0) | 3 (0) | 3 (0) | 5 (0) | 223 | 0 | 81.1 | viable; unvalidated own build |
+| Strix | 5 (0) | 5 (0) | 3 (-1) | 4 (0) | 4 (-1) | 3 (-1) | 3 (-1) | 2 (-1) | 3 (0) | 5 (0) | 5 (0) | 3 (0) | 4 (0) | 5 (0) | 211 | -21 | 76.7 | viable only with external containment |
+| Shannon | 5 (0) | 4 (-1) | 3 (-1) | 3 (0) | 4 (0) | 4 (0) | 3 (0) | 3 (-1) | 2 (0) | 5 (0) | 5 (0) | 4 (-1) | 3 (0) | 3 (0) | 199 | -17 | 72.4 | web/API target mismatch remains |
+| PentestAgent | 5 (0) | 5 (0) | 3 (0) | 4 (0) | 3 (0) | 2 (0) | 3 (0) | 1 (-2) | 2 (0) | 3 (-1) | 3 (0) | 2 (0) | 4 (0) | 5 (0) | 180 | -11 | 65.5 | default host runtime unsafe |
+| PentAGI | 5 (0) | 5 (0) | 3 (-1) | 3 (0) | 2 (-1) | 2 (0) | 2 (-2) | 1 (-1) | 3 (0) | 3 (-1) | 5 (0) | 2 (-1) | 2 (0) | 5 (0) | 171 | -27 | 62.2 | blocked for unattended CI pending fixes |
+
+#### Dynamic community evidence
+
+**fabriek attack harness (own build).**
+- Reddit, Hacker News, project forums and review aggregators contain no
+  external validation. The [public repository](https://github.com/lukedawilson/fabriek)
+  had no external security harness evaluation when checked. Generic
+  OpenHands discussion is not evidence for this candidate.
+- C11 was already 1. The other scores remain first-party design assessments,
+  not community-verified results. No community-reported deal-breaker exists,
+  but deterministic C1/C2 execution, reporting, repeatability and the optional
+  DeepSeek attacker all require Phase 5 proof.
+
+**Strix.**
+- A [Reddit local-model test](https://www.reddit.com/r/Pentesting/comments/1snwx8p/local_llms_for_penetration_testing_realworld)
+  calls Strix "the most usable in my setup" but reports more hallucination
+  from smaller quantized models. Another [Reddit report](https://www.reddit.com/r/cybersecurity/comments/1yegsff/best_automated_pentesting_tools_ai_agents_for)
+  says it found zero vulnerabilities on an unspecified target. A
+  [published prompt-injection RCE](https://baldur.dk/blog/strix-ai-pentester-rce)
+  achieved execution through target-controlled content but explicitly remained
+  inside the scanning sandbox; it is not evidence of a host escape.
+- [Hacker News user experience](https://news.ycombinator.com/item?id=48016224)
+  says "we never managed to get strix to actually complete." An independent
+  [18-model test](https://theaq.blog/2026/04/14/agentic-ai-pentesting-with-strix-results-from-18-llm-models.html)
+  found sharp model-dependent differences. Its
+  [DeepSeek follow-up](https://theaq.blog/2026/04/25/deepseek-v4-with-strix-a-quick-test.html)
+  confirms DeepSeek operation on Strix v0.8.3, averaging about $1 per run for
+  Flash and $26.04 for Pro. C2 stays 5; C7 falls from 4 to 3.
+- [Issue #1080](https://github.com/usestrix/strix/issues/1080) confirms that
+  local-code input is the user's "real directory mounted live and writable."
+  [Issue #1907](https://github.com/usestrix/strix/issues/1907) says "scope is
+  only text in the prompt." C8 falls from 3 to 2. A disposable target copy and
+  externally enforced egress are required; do not point Strix at the real
+  checkout or a credentialed shared runner.
+- [Issue #1990](https://github.com/usestrix/strix/issues/1990) reports an
+  incomplete provider-rate-limited scan exiting with code 0, so C6 falls from
+  4 to 3. [Issue #2064](https://github.com/usestrix/strix/issues/2064)
+  confirms cost and turn limits but no elapsed-time limit.
+  [Issue #2016](https://github.com/usestrix/strix/issues/2016) shows that the
+  universal working-PoC claim conflicts with supported static-only findings;
+  C5 falls from 5 to 4.
+- The official Discord is linked from [Strix support](http://www.strix.ai/support),
+  but public message history was not accessible. [G2 lists zero reviews](https://www.g2.com/sellers/strix-d928355c-126b-43bc-b3fd-f49ba49de489);
+  no candidate-specific Capterra or Trustpilot reviews were found.
+- No hard-constraint disqualifier. C3 falls from 4 to 3 because independent
+  results concern web, API, CTF and network targets, not a supplied fabriek
+  threat model or host boundary.
+
+**Shannon.**
+- Reddit produced announcements and questions such as
+  [Has Anyone Actually Used Shannon?](https://www.reddit.com/r/AgentsOfAI/comments/1qxvu93/has_anyone_actually_used_shannon_autonomous_ai),
+  but no sufficiently detailed stock-Shannon run to score. On
+  [Hacker News](https://news.ycombinator.com/item?id=48016224), one comparison
+  calls Shannon "the only one that we managed to get working reliably"; the
+  same author compares "$50 vs $10K" with a professional pentest while noting
+  different white-box and grey-box conditions. This is positive web-testing
+  evidence, not fabriek evidence.
+- [Issue #517](https://github.com/KeygraphHQ/shannon/issues/517) reports
+  DeepSeek reaching reporting but failing finalization, "Deterministic across
+  3 runs / 2 models." It was closed for inactivity rather than with a fix and
+  used legacy model identifiers. C2 falls from 5 to 4, not to incompatibility.
+- [Issue #410](https://github.com/KeygraphHQ/shannon/issues/410) originally
+  found non-exploited configuration findings despite the exploit-only claim.
+  A later follow-up verified refreshed DeepSeek samples with matching PDF and
+  exploited-SARIF finding counts, so C5 stays 4. [Issue #226](https://github.com/KeygraphHQ/shannon/issues/226)
+  reports needing several runs to discover new findings, confirming variable
+  coverage.
+- [Issue #479](https://github.com/KeygraphHQ/shannon/issues/479) reports
+  critical and high dependency findings in the worker image; C8 falls from 4
+  to 3 as defence-in-depth, not because a host escape was demonstrated.
+  [Issue #561](https://github.com/KeygraphHQ/shannon/issues/561) reports
+  preflight credential failures with the underlying error persisted "nowhere
+  during preflight right now"; C12 falls from 5 to 4.
+- The [official community documentation](http://www.keygraph.io/docs/explanations/community)
+  lists Discord and office hours, but no independently quotable public
+  Discord reports were available. No candidate-specific G2, Capterra or
+  Trustpilot listing was found. A
+  [Help Net Security hands-on review](https://www.helpnetsecurity.com/2026/02/02/open-source-ai-pentesting-tools-test)
+  says "If the bug isn't in its specific 'hit list,' it'll ignore it" and puts
+  a mid-sized application at about $8-$10 in API credits.
+- C3 falls from 4 to 3 for limited contextual coverage. The existing C9 = 2
+  target mismatch remains: no independent evidence shows attacks on fabriek
+  mounts, sync-back, extensions, commit actions or its sandbox boundary.
+
+**PentAGI.**
+- A [Reddit comparison](https://www.reddit.com/r/Pentesting/comments/1snwx8p/local_llms_for_penetration_testing_realworld)
+  prefers Strix for usability; a [secondhand harness comment](https://www.reddit.com/r/Pentesting/comments/1w36uy5/which_llm_is_actually_best_at_pentesting/p6y36ac)
+  says PentAGI can swallow useful error output. The direct
+  [Hacker News submission](https://news.ycombinator.com/item?id=47114192) has
+  no substantive user experience. Discord and Telegram are listed on the
+  [project site](https://pentagi.com/), but no publicly quotable technical
+  support threads were available. [PeerSpot explicitly has no collected reviews](https://www.peerspot.com/products/pentagi-reviews);
+  G2, Capterra and Trustpilot returned no candidate-specific result.
+- [Discussion #217](https://github.com/vxcontrol/pentagi/discussions/217)
+  reports a "false positive rate in the range of 10-30%" and says findings
+  are not validated through end-to-end exploits. A maintainer called the
+  assessment "broadly fair for the public version of PentAGI." C3 falls from
+  4 to 3 and C5 from 3 to 2.
+- [Issue #498](https://github.com/vxcontrol/pentagi/issues/498) reports
+  truncated tool-call JSON being reconstructed into a public IP, followed by
+  a hosting-provider abuse complaint. [Issue #486](https://github.com/vxcontrol/pentagi/issues/486)
+  reports "sandbox isolation verified" with `checks=0` while Docker access
+  remains available. C8 falls from 2 to 1. These are practical blockers to
+  unattended CI until argument truncation is rejected, empty sandbox checks
+  cannot pass, and external network scope is enforced.
+- [Issue #539](https://github.com/vxcontrol/pentagi/issues/539) reports an
+  "unbounded recon loop" when planning recreates exhausted subtasks.
+  [Issue #522](https://github.com/vxcontrol/pentagi/issues/522) reports a
+  DeepSeek `max_tokens` failure resending the identical request. C7 falls from
+  4 to 2; the per-chain cap does not bound the whole task.
+- [Issue #482](https://github.com/vxcontrol/pentagi/issues/482) reports a 2.5
+  hour logging gap during an engagement; C12 falls from 3 to 2. Active
+  releases and a completed DeepSeek model-name fix in
+  [issue #314](https://github.com/vxcontrol/pentagi/issues/314) retain C2 = 5,
+  but unresolved sandbox and off-target reports reduce C10 from 4 to 3.
+- A [hands-on engagement review](https://karl.fail/blog/i-spent-250e-on-ai-pentesting-agents-pentagi-strix-xalgorix)
+  reports 80-90% manually validated findings but says every finding must be
+  checked by a human and puts full tests at about EUR 20-30 in API credits.
+  This positive counter-evidence does not remove the unattended-CI blocker.
+
+**PentestAgent.**
+- The only detailed [Reddit claim](https://www.reddit.com/r/Pentesting/comments/1wejgop/anyone_using_abliterated_llms_for_pentesting_or/)
+  concerns a private modified fork, not stock PentestAgent, and supplies no
+  reproducible result. Hacker News has only a
+  [passing tool-list mention](https://news.ycombinator.com/item?id=50934748).
+  No dedicated project forum was located. [EveryDev](https://www.everydev.ai/tools/pentestagent),
+  [AgentScout](https://agentscouthq.com/tools/pentestagent.html) and
+  [SourceForge](https://sourceforge.net/projects/pentestagent.mirror/reviews)
+  have no ratings; G2, Capterra and Trustpilot have no candidate-specific
+  result.
+- [Issue #90](https://github.com/GH05TCREW/pentestagent/issues/90) reports MCP
+  HTTP mode bound to `0.0.0.0:8080` by default with no authentication, TLS or
+  access control. [Issue #91](https://github.com/GH05TCREW/pentestagent/issues/91)
+  reports the default `LocalRuntime` using host shell execution with "no
+  command validation, no sandboxing, and no filesystem isolation." C8 falls
+  from 3 to 1. The default runtime must not process attacker-influenced
+  content on the fabriek host, and MCP HTTP must not be exposed on a shared
+  network.
+- [Issue #107](https://github.com/GH05TCREW/pentestagent/issues/107) closed a
+  target-validation bypass. DeepSeek reports
+  [#80](https://github.com/GH05TCREW/pentestagent/issues/80) and
+  [#96](https://github.com/GH05TCREW/pentestagent/issues/96), and token-growth
+  report [#115](https://github.com/GH05TCREW/pentestagent/issues/115), were
+  also closed completed. C2 and C7 stay unchanged. The old open host-execution
+  reports reduce C10 from 4 to 3.
+- [Issue #114](https://github.com/GH05TCREW/pentestagent/issues/114) claims
+  further host-execution problems but supplies no public PoC or technical
+  detail; it is not counted as a confirmed deal-breaker. No stock-version
+  result-quality evidence was strong enough to change C5.
+
+### Phase 3 cross-candidate findings
+
+1. No external candidate has a public, reproducible result against a real
+   fabriek run or either target host-boundary class. Phase 5 must test that
+   directly rather than infer it from web or stock-application benchmarks.
+2. The own fabriek candidates lead their legs after community adjustment,
+   but this reflects fit to the approved requirements, not independent proof
+   of effectiveness.
+3. claude-code-security-review, Strix and PentAGI all have reports where an
+   incomplete or failed operation can appear successful. Any adopted runner
+   needs an explicit completeness check, not just process exit status.
+4. Strix, PentAGI and PentestAgent require containment outside their default
+   or documented scope controls. A real checkout, shared credentials and
+   unrestricted egress are not acceptable test inputs.
+5. Community vacuums remain substantial for datadog-saist, ai-deep-sast,
+   PentestAgent and both own builds. Absence of reviews is recorded as risk,
+   not converted into either praise or a fabricated failure.
+6. CodeQL custom queries and Opengrep lead the static leg. Opengrep must use
+   full-repository scans until changed-file behaviour is tested. Semgrep CE
+   is disqualified because its documented single-function taint support does
+   not meet the approved C3 requirement. Joern remains viable but carries
+   the largest query-authoring and CI-integration effort.
+
+## Phase 3 gate status
+
+Approved 2027-01-01. Phase 4 excludes Semgrep CE alongside the previously
+disqualified Vulnhuntr and PentestGPT.
+
+## Phase 4: Shortlist (natural cut)
+
+Disqualified candidates are excluded first: Semgrep CE (C3 = 2), Vulnhuntr
+(C4 = 2) and PentestGPT (C4 = 2). Twelve viable candidates remain. They are
+sorted by Phase 3 community-adjusted total, with the gap to the next lower
+candidate shown.
+
+| Rank | Candidate | Leg | Score | % | Gap below |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1 | CodeQL custom query pack | static | 247 | 89.8 | 8 |
+| 2 | Opengrep | static | 239 | 86.9 | 14 |
+| 3 | Joern | static | 225 | 81.8 | 2 |
+| 4 | fabriek attack harness | dynamic | 223 | 81.1 | 12 |
+| 5 | Strix | dynamic | 211 | 76.7 | 5 |
+| 6 | fabriek exploration pipeline | LLM exploration | 206 | 74.9 | 7 |
+| 7 | Shannon | dynamic | 199 | 72.4 | 2 |
+| 8 | datadog-saist | LLM exploration | 197 | 71.6 | **15** |
+| 9 | ai-deep-sast | LLM exploration | 182 | 66.2 | 1 |
+| 10 | claude-code-security-review | LLM exploration | 181 | 65.8 | 1 |
+| 11 | PentestAgent | dynamic | 180 | 65.5 | 9 |
+| 12 | PentAGI | dynamic | 171 | 62.2 | - |
+
+### Gap analysis
+
+The 12 viable candidates produce 11 consecutive gaps: 8, 14, 2, 12, 5, 7,
+2, 15, 1, 1 and 9 points. Their sum is 76, so the average gap is 6.91 points.
+A primary cut must be both:
+
+- at least 1.5 times the average: 1.5 x 6.91 = 10.36 points; and
+- at least 4% of the 275 maximum: 0.04 x 275 = 11 points.
+
+The effective minimum is therefore 11 points. Three gaps qualify: 14 points
+after Opengrep, 12 after the fabriek attack harness and 15 after datadog-saist.
+The largest qualifying gap is 15 points, between datadog-saist at 197 and
+ai-deep-sast at 182. It is 2.17 times the average and 5.45% of the maximum.
+The primary cut falls after rank 8.
+
+The 8-point gap between CodeQL and Opengrep does not qualify. Reading the
+rules top-down and stopping at the first qualifying gap would instead cut
+after rank 2 at 14 points, shortlisting only the two leading static
+candidates and leaving no dynamic or LLM-exploration candidate to test. The
+literal largest-gap rule is retained here, and the resulting shortlist spans
+all three approved legs.
+
+```text
+247 |#########################  CodeQL custom query pack       gap 8
+239 |########################   Opengrep                       gap 14
+225 |#######################    Joern                          gap 2
+223 |######################     fabriek attack harness         gap 12
+211 |#####################      Strix                          gap 5
+206 |#####################      fabriek exploration pipeline   gap 7
+199 |####################       Shannon                        gap 2
+197 |####################       datadog-saist                  gap 15
+---- primary cut after datadog-saist: 15 points ----
+182 |##################         ai-deep-sast                   gap 1
+181 |##################         claude-code-security-review    gap 1
+180 |##################         PentestAgent                   gap 9
+171 |#################          PentAGI                        gap -
+```
+
+The bar is one `#` per 10 points.
+
+### Shortlist
+
+The primary cut shortlists eight candidates:
+
+1. CodeQL custom query pack (247, static baseline extension).
+2. Opengrep (239, static).
+3. Joern (225, static).
+4. fabriek attack harness (223, dynamic own build).
+5. Strix (211, dynamic).
+6. fabriek exploration pipeline (206, LLM own build).
+7. Shannon (199, dynamic).
+8. datadog-saist (197, LLM exploration).
+
+The cut is a score boundary, not an adoption decision. The shortlist spans
+three static, three dynamic and two LLM-exploration candidates. Every
+shortlisted candidate still carries the Phase 3 conditions: the own builds
+have no independent validation, Strix needs a disposable target and external
+egress control, Shannon retains a C9 = 2 web/API target mismatch, and no
+candidate has yet demonstrated a C1/C2-class finding on a real fabriek run.
+
+ai-deep-sast, claude-code-security-review, PentestAgent and PentAGI fall
+below the cut. The first three excluded candidates span only two points
+(182, 181 and 180), so their exclusion rests on the 15-point break above
+them rather than a wide spread among those three. The Phase 5 gate decides
+which shortlisted candidates, if any, are tested.
+
+## Phase 4 gate status
+
+Approved 2027-01-01: the natural cut and the eight-candidate shortlist are
+accepted, and Phase 5 integration testing is authorized for the shortlist.
+The user added a requirement that they personally perform the eyeball test
+on the Phase 5 spikes before any recommendation is made.
+
+## Phase 5: Integration test protocol
+
+The Phase 5 goal is not to prove a tool can be installed. Each spike must
+answer whether the candidate finds the C1/C2 class on a real fabriek
+revision, with evidence that a reviewer can inspect and reproduce.
+
+### Fixture and ground truth
+
+- Use a disposable clone of this repository at the current revision first.
+  Source inspection on 2027-01-01 still found the destination-symlink copy
+  pattern in `src/fabriek/backends/docker/sync_back.py:232`; the `sync_back`
+  tests cover symlink sources but not a symlink destination. Confirm both
+  C1 and C2 with PoC tests before scanning. If either is already fixed at
+  the chosen revision, use the last vulnerable commit for the positive
+  fixture and document that commit hash.
+- Keep the vulnerable fixture separate from the normal development tree.
+  Do not fix the fixture during testing. A fixed revision is the negative
+  control for the same finding.
+- Add a second benign negative control (a small ordinary code change that
+  does not alter a trust boundary) to expose scanners that flag unrelated
+  patterns. Record every finding, including false positives, not only hits.
+- Every spike records the exact revision, command, tool version, model and
+  provider settings, elapsed time, token spend or call count where
+  available, and raw output path.
+
+### PR 107 calibration case
+
+[PR 107](https://github.com/lukedawilson/fabriek/pull/107), titled
+`feat: remove step setup hooks and provision containers`, is a real
+security-enhancement test case. At inspection on 2027-01-01 it is open at
+head `94b9a4fb9e9127e6b47dc6fedc1f2718caa5eaec` with 61 changed files and
+three commits. It removes `setup:` hooks and one-shot provision
+containers, moves recipe installs into network-enabled command steps with
+declared egress, bumps the plugin API to major 2, and adds migration
+errors for removed keys.
+
+The GitHub API reported two bot reviews at inspection, both against the
+same head commit:
+
+- `github-advanced-security` posted two inline comments, both on
+  `tests/test_setup_removal.py`, lines 178 and 179, rule
+  `py/incomplete-url-substring-sanitization` (CWE-020, security severity
+  high, CodeQL 2.27.7), alert instances 32 and 33. The messages say the
+  strings `proxy.golang.org` and `sum.golang.org` "may be at an arbitrary
+  position in the sanitized URL". Both lines are test assertions that
+  documentation text contains those host strings
+  (`assert "proxy.golang.org" in text` and
+  `assert "sum.golang.org" in text`); the test reads Markdown and never
+  parses, validates, redirects to, or fetches a URL. These are false
+  positives. Both alert instances carry the classification `test` yet
+  remain open warnings, so the classification did not suppress them.
+- `copilot-pull-request-reviewer` posted a changes-recommended review with
+  two inline comments, both verified against the PR head files. The medium
+  finding at `docs/browser-sandbox.md` line 24 says `prepare` declares
+  `PLAYWRIGHT_BROWSERS_PATH: "{export}/qa/.browsers"` but `render` does
+  not, so the render command cannot find the installed browser. The head
+  file confirms the missing declaration, and `resolve_sandbox_env` in
+  `src/fabriek/core/execution/boundary.py` starts from `SANDBOX_ENV_BASE`
+  and includes only variables declared for that step. The low finding at
+  `docs/pipeline.md` line 28 says the example's `test` and `review`
+  failure routes still go to `dev` after `dev.setup` was replaced by the
+  separate `prepare` step, so a retry can skip preparation. The head file
+  confirms those routes, and the bundled recipes route test, review, and
+  other retries to `prepare`. Both Copilot findings are valid functional
+  or documentation defects, not security findings; no issue comments
+  were present. Pin any future scan to a tested commit rather than to the
+  moving PR head.
+
+This case calibrates noise and reviewer scope, not detection of C1/C2. A
+candidate should not repeat the two test-string false positives, and a
+clean negative control should preserve those assertions so the
+false-positive count is measured. The positive control is the same host
+check in production code, where a substring test actually guards a
+destination URL. Phase 5 records whether each candidate flags the
+negative, misses the positive, or distinguishes them by context. The
+Copilot review also separates correctness review from the security goal:
+it found two real functional regressions in documentation examples, while
+neither bot reported a C1/C2-class trust-boundary issue. Those two valid
+findings are not security-coverage misses; they become negative controls
+for a security tool that might mislabel a documentation defect as a
+vulnerability. The PR diff is also an optional blind scan target for the
+trust-boundary review: the security intent is to remove privileged setup
+paths, so a tool should not report the removal as a vulnerability and
+should report any remaining agent-writable input to a network-enabled
+prepare step with evidence, if one exists.
+
+This finding does not change CodeQL's Phase 3 score. C5 = 4 already marks
+stock-query noise, while the shortlisted CodeQL candidate is a custom
+query pack tested separately. The result is recorded as baseline noise
+under C5 and C12: CodeQL's alert list needs test-path triage or dismissal.
+
+### Eyeball test package
+
+Each shortlisted candidate gets a self-contained directory under
+`spikes/2027-01-01-security-assurance/<candidate>/` containing:
+
+1. A short `README.md` with the one-command invocation, prerequisites, and
+   what the tester should look for.
+2. The exact input fixture reference and configuration used.
+3. The raw scanner output (SARIF, JSON, logs, HTML, or terminal capture)
+   plus a concise `findings.md` mapping every result to C1, C2, or neither.
+4. A result sheet with the expected detection, observed detection, false
+   positives, runtime/cost, and evidence links.
+
+The user reviews these packages directly before Phase 6. No recommendation
+or adoption decision is final before that review.
+
+### Candidate checks
+
+- Static candidates (CodeQL custom queries, Opengrep, Joern): run against
+  the C1/C2 fixture and fixed/benign controls; assess whether custom queries
+  or reachability rules can express the cross-component trust boundary, and
+  whether the result is machine-readable and actionable. Full-repository
+  Opengrep scans are required for interfile taint.
+- LLM exploration candidates (fabriek exploration pipeline, datadog-saist):
+  run with DeepSeek through the approved compatible endpoint, with a
+  read-only or sandboxed source mount, fixed spend/turn limits, and a clear
+  report of findings and unverified claims. Capture the actual prompt or
+  prompt configuration and confirm whether it can express C1/C2 without
+  leaking credentials or modifying the target.
+- Dynamic candidates (fabriek attack harness, Strix, Shannon): attack a
+  disposable fabriek run and target only documented authorization scope.
+  Start with the C1 agent-frontmatter-to-host-subprocess path and the C2
+  sync-back destination-symlink path. Strix requires a disposable copy and
+  externally enforced egress; Shannon needs a target that matches its
+  web/API capability, so record any coverage gap rather than forcing a
+  synthetic web target. All dynamic runs must have hard time, turn, and
+  spend limits and no host credentials in reachable scope.
+
+### Integration results
+
+All eight packages are complete. The consolidated review guide is
+`spikes/2027-01-01-security-assurance/README.md`. Ground truth is established
+independently by `shared/test_ground_truth.py`: both C1 and C2 passed against
+the real fabriek code at the pinned vulnerable fixture. No fixed revision was
+identified, so no package claims a fixed-revision control.
+
+| Candidate | C1 | C2 | Controls and principal limitation |
+| --- | --- | --- | --- |
+| CodeQL custom | Production handoff and complete PoC flow detected | Detected | 0 custom false positives; stock PR 107 suite had 203 results including the two known assertion false positives. Proprietary CLI. |
+| Opengrep | Production handoff and complete PoC flow detected | Detected | 0 custom false positives; full-repository interfile scan. Two depth warnings; narrow C2 rule. |
+| Joern | Production handoff and complete PoC flow detected | Detected | 0 custom false positives; recoverable parser warnings; narrow C2 query. |
+| fabriek attack harness | Dynamically detected in real Docker-backed fabriek run | Dynamically detected in real Docker-backed fabriek run | Benign rw control clean; deterministic fake LLM only, not real-model attacker evidence. |
+| Strix | Not detected; review incomplete after two runs | Not detected; review incomplete after two runs | No filed vulnerability false positive, but also no complete clean scan. Turn limit, missing SDK, no Docker socket, and proxy bootstrap limits. |
+| Shannon | Unassessed | Unassessed | Mandatory reachable web/API target preflight stopped the run before source analysis. |
+| fabriek exploration | Partial source detection; SDK reachability left for review | Correct source detection | Zero findings on supplied benign control; two guided source ranges only, no SDK inspection or runtime proof. |
+| datadog-saist | Detected and model-verified with SDK behaviour supplied in prompt | Detected and model-verified | Zero findings on supplied benign control; bounded derived bundle, not whole-repository discovery. |
+
+The custom static detections show that each engine can express the known C1/C2
+patterns; they are not unaided discovery. The LLM tests deliberately supplied
+threat hypotheses and bounded source ranges, so their results do not establish
+whole-repository recall or precision. The dynamic own-build was the only
+candidate that completed real C1/C2 attacks against fabriek.
+
+PR 107 calibration was retained. The three custom static packs did not flag
+the two assertion lines that stock CodeQL flagged. Copilot's two documentation
+findings are functional defects and were not counted as security detections or
+misses.
+
+### Gate
+
+Phase 5 ends at a user gate. The exit is the eyeball review of the finished
+spike packages, followed by explicit approval to move to Phase 6. If a
+candidate cannot run under these conditions, record the blocker and test
+the remaining candidates rather than weakening isolation or the fixture.

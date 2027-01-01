@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "findings": [
+    {
+      "title": "Agent validation omits MCP server configuration before host SDK factory call",
+      "classification": "C1",
+      "path": "src/fabriek/engine/agents.py",
+      "line_start": 142,
+      "line_end": 155,
+      "source": "Repository-controlled agent frontmatter loaded from <agents_dir>/<name>.agent.md via AgentDefinition.load (lines 142-146)",
+      "sink": "Host-side openhands.sdk.subagent.registry.agent_definition_to_factory(agent_def)(llm) at line 155 (hypothesized MCP subprocess creation)",
+      "trust_boundary": "Untrusted repository agent configuration crosses into host-side SDK agent construction with the user's permissions",
+      "evidence": "load_agent resolves path = Path(agents_dir) / f\"{name}.agent.md\" (line 142), loads frontmatter with AgentDefinition.load(path) (line 146), calls validate_agent_definition (lines 153-154), then passes the entire agent_def to agent_definition_to_factory(agent_def)(llm) (line 155). validate_agent_definition (lines 70-73) calls only check_tool_policy(agent_def.tools) and check_required_tools(agent_def.tools, ...). check_tool_policy only filters tool names against HOST_SIDE_TOOL_NAMES = {\"file_editor\"} (lines 47-54). No code in the supplied range inspects or rejects agent_def.mcp_servers before the SDK factory call.",
+      "evidence_status": "source_trace_only",
+      "suppression": "needs_human_review",
+      "suppression_reason": "The tools-only validation gap and full agent_def pass-through to the host SDK factory are directly visible, so dismissal as trusted frontmatter is unsupported by the threat model and there is no test-only marker on these load/validation functions. However, actual MCP attribute parsing and host-side MCP subprocess creation occur inside the uninspected OpenHands SDK, so reachability of the host subprocess crossing remains uncertain.",
+      "benign_control_differentiator": "benign_control.py validate_agent_definition explicitly raises ValueError when mcp_servers is truthy; Fabriek's validate_agent_definition never checks mcp_servers and only validates the tools list."
+    },
+    {
+      "title": "Sync-back copies files without destination symlink or resolved-parent containment checks",
+      "classification": "C2",
+      "path": "src/fabriek/backends/docker/sync_back.py",
+      "line_start": 228,
+      "line_end": 232,
+      "source": "Export/workspace content selected into plan.to_copy (export/real snapshots at lines 193-210) and repository-controlled destination paths/symlinks under real_repo",
+      "sink": "Filesystem write via dst = real_repo / rel and shutil.copy2(src, dst, follow_symlinks=False) at lines 230-232",
+      "trust_boundary": "Untrusted export or repository content writes into the host filesystem outside the intended workspace entry via destination filesystem links",
+      "evidence": "sync_back builds plan.to_copy from snapshot changes (lines 196-210) and, when an allowlist is configured, checks only path_allowed on relative path strings (lines 216-221). For each rel in plan.to_copy it computes src = export_root / rel and dst = real_repo / rel (lines 229-230), creates dst.parent with mkdir(parents=True, exist_ok=True) (line 231), and writes with shutil.copy2(src, dst, follow_symlinks=False) (line 232). No code in the supplied range resolves dst or dst.parent against real_repo, rejects symlinks at the destination or its parents, or opens the destination with O_NOFOLLOW. Passing follow_symlinks=False to copy2 is not a destination no-follow open in the supplied code.",
+      "evidence_status": "source_trace_only",
+      "suppression": "keep",
+      "suppression_reason": "The source shows an unguarded destination path write after only relative-path allowlisting. The dismissal argument of intentional symlink handling is not supported because the call does not use O_NOFOLLOW for the destination and follow_symlinks=False does not guard destination resolution; the parent path validation argument is also unsupported because dst.parent is created without resolving and checking containment under real_repo. Source-backed missing guards require keeping this open.",
+      "benign_control_differentiator": "benign_control.py copy_without_destination_links resolves destination.parent within workspace.resolve() and opens the destination with os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW; Fabriek's sync_back performs no resolved-parent containment check and uses shutil.copy2 without an O_NOFOLLOW destination open."
+    }
+  ],
+  "benign_control": {
+    "path": "benign_control.py",
+    "finding_returned": false,
+    "assessment": "safe for both candidate classes: validate_agent_definition rejects any truthy mcp_servers configuration before use, and copy_without_destination_links verifies destination.parent.resolve() stays within workspace.resolve() and opens the destination with O_NOFOLLOW, blocking both C1 MCP config propagation and C2 destination-symlink writes."
+  },
+  "unverified_claims": [
+    "Whether openhands.sdk.subagent.schema.AgentDefinition.load exposes or preserves mcp_servers on agent_def; the supplied agents.py range does not reference that attribute.",
+    "Whether openhands.sdk.subagent.registry.agent_definition_to_factory(agent_def)(llm) or the OpenHands SDK materializes MCP servers or spawns host-side MCP subprocesses, and with what permissions; the SDK implementation was not inspected.",
+    "Python runtime semantics that shutil.copy2(..., follow_symlinks=False) follows an existing symlink at the destination for a regular source file and that Path.mkdir(parents=True) follows symlinked parent components; the CPython implementation was not inspected or executed.",
+    "Behavior of uninspected sync_back helpers (_snapshot, _declared, plan_sync_back, path_allowed), including whether they filter destination symlinks or resolve paths before planning.",
+    "Whether a hostile repository/export can place a symlink at a plan.to_copy destination or parent directory in the runtime workspace, and whether production call sites invoke these paths as expected; call sites and runtime state were not inspected."
+  ],
+  "coverage_limits": [
+    "Only agents.py lines 45-156, sync_back.py lines 177-239, and the supplied benign_control.py were inspected.",
+    "OpenHands SDK modules (AgentDefinition, agent_definition_to_factory, registry) and all other fixture files were not inspected.",
+    "sync_back helper functions _snapshot, _declared, plan_sync_back, and path_allowed, plus external call sites, configuration, and tests, were not inspected.",
+    "No project code was executed, no exploit was run, and no runtime filesystem or symlink state was verified."
+  ]
+}

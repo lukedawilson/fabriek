@@ -1,0 +1,22 @@
+Running queries.
+Resolving data extensions.
+Finished resolving data extensions.
+Merging data extensions.
+Finished merging data extensions.
+Compiling query plan for /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/codeql-custom/SyncBackDestinationSymlink.ql.
+[1/3] Found in cache: /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/codeql-custom/SyncBackDestinationSymlink.ql.
+Compiling query plan for /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/codeql-custom/LoadedAgentToMcpTools.ql.
+[2/3] Found in cache: /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/codeql-custom/LoadedAgentToMcpTools.ql.
+Compiling query plan for /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/codeql-custom/AgentDefinitionToFactory.ql.
+[3/3] Found in cache: /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/codeql-custom/AgentDefinitionToFactory.ql.
+Starting evaluation of fabriek-security-spike/host-boundary/LoadedAgentToMcpTools.ql.
+Starting evaluation of fabriek-security-spike/host-boundary/AgentDefinitionToFactory.ql.
+Starting evaluation of fabriek-security-spike/host-boundary/SyncBackDestinationSymlink.ql.
+[1/3 eval 2.5s] Evaluation done; writing results to fabriek-security-spike/host-boundary/SyncBackDestinationSymlink.bqrs.
+[2/3 eval 3s] Evaluation done; writing results to fabriek-security-spike/host-boundary/LoadedAgentToMcpTools.bqrs.
+[3/3 eval 3.3s] Evaluation done; writing results to fabriek-security-spike/host-boundary/AgentDefinitionToFactory.bqrs.
+Shutting down query evaluator.
+Interpreting results.
+real 8.12
+user 23.51
+sys 2.36

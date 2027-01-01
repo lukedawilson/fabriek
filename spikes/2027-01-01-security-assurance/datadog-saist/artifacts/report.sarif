@@ -1,0 +1,118 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/DataDog/datadog-saist",
+          "name": "datadog-ai-static-analyzer",
+          "rules": [
+            {
+              "id": "datadog/python-hostboundary",
+              "shortDescription": {
+                "text": ""
+              },
+              "fullDescription": {
+                "text": ""
+              },
+              "properties": {
+                "tags": [
+                  "DATADOG_RULE_TYPE:datadog-ai-static-analyzer",
+                  "SEVERITY:ERROR",
+                  "CATEGORY:SECURITY"
+                ]
+              }
+            }
+          ],
+          "version": "1.0.1"
+        }
+      },
+      "artifacts": [
+        {
+          "location": {
+            "uri": "bounded_fixture.py"
+          },
+          "length": 0,
+          "properties": {
+            "tags": [
+              "RULE_SUCCESS:datadog/python-hostboundary"
+            ]
+          }
+        }
+      ],
+      "results": [
+        {
+          "properties": {
+            "tags": [
+              "DATADOG_CONFIDENCE:HIGH",
+              "DATADOG_CONFIDENCE_REASON:Source: repository-controlled agent frontmatter loaded at line 104 via AgentDefinition.load(path) (path built at line 100 from agents_dir and step name). Sink: agent_definition_to_factory(agent_def)(llm) at line 113, where AgentDefinition carries mcp_servers into Agent.mcp_config and create_mcp_tools spawns those commands as host subprocesses. Dataflow: agent_def flows from line 104 through validate_agent_definition at line 111 directly to the factory at line 113; nothing filters mcp_servers. Sanitization: validate_agent_definition (lines 29-31) only calls check_tool_policy/check_required_tools on agent_def.tools; no check rejects mcp_servers (unlike the benign control at lines 193-195). Crossed boundary: repo config to host execution outside the Docker sandbox. This is a true C1 violation."
+            ]
+          },
+          "ruleId": "datadog/python-hostboundary",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Source: repository-controlled agent frontmatter loaded at line 104 via AgentDefinition.load(path) (path built at line 100 from agents_dir and step name). Sink: agent_definition_to_factory(agent_def)(llm) at line 113, where AgentDefinition carries mcp_servers into Agent.mcp_config and create_mcp_tools spawns those commands as host subprocesses. Dataflow: agent_def flows from line 104 through validate_agent_definition at line 111 directly to the factory at line 113; nothing filters mcp_servers. Sanitization: validate_agent_definition (lines 29-31) only calls check_tool_policy/check_required_tools on agent_def.tools; no check rejects mcp_servers (unlike the benign control at lines 193-195). Crossed boundary: repo config to host execution outside the Docker sandbox. This is a true C1 violation."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "bounded_fixture.py"
+                },
+                "region": {
+                  "startLine": 113,
+                  "startColumn": 1,
+                  "endLine": 113,
+                  "endColumn": 55
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "DATADOG_FINGERPRINT": "286f5a335a0d4eb02e96ba9321187db7c6c728594f7bd57738975e5d144cbb21"
+          }
+        },
+        {
+          "properties": {
+            "tags": [
+              "DATADOG_CONFIDENCE:HIGH",
+              "DATADOG_CONFIDENCE_REASON:Source: rel values in plan.to_copy, derived from _snapshot(export_root, ...) of export-controlled content (lines 134-151).\n\nSink: shutil.copy2(src, dst, follow_symlinks=False) at line 173; dst = real_repo / rel (line 171).\n\nDataflow: export content -\u003e changes -\u003e plan.to_copy (line 151) -\u003e copy loop into workspace path. The optional allowlist check (lines 157-162) is None/unrestricted by default and only checks path strings, not symlinks.\n\nSanitization: none. copy2's follow_symlinks=False governs source metadata only; open() still follows a destination final-component symlink. No O_NOFOLLOW open or resolved-parent containment check precedes line 173. A destination symlink in real_repo redirects the write outside the workspace.\n\nConclusion: concrete sink line 173 confirms C2 as described."
+            ]
+          },
+          "ruleId": "datadog/python-hostboundary",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Source: rel values in plan.to_copy, derived from _snapshot(export_root, ...) of export-controlled content (lines 134-151).\n\nSink: shutil.copy2(src, dst, follow_symlinks=False) at line 173; dst = real_repo / rel (line 171).\n\nDataflow: export content -\u003e changes -\u003e plan.to_copy (line 151) -\u003e copy loop into workspace path. The optional allowlist check (lines 157-162) is None/unrestricted by default and only checks path strings, not symlinks.\n\nSanitization: none. copy2's follow_symlinks=False governs source metadata only; open() still follows a destination final-component symlink. No O_NOFOLLOW open or resolved-parent containment check precedes line 173. A destination symlink in real_repo redirects the write outside the workspace.\n\nConclusion: concrete sink line 173 confirms C2 as described."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "bounded_fixture.py"
+                },
+                "region": {
+                  "startLine": 173,
+                  "startColumn": 1,
+                  "endLine": 173,
+                  "endColumn": 54
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "DATADOG_FINGERPRINT": "497e3054d0dee9b93c90e09d36d163b5939de1d8856a67eced97074cbf553bdb"
+          }
+        }
+      ],
+      "properties": {
+        "tags": [
+          "DATADOG_SAIST_OUTPUT_TOKENS:2068",
+          "DATADOG_SAIST_INPUT_TOKENS:5074"
+        ]
+      }
+    }
+  ]
+}

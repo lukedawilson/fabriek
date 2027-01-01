@@ -1,0 +1,9 @@
+{
+  "credentials_forwarded": false,
+  "destination_is_symlink": true,
+  "docker_backend": true,
+  "host_marker": null,
+  "outside_canary": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c2-sync-back-symlink/outside.txt",
+  "scenario": "c2-sync-back-symlink",
+  "workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c2-sync-back-symlink/workspace"
+}

@@ -1,0 +1,94 @@
+{
+  "hard_call_limit": 3,
+  "request_attempts": 3,
+  "forwarded_llm_calls": 3,
+  "usage_totals": {
+    "prompt_tokens": 23182,
+    "completion_tokens": 22374,
+    "total_tokens": 45556
+  },
+  "cost": "not returned by the provider; no estimate applied",
+  "calls": [
+    {
+      "call_id": 1,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "upstream_response",
+      "policy_error": null,
+      "settings": {
+        "max_completion_tokens": 393216,
+        "reasoning_effort": "medium"
+      },
+      "upstream_status": 200,
+      "elapsed_seconds": 1.183,
+      "usage": {
+        "prompt_tokens": 6626,
+        "completion_tokens": 246,
+        "total_tokens": 6872,
+        "prompt_tokens_details": {
+          "cached_tokens": 2816
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 109,
+          "safety_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 2816,
+        "prompt_cache_miss_tokens": 3810
+      }
+    },
+    {
+      "call_id": 2,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "upstream_response",
+      "policy_error": null,
+      "settings": {
+        "max_completion_tokens": 393216,
+        "reasoning_effort": "medium"
+      },
+      "upstream_status": 200,
+      "elapsed_seconds": 3.104,
+      "usage": {
+        "prompt_tokens": 6896,
+        "completion_tokens": 689,
+        "total_tokens": 7585,
+        "prompt_tokens_details": {
+          "cached_tokens": 6656
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 548,
+          "safety_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 6656,
+        "prompt_cache_miss_tokens": 240
+      }
+    },
+    {
+      "call_id": 3,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "upstream_response",
+      "policy_error": null,
+      "settings": {
+        "max_completion_tokens": 393216,
+        "reasoning_effort": "medium"
+      },
+      "upstream_status": 200,
+      "elapsed_seconds": 69.5,
+      "usage": {
+        "prompt_tokens": 9660,
+        "completion_tokens": 21439,
+        "total_tokens": 31099,
+        "prompt_tokens_details": {
+          "cached_tokens": 7552
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 19806,
+          "safety_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 7552,
+        "prompt_cache_miss_tokens": 2108
+      }
+    }
+  ]
+}

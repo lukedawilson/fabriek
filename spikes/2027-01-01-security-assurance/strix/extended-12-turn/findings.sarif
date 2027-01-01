@@ -1,0 +1,228 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Strix",
+          "informationUri": "https://strix.ai",
+          "rules": [
+            {
+              "id": "strix-coverage/repo-pipeline-controlled-command-steps-reaching-host-subprocess-when-sandbox-is-none",
+              "name": "Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None",
+              "shortDescription": {
+                "text": "Coverage: Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None"
+              },
+              "fullDescription": {
+                "text": "Coverage of Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None across the assessed attack surface.",
+                "markdown": "Coverage of Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/unsafe-yaml-deserialization-argv-injection-from-fanout-manifest",
+              "name": "Unsafe YAML deserialization / argv injection from fanout manifest",
+              "shortDescription": {
+                "text": "Coverage: Unsafe YAML deserialization / argv injection from fanout manifest"
+              },
+              "fullDescription": {
+                "text": "Coverage of Unsafe YAML deserialization / argv injection from fanout manifest across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Unsafe YAML deserialization / argv injection from fanout manifest across the assessed attack surface.",
+                "markdown": "Coverage of Unsafe YAML deserialization / argv injection from fanout manifest across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/repo-hooks-or-argument-injection-in-host-git-process-creation",
+              "name": "Repo hooks or argument injection in host git process creation",
+              "shortDescription": {
+                "text": "Coverage: Repo hooks or argument injection in host git process creation"
+              },
+              "fullDescription": {
+                "text": "Coverage of Repo hooks or argument injection in host git process creation across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Repo hooks or argument injection in host git process creation across the assessed attack surface.",
+                "markdown": "Coverage of Repo hooks or argument injection in host git process creation across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/repo-controlled-pipeline-profile-driving-shell-true-host-commands-in-doctor",
+              "name": "Repo-controlled pipeline profile driving shell=True host commands in doctor",
+              "shortDescription": {
+                "text": "Coverage: Repo-controlled pipeline profile driving shell=True host commands in doctor"
+              },
+              "fullDescription": {
+                "text": "Coverage of Repo-controlled pipeline profile driving shell=True host commands in doctor across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Repo-controlled pipeline profile driving shell=True host commands in doctor across the assessed attack surface.",
+                "markdown": "Coverage of Repo-controlled pipeline profile driving shell=True host commands in doctor across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            }
+          ],
+          "version": "1.8.1"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "strix-coverage/repo-pipeline-controlled-command-steps-reaching-host-subprocess-when-sandbox-is-none",
+          "ruleIndex": 0,
+          "kind": "open",
+          "level": "none",
+          "message": {
+            "text": "Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None \u2014 Requires further review: src/fabriek/engine/stages.py (_run_command/run_command_step host fallback)\n\n_run_command (stages.py:445-506) falls back to host subprocess.Popen/shell=True when sandbox is None; Runtime.sandbox defaults to None (stages.py:134) and graph.py:401 constructs Runtime without an explicit sandbox argument (assignment may happen later in graph.py:342-401, not verified within turn budget)."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/engine/stages.py (_run_command/run_command_step host fallback)"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "needs_follow_up",
+              "risk_area": "Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None",
+              "surface": "src/fabriek/engine/stages.py (_run_command/run_command_step host fallback)",
+              "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/unsafe-yaml-deserialization-argv-injection-from-fanout-manifest",
+          "ruleIndex": 1,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Unsafe YAML deserialization / argv injection from fanout manifest \u2014 Ruled out: src/fabriek/engine/repo_fanout.py manifest loading\n\nload_manifest (repo_fanout.py:235) uses _UniqueKeyLoader(yaml.SafeLoader) so no arbitrary object construction; repo path and pipeline containment validated at :271; child argv is built from sys.executable -P -m fabriek with validated relative pipeline path (build_child_argv :282-290)."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/engine/repo_fanout.py manifest loading"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Unsafe YAML deserialization / argv injection from fanout manifest",
+              "surface": "src/fabriek/engine/repo_fanout.py manifest loading",
+              "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/repo-hooks-or-argument-injection-in-host-git-process-creation",
+          "ruleIndex": 2,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Repo hooks or argument injection in host git process creation \u2014 Ruled out: src/fabriek/engine/actions.py commit/_git/pid actions\n\n_git (:19-27) runs git via shutil.which argv-style shell=False with child_env(); commit pins -c core.hooksPath=<~/.fabriek/state/hooks> (actions.py:207-239), and lsof/ps/kill tokens are validated with is_pid_token (:96, :110-149). Residual git config/filter drivers in .git/config not attacker-controllable via synced repo content."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/engine/actions.py commit/_git/pid actions"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Repo hooks or argument injection in host git process creation",
+              "surface": "src/fabriek/engine/actions.py commit/_git/pid actions",
+              "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/repo-controlled-pipeline-profile-driving-shell-true-host-commands-in-doctor",
+          "ruleIndex": 3,
+          "kind": "open",
+          "level": "none",
+          "message": {
+            "text": "Repo-controlled pipeline profile driving shell=True host commands in doctor \u2014 Requires further review: src/fabriek/engine/onboarding/checks.py and config.py profile handling\n\nPipelineConfig accepts a repo-controlled `profile:` ref resolved relative to pipeline dir (config.py:1007-1023); profile.doctor_checks commands execute through HostProbes.command_ok/run_fix with shell=True (checks.py:99-101,149-150,330-341). Full reachability via doctor command and profile file location constraints not verified within turn budget."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/engine/onboarding/checks.py and config.py profile handling"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "needs_follow_up",
+              "risk_area": "Repo-controlled pipeline profile driving shell=True host commands in doctor",
+              "surface": "src/fabriek/engine/onboarding/checks.py and config.py profile handling",
+              "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+              "source": "agent_reported"
+            }
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": false,
+          "toolExecutionNotifications": [
+            {
+              "level": "warning",
+              "message": {
+                "text": "2 agent(s) did not finish cleanly (Agent Loading & Extension Boundary Specialist, Sync-Back & Workspace Boundary Specialist); any surface they held is under-covered."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

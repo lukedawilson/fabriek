@@ -1,0 +1,4 @@
+STRIX_CLEANUP
+containers_before_network_removal={}
+removed_network=strix-spike-20270101-isolated
+remaining_containers=none

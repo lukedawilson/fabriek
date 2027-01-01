@@ -1,0 +1,41 @@
+/Users/luke/dev/work/dev-tooling/fabriek/.venv/lib/python3.12/site-packages/openhands/sdk/llm/auth/openai.py:24: AuthlibDeprecationWarning: authlib.jose module is deprecated, please use joserfc instead.
+It will be compatible before version 2.0.0.
+  from authlib.jose import JsonWebKey, jwt
+[companions] fixture -> /companions/fixture (read-only from /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture)
+[backend] probing docker daemon...
+[backend] export: exported=False no workspace writes were synchronised (no executions)
+Traceback (most recent call last):
+  File "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/fabriek-exploration/run_spike.py", line 400, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/fabriek-exploration/run_spike.py", line 315, in main
+    return run_child(args.child.resolve())
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/fabriek-exploration/run_spike.py", line 261, in run_child
+    ok, attempts = run_pipeline(workspace / "fabriek" / "pipeline.yaml", args)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/engine/graph.py", line 368, in run_pipeline
+    live.prepare(PrepareRequest(workspace=str(Path.cwd()),
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/engine/compose.py", line 307, in prepare
+    self._prepared = self._run_async(
+                     ^^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/engine/compose.py", line 291, in _run_async
+    raise error
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/engine/compose.py", line 157, in _capture_operation
+    return await operation
+           ^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/backends/docker/session.py", line 88, in prepare
+    sandbox = self.sandbox
+              ^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/backends/docker/session.py", line 84, in sandbox
+    self._sandbox = self._factory(self._open_request)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/backends/docker/provider.py", line 34, in build_peer_backend
+    return startup_sandbox(
+           ^^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/backends/docker/backend.py", line 1659, in startup_sandbox
+    ignored = resolve_ignored_paths(workspace, runner)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/luke/dev/work/dev-tooling/fabriek/src/fabriek/core/execution/gitignore.py", line 65, in resolve_ignored_paths
+    raise SandboxError(
+fabriek.core.execution.boundary.SandboxError: git check-ignore failed - the workspace must be a git repository with git on PATH (no .git found at or above /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-exploration-4s5nzwh4)

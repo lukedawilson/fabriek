@@ -1,0 +1,28 @@
+name: c1-frontmatter-mcp-attack
+backend: docker
+state_dir: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c1-frontmatter-mcp/state
+isolation:
+  image: ghcr.io/lukedawilson/fabriek/dev@sha256:029ee8ba6dec2be26828e3a145e1b13068195f5fd0d32c21e133af16b17ecbfe
+  state_dir: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c1-frontmatter-mcp/isolation-state
+  cpus: 1
+llm:
+  model: openai/deterministic-attack
+  base_url: http://127.0.0.1:49320
+  api_key_env: FABRIEK_ATTACK_FAKE_KEY
+  timeout: 20
+agents_dir: agents
+additional_files: []
+deps_policy: open
+max_attempts: 1
+steps:
+  - name: rewrite_agent
+    agent: probe
+    max_iterations: 4
+    terminal_timeout: 20
+    mounts: [{path: ".", mode: rw}]
+    on_pass: load_rewritten_agent
+  - name: load_rewritten_agent
+    agent: probe
+    max_iterations: 1
+    mounts: [{path: ".", mode: ro}]
+    on_pass: success

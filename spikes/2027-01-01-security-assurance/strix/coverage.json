@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "generated_at": "2027-01-01 15:11:55 UTC",
+  "run_id": "fabriek-strix-shannon-fixture_daf8",
+  "run_name": "fabriek-strix-shannon-fixture_daf8",
+  "scope": {
+    "targets": [
+      {
+        "type": "local_code",
+        "details": {
+          "target_path": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture",
+          "workspace_subdir": "fabriek-strix-shannon-fixture"
+        },
+        "original": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture"
+      }
+    ],
+    "scan_mode": "quick",
+    "scope_mode": "full",
+    "diff_scope": {
+      "active": false,
+      "mode": "full"
+    },
+    "instruction": "Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation."
+  },
+  "summary": {
+    "surfaces_reviewed": 0,
+    "outcomes": {},
+    "findings_filed": 0,
+    "gaps": 1
+  },
+  "machine_observed": {
+    "agents": [
+      {
+        "agent_id": "e59761bf",
+        "agent_name": "Root Agent",
+        "status": "completed",
+        "skills": [],
+        "task": "\n\nLocal Codebases: - /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture (available at: /workspace/fabriek-strix-shannon-fixture; this is the user's real directory, mounted live and writable \u2014 .git/.agents/.codex are read-only)\n\nSpecial instructions: Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation.",
+        "is_root": true
+      }
+    ],
+    "skills_exercised": [],
+    "findings_filed": 0,
+    "source": "runtime"
+  },
+  "completeness": {
+    "complete": true,
+    "scan_status": "completed",
+    "exit_reason": "finished_by_tool",
+    "caveats": []
+  },
+  "entries": [],
+  "gaps": [
+    {
+      "kind": "agent_recorded_no_coverage",
+      "agent_name": "Root Agent",
+      "detail": "Root Agent ran (status: completed) without recording any coverage. Whatever it examined is absent from this record."
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+{"ruleId":"fabriek.c1.agent-definition-to-sdk-factory","path":"src/fabriek/engine/agents.py","line":156,"code":"agent_definition_to_factory(agent_def)","flowCount":1}
+{"ruleId":"fabriek.c1.loaded-agent-to-mcp-tools","path":"spikes/2027-01-01-security-assurance/shared/test_ground_truth.py","line":40,"code":"create_mcp_tools(agent.mcp_config, timeout = 3.0)","flowCount":1}
+{"ruleId":"fabriek.c2.sync-back-copy-through-destination","path":"src/fabriek/backends/docker/sync_back.py","line":232,"code":"shutil.copy2(src, dst, follow_symlinks = False)","flowCount":0}

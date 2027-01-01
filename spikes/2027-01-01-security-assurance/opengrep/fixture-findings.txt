@@ -1,0 +1,31 @@
+/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/spikes/2027-01-01-security-
+assurance/shared/test_ground_truth.py
+
+  error  fabriek.c1.loaded-agent-to-mcp-tools
+  A file-backed agent reaches SDK MCP tool creation, which starts configured host subprocesses.
+
+    40: client = create_mcp_tools(agent.mcp_config, timeout=3.0)
+
+  from: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-
+        fixture/spikes/2027-01-01-security-assurance/shared/test_ground_truth.py
+    35: load_agent( agents, "probe", LLM(model="openai/test-model", api_key="sk-test"))
+
+/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-
+fixture/src/fabriek/backends/docker/sync_back.py
+
+  error  fabriek.c2.sync-back-copy-through-destination
+  Sync-back copies into a host destination without rejecting a destination symlink.
+
+   232: shutil.copy2(src, dst, follow_symlinks=False)
+
+/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-fixture/src/fabriek/engine/agents.py
+
+  warn  fabriek.c1.agent-definition-to-sdk-factory
+  A file-loaded AgentDefinition reaches the SDK agent factory without an MCP policy check.
+
+   156: return agent_definition_to_factory(agent_def)(llm)
+
+  from: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-security-
+        fixture/src/fabriek/engine/agents.py
+   147: AgentDefinition.load(path)
+

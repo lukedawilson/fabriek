@@ -1,0 +1,8 @@
+strix:
+strix 1.8.1
+sandbox:
+["ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719"]
+target:
+6acc529cd80881b5b0e782921d4a73d97f2dc6a1
+docker:
+29.10.2

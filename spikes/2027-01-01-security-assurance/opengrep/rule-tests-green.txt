@@ -1,0 +1,6 @@
+test_positive_and_benign_controls (test_rules.HostBoundaryRuleTest.test_positive_and_benign_controls) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.151s
+
+OK

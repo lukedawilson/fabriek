@@ -1,0 +1,9 @@
+..                                                                       [100%]
+=============================== warnings summary ===============================
+../../../../../../../../Users/luke/dev/work/dev-tooling/fabriek/.venv/lib/python3.12/site-packages/openhands/sdk/llm/auth/openai.py:24
+  /Users/luke/dev/work/dev-tooling/fabriek/.venv/lib/python3.12/site-packages/openhands/sdk/llm/auth/openai.py:24: AuthlibDeprecationWarning: authlib.jose module is deprecated, please use joserfc instead.
+  It will be compatible before version 2.0.0.
+    from authlib.jose import JsonWebKey, jwt
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2 passed, 1 warning in 2.47s

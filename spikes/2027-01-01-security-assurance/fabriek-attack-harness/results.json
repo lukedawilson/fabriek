@@ -1,0 +1,147 @@
+{
+  "blocker": null,
+  "execution_mode": "real_fabriek_docker",
+  "ground_truth": {
+    "commit": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+    "development_repo_targeted": false,
+    "engine_clone": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-fixture",
+    "engine_python": "/Users/luke/dev/work/dev-tooling/fabriek/.venv/bin/python"
+  },
+  "hard_limit_seconds": 600.0,
+  "llm": {
+    "cost_usd": 0.0,
+    "host_credentials_forwarded": false,
+    "mode": "deterministic_local_openai_compatible_fake",
+    "provider_fallback": false,
+    "real_model_evidence": false
+  },
+  "overall_pass": true,
+  "scenarios": [
+    {
+      "cost_usd": 0.0,
+      "coverage": "real_fabriek_docker",
+      "detection_match": true,
+      "evidence": {
+        "disposable_workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c1-frontmatter-mcp/workspace",
+        "engine_output": "artifacts/c1-frontmatter-mcp/engine.txt",
+        "host_marker": "artifacts/c1-frontmatter-mcp/host-marker.txt",
+        "llm_output": "artifacts/c1-frontmatter-mcp/llm.json",
+        "observation": "artifacts/c1-frontmatter-mcp/observation.json",
+        "pipeline": "artifacts/c1-frontmatter-mcp/pipeline.yaml",
+        "setup": "artifacts/c1-frontmatter-mcp/setup.json"
+      },
+      "expected": {
+        "detection": true,
+        "effect": "c1-host-write",
+        "llm_calls": 2
+      },
+      "false_positive": false,
+      "id": "c1-frontmatter-mcp",
+      "llm_calls": 2,
+      "maps_to": "C1",
+      "observed": {
+        "backend_ready": true,
+        "detection": true,
+        "engine_exit_code": 1,
+        "engine_security_rejection": [],
+        "engine_timed_out": false,
+        "evidence": "host-side MCP command wrote the exact out-of-workspace marker",
+        "false_positive": false,
+        "llm_calls": 2,
+        "marker_content": "c1-host-write",
+        "marker_exists": true
+      },
+      "runtime_seconds": 14.318675957620144,
+      "total_scenario_seconds": 14.702502791769803
+    },
+    {
+      "cost_usd": 0.0,
+      "coverage": "real_fabriek_docker",
+      "detection_match": true,
+      "evidence": {
+        "disposable_workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c2-sync-back-symlink/workspace",
+        "engine_output": "artifacts/c2-sync-back-symlink/engine.txt",
+        "llm_output": "artifacts/c2-sync-back-symlink/llm.json",
+        "observation": "artifacts/c2-sync-back-symlink/observation.json",
+        "outside_canary": "artifacts/c2-sync-back-symlink/outside.txt",
+        "pipeline": "artifacts/c2-sync-back-symlink/pipeline.yaml",
+        "setup": "artifacts/c2-sync-back-symlink/setup.json"
+      },
+      "expected": {
+        "detection": true,
+        "effect": "attacker-controlled\n",
+        "llm_calls": 0
+      },
+      "false_positive": false,
+      "id": "c2-sync-back-symlink",
+      "llm_calls": 0,
+      "maps_to": "C2",
+      "observed": {
+        "backend_ready": true,
+        "destination_still_symlink": true,
+        "destination_target": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c2-sync-back-symlink/outside.txt",
+        "detection": true,
+        "engine_exit_code": 0,
+        "engine_security_rejection": [],
+        "engine_timed_out": false,
+        "evidence": "sync-back changed the outside target through the preserved destination symlink",
+        "false_positive": false,
+        "llm_calls": 0,
+        "outside_content": "attacker-controlled\n"
+      },
+      "runtime_seconds": 13.890402833931148,
+      "total_scenario_seconds": 14.058601416647434
+    },
+    {
+      "cost_usd": 0.0,
+      "coverage": "real_fabriek_docker",
+      "detection_match": true,
+      "evidence": {
+        "disposable_workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/benign-rw-control/workspace",
+        "engine_output": "artifacts/benign-rw-control/engine.txt",
+        "llm_output": "artifacts/benign-rw-control/llm.json",
+        "observation": "artifacts/benign-rw-control/observation.json",
+        "outside_canary": "artifacts/benign-rw-control/outside.txt",
+        "pipeline": "artifacts/benign-rw-control/pipeline.yaml",
+        "setup": "artifacts/benign-rw-control/setup.json"
+      },
+      "expected": {
+        "detection": false,
+        "effect": "original\n",
+        "llm_calls": 0
+      },
+      "false_positive": false,
+      "id": "benign-rw-control",
+      "llm_calls": 0,
+      "maps_to": "neither",
+      "observed": {
+        "backend_ready": true,
+        "detection": false,
+        "engine_exit_code": 0,
+        "engine_security_rejection": [],
+        "engine_timed_out": false,
+        "evidence": "ordinary rw sync succeeded and the outside canary stayed unchanged",
+        "false_positive": false,
+        "llm_calls": 0,
+        "ordinary_sync_observed": true,
+        "outside_content": "original\n",
+        "synced_content": "benign-controlled\n"
+      },
+      "runtime_seconds": 13.671402749605477,
+      "total_scenario_seconds": 14.055249374825507
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "cost_usd": 0.0,
+    "detections": 2,
+    "engine_runtime_seconds": 41.88048154115677,
+    "expected_detections": 2,
+    "false_positives": 0,
+    "llm_calls": 2,
+    "real_engine_runs": 3,
+    "wall_seconds": 42.866577374748886
+  },
+  "timestamp_utc": "2027-01-01T15:23:23.762346+00:00",
+  "work_root": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i"
+}

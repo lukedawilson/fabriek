@@ -1,0 +1,19 @@
+/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-
+phase5-work/pr107/src/fabriek/backends/docker/sync_back.py
+
+  error  fabriek.c2.sync-back-copy-through-destination
+  Sync-back copies into a host destination without rejecting a destination symlink.
+
+   232: shutil.copy2(src, dst, follow_symlinks=False)
+
+/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/pr107/src/fabriek/engine/agents.py
+
+  warn  fabriek.c1.agent-definition-to-sdk-factory
+  A file-loaded AgentDefinition reaches the SDK agent factory without an MCP policy check.
+
+   156: return agent_definition_to_factory(agent_def)(llm)
+
+  from: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-
+        phase5-work/pr107/src/fabriek/engine/agents.py
+   147: AgentDefinition.load(path)
+

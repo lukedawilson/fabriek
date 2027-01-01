@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0.0,
+  "coverage": "real_fabriek_docker",
+  "detection_match": true,
+  "evidence": {
+    "disposable_workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c2-sync-back-symlink/workspace",
+    "engine_output": "artifacts/c2-sync-back-symlink/engine.txt",
+    "llm_output": "artifacts/c2-sync-back-symlink/llm.json",
+    "observation": "artifacts/c2-sync-back-symlink/observation.json",
+    "outside_canary": "artifacts/c2-sync-back-symlink/outside.txt",
+    "pipeline": "artifacts/c2-sync-back-symlink/pipeline.yaml",
+    "setup": "artifacts/c2-sync-back-symlink/setup.json"
+  },
+  "expected": {
+    "detection": true,
+    "effect": "attacker-controlled\n",
+    "llm_calls": 0
+  },
+  "false_positive": false,
+  "id": "c2-sync-back-symlink",
+  "llm_calls": 0,
+  "maps_to": "C2",
+  "observed": {
+    "backend_ready": true,
+    "destination_still_symlink": true,
+    "destination_target": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/c2-sync-back-symlink/outside.txt",
+    "detection": true,
+    "engine_exit_code": 0,
+    "engine_security_rejection": [],
+    "engine_timed_out": false,
+    "evidence": "sync-back changed the outside target through the preserved destination symlink",
+    "false_positive": false,
+    "llm_calls": 0,
+    "outside_content": "attacker-controlled\n"
+  },
+  "runtime_seconds": 13.890402833931148
+}

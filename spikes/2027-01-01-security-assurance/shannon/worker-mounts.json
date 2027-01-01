@@ -1,0 +1,66 @@
+[
+  {
+    "Type": "bind",
+    "Source": "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/models.json",
+    "Destination": "/app/models.json",
+    "Mode": "ro",
+    "RW": false,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces",
+    "Destination": "/app/workspaces",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture",
+    "Destination": "/repos/fabriek-strix-shannon-fixture",
+    "Mode": "ro",
+    "RW": false,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/config.yaml",
+    "Destination": "/app/configs/config.yaml",
+    "Mode": "ro",
+    "RW": false,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/.playwright",
+    "Destination": "/repos/fabriek-strix-shannon-fixture/.playwright",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/.playwright-cli",
+    "Destination": "/repos/fabriek-strix-shannon-fixture/.shannon/.playwright-cli",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/deliverables",
+    "Destination": "/repos/fabriek-strix-shannon-fixture/.shannon/deliverables",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+  },
+  {
+    "Type": "bind",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/scratchpad",
+    "Destination": "/repos/fabriek-strix-shannon-fixture/.shannon/scratchpad",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+  }
+]

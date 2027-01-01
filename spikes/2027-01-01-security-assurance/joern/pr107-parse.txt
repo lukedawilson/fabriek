@@ -1,0 +1,258 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by scala.runtime.LazyVals$ (file:/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/joern/joern-cli/lib/org.scala-lang.scala-library-3.9.0.jar)
+WARNING: Please consider reporting this to the maintainers of class scala.runtime.LazyVals$
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+Parsing code at: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/pr107 - language: `PYTHONSRC`
+[+] Running language frontend
+=======================================================================================================
+Invoking CPG generator in a separate process. Note that the new process will consume additional memory.
+If you are importing a large codebase (and/or running into memory issues), please try the following:
+1) exit joern
+2) invoke the frontend: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/joern/joern-cli/pysrc2cpg -J-Xmx6144m /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/pr107 -o /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/joern-pr107.cpg
+3) start joern, import the cpg: `importCpg("path/to/cpg")`
+=======================================================================================================
+
+[+] Applying default overlays
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by com.github.luben.zstd.util.Native$1 in an unnamed module (file:/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/joern/joern-cli/lib/com.github.luben.zstd-jni-1.5.7-11.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+2027-01-01 17:26:48.578 WARN  CfgCreator$               Using order fallback for try statement catch body
+2027-01-01 17:26:53.236 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_duration_charts.py#L26
+2027-01-01 17:26:53.236 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pyproject_tooling.py#L9
+2027-01-01 17:26:53.236 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_build_repo_badge.py#L13
+2027-01-01 17:26:53.237 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pyproject_tooling.py#L9
+2027-01-01 17:26:53.256 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_filters.py#L21
+2027-01-01 17:26:53.258 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout_js.py#L15
+2027-01-01 17:26:53.271 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_qa_e2e.py#L36
+2027-01-01 17:26:53.304 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_key_stats.py#L20
+2027-01-01 17:26:53.329 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_build_viz_page.py#L18
+2027-01-01 17:26:53.343 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout_layout.py#L10
+2027-01-01 17:26:53.344 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_metrics.py#L21
+2027-01-01 17:26:53.356 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp2 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_run_lifecycle.py#L243
+2027-01-01 17:26:53.428 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_first_loop_docs.py#L7
+2027-01-01 17:26:53.437 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = P(__file__)
+P(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_registry.py#L216
+2027-01-01 17:26:53.438 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_unit13_runs_viz.py#L28
+2027-01-01 17:26:53.447 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_cli.py#L373
+2027-01-01 17:26:53.460 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_aidlc_concurrency_tla_extension.py#L5
+2027-01-01 17:26:53.466 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_release_guard.py#L11
+2027-01-01 17:26:53.466 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_aidlc_stage_review_extension.py#L10
+2027-01-01 17:26:53.475 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_run_status.py#L24
+2027-01-01 17:26:53.481 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/fixtures/unit12/regen_fixture.py#L37
+2027-01-01 17:26:53.481 WARN  RecoverForPythonFile      Unable to determine the type of field load '<unknown>' @ tests/fixtures/unit12/regen_fixture.py#L37
+2027-01-01 17:26:53.487 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_publish.py#L18
+2027-01-01 17:26:53.488 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_publish.py#L18
+2027-01-01 17:26:53.507 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_repo_ascii.py#L19
+2027-01-01 17:26:53.508 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L287
+2027-01-01 17:26:53.508 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L295
+2027-01-01 17:26:53.508 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L307
+2027-01-01 17:26:53.508 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L314
+2027-01-01 17:26:53.508 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L331
+2027-01-01 17:26:53.524 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_repo_fanout.py#L1313
+2027-01-01 17:26:53.526 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/smoke/run_smoke.py#L44
+2027-01-01 17:26:53.526 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/smoke/run_smoke.py#L44
+2027-01-01 17:26:53.533 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_orjson_replacement.py#L16
+2027-01-01 17:26:53.533 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_orjson_replacement.py#L16
+2027-01-01 17:26:53.544 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_setup_removal.py#L23
+2027-01-01 17:26:53.549 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/smoke/viz_demo.py#L49
+2027-01-01 17:26:53.549 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_pip_audit_diff.py#L10
+2027-01-01 17:26:53.552 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_vendor_carbon_wc.py#L14
+2027-01-01 17:26:53.554 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_layout.py#L17
+2027-01-01 17:26:53.559 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_layout_key_stats.py#L13
+2027-01-01 17:26:53.593 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pypi_yank.py#L23
+2027-01-01 17:26:53.593 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pypi_yank.py#L23
+2027-01-01 17:26:53.592 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tools/build_viz_page.py#L29
+2027-01-01 17:26:53.602 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout.py#L986
+2027-01-01 17:26:53.604 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout.py#L1618
+2027-01-01 17:26:53.608 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_agent_error_guide.py#L37
+2027-01-01 17:26:53.627 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_plugin_wheel_contract.py#L12
+2027-01-01 17:26:53.642 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tools/check_no_em_dash.py#L22
+2027-01-01 17:26:53.648 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_source_resolution.py#L13
+2027-01-01 17:26:53.648 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_docs_landing.py#L11
+2027-01-01 17:26:53.651 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_plugin_docs.py#L7
+2027-01-01 17:26:53.656 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_domain_contract_rules.py#L15
+2027-01-01 17:26:53.665 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_viz_wheel_contents.py#L26
+2027-01-01 17:26:53.665 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_viz_wheel_contents.py#L26
+2027-01-01 17:26:53.675 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_worker_image.py#L21
+2027-01-01 17:26:53.677 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tools/vendor_carbon_wc.py#L33
+2027-01-01 17:26:53.687 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_isolation.py#L2080
+2027-01-01 17:26:53.724 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_module_contract.py#L20
+2027-01-01 17:26:53.904 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_first_loop_docs.py#L7
+2027-01-01 17:26:53.904 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_orjson_replacement.py#L16
+2027-01-01 17:26:53.905 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_orjson_replacement.py#L16
+2027-01-01 17:26:53.905 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_docs_landing.py#L11
+2027-01-01 17:26:53.908 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout_js.py#L15
+2027-01-01 17:26:53.914 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout_layout.py#L10
+2027-01-01 17:26:53.926 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_domain_contract_rules.py#L15
+2027-01-01 17:26:53.950 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_module_contract.py#L20
+2027-01-01 17:26:53.950 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_isolation.py#L2080
+2027-01-01 17:26:53.957 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_pip_audit_diff.py#L10
+2027-01-01 17:26:53.966 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_unit13_runs_viz.py#L28
+2027-01-01 17:26:53.979 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_plugin_docs.py#L7
+2027-01-01 17:26:54.003 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout.py#L986
+2027-01-01 17:26:54.005 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_fanout.py#L1618
+2027-01-01 17:26:54.031 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_vendor_carbon_wc.py#L14
+2027-01-01 17:26:54.080 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_source_resolution.py#L13
+2027-01-01 17:26:54.096 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/smoke/run_smoke.py#L44
+2027-01-01 17:26:54.096 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/smoke/run_smoke.py#L44
+2027-01-01 17:26:54.099 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/fixtures/unit12/regen_fixture.py#L37
+2027-01-01 17:26:54.099 WARN  RecoverForPythonFile      Unable to determine the type of field load '<unknown>' @ tests/fixtures/unit12/regen_fixture.py#L37
+2027-01-01 17:26:54.109 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/smoke/viz_demo.py#L49
+2027-01-01 17:26:54.126 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_build_repo_badge.py#L13
+2027-01-01 17:26:54.133 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_build_viz_page.py#L18
+2027-01-01 17:26:54.135 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_aidlc_concurrency_tla_extension.py#L5
+2027-01-01 17:26:54.137 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_aidlc_stage_review_extension.py#L10
+2027-01-01 17:26:54.169 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tools/build_viz_page.py#L29
+2027-01-01 17:26:54.172 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_duration_charts.py#L26
+2027-01-01 17:26:54.176 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_filters.py#L21
+2027-01-01 17:26:54.179 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_key_stats.py#L20
+2027-01-01 17:26:54.180 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_agent_error_guide.py#L37
+2027-01-01 17:26:54.182 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tools/check_no_em_dash.py#L22
+2027-01-01 17:26:54.182 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_js_metrics.py#L21
+2027-01-01 17:26:54.185 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp2 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_run_lifecycle.py#L243
+2027-01-01 17:26:54.188 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_cli.py#L373
+2027-01-01 17:26:54.197 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_viz_wheel_contents.py#L26
+2027-01-01 17:26:54.197 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_viz_wheel_contents.py#L26
+2027-01-01 17:26:54.202 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pyproject_tooling.py#L9
+2027-01-01 17:26:54.202 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pyproject_tooling.py#L9
+2027-01-01 17:26:54.207 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_qa_e2e.py#L36
+2027-01-01 17:26:54.208 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tools/vendor_carbon_wc.py#L33
+2027-01-01 17:26:54.220 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_publish.py#L18
+2027-01-01 17:26:54.220 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_publish.py#L18
+2027-01-01 17:26:54.226 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_layout.py#L17
+2027-01-01 17:26:54.229 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_runs_layout_key_stats.py#L13
+2027-01-01 17:26:54.231 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L287
+2027-01-01 17:26:54.232 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L295
+2027-01-01 17:26:54.232 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L307
+2027-01-01 17:26:54.232 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L314
+2027-01-01 17:26:54.232 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_security_workflow.py#L331
+2027-01-01 17:26:54.245 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_release_guard.py#L11
+2027-01-01 17:26:54.264 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_setup_removal.py#L23
+2027-01-01 17:26:54.268 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_run_status.py#L24
+2027-01-01 17:26:54.277 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_plugin_wheel_contract.py#L12
+2027-01-01 17:26:54.278 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_repo_ascii.py#L19
+2027-01-01 17:26:54.289 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = P(__file__)
+P(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_registry.py#L216
+2027-01-01 17:26:54.294 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parents) @ tests/test_repo_fanout.py#L1313
+2027-01-01 17:26:54.312 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pypi_yank.py#L23
+2027-01-01 17:26:54.313 WARN  RecoverForPythonFile      Unhandled field structure (BLOCK,tmp0 = Path(__file__)
+Path(__file__).resolve()),(FIELD_IDENTIFIER,parent) @ tests/test_pypi_yank.py#L23
+Successfully wrote graph to: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/joern-pr107.cpg
+To load the graph, type `joern /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-work/joern-pr107.cpg`
+real 14.24
+user 69.26
+sys 4.71

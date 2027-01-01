@@ -1,0 +1,13 @@
+COMMAND: docker network inspect strix-spike-20270101-isolated
+{"Name":"strix-spike-20270101-isolated","Id":"d9e68e70c0ace44bcca755d1b24f4208d0c46d05caed886f7cb75a6423cbc331","Created":"2027-01-01T15:09:53.066341553Z","Scope":"local","Driver":"bridge","EnableIPv4":true,"EnableIPv6":false,"IPAM":{"Driver":"default","Options":{},"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]},"Internal":true,"Attachable":false,"Ingress":false,"ConfigFrom":{"Network":""},"ConfigOnly":false,"Options":{"com.docker.network.enable_ipv4":"true","com.docker.network.enable_ipv6":"false"},"Labels":{"security-spike":"strix-20270101"},"Containers":{},"Status":{"IPAM":{"Subnets":{"172.18.0.0/16":{"IPsInUse":3,"DynamicIPsAvailable":65533}}}}}
+
+COMMAND: docker run --rm --network strix-spike-20270101-isolated --cap-add NET_ADMIN --cap-add NET_RAW ghcr.io/usestrix/strix-sandbox:1.4.2 isolation preflight
+ROUTES
+Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT                                                       
+eth0	000012AC	00000000	0001	0	0	0	0000FFFF	0	0	0                                                                               
+DOCKER_SOCKET
+absent
+CREDENTIAL_ENV
+none
+EXTERNAL_HTTPS
+curl: (6) Could not resolve host: api.deepseek.com

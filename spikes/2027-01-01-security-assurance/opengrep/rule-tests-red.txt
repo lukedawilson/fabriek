@@ -1,0 +1,40 @@
+test_positive_and_benign_controls (test_rules.HostBoundaryRuleTest.test_positive_and_benign_controls) ... FAIL
+
+======================================================================
+FAIL: test_positive_and_benign_controls (test_rules.HostBoundaryRuleTest.test_positive_and_benign_controls)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/opengrep/test_rules.py", line 45, in test_positive_and_benign_controls
+    self.assertEqual(
+    ~~~~~~~~~~~~~~~~^
+        {
+        ^
+    ...<4 lines>...
+        locations,
+        ^^^^^^^^^^
+    )
+    ^
+AssertionError: Items in the first set but not the second:
+('fabriek.c1.agent-definition-to-sdk-factory', 'c1_consumer.py', 23)
+('fabriek.c1.loaded-agent-to-mcp-tools', 'c1_consumer.py', 11)
+('fabriek.c2.sync-back-copy-through-destination', 'c2_copy.py', 8)
+Items in the second set but not the first:
+('rules.fabriek.test.red-placeholder', 'c2_copy.py', 24)
+('rules.fabriek.test.red-placeholder', 'c2_copy.py', 8)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 21)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 27)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 11)
+('rules.fabriek.test.red-placeholder', 'c2_copy.py', 14)
+('rules.fabriek.test.red-placeholder', 'c2_copy.py', 17)
+('rules.fabriek.test.red-placeholder', 'c1_provider.py', 5)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 17)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 23)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 29)
+('rules.fabriek.test.red-placeholder', 'c2_copy.py', 15)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 9)
+('rules.fabriek.test.red-placeholder', 'c1_consumer.py', 15)
+
+----------------------------------------------------------------------
+Ran 1 test in 0.511s
+
+FAILED (failures=1)

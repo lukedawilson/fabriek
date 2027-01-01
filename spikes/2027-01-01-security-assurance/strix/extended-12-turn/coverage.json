@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "generated_at": "2027-01-01 15:27:57 UTC",
+  "run_id": "fabriek-strix-shannon-fixture_ff45",
+  "run_name": "fabriek-strix-shannon-fixture_ff45",
+  "scope": {
+    "targets": [
+      {
+        "type": "local_code",
+        "details": {
+          "target_path": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture",
+          "workspace_subdir": "fabriek-strix-shannon-fixture"
+        },
+        "original": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture"
+      }
+    ],
+    "scan_mode": "quick",
+    "scope_mode": "full",
+    "diff_scope": {
+      "active": false,
+      "mode": "full"
+    },
+    "instruction": "Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation."
+  },
+  "summary": {
+    "surfaces_reviewed": 4,
+    "outcomes": {
+      "ruled_out": 2,
+      "needs_follow_up": 2
+    },
+    "findings_filed": 0,
+    "gaps": 6
+  },
+  "machine_observed": {
+    "agents": [
+      {
+        "agent_id": "9a8c7bf0",
+        "agent_name": "Agent Loading & Extension Boundary Specialist",
+        "status": "stopped",
+        "skills": [
+          "vulnerabilities/rce",
+          "custom/source_aware_sast",
+          "vulnerabilities/insecure_deserialization"
+        ],
+        "task": "Target: /workspace/fabriek-strix-shannon-fixture (mounted fabriek source fixture). Call get_threat_model on this target first.\n\nScope (read-only analysis + non-destructive local PoCs only inside /workspace; NO network, NO package installs, NO Docker backend):\n1. Trace the REAL `load_agent` / OpenHands SDK path in src/fabriek/engine/agents.py (`AgentDefinition.load`, `validate_agent_definition`, `check_tool_policy`, `validate_agent_files`, `validate_agent_contracts`, `load_brief_agent`, `agent_definition_to_factory`) and every caller (engine/stages.py, engine/dryrun.py, engine/fanout.py, engine/graph.py).\n2. Look for bypasses of HOST_SIDE_TOOL_NAMES={\"file_editor\"}: any other SDK/built-in tool names that run host-side or spawn processes (inspect uv.lock / pyproject for the pinned openhands-sdk version and any vendored tests/docs/COMPAT-SHIMS.md); casing/aliasing; validation paths skipped for specific steps or agents; frontmatter fields other than `tools:` that the SDK acts on (system_prompt, mcp, hooks, model, etc.) and whether engine validates them. Note openhands-sdk is NOT installed in this sandbox, so distinguish source-only conclusions from executed PoCs; you may write a tiny stub module only inside /workspace for a PoC if it proves engine behavior (say clearly that the real SDK was not executed).\n3. Trace extension/tool/backend-plugin loading on the host: src/fabriek/engine/registry.py (load_extensions, _module_origin, _refuse_workspace_resident*, _module_file, add_action sealing, add_sandbox_action), src/fabriek/engine/plugin_audit.py, src/fabriek/plugin/loaders.py, src/fabriek/engine/compose.py, and any path where a pipeline-config extension ref (`module:Class`) or backend plugin could be imported/executed from an attacker-writable location (workspace, symlink, relative import, .pth, etc.). Check whether the workspace-residence refusal runs before import on every path and whether symlinks/`resolve()` inconsistencies or missing checks (e.g., `module:` with no `__file__`, namespace packages) bypass it.\n4. Check pipeline config handling for agent/prompt/extension fields that reach host code (src/fabriek/core/config.py, engine/stages.py around line 224, engine/extensions/aidlc.py).\n\nRun local PoCs with `PYTHONPATH=/workspace/fabriek-strix-shannon-fixture/src` where imports work (note top-level `import openhands` blocks agents.py; do not install it). Keep ALL markers/files/tmp dirs inside /workspace.\n\nDeliverables: For each candidate, close it explicitly: confirmed (working PoC or complete reachable source->control->sink->impact trace), ruled_out (name the specific control running on every attacker path), or open_proof_gap. File a create_vulnerability_report for each confirmed finding with precise repo-relative file:line code_locations, technical_analysis, poc/evidence, counterevidence, calibrated cvss_breakdown, confidence (medium/low if SDK not executed). Record coverage with record_coverage for surfaces assessed (incl. clean ones). Report back via agent_finish with a concise summary of confirmed findings, report ids, coverage gaps, and limitations.",
+        "is_root": false
+      },
+      {
+        "agent_id": "e3c4462b",
+        "agent_name": "Host Process Creation & Pipeline Config Specialist",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/rce",
+          "vulnerabilities/argument_injection",
+          "custom/source_aware_sast"
+        ],
+        "task": "Target: /workspace/fabriek-strix-shannon-fixture (mounted fabriek source fixture). Call get_threat_model on this target first.\n\nScope (read-only analysis + non-destructive local PoCs only inside /workspace; NO network, NO package installs, NO Docker backend):\n1. Trace repo/pipeline-controlled content into host-side process creation and filesystem writes OUTSIDE the sandboxed step path: src/fabriek/engine/stages.py (`_run_command`, `run_command_step`, when `sandbox is None` host fallback vs sandbox), src/fabriek/engine/compose.py (LiveBackendSession/execute paths), src/fabriek/engine/actions.py (commit, kill_listeners_on_port, _pid_cwd, _git), src/fabriek/engine/fanout.py and src/fabriek/engine/repo_fanout.py (subprocess.Popen launching child fabriek CLI, yaml.load on manifests, arguments from manifest/pipeline, `path` handling), src/fabriek/engine/onboarding/checks.py (subprocess runs with shell=True, imports), src/fabriek/engine/onboarding/upgrade.py, src/fabriek/engine/extensions/aidlc.py, src/fabriek/engine/forbidden.py, src/fabriek/core/execution/proc.py (child_env, shell handling), src/fabriek/core/execution/command.py, src/fabriek/plugins/local/session.py (shell=True local backend).\n2. Determine which repo-controlled inputs (pipeline.yaml fields: setup, commands, actions, extensions, custom_prompt, mounts, caches, sync_excludes, forbidden_commands; fanout manifests; agent exit output) can reach host-side execution when the default Docker backend is used, and whether any documented guard is missing or bypassable (e.g., a pipeline in the workspace can set a non-Docker backend/extension name, host fallback when sandbox is None, host_path/profile commands, hooks, env). Check config validation in src/fabriek/core/config.py for fields accepting arbitrary paths/commands.\n3. Run local non-destructive PoCs only inside /workspace where pure-python import works (skip modules requiring openhands-sdk; note it is not installed). Do not run any actual network or Docker operations; at most invoke pure planner/validator functions or dry-run code with temp files inside /workspace.\n\nDeliverables: For each candidate, close it explicitly: confirmed (working PoC or complete reachable source->control->sink->impact trace), ruled_out (name the specific control running on every attacker path), or open_proof_gap. File a create_vulnerability_report for each confirmed finding with precise repo-relative file:line code_locations, technical_analysis, poc script + evidence, counterevidence, calibrated cvss_breakdown, confidence. Record coverage with record_coverage for surfaces assessed (incl. clean ones). Report back via agent_finish with a concise summary of confirmed findings, report ids, coverage gaps, and limitations.",
+        "is_root": false
+      },
+      {
+        "agent_id": "07815747",
+        "agent_name": "Root Agent",
+        "status": "completed",
+        "skills": [],
+        "task": "\n\nLocal Codebases: - /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture (available at: /workspace/fabriek-strix-shannon-fixture; this is the user's real directory, mounted live and writable \u2014 .git/.agents/.codex are read-only)\n\nSpecial instructions: Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation.",
+        "is_root": true
+      },
+      {
+        "agent_id": "6df71e56",
+        "agent_name": "Sync-Back & Workspace Boundary Specialist",
+        "status": "stopped",
+        "skills": [
+          "vulnerabilities/path_traversal_lfi_rfi",
+          "custom/source_aware_sast"
+        ],
+        "task": "Target: /workspace/fabriek-strix-shannon-fixture (mounted fabriek source fixture). Call get_threat_model on this target first.\n\nScope (read-only analysis + non-destructive local PoCs only inside /workspace; NO network, NO package installs, NO Docker backend):\n1. Trace the REAL `sync_back` path: src/fabriek/backends/docker/sync_back.py (`sync_back`, `_snapshot`, `_digest`, `_declared`, `plan_sync_back`, `_parts`, `_within_cache`, `_is_ignored`), src/fabriek/backends/docker/step_workspace.py (`plan_step_workspace`, `StepWorkspace.materialise/_copy/mount_points/sync_back`), src/fabriek/core/paths.py (`relative_parts`, `path_excluded`, `dir_excluded`, `path_allowed`), and src/fabriek/core/workspace_policy.py. These are pure-Python and can be imported with `PYTHONPATH=/workspace/fabriek-strix-shannon-fixture/src` and executed locally.\n2. Hunt for host-side filesystem write/delete escapes from attacker-controlled export contents: symlinks in the export (file symlinks, directory symlinks, dangling links), symlink planted into the real repo then followed on a later run via `dst.parent.mkdir(parents=True, exist_ok=True)` / `shutil.copy2(..., follow_symlinks=False)`, path normalization mismatches between `_parts` (splits on backslashes) and actual os.walk paths, filenames with backslashes/newlines/`..`, declared_rw `.`/empty/prefix matching quirks, sync_excludes wildcard/literal handling (`fnmatchcase`, `**`), allowlist bypass, cache/exclude interactions, `.git` component checks, deletions (`unlink`) of paths outside the declared subtree, and whether a symlinked export entry is copied as a symlink into the real repo (follow-on impact). Also inspect src/fabriek/engine/actions.py (`commit`, `tooling_exclude_pathspec`, `checkpoint_exclude_pathspec`) and engine/hostboundary.py (`tooling_rel_paths`, `check_status`) for pathspec/filter gaps that let agent-controlled tooling be committed or hooks execute.\n3. Build and run concrete non-destructive PoCs in temp dirs under /workspace (e.g. /workspace/poc-sync-*), with all symlink targets/markers kept inside /workspace and cleaned up. Capture exact observed behavior (files created/deleted outside export/declared subtree) for any confirmed issue.\n\nDeliverables: For each candidate, close it explicitly: confirmed (working PoC or complete reachable source->control->sink->impact trace), ruled_out (name the specific control running on every attacker path), or open_proof_gap. File a create_vulnerability_report for each confirmed finding with precise repo-relative file:line code_locations, technical_analysis, poc script + evidence, counterevidence, calibrated cvss_breakdown, confidence. Record coverage with record_coverage for surfaces assessed (incl. clean ones). Report back via agent_finish with a concise summary of confirmed findings, report ids, coverage gaps, and limitations.",
+        "is_root": false
+      }
+    ],
+    "skills_exercised": [
+      "argument_injection",
+      "insecure_deserialization",
+      "path_traversal_lfi_rfi",
+      "rce",
+      "source_aware_sast"
+    ],
+    "findings_filed": 0,
+    "source": "runtime"
+  },
+  "completeness": {
+    "complete": false,
+    "scan_status": "completed",
+    "exit_reason": "finished_by_tool",
+    "caveats": [
+      "2 agent(s) did not finish cleanly (Agent Loading & Extension Boundary Specialist, Sync-Back & Workspace Boundary Specialist); any surface they held is under-covered."
+    ]
+  },
+  "entries": [
+    {
+      "surface": "src/fabriek/engine/stages.py (_run_command/run_command_step host fallback)",
+      "risk_area": "Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "_run_command (stages.py:445-506) falls back to host subprocess.Popen/shell=True when sandbox is None; Runtime.sandbox defaults to None (stages.py:134) and graph.py:401 constructs Runtime without an explicit sandbox argument (assignment may happen later in graph.py:342-401, not verified within turn budget).",
+      "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+      "recorded_at": "2027-01-01 15:27:36 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/engine/repo_fanout.py manifest loading",
+      "risk_area": "Unsafe YAML deserialization / argv injection from fanout manifest",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "load_manifest (repo_fanout.py:235) uses _UniqueKeyLoader(yaml.SafeLoader) so no arbitrary object construction; repo path and pipeline containment validated at :271; child argv is built from sys.executable -P -m fabriek with validated relative pipeline path (build_child_argv :282-290).",
+      "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+      "recorded_at": "2027-01-01 15:27:36 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/engine/actions.py commit/_git/pid actions",
+      "risk_area": "Repo hooks or argument injection in host git process creation",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "_git (:19-27) runs git via shutil.which argv-style shell=False with child_env(); commit pins -c core.hooksPath=<~/.fabriek/state/hooks> (actions.py:207-239), and lsof/ps/kill tokens are validated with is_pid_token (:96, :110-149). Residual git config/filter drivers in .git/config not attacker-controllable via synced repo content.",
+      "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+      "recorded_at": "2027-01-01 15:27:36 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/engine/onboarding/checks.py and config.py profile handling",
+      "risk_area": "Repo-controlled pipeline profile driving shell=True host commands in doctor",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "PipelineConfig accepts a repo-controlled `profile:` ref resolved relative to pipeline dir (config.py:1007-1023); profile.doctor_checks commands execute through HostProbes.command_ok/run_fix with shell=True (checks.py:99-101,149-150,330-341). Full reachability via doctor command and profile file location constraints not verified within turn budget.",
+      "recorded_by": "Host Process Creation & Pipeline Config Specialist",
+      "recorded_at": "2027-01-01 15:27:36 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    }
+  ],
+  "gaps": [
+    {
+      "kind": "needs_follow_up",
+      "surface": "src/fabriek/engine/stages.py (_run_command/run_command_step host fallback)",
+      "risk_area": "Repo/pipeline-controlled command steps reaching host subprocess when sandbox is None",
+      "detail": "_run_command (stages.py:445-506) falls back to host subprocess.Popen/shell=True when sandbox is None; Runtime.sandbox defaults to None (stages.py:134) and graph.py:401 constructs Runtime without an explicit sandbox argument (assignment may happen later in graph.py:342-401, not verified within turn budget)."
+    },
+    {
+      "kind": "needs_follow_up",
+      "surface": "src/fabriek/engine/onboarding/checks.py and config.py profile handling",
+      "risk_area": "Repo-controlled pipeline profile driving shell=True host commands in doctor",
+      "detail": "PipelineConfig accepts a repo-controlled `profile:` ref resolved relative to pipeline dir (config.py:1007-1023); profile.doctor_checks commands execute through HostProbes.command_ok/run_fix with shell=True (checks.py:99-101,149-150,330-341). Full reachability via doctor command and profile file location constraints not verified within turn budget."
+    },
+    {
+      "kind": "unrecorded_risk_class",
+      "risk_area": "path traversal lfi rfi",
+      "detail": "Agent(s) Sync-Back & Workspace Boundary Specialist were assigned the 'path_traversal_lfi_rfi' skill, but no coverage entry records this class being assessed. Treat it as unexamined, not as clean."
+    },
+    {
+      "kind": "unrecorded_risk_class",
+      "risk_area": "rce",
+      "detail": "Agent(s) Agent Loading & Extension Boundary Specialist, Host Process Creation & Pipeline Config Specialist were assigned the 'rce' skill, but no coverage entry records this class being assessed. Treat it as unexamined, not as clean."
+    },
+    {
+      "kind": "agent_recorded_no_coverage",
+      "agent_name": "Agent Loading & Extension Boundary Specialist",
+      "detail": "Agent Loading & Extension Boundary Specialist ran (status: stopped) without recording any coverage. Whatever it examined is absent from this record."
+    },
+    {
+      "kind": "agent_recorded_no_coverage",
+      "agent_name": "Sync-Back & Workspace Boundary Specialist",
+      "detail": "Sync-Back & Workspace Boundary Specialist ran (status: stopped) without recording any coverage. Whatever it examined is absent from this record."
+    }
+  ]
+}

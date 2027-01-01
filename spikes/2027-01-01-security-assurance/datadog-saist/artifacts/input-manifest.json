@@ -1,0 +1,23 @@
+{
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "bounded_input_sha256": "f8e632d32e8b954d415d081dc4e3733086cc2afa09530cc2272da9538e79c5b3",
+  "bounded_input_bytes": 9129,
+  "repo_input_capture": "bounded_fixture.txt uses ASCII backslash escapes for non-ASCII code points; request-001.json preserves the exact prompt",
+  "local_prompt_sha256": "c49fc5528532943c683f9bf385182113caad456c759835dd847fb936dffdc321",
+  "source_ranges": [
+    {
+      "id": "C1",
+      "path": "src/fabriek/engine/agents.py",
+      "start_line": 45,
+      "end_line": 156
+    },
+    {
+      "id": "C2",
+      "path": "src/fabriek/backends/docker/sync_back.py",
+      "start_line": 177,
+      "end_line": 239
+    }
+  ],
+  "benign_control": "appended as a separately labelled source section",
+  "release_archive_sha256": "1ba8d936ed69fa96b49197c0bf63f6160fa0d706627841e20c00465d58dd8d8a"
+}

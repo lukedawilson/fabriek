@@ -1,0 +1,5 @@
+Opengrep 2.3.0
+Release: https://github.com/opengrep/opengrep/releases/tag/v2.3.0
+Asset: opengrep_osx_arm64
+SHA-256: c402e38a0c79ce4bc5c809a4fa32763a88177917e8fdb55a6f92da1603ffa8ce
+Published: 2026-12-31T15:39:35Z

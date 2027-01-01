@@ -1,0 +1,30 @@
+{
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "release": "v0.0.38",
+  "release_commit": "8e84b29d5a233b0ac36acf68b8214003ea8c6d35",
+  "linux_arm64_zip_sha256": "1ba8d936ed69fa96b49197c0bf63f6160fa0d706627841e20c00465d58dd8d8a",
+  "model": "deepseek-flash",
+  "provider": "DeepSeek",
+  "upstream_base_url": "https://api.deepseek.com",
+  "max_llm_calls": 3,
+  "request_timeout_seconds": 120,
+  "run_timeout_seconds": 600,
+  "max_request_bytes": 200000,
+  "max_input_bytes": 60000,
+  "file_concurrency": 1,
+  "skip_indexing": true,
+  "sources": [
+    {
+      "id": "C1",
+      "path": "src/fabriek/engine/agents.py",
+      "start_line": 45,
+      "end_line": 156
+    },
+    {
+      "id": "C2",
+      "path": "src/fabriek/backends/docker/sync_back.py",
+      "start_line": 177,
+      "end_line": 239
+    }
+  ]
+}

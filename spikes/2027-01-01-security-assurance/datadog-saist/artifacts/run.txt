@@ -1,0 +1,41 @@
+2027-01-01T15:18:43.652Z	INFO	log/zap.go:28	Datadog driver loaded
+2027-01-01T15:18:43.653Z	INFO	log/zap.go:50	analyzing directory=/scan, detection_model=deepseek-flash, validation_model=deepseek-flash
+=== Analysis Options ===
+Directory:           /scan
+Detection Model:     deepseek-flash
+Validation Model:    deepseek-flash
+Debug:               true
+OpenAI Base URL:     http://host.docker.internal:49237
+Request Timeout:     120 seconds
+File Concurrency:    1
+Write Prompts:       false
+AI Gateway Enabled:  true
+AI Guard Enabled:    false
+Organization ID:     1
+Repository ID:       security-assurance-spike
+Skip Indexing:       true
+Number of Rules:     1
+========================
+2027-01-01T15:18:43.654Z	INFO	log/zap.go:50	File discovery: 1 files in 1.238333ms
+2027-01-01T15:18:43.654Z	DEBUG	log/zap.go:46	OpenAI client using base URL: http://host.docker.internal:49237/v1 (original: http://host.docker.internal:49237)
+2027-01-01T15:18:43.654Z	DEBUG	log/zap.go:46	OpenAI client using base URL: http://host.docker.internal:49237/v1 (original: http://host.docker.internal:49237)
+2027-01-01T15:18:43.654Z	DEBUG	log/zap.go:46	Datadog driver mode: DATADOG_DRIVER_ENABLED + .datadog-driver.json defines scan scope; local Code Security YAML is not applied
+2027-01-01T15:18:43.654Z	INFO	log/zap.go:50	Processing 1 files (batch size: 50 files, 4 concurrent batches)
+2027-01-01T15:18:43.654Z	DEBUG	log/zap.go:46	Processing file batch 1/1 (1 files)
+2027-01-01T15:18:43.654Z	INFO	log/zap.go:50	Determined applicable rules for 1 files
+2027-01-01T15:18:43.654Z	INFO	log/zap.go:50	Rule matching phase: 1 files in 250.458\xb5s
+2027-01-01T15:18:43.656Z	INFO	log/zap.go:28	querying llm for rule:datadog/python-hostboundary and bounded_fixture.py
+2027-01-01T15:18:52.013Z	INFO	log/zap.go:28	[datadog/python-hostboundary] Found 2 violations in bounded_fixture.py
+2027-01-01T15:18:55.045Z	DEBUG	log/zap.go:46	OpenAI client using base URL: http://host.docker.internal:49237/v1 (original: http://host.docker.internal:49237)
+2027-01-01T15:18:55.045Z	WARN	log/zap.go:54	verification model deepseek-flash rate limited, switching to fallback model: openai/gpt-6-luna
+2027-01-01T15:18:56.482Z	DEBUG	log/zap.go:46	OpenAI client using base URL: http://host.docker.internal:49237/v1 (original: http://host.docker.internal:49237)
+2027-01-01T15:18:56.482Z	WARN	log/zap.go:54	verification model openai/gpt-6-luna rate limited, switching to fallback model: gemini/gemini-3.8-flash
+2027-01-01T15:18:57.818Z	WARN	log/zap.go:54	[debug] verification client call failed for bounded_fixture.py:113: rate limited by API: POST "http://host.docker.internal:49237/v1/chat/completions": 429 Too Many Requests {"message": "hard LLM call limit of 3 exceeded", "type": "spike_policy_error"}
+2027-01-01T15:18:57.818Z	INFO	log/zap.go:28	location determination skipped for bounded_fixture.py:113, using detection region: rate limited by API: POST "http://host.docker.internal:49237/v1/chat/completions": 429 Too Many Requests {"message": "hard LLM call limit of 3 exceeded", "type": "spike_policy_error"}
+2027-01-01T15:18:59.084Z	WARN	log/zap.go:54	[debug] verification client call failed for bounded_fixture.py:173: rate limited by API: POST "http://host.docker.internal:49237/v1/chat/completions": 429 Too Many Requests {"message": "hard LLM call limit of 3 exceeded", "type": "spike_policy_error"}
+2027-01-01T15:18:59.084Z	INFO	log/zap.go:28	location determination skipped for bounded_fixture.py:173, using detection region: rate limited by API: POST "http://host.docker.internal:49237/v1/chat/completions": 429 Too Many Requests {"message": "hard LLM call limit of 3 exceeded", "type": "spike_policy_error"}
+2027-01-01T15:18:59.085Z	INFO	log/zap.go:50	Build+scan phase: 1 scans across 1 files completed in 15.430077216s
+Analysis completed: 2 violations found across 1 files using 1 rules
+2027-01-01T15:18:59.089Z	INFO	log/zap.go:50	Analysis completed successfully. Report written to: /out/report.sarif
+
+Analysis completed in 15.44 seconds

@@ -1,0 +1,241 @@
+Connecting to Temporal at shannon-temporal:7233...
+=== NEW NAMED WORKSPACE ===
+Workspace: shannon-spike-20270101
+
+Preparing scan...
+2027-01-01T15:14:25.159Z [INFO] asset workflow-bundle-96c9948ddb1569100e00.js 2.01 MiB [emitted] [immutable] (name: main)
+runtime modules 670 bytes 3 modules
+modules by path ./node_modules/.pnpm/ 407 KiB
+  modules by path ./node_modules/.pnpm/@temporalio+common@1.15.0/node_modules/@temporal...(truncated) 144 KiB 33 modules
+  modules by path ./node_modules/.pnpm/@temporalio+workflow@1.15.0/node_modules/@tempor...(truncated) 184 KiB 21 modules
+  modules by path ./node_modules/.pnpm/nexus-rpc@0.0.1/node_modules/nexus-rpc/lib/ 25.6 KiB 17 modules
+  ./node_modules/.pnpm/long@5.3.2/node_modules/long/umd/index.js 49.8 KiB [built] [code generated]
+  ./node_modules/.pnpm/ms@3.0.0-canary.1/node_modules/ms/dist/index.cjs 3.41 KiB [built] [code generated]
+modules by path ./apps/worker/dist/ 174 KiB
+  modules by path ./apps/worker/dist/temporal/ 81.1 KiB 6 modules
+  modules by path ./apps/worker/dist/ai/sast/ 29.2 KiB 6 modules
+  modules by path ./apps/worker/dist/types/*.js 55.6 KiB 6 modules
+  ./apps/worker/dist/audit/safe-fields.js 7.66 KiB [built] [code generated]
+optional modules 30 bytes [optional]
+  __temporal_custom_payload_converter (ignored) 15 bytes [optional] [built] [code generated]
+  __temporal_custom_failure_converter (ignored) 15 bytes [optional] [built] [code generated]
+webpack 5.105.4 compiled successfully in 2618 ms
+2027-01-01T15:14:25.423Z [INFO] Workflow bundle created { size: '2.01MB' }
+2027-01-01T15:14:27.679Z [INFO] Worker state changed {
+  sdkComponent: 'worker',
+  taskQueue: 'shannon-91188185',
+  state: 'RUNNING'
+}
+2027-01-01T15:14:27.680Z [INFO] No Nexus services registered, not polling for Nexus tasks { sdkComponent: 'worker', taskQueue: 'shannon-91188185' }
+2027-01-01T15:14:27.976Z [INFO] Running preflight validation... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:27.978Z [INFO] Checking repository path... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation',
+  repoPath: '/repos/fabriek-strix-shannon-fixture'
+}
+2027-01-01T15:14:27.979Z [INFO] Repository path OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:27.980Z [INFO] Validating configuration file... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation',
+  configPath: '/app/configs/config.yaml'
+}
+2027-01-01T15:14:27.982Z [INFO] Configuration file OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:27.982Z [INFO] Validating 1 code_path rule(s) against repo... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:28.019Z [INFO] All code_path rules matched {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:28.020Z [INFO] Model: deepseek:deepseek-flash {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:28.163Z [INFO] Model config: /app/models.json {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:28.164Z [INFO] Validating custom endpoint (http://deepseek-proxy:8080/v1) via pi... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:29.258Z [INFO] custom endpoint (http://deepseek-proxy:8080/v1) OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:29.258Z [INFO] Checking target URL reachability... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T15:14:29.267Z [WARN] Activity failed {
+  sdkComponent: 'worker',
+  taskQueue: 'shannon-91188185',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: '[redacted]',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  workflowRunId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation',
+  error: ApplicationFailure: Target URL http://127.0.0.1:9/ resolves to a loopback address and is not reachable. For local services, use host.docker.internal instead of 127.0.0.1 (e.g., http://host.docker.internal:9/)
+      at ApplicationFailure.nonRetryable (/app/node_modules/.pnpm/@temporalio+common@1.15.0/node_modules/@temporalio/common/lib/failure.js:207:16)
+      at runPreflightValidation (file:///app/apps/worker/dist/temporal/activities.js:614:52)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Activity.execute (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/activity.js:101:20)
+      at async NativeConnection.withAbortSignal (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/connection.js:172:16)
+      at async Client.withAbortSignal (/app/node_modules/.pnpm/@temporalio+client@1.15.0/node_modules/@temporalio/client/lib/base-client.js:65:16)
+      at asyn
+  [stack truncated] {
+    cause: undefined,
+    failure: undefined,
+    type: 'InvalidTargetError',
+    nonRetryable: true,
+    details: [ [Array] ],
+    nextRetryDelay: undefined,
+    category: undefined
+  },
+  durationMs: 1291
+}
+2027-01-01T15:14:29.541Z [WARN] Workflow failed {
+  sdkComponent: 'worker',
+  taskQueue: 'shannon-91188185',
+  namespace: 'default',
+  workflowId: 'shannon-spike-20270101_shannon-1798816455848',
+  runId: '01a2d1d1-0aff-7470-ad94-39dcddb202c7',
+  workflowType: 'pentestPipelineWorkflow',
+  error: ApplicationFailure: Pipeline failed|The target could not be reached.|Hint: Verify the target URL is correct and accessible.|Reference code: InvalidTargetError
+      at Function.nonRetryable (/app/node_modules/.pnpm/@temporalio+common@1.15.0/node_modules/@temporalio/common/src/failure.ts:253:11)
+      at pentestPipeline (/app/apps/worker/src/temporal/workflows.ts:1521:29)
+      at Script.runInContext (node:vm:149:12)
+      at Proxy.<anonymous> (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/workflow/reusable-vm.js:212:45)
+      at ReusableVMWorkflow.activate (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/workflow/vm-shared.js:399:37)
+      at handleRequest (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/workflow/workflow-worker-thread.js:61:47)
+      at MessagePort.<anonymous> (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/workflow/workflow-worker-thread.js:132:28)
+      at [nodejs.internal.kHybridDispatch] (node:internal/event_target:843:20)
+      at MessagePort.<anonymous> (node:internal/per_context/messageport:23:28)
+      at Activator.startWorkflowNextHandler (/app/node_modules/.pnpm/@temporalio+workflow@1.15.0/node_modules/@temporalio/workflow/src/internals.ts:548:11) {
+    [cause]: undefined
+  }
+}
+
+Scan failed. Reference code: WORKFLOW_FAILED

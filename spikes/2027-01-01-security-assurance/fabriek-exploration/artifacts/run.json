@@ -1,0 +1,16 @@
+{
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-exploration-_9bygfta",
+  "source_access": "fixture is a read-only Docker companion; workspace mount is read-only",
+  "pipeline_exit_code": 0,
+  "pipeline_timed_out": false,
+  "hard_run_timeout_seconds": 600,
+  "per_call_timeout_seconds": 120,
+  "elapsed_seconds": 97.319,
+  "forwarded_llm_calls": 3,
+  "request_attempts": 3,
+  "model": "deepseek-flash",
+  "provider": "DeepSeek",
+  "cost": "not returned by the provider; no estimate applied",
+  "recorded_at": "2027-01-01T15:17:57.318205+00:00"
+}

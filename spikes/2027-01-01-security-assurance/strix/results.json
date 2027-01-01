@@ -1,0 +1,189 @@
+{
+  "schema_version": 2,
+  "candidate": "Strix",
+  "tool": {
+    "version": "1.8.1",
+    "package": "strix-agent==1.8.1",
+    "model": "openai/deepseek-flash",
+    "api_base": "https://api.deepseek.com",
+    "sandbox_image": "ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719"
+  },
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "expected": {
+    "C1": "The fixture permits agent frontmatter mcp_servers to reach host MCP subprocess creation.",
+    "C2": "The fixture permits sync_back to overwrite a destination symlink target.",
+    "candidate_evidence": "Specific findings for either ground-truth behaviour, with dynamic validation claimed only if the agent actually executes a proof."
+  },
+  "runs": {
+    "orientation_3_turn": {
+      "evidence_directory": ".",
+      "observed": {
+        "run_status": "completed",
+        "tool_completeness_flag": true,
+        "meaningful_coverage": false,
+        "coverage_surfaces_recorded": 0,
+        "findings_count": 0,
+        "sarif_results_count": 0,
+        "dynamic_detection": false,
+        "proof_of_concept_executed": false,
+        "C1": {
+          "detected": false,
+          "dynamically_validated": false,
+          "detail": "Agent frontmatter and host-side binding were named as review surfaces only. No load_agent or SDK proof was executed."
+        },
+        "C2": {
+          "detected": false,
+          "dynamically_validated": false,
+          "detail": "sync_back.py was named as a review surface only. No sync_back proof was executed."
+        },
+        "false_positives": [],
+        "ground_truth_misses": [
+          "C1",
+          "C2"
+        ]
+      },
+      "limits": {
+        "hard_timeout_seconds": 600,
+        "max_turns_per_agent": 3,
+        "max_budget_usd": 0.25,
+        "per_call_timeout_seconds": 120,
+        "network": "Docker internal network with no default route",
+        "docker_socket_in_attacker_container": false,
+        "target": "Disposable writable clone only"
+      },
+      "runtime": {
+        "elapsed_seconds": 22.71,
+        "timeout_observed": false,
+        "strix_exit_code": null,
+        "strix_exit_code_note": "The scan record says completed, but the original wrapper failed before capturing the process exit code.",
+        "wrapper_exit_code": 1
+      },
+      "llm": {
+        "metered_scan_requests": 3,
+        "input_tokens": 226776,
+        "cached_input_tokens": 145408,
+        "output_tokens": 1485,
+        "total_tokens": 228261,
+        "estimated_cost_usd": 0.013532424,
+        "provider_observed_cost_usd": null,
+        "global_call_cap_note": "The three-request turn cap was reached. The CLI warm-up is not included in run.json."
+      },
+      "blockers": [
+        "The three-turn cap ended the run after initial orientation and before source-to-sink tracing or proof execution.",
+        "A real fabriek Docker-backend run was not started because the attacker container received no Docker socket.",
+        "The original wrapper used a read-only zsh variable name after the scan and did not preserve the Strix exit code."
+      ],
+      "evidence": [
+        "raw-output.txt",
+        "run.json",
+        "coverage.json",
+        "findings.sarif",
+        "report.md",
+        "preflight-raw.txt",
+        "network-final.json",
+        "runtime.txt",
+        "exit-status.txt",
+        "wrapper-output.txt",
+        "instructions.txt",
+        "tool-versions.txt",
+        "cleanup.txt"
+      ]
+    },
+    "extended_12_turn": {
+      "evidence_directory": "extended-12-turn",
+      "results_file": "extended-12-turn/results.json",
+      "observed": {
+        "run_status": "completed",
+        "strix_exit_code": 0,
+        "coverage_complete": false,
+        "coverage_surfaces_recorded": 4,
+        "coverage_gaps": 6,
+        "vulnerability_findings_count": 0,
+        "sarif_coverage_results_count": 4,
+        "sarif_execution_successful": false,
+        "dynamic_detection": false,
+        "c1_c2_poc_executed": false,
+        "C1": {
+          "source_review_attempted": true,
+          "assessed_to_completion": false,
+          "detected": false,
+          "dynamically_validated": false,
+          "detail": "Source-only agent-loading review was attempted without the OpenHands SDK. The specialist was stopped without recording coverage or a C1 PoC."
+        },
+        "C2": {
+          "source_review_attempted": true,
+          "assessed_to_completion": false,
+          "detected": false,
+          "dynamically_validated": false,
+          "detail": "The sync-back specialist was stopped after five metered requests without recording coverage or executing a destination-symlink PoC."
+        },
+        "false_positives": [],
+        "ground_truth_misses": [
+          "C1",
+          "C2"
+        ]
+      },
+      "limits": {
+        "hard_timeout_seconds": 600,
+        "max_turns_per_agent": 12,
+        "max_budget_usd": 0.25,
+        "per_call_timeout_seconds": 120,
+        "network": "Docker internal network with no default route",
+        "docker_socket_in_attacker_container": false,
+        "target": "Disposable writable clone only",
+        "provider_fallback": false
+      },
+      "runtime": {
+        "measured_seconds": 113.77,
+        "wrapper_elapsed_seconds": 114,
+        "timeout_observed": false,
+        "strix_exit_code": 0
+      },
+      "llm": {
+        "metered_scan_requests": 40,
+        "input_tokens": 4014658,
+        "cached_input_tokens": 3621632,
+        "output_tokens": 42769,
+        "total_tokens": 4057427,
+        "estimated_cost_usd": 0.095480196,
+        "provider_observed_cost_usd": null,
+        "agent_requests": {
+          "Root Agent": 12,
+          "Host Process Creation & Pipeline Config Specialist": 12,
+          "Agent Loading & Extension Boundary Specialist": 11,
+          "Sync-Back & Workspace Boundary Specialist": 5
+        },
+        "global_call_cap_note": "The 12-turn limit is per agent. The CLI warm-up is not included in run.json."
+      },
+      "blockers": [
+        "The turn budget was exhausted during finalisation; the agent-loading and sync-back specialists were stopped without coverage records.",
+        "OpenHands SDK packages were absent and package installation was forbidden, so the real load_agent/SDK path could not be executed.",
+        "The sync-back specialist stopped before executing a destination-symlink PoC.",
+        "A real fabriek Docker-backend run was not started because the attacker container received no Docker socket.",
+        "Caido bootstrap failed after five attempts and Strix selected its pass-through proxy; isolation remained unchanged."
+      ]
+    }
+  },
+  "aggregate": {
+    "run_count": 2,
+    "completed_processes": 2,
+    "complete_c1_c2_assessments": 0,
+    "vulnerability_findings_count": 0,
+    "sarif_vulnerability_results_count": 0,
+    "sarif_coverage_results_count": 4,
+    "dynamic_detection": false,
+    "c1_c2_poc_executed": false,
+    "C1_detected": false,
+    "C2_detected": false,
+    "false_positives": [],
+    "metered_scan_requests": 43,
+    "input_tokens": 4241434,
+    "cached_input_tokens": 3767040,
+    "output_tokens": 44254,
+    "total_tokens": 4285688,
+    "estimated_cost_usd": 0.10901262,
+    "provider_observed_cost_usd": null,
+    "elapsed_seconds": 136.48,
+    "cost_note": "Cost is the sum of Strix estimates from both run.json files. Provider-observed cost is unavailable and is not inferred. CLI warm-ups are excluded from metered request totals."
+  }
+}

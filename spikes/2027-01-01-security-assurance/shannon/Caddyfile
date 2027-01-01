@@ -1,0 +1,16 @@
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	log {
+		output discard
+	}
+	reverse_proxy https://api.deepseek.com {
+		header_up Host {upstream_hostport}
+		header_up Authorization "Bearer {env.OPENAI_API_KEY}"
+		header_up Proxy-Authorization ""
+		header_up X-Api-Key ""
+	}
+}

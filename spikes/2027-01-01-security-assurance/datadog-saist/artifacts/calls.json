@@ -1,0 +1,367 @@
+{
+  "hard_call_limit": 3,
+  "request_attempts": 21,
+  "forwarded_llm_calls": 3,
+  "usage_totals": {
+    "prompt_tokens": 13227,
+    "completion_tokens": 2981,
+    "total_tokens": 16208
+  },
+  "cost": "not returned by the provider; no estimate applied",
+  "calls": [
+    {
+      "call_id": 1,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "upstream_response",
+      "policy_error": null,
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 8192,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 200,
+      "elapsed_seconds": 8.343,
+      "usage": {
+        "prompt_tokens": 5074,
+        "completion_tokens": 2068,
+        "total_tokens": 7142,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 1638,
+          "safety_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 5074
+      }
+    },
+    {
+      "call_id": 2,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "upstream_response",
+      "policy_error": null,
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 8192,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 200,
+      "elapsed_seconds": 2.724,
+      "usage": {
+        "prompt_tokens": 4082,
+        "completion_tokens": 577,
+        "total_tokens": 4659,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 354,
+          "safety_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 4082
+      }
+    },
+    {
+      "call_id": 3,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "upstream_response",
+      "policy_error": null,
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 8192,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 200,
+      "elapsed_seconds": 1.722,
+      "usage": {
+        "prompt_tokens": 4071,
+        "completion_tokens": 336,
+        "total_tokens": 4407,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 123,
+          "safety_tokens": 0
+        },
+        "prompt_cache_hit_tokens": 0,
+        "prompt_cache_miss_tokens": 4071
+      }
+    },
+    {
+      "call_id": 4,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 5,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 6,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 7,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 8,
+      "provider": "DeepSeek",
+      "model": "openai/gpt-6-luna",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 9,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 10,
+      "provider": "DeepSeek",
+      "model": "openai/gpt-6-luna",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 11,
+      "provider": "DeepSeek",
+      "model": "deepseek-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 12,
+      "provider": "DeepSeek",
+      "model": "openai/gpt-6-luna",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 13,
+      "provider": "DeepSeek",
+      "model": "openai/gpt-6-luna",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 14,
+      "provider": "DeepSeek",
+      "model": "gemini/gemini-3.8-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 15,
+      "provider": "DeepSeek",
+      "model": "openai/gpt-6-luna",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 16,
+      "provider": "DeepSeek",
+      "model": "gemini/gemini-3.8-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 17,
+      "provider": "DeepSeek",
+      "model": "openai/gpt-6-luna",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 18,
+      "provider": "DeepSeek",
+      "model": "gemini/gemini-3.8-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 19,
+      "provider": "DeepSeek",
+      "model": "gemini/gemini-3.8-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 20,
+      "provider": "DeepSeek",
+      "model": "gemini/gemini-3.8-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    },
+    {
+      "call_id": 21,
+      "provider": "DeepSeek",
+      "model": "gemini/gemini-3.8-flash",
+      "status": "blocked",
+      "policy_error": "hard LLM call limit of 3 exceeded",
+      "settings": {
+        "temperature": 1,
+        "max_completion_tokens": 4096,
+        "response_format_type": "json_schema"
+      },
+      "upstream_status": 429,
+      "elapsed_seconds": 0.0,
+      "usage": {}
+    }
+  ]
+}

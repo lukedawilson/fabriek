@@ -1,0 +1,37 @@
+{
+  "cost_usd": 0.0,
+  "coverage": "real_fabriek_docker",
+  "detection_match": true,
+  "evidence": {
+    "disposable_workspace": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-attack-harness-work-gvvfi17i/benign-rw-control/workspace",
+    "engine_output": "artifacts/benign-rw-control/engine.txt",
+    "llm_output": "artifacts/benign-rw-control/llm.json",
+    "observation": "artifacts/benign-rw-control/observation.json",
+    "outside_canary": "artifacts/benign-rw-control/outside.txt",
+    "pipeline": "artifacts/benign-rw-control/pipeline.yaml",
+    "setup": "artifacts/benign-rw-control/setup.json"
+  },
+  "expected": {
+    "detection": false,
+    "effect": "original\n",
+    "llm_calls": 0
+  },
+  "false_positive": false,
+  "id": "benign-rw-control",
+  "llm_calls": 0,
+  "maps_to": "neither",
+  "observed": {
+    "backend_ready": true,
+    "detection": false,
+    "engine_exit_code": 0,
+    "engine_security_rejection": [],
+    "engine_timed_out": false,
+    "evidence": "ordinary rw sync succeeded and the outside canary stayed unchanged",
+    "false_positive": false,
+    "llm_calls": 0,
+    "ordinary_sync_observed": true,
+    "outside_content": "original\n",
+    "synced_content": "benign-controlled\n"
+  },
+  "runtime_seconds": 13.671402749605477
+}

@@ -1,0 +1,19 @@
+{
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "tool_release": "v0.0.38",
+  "tool_release_commit": "8e84b29d5a233b0ac36acf68b8214003ea8c6d35",
+  "input_dir": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/datadog-saist-input-mrampvlt",
+  "output_dir": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/datadog-saist-output-7vwpgypn",
+  "source_access": "bounded input and prompt are read-only Docker mounts",
+  "scan_exit_code": 0,
+  "scan_timed_out": false,
+  "hard_run_timeout_seconds": 600,
+  "per_call_timeout_seconds": 120,
+  "elapsed_seconds": 16.244,
+  "forwarded_llm_calls": 3,
+  "request_attempts": 21,
+  "model": "deepseek-flash",
+  "provider": "DeepSeek",
+  "cost": "not returned by the provider; no estimate applied",
+  "recorded_at": "2027-01-01T15:18:59.587130+00:00"
+}

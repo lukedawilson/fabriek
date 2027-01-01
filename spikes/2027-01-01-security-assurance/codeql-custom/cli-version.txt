@@ -1,0 +1,6 @@
+CodeQL command-line toolchain release 2.27.7.
+Copyright (C) 2019-2026 GitHub, Inc.
+Unpacked in: /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-phase5-tools/codeql/codeql
+   Analysis results depend critically on separately distributed query and
+   extractor modules. To list modules that are visible to the toolchain,
+   use 'codeql resolve packs' and 'codeql resolve languages'.
