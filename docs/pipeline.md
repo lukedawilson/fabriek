@@ -125,9 +125,10 @@ no attempts are left, the run fails. Fabriek never loops unless you write a
 route that does.
 
 A failed command step with no `on_fail` ends the run at once. Its step verdict
-is `fail`, and the run sets no checkpoint failure marker and writes no
-`last-error.md`, so `--resume` does not re-enter it. A failed `prepare` or
-`qa-prepare` command therefore needs a fresh run.
+is `fail`, and the run records a terminal failure outcome but sets no
+hard-failure marker and writes no `last-error.md`, so `--resume` does not
+re-enter it. A failed `prepare` or `qa-prepare` command therefore needs a
+fresh run.
 
 ### Access
 

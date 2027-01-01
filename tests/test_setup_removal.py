@@ -171,6 +171,8 @@ def test_pipeline_docs_document_prep_failure_needs_fresh_run():
     assert "fresh run" in text
     assert "prepare" in text and "qa-prepare" in text
     assert "--resume" in text
+    assert "records a terminal failure outcome" in text
+    assert "sets no hard-failure marker" in text
 
 
 def test_toolchain_docs_go_example_declares_egress_and_retries_to_prepare():
