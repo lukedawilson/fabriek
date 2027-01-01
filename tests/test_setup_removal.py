@@ -176,7 +176,7 @@ def test_pipeline_docs_document_prep_failure_needs_fresh_run():
 def test_toolchain_docs_go_example_declares_egress_and_retries_to_prepare():
     text = (REPO / "docs" / "toolchains.md").read_text(encoding="utf-8")
     assert any(
-        line.strip() == "egress: { targets: [proxy.golang.org, sum.golang.org] }"
+        line.strip() == "egress: { targets: [proxy.golang.org, sum.golang.org, storage.googleapis.com] }"
         for line in text.splitlines()
     )
     assert "name: prepare" in text

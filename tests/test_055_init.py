@@ -296,7 +296,7 @@ def _custom_go_recipe(root: Path) -> Path:
         "    command: cd __GOMOD__ && go mod download\n"
         "    timeout: 3600\n"
         "    network: true\n"
-        "    egress: {targets: [proxy.golang.org, sum.golang.org]}\n"
+        "    egress: {targets: [proxy.golang.org, sum.golang.org, storage.googleapis.com]}\n"
         "    mounts: [{path: \".\", mode: rw}]\n"
         "    rerun_on_resume: true\n"
         "    on_pass: dev\n"
@@ -338,7 +338,8 @@ def test_init_custom_profile_and_recipe_paths(tmp_path: Path, monkeypatch):
     assert prepare["timeout"] == 3600
     assert prepare["network"] is True
     assert prepare["egress"] == {
-        "targets": ["proxy.golang.org", "sum.golang.org"]}
+        "targets": ["proxy.golang.org", "sum.golang.org",
+                    "storage.googleapis.com"]}
     assert prepare["mounts"] == [{"path": ".", "mode": "rw"}]
     assert prepare["rerun_on_resume"] is True
     assert prepare["on_pass"] == "dev"

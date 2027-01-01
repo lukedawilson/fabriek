@@ -72,7 +72,7 @@ steps:
     command: cd __MODULE_DIR__ && go mod download
     timeout: 3600
     network: true
-    egress: { targets: [proxy.golang.org, sum.golang.org] }
+    egress: { targets: [proxy.golang.org, sum.golang.org, storage.googleapis.com] }
     mounts: [{ path: ".", mode: rw }]
     rerun_on_resume: true
     on_pass: dev
