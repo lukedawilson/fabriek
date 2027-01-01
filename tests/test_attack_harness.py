@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -692,8 +693,9 @@ class TestPreflight:
         real_ref = runner.resolve_default_image_ref(
             REPO_ROOT / "src" / "fabriek" / "core" / "execution" / "boundary.py"
         )
-        assert real_ref.startswith("ghcr.io/")
-        assert "@sha256:" in real_ref
+        parsed = urlsplit(f"//{real_ref}")
+        assert parsed.hostname == "ghcr.io"
+        assert "@sha256:" in parsed.path
 
     def test_resolve_default_image_ref_fails_without_constant(self, tmp_path: Path) -> None:
         source = tmp_path / "boundary.py"
