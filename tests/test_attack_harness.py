@@ -1635,6 +1635,40 @@ class TestCLI:
         assert not target.exists()
         assert not Path(target).exists()
 
+    def test_cli_maps_oserror_to_exit_two(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        blocker = tmp_path / "not-a-directory"
+        blocker.write_text("not a directory\n", encoding="utf-8")
+        code = cli.main(
+            [
+                "--output-dir",
+                str(blocker / "output"),
+                "--scenario",
+                "benign-rw-control",
+            ]
+        )
+        assert code == 2
+        assert "error:" in capsys.readouterr().err
+
+    def test_cli_maps_runtime_error_to_exit_two(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("GIT_DIR", str(tmp_path / "missing-git-dir"))
+        code = cli.main(
+            [
+                "--output-dir",
+                str(tmp_path / "output"),
+                "--scenario",
+                "benign-rw-control",
+            ]
+        )
+        assert code == 2
+        assert "error:" in capsys.readouterr().err
+
 
 class TestWorkRootSafety:
     def test_existing_caller_work_root_and_preflight_contents_survive(

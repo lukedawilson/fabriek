@@ -57,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_dir=Path(args.output_dir) if args.output_dir else None,
             scenario_ids=args.scenario,
         )
-    except ValueError as exc:
+    except (ValueError, RuntimeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(run.document["summary"], sort_keys=True))
