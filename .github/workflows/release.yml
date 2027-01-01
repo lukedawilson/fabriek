@@ -141,8 +141,13 @@ jobs:
       - run: pip install -e ".[dev,docs]"
       - run: pytest tests/ -q
 
-  release:
+  attack-harness:
     needs: [resolve, test]
+    if: needs.resolve.outputs.should_release == 'true'
+    uses: ./.github/workflows/attack-harness.yml
+
+  release:
+    needs: [resolve, test, attack-harness]
     if: needs.resolve.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     environment: pypi

@@ -1,5 +1,5 @@
 ---
-description: Prepare a release pull request - bump version, update changelog, push release/vX.Y.Z, open a PR; merging it triggers release.yml (tests -> tag -> PyPI -> GitHub Release -> worker image). Usage: /publish [--major|--minor|--patch|<version>] [--description "text"]
+description: Prepare a release pull request - bump version, update changelog, push release/vX.Y.Z, open a PR; merging it triggers release.yml (tests -> attack harness -> tag -> PyPI -> GitHub Release -> worker image). Usage: /publish [--major|--minor|--patch|<version>] [--description "text"]
 ---
 
 MANDATE: if the release includes any change that requires consumer
@@ -65,9 +65,10 @@ below:
    release.
 
 The release happens after the PR merges. Merging `release/vX.Y.Z` into main
-triggers release.yml, which runs the test suite, creates the `vX.Y.Z` tag,
-publishes to PyPI, creates the GitHub Release, and publishes the worker
-image at the release version (`ghcr.io/lukedawilson/fabriek/worker:latest`
+triggers release.yml, which runs the test suite, runs the Docker attack harness,
+creates the `vX.Y.Z` tag, publishes to PyPI, creates the GitHub
+Release, and publishes the worker image at the release version
+(`ghcr.io/lukedawilson/fabriek/worker:latest`
 and `worker:X.Y.Z`, built from the pyproject version so no image file needs
 a manual version bump). There is no local tag and no direct push to main.
 
