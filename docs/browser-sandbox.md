@@ -22,6 +22,7 @@ steps:
 
   - name: render
     command: python qa/render.py
+    env: { PLAYWRIGHT_BROWSERS_PATH: "{export}/qa/.browsers" }
     mounts: [{ path: ., mode: rw }]
     network: true
     egress: { class: browser }
