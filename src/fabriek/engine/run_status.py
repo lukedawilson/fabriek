@@ -84,15 +84,31 @@ def _pending_nodes(writes: list[str]) -> list[str]:
     return sorted(set(pending))
 
 
+_FAILURE_OUTCOMES = ("failure", "failed", "fail")
+
+
+def _is_failure_outcome(value: object) -> bool:
+    return str(value or "").strip().lower() in _FAILURE_OUTCOMES
+
+
+def _failed_step(cv: dict, step_names: list[str]) -> str | None:
+    failed_step = cv.get("failed_step")
+    if failed_step:
+        return str(failed_step)
+    verdicts = cv.get("step_verdicts", {}) or {}
+    for name in reversed(step_names):
+        if str(verdicts.get(name) or "").strip().lower() == "fail":
+            return name
+    return None
+
+
 def _classify(cv: dict, pending: list[str], step_names: list[str]):
     """Decode a checkpoint's channel_values into (status, current, status_text)."""
     outcome = cv.get("outcome")
     if outcome == "success":
         return "DONE", "success", "success"
-    failed = cv.get("failed")
-    failed_step = cv.get("failed_step")
-    if failed:
-        return "FAILED", failed_step or "?", "failed"
+    if cv.get("failed") or _is_failure_outcome(outcome):
+        return "FAILED", _failed_step(cv, step_names) or "?", "failed"
     if pending:
         return "RUNNING", pending[0], "in progress"
     return "RUNNING", step_names[0] if step_names else "?", "in progress"
@@ -163,8 +179,9 @@ def collect(cfg) -> RunStatus:
     status, current, status_text = _classify(cv, pending, step_names)
     subject = cv.get("subject", "")
     verdicts = cv.get("step_verdicts", {}) or {}
-    failed = bool(cv.get("failed"))
-    failed_step = cv.get("failed_step")
+    failed = bool(cv.get("failed")) or status == "FAILED"
+    failed_step = (_failed_step(cv, step_names)
+                   if status == "FAILED" else cv.get("failed_step"))
     failure_class = cv.get("failure_class")
     notes = cv.get("notes", []) or []
     return RunStatus(
@@ -231,8 +248,9 @@ def collect_latest(runs_root: Path | None = None) -> RunStatus:
         node_ids = step_names
     mermaid = _discovered_topology(step_names, current)
     subject = cv.get("subject", "")
-    failed = bool(cv.get("failed"))
-    failed_step = cv.get("failed_step")
+    failed = bool(cv.get("failed")) or status == "FAILED"
+    failed_step = (_failed_step(cv, step_names)
+                   if status == "FAILED" else cv.get("failed_step"))
     failure_class = cv.get("failure_class")
     notes = cv.get("notes", []) or []
     return RunStatus(

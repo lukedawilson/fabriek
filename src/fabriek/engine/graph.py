@@ -254,6 +254,15 @@ def _terminal_run(final: dict, live: Run | None = None) -> Run:
     return run
 
 
+def _persist_terminal_failure(graph, config: dict, final: dict) -> dict:
+    """Persist a terminal failure outcome without hard-failure semantics."""
+    if final.get("outcome") or final.get("failed"):
+        return final
+    if graph.get_state(config).next:
+        return final
+    graph.update_state(config, {"outcome": "FAILED"})
+    return graph.get_state(config).values
+
 
 def run_pipeline(cfg_path, args, *, viz_bus=None,
                  registry: Registry | None = None,
@@ -607,6 +616,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                         except Exception:
                             final = None
                     if final is not None:
+                        final = _persist_terminal_failure(graph, config, final)
                         terminal = _terminal_run(final, runtime.run)
                         success = terminal.status is RunStatus.SUCCEEDED
                         attempts = terminal.attempt
@@ -623,6 +633,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                     capture.detach()
             else:
                 final = graph.invoke(initial, config)
+                final = _persist_terminal_failure(graph, config, final)
                 terminal = _terminal_run(final, runtime.run)
                 success = terminal.status is RunStatus.SUCCEEDED
                 attempts = terminal.attempt

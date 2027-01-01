@@ -603,7 +603,8 @@ def _pending_nodes(thread: ThreadRaw, latest: Checkpoint) -> list[str]:
 def _status(cv: dict, pending: list[str], latest_in_dir: bool) -> str:
     if cv.get("outcome") == "success":
         return "success"
-    if cv.get("failed"):
+    outcome = str(cv.get("outcome") or "").strip().lower()
+    if cv.get("failed") or outcome in ("failure", "failed", "fail"):
         return "failed"
     if latest_in_dir and pending:
         return "running"

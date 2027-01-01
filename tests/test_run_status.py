@@ -152,6 +152,23 @@ def test_collect_running_run_picks_latest_and_next_node(tmp_path):
     assert rs.last_checkpoint == "2026-11-08T00:01:00Z"
 
 
+def test_collect_terminal_failure_outcome_reports_failed(tmp_path):
+    state_dir = tmp_path / "state"
+    _write_db(state_dir, [
+        ("t1", "c1", _checkpoint(
+            ts="2026-11-08T00:00:00Z",
+            outcome="FAILED",
+            step_verdicts={"dev": "pass", "review": "fail"})),
+    ])
+    cfg = load_config(_pipeline(tmp_path, state_dir))
+    rs = collect(cfg)
+    assert rs.status == "FAILED"
+    assert rs.current == "review"
+    assert rs.status_text == "failed"
+    assert rs.failed is True
+    assert rs.failed_step == "review"
+
+
 # --- format_output ------------------------------------------------------
 
 def test_format_output_success_marks_done_and_highlights_current():

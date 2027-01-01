@@ -317,7 +317,9 @@ def _failed_prep_pipeline(repo):
 
 def test_failed_prep_command_ends_run_without_failed_marker_or_resume(
         repo, fake_sandbox, monkeypatch):
+    from fabriek.core.config import load_config
     from fabriek.core.run import RunStatus, run_snapshot_from_loop_state
+    from fabriek.engine.run_status import collect as collect_run_status
 
     _failed_prep_pipeline(repo)
     captured = {}
@@ -333,12 +335,18 @@ def test_failed_prep_command_ends_run_without_failed_marker_or_resume(
     assert ok is False
     final = captured["final"]
     assert final["step_verdicts"]["prepare"] == "fail"
+    assert final.get("outcome") == "FAILED"
     assert final.get("failed") is not True
     assert not final.get("failed_step")
     assert not (repo / ".pr" / "last-error.md").exists()
     snapshot = run_snapshot_from_loop_state(final)
-    assert snapshot.status is RunStatus.RUNNING
+    assert snapshot.status is RunStatus.FAILED
     assert snapshot.failed is False
+    run_status = collect_run_status(load_config(repo / "pipeline.yaml"))
+    assert run_status.status == "FAILED"
+    assert run_status.current == "prepare"
+    assert run_status.failed is True
+    assert run_status.failed_step == "prepare"
 
     runs_before = len(fake_sandbox.requests)
     thread = str(captured["live"].run_id)
