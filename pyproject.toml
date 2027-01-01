@@ -121,6 +121,9 @@ fabriek = ["py.typed"]
 "fabriek.viz" = ["vendor/*"]
 
 [tool.pytest.ini_options]
+# Match CI: tests live under tests/, while spikes/ and security/ contain
+# standalone reproducible scripts with their own test entry points.
+testpaths = ["tests"]
 # A test that spins forever fails with a traceback instead of hanging the
 # whole run (pytest-timeout). Tests that legitimately need longer mark
 # themselves with @pytest.mark.timeout(...).
