@@ -276,7 +276,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def _policy_error(self, status: int, message: str) -> None:
         self._json_response(status, {
             "error": {
-                "type": "datadog_pilot_policy_error",
+                "type": "datadog_scan_policy_error",
                 "message": message,
             }
         })
@@ -328,7 +328,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {self.server.upstream_key}",
                     "Accept": "application/json",
-                    "User-Agent": "fabriek-datadog-saist-pilot",
+                    "User-Agent": "fabriek-datadog-saist",
                 })
             response = connection.getresponse()
             response_bytes = response.read(MAX_RESPONSE_BYTES + 1)
@@ -387,7 +387,7 @@ def create_proxy_server(address: tuple[str, int] = ("0.0.0.0", 0)) -> ProxyServe
 
 def _fetch_release_archive(url: str, destination: Path) -> None:
     request = urllib.request.Request(
-        url, headers={"User-Agent": "fabriek-datadog-saist-pilot"})
+        url, headers={"User-Agent": "fabriek-datadog-saist"})
     partial = destination.with_suffix(destination.suffix + ".part")
     total = 0
     try:
@@ -487,7 +487,7 @@ def git_head(repo_root: Path) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run the bounded DeepSeek datadog-saist advisory pilot")
+        description="Run the bounded DeepSeek datadog-saist scan")
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--artifacts-dir", type=Path, default=None)
@@ -508,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     upstream_key = os.environ.get("OPENAI_API_KEY")
     if not upstream_key:
         raise RuntimeError(
-            "OPENAI_API_KEY is required for the datadog-saist advisory pilot")
+            "OPENAI_API_KEY is required for the datadog-saist scan")
     target = select_release_target(config)
     artifacts_dir = args.artifacts_dir or Path(
         tempfile.mkdtemp(prefix="datadog-saist-artifacts-"))

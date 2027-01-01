@@ -15,14 +15,16 @@ Run the query regression test with the CodeQL CLI installed:
 CODEQL=/path/to/codeql python security/codeql/test_queries.py -v
 ```
 
-## datadog-saist advisory pilot
+## datadog-saist scan
 
 `datadog_saist/run_scan.py` runs the pinned official datadog-saist v0.0.38
 binary against a bounded read-only bundle of the two host-boundary source
 files. The host-side proxy sends requests only to `https://api.deepseek.com`
 with model `deepseek-flash`, enforces a three-call cap, and keeps the API key
-out of the container. The pilot runs weekly and by manual dispatch in
-`.github/workflows/security-llm-pilot.yml`; it never blocks pull requests.
+out of the container. The scan runs on pull requests, pushes to `main`, the
+weekly schedule, and manual dispatch in `.github/workflows/security-llm.yml`.
+Findings are uploaded as SARIF and artifacts; scan execution errors fail the
+check, while reported findings do not fail the job.
 
 The workflow requires a `DEEPSEEK_API_KEY` repository secret. To run it
 locally:
