@@ -52,7 +52,8 @@ def _pipeline(tmp_path: Path, state_dir: Path) -> Path:
 
 
 def _checkpoint(*, ts: str, outcome=None, failed=False, failed_step=None,
-                step_verdicts=None, notes=None, subject="unit test"):
+                step_verdicts=None, step_attempts=None, notes=None,
+                subject="unit test"):
     return {
         "v": 4,
         "ts": ts,
@@ -66,6 +67,7 @@ def _checkpoint(*, ts: str, outcome=None, failed=False, failed_step=None,
             "failed_step": failed_step,
             "failure_class": None,
             "step_verdicts": step_verdicts or {},
+            "step_attempts": step_attempts or [],
             "notes": notes or [],
         },
         "channel_versions": {},
@@ -167,6 +169,27 @@ def test_collect_terminal_failure_outcome_reports_failed(tmp_path):
     assert rs.status_text == "failed"
     assert rs.failed is True
     assert rs.failed_step == "review"
+
+
+def test_collect_failed_step_prefers_last_attempt_over_step_order(tmp_path):
+    state_dir = tmp_path / "state"
+    _write_db(state_dir, [
+        ("t1", "c1", _checkpoint(
+            ts="2026-11-08T00:00:00Z",
+            outcome="FAILED",
+            step_verdicts={"dev": "fail", "review": "fail"},
+            step_attempts=[
+                {"step_name": "review", "attempt_no": 1,
+                 "outcome": "FAILED"},
+                {"step_name": "dev", "attempt_no": 2,
+                 "outcome": "FAILED"},
+            ])),
+    ])
+    cfg = load_config(_pipeline(tmp_path, state_dir))
+    rs = collect(cfg)
+    assert rs.status == "FAILED"
+    assert rs.current == "dev"
+    assert rs.failed_step == "dev"
 
 
 # --- format_output ------------------------------------------------------

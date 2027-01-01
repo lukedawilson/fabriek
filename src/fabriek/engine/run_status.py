@@ -95,6 +95,18 @@ def _failed_step(cv: dict, step_names: list[str]) -> str | None:
     failed_step = cv.get("failed_step")
     if failed_step:
         return str(failed_step)
+    attempts = cv.get("step_attempts") or ()
+    for attempt in reversed(attempts):
+        if isinstance(attempt, dict):
+            name = attempt.get("step_name")
+            outcome = attempt.get("outcome")
+        else:
+            name = getattr(attempt, "step_name", None)
+            outcome = getattr(attempt, "outcome", None)
+        outcome_text = str(getattr(outcome, "value", outcome) or "")
+        if (name in step_names
+                and outcome_text.strip().lower() in ("fail", "failed")):
+            return str(name)
     verdicts = cv.get("step_verdicts", {}) or {}
     for name in reversed(step_names):
         if str(verdicts.get(name) or "").strip().lower() == "fail":
