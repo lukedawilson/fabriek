@@ -8,11 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from fabriek.core.config import PipelineConfig
 from fabriek.core.run import Run, StepOutcome
 from fabriek.engine import graph as graph_module
-from fabriek.engine.graph import run_pipeline
+from fabriek.engine.graph import build_graph, run_pipeline
 from openhands.sdk import LLM
 from fabriek.engine.registry import Registry, default_registry
 from fabriek.engine.stages import (
@@ -353,6 +354,19 @@ def test_failed_prep_command_ends_run_without_failed_marker_or_resume(
     ok_again, _ = run_pipeline("pipeline.yaml", _args(resume=thread))
     assert ok_again is False
     assert len(fake_sandbox.requests) == runs_before
+
+
+def test_persist_terminal_failure_keeps_final_when_checkpoint_access_fails(
+        tmp_path, fake_sandbox):
+    cfg = _cfg([{"name": "prepare", "command": "true",
+                 "on_pass": "success"}])
+    runtime = _runtime(tmp_path, fake_sandbox, cfg)
+    with SqliteSaver.from_conn_string(
+            str(tmp_path / "checkpoints.sqlite")) as saver:
+        graph = build_graph(runtime, saver)
+    final = {"step_verdicts": {"prepare": "fail"}}
+    assert graph_module._persist_terminal_failure(
+        graph, {"configurable": {"thread_id": "t1"}}, final) is final
 
 
 def test_terminal_run_hydrates_from_the_final_state():

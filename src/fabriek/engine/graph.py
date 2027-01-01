@@ -258,10 +258,14 @@ def _persist_terminal_failure(graph, config: dict, final: dict) -> dict:
     """Persist a terminal failure outcome without hard-failure semantics."""
     if final.get("outcome") or final.get("failed"):
         return final
-    if graph.get_state(config).next:
+    try:
+        if graph.get_state(config).next:
+            return final
+        graph.update_state(config, {"outcome": "FAILED"})
+        return graph.get_state(config).values
+    except Exception:
+        # Checkpoint access can fail at run end; keep the unpersisted state.
         return final
-    graph.update_state(config, {"outcome": "FAILED"})
-    return graph.get_state(config).values
 
 
 def run_pipeline(cfg_path, args, *, viz_bus=None,
