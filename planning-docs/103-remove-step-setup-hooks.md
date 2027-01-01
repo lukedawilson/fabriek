@@ -1,5 +1,7 @@
 # Remove step setup hooks and provision containers - Plan
 
+> **Status: COMPLETED**
+
 **Goal:** Delete the step `setup:` hook and its one-shot Docker provision container so every sandboxed command, including dependency installation and build preparation, runs as an ordinary command step under the existing `network:` and `egress:` allowlist. Rewrite all bundled onboarding recipes to use command prep steps with explicit network and egress declarations, bump the public plugin API major version, and reject removed step keys with a migration message.
 
 **Size:** Medium. Removes one contained lifecycle and its schema, Docker, engine, and plugin surface, then rewrites three recipes plus public docs and tests; no new runtime machinery.
