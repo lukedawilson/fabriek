@@ -179,3 +179,10 @@ def test_proxy_server_binds_with_request_handler():
         assert server.server_address[1] > 0
     finally:
         server.server_close()
+
+
+def test_benign_control_uses_owner_only_file_mode():
+    source = (ROOT / "security" / "datadog_saist" / "benign_control.py").read_text(
+        encoding="utf-8")
+    assert "0o666" not in source
+    assert "0o600" in source

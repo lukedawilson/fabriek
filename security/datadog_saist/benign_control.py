@@ -17,7 +17,7 @@ def copy_without_destination_links(
     destination = root / relative_path
     destination.parent.resolve().relative_to(root)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
-    descriptor = os.open(destination, flags, 0o666)
+    descriptor = os.open(destination, flags, 0o600)
     with source.open("rb") as input_file, os.fdopen(
             descriptor, "wb") as output_file:
         shutil.copyfileobj(input_file, output_file)
