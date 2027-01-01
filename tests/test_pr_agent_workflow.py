@@ -119,7 +119,9 @@ def test_workflow_is_not_suppressed_in_zizmor_config() -> None:
     config = yaml.safe_load((REPO_ROOT / "zizmor.yml").read_text(encoding="utf-8"))
     for rule in ("unpinned-uses", "excessive-permissions"):
         ignore = config.get("rules", {}).get(rule, {}).get("ignore") or []
-        assert "pr-agent.yml" not in ignore, f"{rule} must not ignore pr-agent.yml"
+        assert not any("pr-agent.yml" in str(entry) for entry in ignore), (
+            f"{rule} must not ignore pr-agent.yml"
+        )
 
 
 def test_dangerous_trigger_finding_is_suppressed_inline_with_a_reason() -> None:
