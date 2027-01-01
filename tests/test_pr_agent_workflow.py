@@ -149,7 +149,7 @@ def test_review_runs_with_the_deepseek_configuration() -> None:
     workflow = load_workflow()
     job = review_job(workflow)
     assert job.get("runs-on") == "ubuntu-latest"
-    assert job.get("timeout-minutes") == 30
+    assert job.get("timeout-minutes") == 60
     step = next(s for s in job["steps"]
                 if str(s.get("uses", "")).startswith("The-PR-Agent/pr-agent@"))
     env = step.get("env")
@@ -160,10 +160,22 @@ def test_review_runs_with_the_deepseek_configuration() -> None:
     assert env["config.model"] == "openai/deepseek-flash"
     assert env["config.fallback_models"] == "[]"
     assert env["config.custom_model_max_tokens"] == "1048576"
-    assert env["config.max_model_tokens"] == "256000"
+    assert env["config.max_model_tokens"] == "512000"
+    assert env["config.patch_extra_lines_before"] == "10"
+    assert env["config.patch_extra_lines_after"] == "3"
     assert env["config.reasoning_effort"] == "max"
     assert env["config.additional_reasoning_effort_models"] == '["deepseek-flash"]'
     assert env["config.ai_timeout"] == "1200"
+    assert env["pr_reviewer.num_max_findings"] == "20"
+    assert env["pr_reviewer.enable_large_pr_chunking"] == "true"
+    assert env["pr_reviewer.max_number_of_calls"] == "5"
+    assert env["pr_reviewer.min_finding_confidence"] == "5"
+    assert env["pr_reviewer.require_failure_modes"] == "true"
+    assert env["pr_reviewer.require_risk_assessment"] == "true"
+    assert env["pr_reviewer.require_merge_recommendation"] == "true"
+    instructions = env["pr_reviewer.extra_instructions"]
+    for topic in ("concurrency and locking", "security boundaries", "data integrity"):
+        assert topic in instructions
     assert env["github_action_config.auto_review"] == "true"
     assert env["github_action_config.auto_describe"] == "false"
     assert env["github_action_config.auto_improve"] == "false"
