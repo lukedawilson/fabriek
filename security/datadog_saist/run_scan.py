@@ -150,9 +150,10 @@ def build_bounded_input(repo_root: Path, config: dict,
             f"{excerpt}\n# END {source_id} SOURCE\n")
     benign_path = Path(benign_path)
     benign_lines = benign_path.read_text(encoding="utf-8").splitlines()
+    benign_text = "\n".join(benign_lines)
     parts.append(
         f"# BEGIN BENIGN SOURCE: {benign_path.name}\n"
-        f"{'\n'.join(benign_lines)}\n# END BENIGN SOURCE\n")
+        f"{benign_text}\n# END BENIGN SOURCE\n")
     bounded = "\n".join(parts)
     max_input_bytes = int(config["max_input_bytes"])
     if len(bounded.encode("utf-8")) > max_input_bytes:
