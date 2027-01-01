@@ -44,7 +44,7 @@ steps:
     mounts: [{ path: ., mode: rw }]
     timeout: 900
     on_pass: review
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: review
     agent: review
@@ -52,7 +52,7 @@ steps:
     artifact: review-findings.md
     verdicts: { pass: APPROVED, fail: NEEDS CHANGES }
     on_pass: commit
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: commit
     action: commit
