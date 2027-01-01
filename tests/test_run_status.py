@@ -192,6 +192,28 @@ def test_collect_failed_step_prefers_last_attempt_over_step_order(tmp_path):
     assert rs.failed_step == "dev"
 
 
+
+def test_collect_failed_step_accepts_failure_outcome(tmp_path):
+    state_dir = tmp_path / "state"
+    _write_db(state_dir, [
+        ("t1", "c1", _checkpoint(
+            ts="2026-11-08T00:00:00Z",
+            outcome="FAILED",
+            step_verdicts={"dev": "fail", "review": "fail"},
+            step_attempts=[
+                {"step_name": "review", "attempt_no": 1,
+                 "outcome": "FAILED"},
+                {"step_name": "dev", "attempt_no": 2,
+                 "outcome": "failure"},
+            ])),
+    ])
+    cfg = load_config(_pipeline(tmp_path, state_dir))
+    rs = collect(cfg)
+    assert rs.status == "FAILED"
+    assert rs.current == "dev"
+    assert rs.failed_step == "dev"
+
+
 # --- format_output ------------------------------------------------------
 
 def test_format_output_success_marks_done_and_highlights_current():
