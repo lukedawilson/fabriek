@@ -107,7 +107,10 @@ def test_top_level_permissions_are_empty_and_job_permissions_are_scoped() -> Non
 def test_concurrency_cancels_superseded_runs() -> None:
     workflow = load_workflow()
     assert workflow.get("concurrency") == {
-        "group": "pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}",
+        "group": (
+            "pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}-"
+            "${{ github.event_name == 'issue_comment' && github.event.comment.id || 'auto' }}"
+        ),
         "cancel-in-progress": True,
     }
 

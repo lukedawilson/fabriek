@@ -22,7 +22,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name == 'issue_comment' && github.event.comment.id || 'auto' }}
   cancel-in-progress: true
 
 jobs:
