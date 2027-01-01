@@ -1,0 +1,4 @@
+name: Fabriek CodeQL configuration
+queries:
+  - uses: security-extended
+  - uses: ./security/codeql/host-boundary.qls

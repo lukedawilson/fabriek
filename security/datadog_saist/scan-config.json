@@ -1,0 +1,36 @@
+{
+  "release": "v0.0.38",
+  "release_repository": "DataDog/datadog-saist",
+  "release_commit": "8e84b29d5a233b0ac36acf68b8214003ea8c6d35",
+  "release_assets": {
+    "linux_amd64": {
+      "asset_name": "datadog-saist_linux_amd64.zip",
+      "sha256": "a11e3462e3a3fd19a8edfc241aaee13ca486889eff7ed9fdce88ad1ba191489f"
+    },
+    "linux_arm64": {
+      "asset_name": "datadog-saist_linux_arm64.zip",
+      "sha256": "1ba8d936ed69fa96b49197c0bf63f6160fa0d706627841e20c00465d58dd8d8a"
+    }
+  },
+  "model": "deepseek-flash",
+  "provider": "DeepSeek",
+  "upstream_base_url": "https://api.deepseek.com",
+  "repository_id": "fabriek",
+  "max_llm_calls": 3,
+  "request_timeout_seconds": 120,
+  "run_timeout_seconds": 600,
+  "max_request_bytes": 200000,
+  "max_input_bytes": 60000,
+  "file_concurrency": 1,
+  "skip_indexing": true,
+  "sources": [
+    {
+      "id": "C1",
+      "path": "src/fabriek/engine/agents.py"
+    },
+    {
+      "id": "C2",
+      "path": "src/fabriek/backends/docker/sync_back.py"
+    }
+  ]
+}

@@ -222,7 +222,12 @@ def test_codeql_scans_python_with_security_extended() -> None:
     init = step_by_uses(job, "github/codeql-action/init@")
     inputs = with_inputs(init)
     assert as_text(inputs.get("languages")) == "python"
-    assert as_text(inputs.get("queries")) == "security-extended"
+    assert as_text(inputs.get("config-file")) == "./.github/codeql/codeql-config.yml"
+    root = Path(__file__).resolve().parents[1]
+    config_path = root / ".github" / "codeql" / "codeql-config.yml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    uses = [as_text(item.get("uses")) for item in config["queries"]]
+    assert uses == ["security-extended", "./security/codeql/host-boundary.qls"]
 
 
 def test_gitleaks_scans_event_range_with_pinned_version() -> None:
