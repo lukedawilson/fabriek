@@ -914,7 +914,7 @@ class TestPreflight:
         _git(repo, "config", "user.email", "test@example.invalid")
         (repo / "tracked.txt").write_text("one\n", encoding="utf-8")
         _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "initial")
+        _git(repo, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
         metadata = runner.collect_metadata(repo, sys.executable)
         assert metadata["engine_source"] == str(repo / "src" / "fabriek")
         assert metadata["engine_python"] == sys.executable
