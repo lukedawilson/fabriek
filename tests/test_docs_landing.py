@@ -5,6 +5,7 @@ from __future__ import annotations
 from html.parser import HTMLParser
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
@@ -180,6 +181,7 @@ def test_worker_image_waits_for_the_release_on_pypi():
 
 
 def test_docs_build_links_manual_pages_and_homepage(tmp_path):
+    pytest.importorskip("mkdocs", reason="docs extra is not installed")
     from mkdocs.commands.build import build
     from mkdocs.config import load_config
 

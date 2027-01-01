@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import shlex
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
 from fabriek.core.backend import (
     BackendCancelledError,
@@ -164,7 +164,7 @@ class LiveBackendSession:
 
     Opened once per run by the composition root. It exposes the sandbox-shaped
     surface the stage layer already uses (``export_root``, ``infra_error``,
-    ``run``, ``provision``, ``cancel``, ``close``) while delegating every
+    ``run``, ``cancel``, ``close``) while delegating every
     operation to the single underlying core session through the shared
     ``StepExecutor``.
 
@@ -268,7 +268,7 @@ class LiveBackendSession:
         """Run one async operation on the session's persistent event loop.
 
         The loop is created once per session and shared by prepare, execute,
-        provision, export, cancel, and close. A fresh ``asyncio.run`` per
+        export, cancel, and close. A fresh ``asyncio.run`` per
         operation would destroy loop-bound plugin clients and background
         tasks created during prepare.
 
@@ -319,12 +319,6 @@ class LiveBackendSession:
 
     def run(self, prepared: object) -> BackendResult:
         return self.execute_prepared(prepared)
-
-    def provision(self, command: str, env: Mapping[str, str] | None = None) -> None:
-        self._run_async(
-            lambda: self._executor.provision(self._session, command,
-                                             env or {}),
-            action="provision", wrap=BackendExecutionError)
 
     def export(self):
         if not self._supports("workspace_export"):
@@ -405,7 +399,3 @@ def execute_sandbox_request(sandbox: object,
     return execute(prepared)
 
 
-def provision_sandbox(sandbox: object, command: str,
-                      env: Mapping[str, str]) -> None:
-    """Run one step setup hook through the run-scoped live session."""
-    sandbox.provision(command, env)

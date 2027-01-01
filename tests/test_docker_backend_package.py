@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import ast
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,13 +29,9 @@ class _FakeSandbox:
         self.export_root = export_root
         self.wrote = wrote
         self.exit_code = exit_code
-        self.provisioned: list[tuple[str, dict]] = []
         self.runs: list[object] = []
         self.closed = 0
         self.cancelled: list[str] = []
-
-    def provision(self, command, env):
-        self.provisioned.append((command, dict(env)))
 
     def run(self, request):
         self.runs.append(request)
@@ -67,7 +62,7 @@ def test_provider_constructs_the_peer_backend(monkeypatch):
     provider = DockerBackendProvider()
     assert provider.name == "docker"
     assert provider.capabilities.workspace_export is True
-    assert provider.api_version == 1
+    assert provider.api_version == 2
     sandbox = _FakeSandbox("/tmp/does-not-need-to-exist")
     seen = []
     monkeypatch.setattr(provider_module, "build_peer_backend",
@@ -185,38 +180,6 @@ def test_cancel_delegates_to_the_peer_backend(monkeypatch, tmp_path):
     asyncio.run(session.close())
     assert sandbox.cancelled == ["ctrl+c"]
     assert sandbox.closed == 1
-
-
-def test_cancel_reaches_the_peer_while_a_provision_is_in_flight(
-        monkeypatch, tmp_path):
-    """A long provision runs in a worker thread; session.cancel must reach the
-    peer's cancel so the provision container can be stopped instead of holding
-    the worker until its timeout."""
-    started = threading.Event()
-    stopped = threading.Event()
-
-    class _SlowProvisionSandbox(_FakeSandbox):
-        def provision(self, command, env):
-            self.provisioned.append((command, dict(env)))
-            started.set()
-            assert stopped.wait(timeout=5)
-
-        def cancel(self, reason):
-            super().cancel(reason)
-            stopped.set()
-
-    sandbox = _SlowProvisionSandbox(str(tmp_path))
-    session = _session(monkeypatch, sandbox, tmp_path)
-
-    async def scenario():
-        task = asyncio.create_task(session.provision("make setup", {"A": "1"}))
-        assert await asyncio.to_thread(started.wait, 5)
-        await session.cancel("ctrl+c")
-        await task
-
-    asyncio.run(scenario())
-    assert sandbox.provisioned == [("make setup", {"A": "1"})]
-    assert sandbox.cancelled == ["ctrl+c"]
 
 
 def test_prepare_establishes_the_export_root_for_payload_free_execution(
@@ -374,8 +337,7 @@ def test_backend_uses_a_supplied_run_id(tmp_path):
     assert re.fullmatch(r"[0-9a-f]{32}", backend._resource_id)
     assert backend._resource_id != "run-1"
     for value in (backend._container, backend._network_container,
-                  backend._run_net, backend._provision_container,
-                  str(backend._egress_events_path)):
+                  backend._run_net, str(backend._egress_events_path)):
         assert backend._resource_id in value
 
     network = [c for c in runner.calls if c[:3] == ["docker", "network", "create"]]
@@ -388,8 +350,7 @@ def test_backend_uses_a_supplied_run_id(tmp_path):
     assert _flag(exec_payload, "--name") == backend._container
 
 
-def test_profile_proxy_and_provision_names_use_the_resource_id(tmp_path,
-                                                               monkeypatch):
+def test_profile_and_proxy_names_use_the_resource_id(tmp_path, monkeypatch):
     runner = _RecordingRunner()
     backend = _new_backend(tmp_path, runner, run_id="run-1")
     backend._export_root = str(tmp_path / "export")
@@ -413,11 +374,6 @@ def test_profile_proxy_and_provision_names_use_the_resource_id(tmp_path,
     assert _flag(networked, "--name") == networked_name
     assert seen["name"] == f"{backend._resource_id}-proxy-{key[:16]}"
 
-    backend.provision("echo hi")
-    provision = [c for c in _run_payloads(runner) if "--rm" in c][-1]
-    assert _flag(provision, "--name") == backend._provision_container
-    assert backend._resource_id in _flag(provision, "--name")
-
 
 def test_base_export_payload_uses_the_resource_id(tmp_path):
     runner = _RecordingRunner()
@@ -439,7 +395,7 @@ def test_two_sessions_with_the_same_run_id_use_distinct_resource_names(
 
     assert backend_a._run_id == backend_b._run_id == "run-1"
     for attr in ("_resource_id", "_container", "_network_container",
-                 "_run_net", "_provision_container"):
+                 "_run_net"):
         assert getattr(backend_a, attr) != getattr(backend_b, attr), attr
     assert backend_a._egress_events_path != backend_b._egress_events_path
 

@@ -81,9 +81,6 @@ class _RecordingSession:
         self.prepares += 1
         return await self._inner.prepare(request)
 
-    async def provision(self, command, env):
-        return await self._inner.provision(command, env)
-
     def logs(self):
         return self._inner.logs()
 
@@ -106,7 +103,7 @@ class _RecordingSession:
 
 class _RecordingProvider:
     name = "host"
-    api_version = 1
+    api_version = 2
     capabilities = BackendCapabilities()
 
     def __init__(self):
@@ -345,7 +342,7 @@ class _AuthFailProvider:
     """A provider whose open refuses to start without a credential."""
 
     name = "host"
-    api_version = 1
+    api_version = 2
     capabilities = BackendCapabilities()
 
     def __init__(self) -> None:
@@ -388,9 +385,6 @@ class _AuthFailPrepareSession:
     async def prepare(self, request):
         raise BackendAuthenticationError("no credential for host")
 
-    async def provision(self, command, env):
-        raise AssertionError("provision must not run without a credential")
-
     async def execute(self, request):
         self.executes += 1
         raise AssertionError("execute must not run without a credential")
@@ -407,7 +401,7 @@ class _AuthFailPrepareSession:
 
 class _AuthFailPrepareProvider:
     name = "host"
-    api_version = 1
+    api_version = 2
     capabilities = BackendCapabilities(workspace_export=False)
 
     def __init__(self) -> None:
@@ -436,7 +430,7 @@ def test_run_pipeline_fails_before_execute_on_prepare_credentials(
 
 class _BoomOpenProvider:
     name = "host"
-    api_version = 1
+    api_version = 2
     capabilities = BackendCapabilities()
 
     def open(self, request):

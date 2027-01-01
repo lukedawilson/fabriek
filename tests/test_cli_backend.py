@@ -48,7 +48,7 @@ def test_backend_list_reports_the_builtin_default(tmp_path, capsys):
     names = [item["name"] for item in payload["backends"]]
     assert BUILTIN in names
     entry = next(i for i in payload["backends"] if i["name"] == BUILTIN)
-    assert entry["api_version"] == 1
+    assert entry["api_version"] == 2
     assert "workspace_export" in entry["capabilities"]
 
 
@@ -58,7 +58,7 @@ def test_backend_inspect_prints_stable_fields(tmp_path, capsys):
     assert code == 0
     out = capsys.readouterr().out
     assert "name: " + BUILTIN in out
-    assert "api_version: 1" in out
+    assert "api_version: 2" in out
     assert "capabilities:" in out
 
 

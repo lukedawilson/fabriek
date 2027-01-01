@@ -3,8 +3,7 @@
 # setup-venv.sh - create/repair the throwaway .venv for local `pytest` runs.
 #
 # The loop itself runs from a pipx install (OUTSIDE the workspace - 020);
-# this .venv is dev-only tooling, never the host engine. The pipeline's
-# `test` step provisions its own `.venv-sandbox` inside the sandbox.
+# this .venv is dev-only tooling, never the host engine.
 #
 # Idempotent. Safe to re-run after a breakage or on a fresh checkout.
 #

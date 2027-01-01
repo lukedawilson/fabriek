@@ -49,7 +49,8 @@ def test_minimal_real_pipeline_through_registry_run_and_executor(tmp_path):
     run = Run.start("subject", "pipeline.yaml", 2, run_id="r1")
 
     asyncio.run(session.prepare(_prepare(tmp_path, tmp_path)))
-    asyncio.run(executor.provision(session, "printf ready > ready.txt"))
+    asyncio.run(executor.execute(
+        session, ExecutionRequest(command="printf ready > ready.txt")))
     assert (tmp_path / "ready.txt").exists()
 
     attempt = run.begin_step("test")

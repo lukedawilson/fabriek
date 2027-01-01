@@ -68,19 +68,23 @@ Fabriek never runs doctor for you.
 
 ## 4. Caching
 
-A step's `setup:` command runs every time the step starts, including retries.
-Declare your package manager's download folder as a cache so that it does not
-fetch everything again:
+A command preparation step runs every time the pipeline enters it, including
+retries. Declare your package manager's download folder as a cache so that it
+does not fetch everything again:
 
 ```yaml
 caches: [.pip-cache]
 
 steps:
-  - name: dev
-    agent: dev
-    setup: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"
+  - name: prepare
+    command: python -m venv .venv-sandbox && .venv-sandbox/bin/pip install -e ".[dev]"
+    timeout: 3600
+    network: true
+    egress: { presets: [package-registries] }
     env: { PIP_CACHE_DIR: "{export}/.pip-cache" }
     mounts: [{ path: ., mode: rw }]
+    rerun_on_resume: true
+    on_pass: dev
 ```
 
 Caches live in `~/.fabriek/state/caches/<name>` and are shared between

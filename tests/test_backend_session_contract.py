@@ -22,7 +22,6 @@ from fabriek.core.backend import (
     PrepareRequest,
     PreparedWorkspace,
 )
-from fabriek.core.orchestration import StepExecutor
 from fabriek.engine.compose import LiveBackendSession
 
 
@@ -43,9 +42,6 @@ class _Session:
     async def prepare(self, request: PrepareRequest) -> PreparedWorkspace:
         self._events.append(LogEvent(sequence=1, message="prepared"))
         return PreparedWorkspace(root=request.workspace)
-
-    async def provision(self, command, env):
-        self._events.append(LogEvent(sequence=2, message="provisioned"))
 
     async def execute(self, request: ExecutionRequest) -> BackendResult:
         return BackendResult(exit_code=0, backend_name=self.backend_name)
@@ -137,18 +133,6 @@ def test_before_host_action_accepts_a_false_export_report(tmp_path):
     live = LiveBackendSession(session, capabilities=session.backend_capabilities)
     live.before_host_action()
     assert session.exports == 1
-
-
-def test_provision_is_gated_only_on_setup_work():
-    """The capability schema no longer has a ``provision`` flag; a present
-    setup command must reach the session."""
-
-    class _NoProvisionFlag(_Session):
-        backend_capabilities = None
-
-    session = _NoProvisionFlag()
-    asyncio.run(StepExecutor().provision(session, "make setup", {"A": "1"}))
-    assert any(event.message == "provisioned" for event in session._events)
 
 
 def _prepared(tmp_path):

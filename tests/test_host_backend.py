@@ -40,11 +40,9 @@ def test_registration_and_selection_through_real_registry(tmp_path):
     assert isinstance(session, HostProcessBackendSession)
 
 
-def test_session_lifecycle_prepare_provision_execute_export_close(tmp_path):
+def test_session_lifecycle_prepare_execute_export_close(tmp_path):
     session = _session(tmp_path)
     try:
-        asyncio.run(session.provision("printf setup > setup.txt", {}))
-        assert (tmp_path / "setup.txt").exists()
         result = asyncio.run(session.execute(
             ExecutionRequest(command="printf hello")))
         assert result.exit_code == 0 and result.stdout == "hello"
@@ -62,17 +60,6 @@ def test_nonzero_exit_is_reported_not_raised(tmp_path):
         result = asyncio.run(session.execute(
             ExecutionRequest(command="exit 3")))
         assert result.exit_code == 3
-    finally:
-        asyncio.run(session.close())
-
-
-def test_provision_failure_is_a_typed_backend_error(tmp_path):
-    from fabriek.core.backend import BackendError
-
-    session = _session(tmp_path)
-    try:
-        with pytest.raises(BackendError, match="host provision failed"):
-            asyncio.run(session.provision("exit 2", {}))
     finally:
         asyncio.run(session.close())
 

@@ -39,8 +39,8 @@ Setting `isolation.seccomp_profile` also adds back one capability,
 A networked step has no direct route out. Its traffic goes through a proxy that
 allows only the hosts you list, and logs what it refuses.
 
-`setup:` commands run in a separate container with weaker settings. See
-[Limitations](#limitations).
+Install and preparation commands are ordinary networked steps: they follow the
+same proxy and `egress:` allowlist. See [Limitations](#limitations).
 
 ## What runs on your machine
 
@@ -83,10 +83,10 @@ unless you load its extension and select it. See
   not a virtual machine. An exploit in the kernel or the container runtime
   could escape it. On macOS and Windows, that kernel belongs to Docker's Linux
   VM.
-- **`setup:` has open network access.** It runs on a normal Docker network, so
-  the `egress:` allowlist does not apply. It can also write to the whole
-  export. If it builds your project, for example with `pip install -e .`, it
-  can run code that an agent wrote on an earlier attempt.
+- **Install and preparation steps can leak code.** A command step that
+  installs dependencies or builds the project runs with `network: true` under
+  its `egress:` allowlist. If it builds your project, for example with
+  `pip install -e .`, it can run code that an agent wrote on an earlier attempt.
 - **Networked steps can leak code.** A step with `network: true` may run code an
   agent wrote, such as a test, and could send workspace data to any host you
   allowed. `egress: { class: browser }` allows every host.
@@ -107,8 +107,8 @@ unless you load its extension and select it. See
 
 1. Mount folders read-only unless the step must write to them.
 2. Name exact hosts in `egress:` instead of using `class: browser`.
-3. Move downloads from `setup:` into a networked command step with an
-   allowlist, where you can.
+3. Keep downloads in command steps that name exact `egress:` targets instead
+   of `class: browser`.
 4. Give secrets to command steps, not agents.
 5. Set `on_unverifiable: failure`.
 6. Keep `deps_policy: locked`, so that an agent cannot add a dependency.

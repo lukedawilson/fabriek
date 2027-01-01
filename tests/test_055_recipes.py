@@ -35,18 +35,34 @@ def test_every_token_is_declared():
 def test_python_recipe_gate_set_and_commands():
     doc = load_recipe("python")
     steps = {s["name"]: s for s in doc["steps"]}
-    assert list(steps) == ["brief", "dev", "restore", "test", "review", "qa",
-                           "commit"]
-    setup = steps["dev"]["setup"]
-    assert "python -m venv __VENV__" in setup
-    assert '__VENV__/bin/pip install -e "__DEV_EXTRAS__"' in setup
-    assert "baseline=__VENV__/.pip-audit-baseline.json" in setup
-    assert "pip_audit --skip-editable --format json" in setup
+    assert list(steps) == ["brief", "prepare", "dev", "restore", "test",
+                           "review", "qa", "commit"]
+    prepare = steps["prepare"]
+    assert prepare["kind"] == "command"
+    assert prepare["timeout"] == 3600
+    assert prepare["network"] is True
+    assert prepare["egress"] == {"presets": ["package-registries"]}
+    assert prepare["mounts"] == [{"path": ".", "mode": "rw"}]
+    assert prepare["rerun_on_resume"] is True
+    assert "on_fail" not in prepare
+    assert prepare["on_pass"] == "dev"
+    assert steps["brief"]["on_pass"] == "prepare"
+    command = prepare["command"]
+    assert "python -m venv __VENV__" in command
+    assert '__VENV__/bin/pip install -e "__DEV_EXTRAS__"' in command
+    assert "baseline=__VENV__/.pip-audit-baseline.json" in command
+    assert "pip_audit --skip-editable --format json" in command
     restore = steps["restore"]["command"]
     assert "__VENV__/bin/python -m pip install --upgrade pip" in restore
     assert '__VENV__/bin/python -m pip install -e "__DEV_EXTRAS__"' in restore
     assert "fabriek/pip_audit_diff.py" in restore
     assert "pip_audit_diff.py __VENV__/.pip-audit-baseline.json" in restore
+    for name in ("restore", "test", "review", "qa"):
+        assert steps[name]["on_fail"] == {"goto": "prepare", "retry": True}
+    for step in doc["steps"]:
+        assert "setup" not in step
+    assert "setup" not in " ".join(doc["brief_env_facts"]).lower()
+    assert "setup" not in " ".join(doc["dev_impossible_set"]).lower()
     assert steps["test"]["command"] == (
         '__VENV__/bin/python -m pytest __TEST_PATH__ -q -m "__TEST_FILTER__"')
     assert steps["restore"]["network"] is True
@@ -64,14 +80,26 @@ def test_python_recipe_gate_set_and_commands():
 def test_dotnet_node_recipe_gate_set_and_commands():
     doc = load_recipe("dotnet-node")
     steps = {s["name"]: s for s in doc["steps"]}
-    assert list(steps) == ["brief", "dev", "restore", "test", "editor-tests",
-                           "conformance", "review", "qa", "commit"]
+    assert list(steps) == ["brief", "prepare", "dev", "restore", "test",
+                           "editor-tests", "conformance", "review",
+                           "qa-prepare", "qa", "commit"]
     assert doc["placeholders"]["__SOLUTION__"] == "DETECTED"
     assert doc["placeholders"]["__FRONTEND_DIR__"] == "DETECTED"
     assert doc["placeholders"]["__QA_FRONTEND_DIR__"] == "__FRONTEND_DIR__"
-    assert steps["dev"]["setup"] == (
+    prepare = steps["prepare"]
+    assert prepare["kind"] == "command"
+    assert prepare["command"] == (
         'if [ -d __FRONTEND_DIR__ ]; then cd __FRONTEND_DIR__ && npm ci '
         '&& cd ..; fi && dotnet restore __SOLUTION__')
+    assert prepare["timeout"] == 3600
+    assert prepare["network"] is True
+    assert prepare["egress"] == {"presets": ["package-registries"]}
+    assert prepare["mounts"] == [{"path": ".", "mode": "rw"}]
+    assert prepare["rerun_on_resume"] is True
+    assert "on_fail" not in prepare
+    assert prepare["on_pass"] == "dev"
+    assert steps["brief"]["on_pass"] == "prepare"
+    assert steps["review"]["on_pass"] == "qa-prepare"
     assert steps["test"]["command"] == (
         'dotnet test __SOLUTION__ --filter "__FILTER__"')
     assert steps["editor-tests"]["command"] == (
@@ -80,17 +108,34 @@ def test_dotnet_node_recipe_gate_set_and_commands():
         "detect": "__FRONTEND_DIR__/package.json"}
     assert steps["conformance"]["optional"] == {
         "detect": "tools/run-conformance.sh"}
-    assert steps["qa"]["setup"] == (
+    qa_prepare = steps["qa-prepare"]
+    assert qa_prepare["kind"] == "command"
+    assert qa_prepare["command"] == (
         'if [ -d __QA_FRONTEND_DIR__ ]; then cd __QA_FRONTEND_DIR__ '
         '&& npm ci; fi')
+    assert qa_prepare["timeout"] == 3600
+    assert qa_prepare["network"] is True
+    assert qa_prepare["egress"] == {"presets": ["package-registries"]}
+    assert qa_prepare["mounts"] == [{"path": ".", "mode": "rw"}]
+    assert qa_prepare["env"] == {"PLAYWRIGHT_BROWSERS_PATH": "qa/.browsers"}
+    assert qa_prepare["rerun_on_resume"] is True
+    assert "on_fail" not in qa_prepare
+    assert qa_prepare["on_pass"] == "qa"
     assert steps["qa"]["egress"] == {"class": "browser"}
     assert steps["qa"]["env"] == {"PLAYWRIGHT_BROWSERS_PATH": "qa/.browsers"}
-    for name in ("dev", "restore", "test"):
+    for name in ("prepare", "dev", "restore", "test"):
         assert steps[name]["env"] == {
             "NUGET_PACKAGES": "{export}/.nuget-packages",
             "DOTNET_ROLL_FORWARD": "Major",
         }
     assert steps["qa"]["mounts"] == [{"path": ".", "mode": "rw"}]
+    for name in ("restore", "test", "editor-tests", "conformance", "review",
+                 "qa"):
+        assert steps[name]["on_fail"] == {"goto": "prepare", "retry": True}
+    for step in doc["steps"]:
+        assert "setup" not in step
+    assert "setup" not in " ".join(doc["brief_env_facts"]).lower()
+    assert "setup" not in " ".join(doc["dev_impossible_set"]).lower()
     assert len(doc["dev_impossible_set"]) == 4
     for name in ("brief", "dev", "review"):
         assert steps[name]["forbidden_commands"] == ['npm install', 'npm ci', 'dotnet add package', 'dotnet restore', 'dotnet add', 'npx playwright', 'playwright']
@@ -100,11 +145,29 @@ def test_dotnet_node_recipe_gate_set_and_commands():
 def test_rust_recipe_gate_set_and_commands():
     doc = load_recipe("rust")
     steps = {s["name"]: s for s in doc["steps"]}
-    assert list(steps) == ["brief", "dev", "restore", "test", "review", "qa",
-                           "commit"]
+    assert list(steps) == ["brief", "prepare", "dev", "restore", "test",
+                           "review", "qa", "commit"]
     assert doc["placeholders"]["__CARGO_DIR__"] == "DETECTED"
-    assert steps["dev"]["setup"] == 'cd __CARGO_DIR__ && cargo fetch'
+    prepare = steps["prepare"]
+    assert prepare["kind"] == "command"
+    assert prepare["command"] == 'cd __CARGO_DIR__ && cargo fetch'
+    assert prepare["timeout"] == 3600
+    assert prepare["network"] is True
+    assert prepare["egress"] == {"presets": ["package-registries"]}
+    assert prepare["env"] == {"CARGO_HOME": "{export}/.cargo-cache"}
+    assert prepare["mounts"] == [{"path": ".", "mode": "rw"}]
+    assert prepare["rerun_on_resume"] is True
+    assert "on_fail" not in prepare
+    assert prepare["on_pass"] == "dev"
+    assert steps["brief"]["on_pass"] == "prepare"
     assert steps["restore"]["command"] == 'cd __CARGO_DIR__ && cargo fetch'
+    for name in ("restore", "test", "review", "qa"):
+        assert steps[name]["on_fail"] == {"goto": "prepare", "retry": True}
+    for step in doc["steps"]:
+        assert "setup" not in step
+    assert "setup" not in " ".join(doc["brief_env_facts"]).lower()
+    assert "setup" not in " ".join(doc["dev_impossible_set"]).lower()
+    assert "prepare" in " ".join(doc["dev_impossible_set"])
     assert steps["restore"]["network"] is True
     assert steps["restore"]["egress"] == {"presets": ["package-registries"]}
     assert steps["test"]["command"] == (

@@ -19,10 +19,10 @@ from typing import Protocol, runtime_checkable
 
 #: The public plugin API version. A plugin declares the major it was built
 #: against; Fabriek accepts the same major and rejects a mismatch at load.
-API_VERSION = 1
+API_VERSION = 2
 
 #: The only supported public API major version.
-SUPPORTED_API_MAJOR = 1
+SUPPORTED_API_MAJOR = 2
 
 JsonValue = (
     str | int | float | bool | None
@@ -330,8 +330,6 @@ class BackendSession(Protocol):
     def logs(self) -> AsyncIterator[LogEvent]: ...
 
     async def prepare(self, request: PrepareRequest) -> PreparedWorkspace: ...
-
-    async def provision(self, command: str, env: Mapping[str, str]) -> None: ...
 
     async def execute(self, request: ExecutionRequest) -> BackendResult: ...
 

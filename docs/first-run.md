@@ -25,8 +25,9 @@ This writes:
 | `fabriek.env.example` | A template for keeping keys outside the repo |
 | `.gitignore` | A few added lines |
 
-Open `fabriek/pipeline.yaml` and read each step's `mounts:`, `network:`, and
-`setup:`. Then open the agent prompts and make sure they describe your project.
+Open `fabriek/pipeline.yaml` and read the generated `prepare` command step and
+each step's `mounts:` and `network:`. Then open the agent prompts and make sure
+they describe your project.
 
 ## 2. Write a plan
 

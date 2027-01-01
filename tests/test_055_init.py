@@ -107,11 +107,16 @@ def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     path = tmp_path / "fabriek" / "pipeline.yaml"
     cfg = load_config(path)
     steps = {s.name: s for s in cfg.steps}
-    assert "python -m venv .venv-sandbox" in steps["dev"].setup
-    assert '.venv-sandbox/bin/pip install -e ".[dev]"' in steps["dev"].setup
-    assert "baseline=.venv-sandbox/.pip-audit-baseline.json" in steps["dev"].setup
+    assert "python -m venv .venv-sandbox" in steps["prepare"].command
+    assert '.venv-sandbox/bin/pip install -e ".[dev]"' in steps["prepare"].command
+    assert "baseline=.venv-sandbox/.pip-audit-baseline.json" in steps["prepare"].command
+    assert steps["prepare"].kind == "command"
+    assert steps["prepare"].network is True
+    assert steps["prepare"].timeout == 3600
+    assert steps["prepare"].rerun_on_resume is True
     assert steps["test"].command == (
         '.venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"')
+    assert all(step.name != "setup" for step in cfg.steps)
     assert cfg.profile == "python"
     assert cfg.max_attempts == 20
     assert not (tmp_path / "fabriek" / ".engine-version").exists()
@@ -122,19 +127,26 @@ def test_python_init_renders_loadable_pipeline(tmp_path: Path):
     assert script.read_text(encoding="utf-8") == load_template("pip_audit_diff.py")
 
 
-def test_dotnet_init_renders_nine_steps_and_facts(tmp_path: Path):
+def test_dotnet_init_renders_prep_steps_and_facts(tmp_path: Path):
     _dotnet_repo(tmp_path)
     assert run_init(["--profile", "dotnet-node", "--yes",
                      "--dir", str(tmp_path)]) == 0
     path = tmp_path / "fabriek" / "pipeline.yaml"
     raw = yaml.safe_load(path.read_text())
     names = [s["name"] for s in raw["steps"]]
-    assert names == ["brief", "dev", "restore", "test", "editor-tests",
-                     "conformance", "review", "qa", "commit"]
+    assert names == ["brief", "prepare", "dev", "restore", "test",
+                     "editor-tests", "conformance", "review", "qa-prepare",
+                     "qa", "commit"]
     steps = {s["name"]: s for s in raw["steps"]}
-    assert steps["dev"]["setup"] == (
+    assert steps["prepare"]["command"] == (
         'if [ -d frontend ]; then cd frontend && npm ci && cd ..; '
         'fi && dotnet restore src/App.sln')
+    assert steps["prepare"]["network"] is True
+    assert steps["prepare"]["timeout"] == 3600
+    assert steps["qa-prepare"]["command"] == (
+        'if [ -d frontend ]; then cd frontend && npm ci; fi')
+    assert steps["qa-prepare"]["network"] is True
+    assert all("setup" not in step for step in raw["steps"])
     assert steps["test"]["command"] == (
         'dotnet test src/App.sln --filter "Category!=Database"')
     assert steps["editor-tests"]["command"] == (
@@ -173,10 +185,12 @@ def test_rust_init_renders_loadable_pipeline(tmp_path: Path):
     path = tmp_path / "fabriek" / "pipeline.yaml"
     raw = yaml.safe_load(path.read_text())
     names = [s["name"] for s in raw["steps"]]
-    assert names == ["brief", "dev", "restore", "test", "review", "qa",
-                     "commit"]
+    assert names == ["brief", "prepare", "dev", "restore", "test", "review",
+                     "qa", "commit"]
     steps = {s["name"]: s for s in raw["steps"]}
-    assert steps["dev"]["setup"] == 'cd . && cargo fetch'
+    assert steps["prepare"]["command"] == 'cd . && cargo fetch'
+    assert steps["prepare"]["network"] is True
+    assert all("setup" not in step for step in raw["steps"])
     assert steps["test"]["command"] == 'cd . && cargo test --locked --offline'
     for name in ("dev", "restore", "test"):
         assert steps[name]["env"]["CARGO_HOME"] == "{export}/.cargo-cache"
@@ -216,17 +230,17 @@ def test_frontend_dir_without_package_json_drops_editor_tests(tmp_path):
     assert steps["test"]["on_pass"] == "conformance"
 
 
-def test_dev_and_qa_setup_guard_absent_frontend(tmp_path):
+def test_dev_and_qa_prepare_guard_absent_frontend(tmp_path):
     _dotnet_repo(tmp_path)
     assert run_init(["--profile", "dotnet-node", "--yes",
                      "--dir", str(tmp_path)]) == 0
     raw = yaml.safe_load(
         (tmp_path / "fabriek" / "pipeline.yaml").read_text())
     steps = {s["name"]: s for s in raw["steps"]}
-    assert steps["dev"]["setup"] == (
+    assert steps["prepare"]["command"] == (
         'if [ -d frontend ]; then cd frontend && npm ci && cd ..; '
         'fi && dotnet restore src/App.sln')
-    assert steps["qa"]["setup"] == (
+    assert steps["qa-prepare"]["command"] == (
         'if [ -d frontend ]; then cd frontend && npm ci; fi')
 
 
@@ -277,10 +291,18 @@ def _custom_go_recipe(root: Path) -> Path:
         "placeholders:\n"
         "  __GOMOD__: .\n"
         "steps:\n"
+        "  - name: prepare\n"
+        "    kind: command\n"
+        "    command: cd __GOMOD__ && go mod download\n"
+        "    timeout: 3600\n"
+        "    network: true\n"
+        "    egress: {targets: [proxy.golang.org, sum.golang.org]}\n"
+        "    mounts: [{path: \".\", mode: rw}]\n"
+        "    rerun_on_resume: true\n"
+        "    on_pass: dev\n"
         "  - name: dev\n"
         "    kind: agent\n"
         "    agent: dev\n"
-        "    setup: cd __GOMOD__ && go mod download\n"
         "    produces: implementation-summary.md\n"
         "    mounts: [{path: \".\", mode: rw}]\n"
         "    on_pass: test\n"
@@ -290,6 +312,7 @@ def _custom_go_recipe(root: Path) -> Path:
         "    timeout: 600\n"
         "    mounts: [{path: \".\", mode: rw}]\n"
         "    on_pass: commit\n"
+        "    on_fail: {goto: prepare, retry: true}\n"
         "  - name: commit\n"
         "    kind: action\n"
         "    action: commit\n"
@@ -309,9 +332,19 @@ def test_init_custom_profile_and_recipe_paths(tmp_path: Path, monkeypatch):
     raw = yaml.safe_load(path.read_text())
     assert raw["profile"] == "../my-go.yaml"
     names = [s["name"] for s in raw["steps"]]
-    assert names == ["dev", "test", "commit"]
-    assert raw["steps"][0]["setup"] == "cd . && go mod download"
-    assert raw["steps"][1]["command"] == "cd . && go test ./..."
+    assert names == ["prepare", "dev", "test", "commit"]
+    prepare = raw["steps"][0]
+    assert prepare["command"] == "cd . && go mod download"
+    assert prepare["timeout"] == 3600
+    assert prepare["network"] is True
+    assert prepare["egress"] == {
+        "targets": ["proxy.golang.org", "sum.golang.org"]}
+    assert prepare["mounts"] == [{"path": ".", "mode": "rw"}]
+    assert prepare["rerun_on_resume"] is True
+    assert prepare["on_pass"] == "dev"
+    assert raw["steps"][2]["command"] == "cd . && go test ./..."
+    assert raw["steps"][2]["on_fail"] == {"goto": "prepare", "retry": True}
+    assert all("setup" not in step for step in raw["steps"])
     cfg = load_config(path)
     assert cfg.isolation.image == "ghcr.io/acme/go-dev:1.24"
     # the path-based profile resolves from any working directory
@@ -393,7 +426,7 @@ def test_init_flags_supply_detected_tokens_without_prompt(tmp_path: Path):
     raw = yaml.safe_load(
         (tmp_path / "fabriek" / "pipeline.yaml").read_text())
     steps = {s["name"]: s for s in raw["steps"]}
-    assert steps["dev"]["setup"] == (
+    assert steps["prepare"]["command"] == (
         "if [ -d web ]; then cd web && npm ci && cd ..; fi && "
         "dotnet restore src/Custom.sln")
     assert steps["test"]["command"] == (
@@ -409,7 +442,7 @@ def test_init_explicit_flag_wins_over_detection(tmp_path: Path):
     raw = yaml.safe_load(
         (tmp_path / "fabriek" / "pipeline.yaml").read_text())
     steps = {s["name"]: s for s in raw["steps"]}
-    assert steps["dev"]["setup"] == (
+    assert steps["prepare"]["command"] == (
         "if [ -d web ]; then cd web && npm ci && cd ..; fi && "
         "dotnet restore other/Other.sln")
 

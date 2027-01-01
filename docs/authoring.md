@@ -8,6 +8,7 @@ helps you fit it to yours.
 | Step | Kind | Files | Network | What it does |
 | --- | --- | --- | --- | --- |
 | `brief` | brief | - | - | Condenses your rules and the plan for the later agents |
+| `prepare` | command | rw | package hosts | Builds the virtualenv and records the dependency-audit baseline |
 | `dev` | agent | rw | off | Makes the change |
 | `restore` | command | rw | package hosts | Installs dependencies and checks them for known vulnerabilities |
 | `test` | command | rw | off | Runs your tests |
@@ -15,8 +16,9 @@ helps you fit it to yours.
 | `qa` | agent | ro | off | Checks that the change does what the plan asked |
 | `commit` | action | - | - | Commits to the run's branch |
 
-A failure in `restore`, `test`, `review`, or `qa` goes back to `dev`. This table
-describes the `python` profile; the others differ slightly.
+A failure in `prepare`, `restore`, `test`, `review`, or `qa` goes back to
+`prepare`. This table describes the `python` profile; the others differ
+slightly.
 
 ## A checklist
 

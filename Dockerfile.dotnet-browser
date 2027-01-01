@@ -6,8 +6,8 @@
 # the chrome-headless-shell binary links against (glib, nss, the X11 client
 # set, gbm, xkbcommon, asound, atspi, and friends). `playwright-core
 # install` fetches only the browser binary, and these libraries cannot be
-# installed at runtime (the sandbox and its provision container run as the
-# host uid without root), so they live here, in the image.
+# installed at runtime (the sandbox runs as the host uid without root), so
+# they live here, in the image.
 #
 # Debian trixie package names use the t64 variants where they exist
 # (libglib2.0-0t64, libasound2t64, ...); libxcomposite1 has no t64 variant.

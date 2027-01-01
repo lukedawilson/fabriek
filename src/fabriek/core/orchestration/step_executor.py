@@ -1,7 +1,7 @@
 """One execution path for every sandbox-executed step.
 
 Agent, brief, command, and sandbox-action stage nodes all call this service so
-they share the same provision-and-execute sequence. It contains no routing
+they share the same execution sequence. It contains no routing
 rule: it calls the active session, normalizes the backend result, and owns the
 single mechanical step-outcome rule that the stage recorder applies. The stage
 node still decides routing, retries, and verdict policy.
@@ -53,14 +53,6 @@ def outcome_from_update(
 
 class StepExecutor:
     """Call a live backend session for one prepared step."""
-
-    async def provision(self, session: BackendSession, setup_cmd: str | None,
-                        env: Mapping[str, str] | None = None) -> None:
-        if not setup_cmd:
-            return
-        # Provision is a lifecycle method gated only on whether setup work
-        # exists; it is not an advertised capability.
-        await session.provision(setup_cmd, env or {})
 
     async def execute(self, session: BackendSession,
                       request: ExecutionRequest) -> BackendResult:

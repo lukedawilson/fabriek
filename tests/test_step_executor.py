@@ -16,31 +16,18 @@ class _Session:
     backend_capabilities = None
 
     def __init__(self) -> None:
-        self.provisioned: list[tuple[str, dict]] = []
         self.executed: list[ExecutionRequest] = []
-
-    async def provision(self, command, env):
-        self.provisioned.append((command, dict(env)))
 
     async def execute(self, request):
         self.executed.append(request)
         return BackendResult(exit_code=0, stdout="ok", backend_name="fake")
 
 
-def test_provision_noop_without_setup():
+def test_execute_goes_through_the_session():
     executor = StepExecutor()
     session = _Session()
-    asyncio.run(executor.provision(session, None))
-    assert session.provisioned == []
-
-
-def test_provision_and_execute_go_through_the_session():
-    executor = StepExecutor()
-    session = _Session()
-    asyncio.run(executor.provision(session, "make setup", {"A": "1"}))
     result = asyncio.run(executor.execute(
         session, ExecutionRequest(command="pytest")))
-    assert session.provisioned == [("make setup", {"A": "1"})]
     assert session.executed[0].command == "pytest"
     assert result.exit_code == 0
 

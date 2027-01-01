@@ -14,7 +14,7 @@ from fabriek.engine.compose import build_backend_registry, select_backend
 
 class _HostProvider:
     name = "host"
-    api_version = 1
+    api_version = 2
     capabilities = BackendCapabilities(workspace_export=False)
 
     def open(self, request: BackendOpenRequest):

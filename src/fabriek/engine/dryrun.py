@@ -91,8 +91,6 @@ def _step_summary(step: StepConfig) -> str:
         parts = [f"command={step.command}"]
         if step.timeout is not None:
             parts.append(f"timeout={step.timeout:g}")
-        if step.setup is not None:
-            parts.append(f"setup={step.setup}")
     else:
         parts = [f"action={step.action}"]
         if step.params:

@@ -333,11 +333,10 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
         print(f"[companions] {companion.name} -> {companion.container_path} "
               f"(read-only from {companion.host_path})", flush=True)
 
-    # Startup (052): probe -> image -> create+start exec container. No setup
-    # runs here: each step entry provisions its own setup hook, fresh, into
-    # the export.
-    # 042 D3: startup is close-protected - a post-create provision failure
-    # must still reach close() and reap the container it created.
+    # Startup: probe -> image -> create+start exec container. Dependency
+    # installation and build preparation run as ordinary command steps.
+    # 042 D3: startup is close-protected - a post-create failure must still
+    # reach close() and reap the container it created.
     providers = [*registry.backend_providers, *(backend_providers or ())]
     backends = compose.build_backend_registry(
         providers, descriptors=registry.backend_descriptors)

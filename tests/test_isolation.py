@@ -11,7 +11,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -29,7 +28,7 @@ from fabriek.backends.docker.backend import (
     DEFAULT_DEV_IMAGE_REF, DockerBackend, EffectiveProfile, ProbeResult,
     SandboxError, SandboxExecutionRequest, SandboxExecutionResult,
     _append_registry_record, append_audit_record, classify_infra_failure,
-    container_profile_key, docker_create_payload, docker_provision_payload,
+    container_profile_key, docker_create_payload,
     docker_proxy_payload, egress_events_path, exec_container_name,
     is_git_mutation, merge_egress_events, mount_set_docker_flags,
     proxy_container_name, proxy_url, run_network_name,
@@ -266,17 +265,6 @@ class TestPayloads:
         assert mounts == [f"{ws}:{ws}"]  # single mount, exactly {workspace}
         assert p[-2:] == ["sleep", "infinity"]
 
-    def test_provision_payload_invariants(self, tmp_path):
-        ws = str(tmp_path)
-        p = docker_provision_payload(run_id="r1", image="img", export_root=ws,
-                                     setup_cmd="make")
-        assert "--network" in p and "bridge" in p
-        assert "--read-only" not in p  # rw rootfs
-        assert "--cap-drop" in p and "ALL" in p
-        assert "sh" in p and "-c" in p and "make" in p
-        mounts = [p[i + 1] for i, a in enumerate(p) if a == "-v"]
-        assert mounts == [f"{ws}:{ws}"]
-
     @pytest.mark.skipif(not hasattr(os, "getuid"),
                         reason="POSIX-only: Windows hosts have no uid:gid to bind")
     def test_create_payload_binds_host_user(self, tmp_path):
@@ -294,15 +282,6 @@ class TestPayloads:
 
     @pytest.mark.skipif(not hasattr(os, "getuid"),
                         reason="POSIX-only: Windows hosts have no uid:gid to bind")
-    def test_provision_payload_binds_host_user(self, tmp_path):
-        ws = str(tmp_path)
-        p = docker_provision_payload(run_id="r1", image="img", export_root=ws,
-                                     setup_cmd="make")
-        assert "--user" in p
-        assert p[p.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
-        assert "--env" in p
-        assert p[p.index("--env") + 1] == "HOME=/tmp"
-
     def test_payloads_omit_user_flag_without_posix_ids(self, tmp_path, monkeypatch):
         """Windows hosts have no os.getuid/getgid - the --user flag must be
         omitted rather than fabricating an identity."""
@@ -311,10 +290,7 @@ class TestPayloads:
         ws = str(tmp_path)
         create = docker_create_payload(run_id="r1", image="img",
                                        profile=self._profile(), workspace=ws)
-        provision = docker_provision_payload(run_id="r1", image="img",
-                                             export_root=ws, setup_cmd="make")
         assert "--user" not in create
-        assert "--user" not in provision
 
     def test_networked_create_payload(self, tmp_path):
         """038: `network: true` attaches to the per-run internal network and
@@ -676,16 +652,14 @@ class TestClose:
 # Startup + audit (real temp dirs)
 # ---------------------------------------------------------------------------
 class TestStartupSandbox:
-    """Startup sequence: probe → image → create/start the exec container →
-    materialise the export + host-side caches. Setup runs at the step boundary
-    (052), never at startup."""
+    """Startup sequence: probe -> image -> create/start the exec container ->
+    materialise the export + host-side caches. Preparation runs as ordinary
+    command steps, never at startup."""
 
-    def _cfg(self, tmp_path, with_setup=False):
+    def _cfg(self, tmp_path):
         from fabriek.core.config import PipelineConfig
         steps = [{"name": "dev", "agent": "dev", "on_pass": "test"},
                  {"name": "test", "command": "make", "on_pass": "success"}]
-        if with_setup:
-            steps[1]["setup"] = "python -m venv .venv-sandbox"
         return PipelineConfig.model_validate({
             "name": "p", "llm": {"model": "m", "api_key_env": "K"},
             "agents_dir": "agents", "steps": steps,
@@ -783,12 +757,12 @@ class TestStartupSandbox:
             startup_sandbox(cfg, workspace=ws, runner=runner)  # type: ignore[call-arg]
         assert runner.calls == []
 
-    def test_sequence_no_provision_at_startup(self, tmp_path, monkeypatch):
+    def test_startup_runs_no_preparation_command(self, tmp_path, monkeypatch):
         from fabriek.backends.docker.backend import startup_sandbox
 
         ws = tmp_path / "ws"
         ws.mkdir()
-        cfg = self._cfg(tmp_path, with_setup=True)
+        cfg = self._cfg(tmp_path)
         monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
         monkeypatch.setenv("FABRIEK_DEV_IMAGE", "img:tag")
@@ -798,13 +772,11 @@ class TestStartupSandbox:
             ok(""),               # image inspect (pull)
             ok(""),               # docker run -d --rm (exec container)
             ok("true"),
-            ok(""),               # docker run provision
         )
         sandbox = startup_sandbox(cfg, workspace=ws, state_dir=tmp_path / "run-state", runner=runner)
         try:
             kinds = [c[1] for c in runner.calls]
             assert kinds == ["version", "info", "image", "run", "inspect"]
-            # 052: setup runs at the step boundary, never at startup.
             assert not [c for c in runner.calls
                         if "python -m venv .venv-sandbox" in c]
         finally:
@@ -856,7 +828,7 @@ class TestStartupSandbox:
 
         ws = tmp_path / "ws"
         ws.mkdir()
-        cfg = self._cfg(tmp_path, with_setup=False)
+        cfg = self._cfg(tmp_path)
         cfg.isolation.seccomp_profile = "bundled:chromium-userns"
         monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
@@ -886,7 +858,7 @@ class TestStartupSandbox:
 
         ws = tmp_path / "ws"
         ws.mkdir()
-        cfg = self._cfg(tmp_path, with_setup=False)
+        cfg = self._cfg(tmp_path)
         cfg.isolation.seccomp_profile = "bundled:unknown-name"
         monkeypatch.setattr("fabriek.backends.docker.backend.shutil.which",
                             lambda *a: "/usr/bin/docker")
@@ -1747,20 +1719,6 @@ class TestReaper:
         assert self._read(tmp_path / "state") == [other]
 
 
-def test_provision_payload_mounts_declared_caches():
-    payload = docker_provision_payload(
-        run_id="run1",
-        image="img",
-        export_root="/ws",
-        setup_cmd="cd frontend-editor && npm ci",
-        cache_mounts=[
-            ("/host/fe/node_modules", "/ws/frontend-editor/node_modules", "rw"),
-        ],
-    )
-    assert "-v" in payload
-    assert "/host/fe/node_modules:/ws/frontend-editor/node_modules" in payload
-
-
 class TestNetworkEgressEnforcement:
     """038: internal-network topology, containerized proxy payload, teardown,
     and enforcement-event merge into the audit log."""
@@ -2067,7 +2025,7 @@ class TestRemovedApparatusGuards:
                     offenders.append(f"{py}: {token}")
         assert offenders == []
 
-    def test_setup_probe_only_as_migration_message(self):
+    def test_removed_setup_keys_only_as_migration(self):
         offenders = []
         for py in self._py_files():
             for i, line in enumerate(
@@ -2079,6 +2037,17 @@ class TestRemovedApparatusGuards:
                     continue
                 offenders.append(f"{py}:{i}: {line.strip()}")
         assert offenders == []
+        config = (self.SRC / "fabriek" / "core" / "config.py").read_text(
+            encoding="utf-8")
+        for i, line in enumerate(config.splitlines(), 1):
+            if "setup" not in line.lower():
+                continue
+            assert ('"setup" in data' in line
+                    or '"setup_probe" in data' in line
+                    or "removed" in line
+                    or "dependency-setup" in line
+                    or "dependency setup now runs" in line), (
+                        f"config.py:{i}: {line}")
 
     def test_venv_only_in_comments_and_migration(self):
         offenders = []
@@ -2262,77 +2231,3 @@ def test_peer_backend_cancel_stops_tracked_containers(tmp_path):
     stopped = [call for call in runner.calls if call[:2] == [dk, "stop"]]
     assert any("exec-1" in call for call in stopped)
     assert any("proxy-1" in call for call in stopped)
-
-
-class _ProvisionRunner:
-    """Fake runner whose provision ``docker run`` blocks until a stop lands."""
-
-    def __init__(self) -> None:
-        self.calls: list[list[str]] = []
-        self.run_started = threading.Event()
-        self.stop_issued = threading.Event()
-
-    def run(self, argv, *, timeout=None, check=False, input=None):
-        self.calls.append(list(argv))
-        if argv[:2] == ["docker", "run"]:
-            self.run_started.set()
-            assert self.stop_issued.wait(timeout=5), (
-                "the provision container was never stopped")
-            return CmdResult(137, "", "killed")
-        if argv[:2] == ["docker", "stop"]:
-            self.stop_issued.set()
-            return CmdResult(0, "", "")
-        return CmdResult(0, "", "")
-
-
-def _provision_backend(tmp_path, runner):
-    export = tmp_path / "export"
-    export.mkdir()
-    backend = _backend(tmp_path, runner)
-    backend._export_root = str(export)
-    return backend
-
-
-def _provision_in_thread(backend):
-    errors: list[BaseException] = []
-
-    def worker():
-        try:
-            backend.provision("make setup")
-        except BaseException as exc:  # recorded for the assertion below
-            errors.append(exc)
-
-    thread = threading.Thread(target=worker)
-    thread.start()
-    return thread, errors
-
-
-@pytest.mark.parametrize("shutdown", ["cancel", "close"])
-def test_cancel_or_close_stops_a_running_provision_container(tmp_path, shutdown):
-    """A long provision must not outlive cancellation: the tracked provision
-    container is stopped and removed, which unblocks the worker."""
-    runner = _ProvisionRunner()
-    backend = _provision_backend(tmp_path, runner)
-    thread, errors = _provision_in_thread(backend)
-    try:
-        assert runner.run_started.wait(timeout=5)
-        if shutdown == "cancel":
-            backend.cancel("interrupted")
-        else:
-            backend.close()
-    finally:
-        thread.join(timeout=10)
-    assert not thread.is_alive()
-    name = f"{backend._run_id}-provision"
-    assert ["docker", "stop", "-t", "5", name] in runner.calls
-    assert ["docker", "rm", "-f", name] in runner.calls
-    assert errors and "cancel" in str(errors[0]).lower()
-
-
-def test_provision_does_not_start_after_cancel(tmp_path):
-    runner = _ProvisionRunner()
-    backend = _provision_backend(tmp_path, runner)
-    backend.cancel("interrupted")
-    with pytest.raises(SandboxError, match="cancel"):
-        backend.provision("make setup")
-    assert not [c for c in runner.calls if c[:2] == ["docker", "run"]]

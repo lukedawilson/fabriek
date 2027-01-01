@@ -37,7 +37,7 @@ def test_extension_registers_and_selects_through_the_real_path(tmp_path):
     provider = select_backend(built, "local")
     assert isinstance(provider, LocalBackendProvider)
     descriptor = built.descriptor("local")
-    assert descriptor.api_version == 1
+    assert descriptor.api_version == 2
     assert descriptor.capabilities.workspace_export is True
 
 

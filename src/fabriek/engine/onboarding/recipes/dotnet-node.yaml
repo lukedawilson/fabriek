@@ -6,10 +6,10 @@ placeholders:
   __FILTER__: "Category!=Database"
 brief_env_facts:
   - "the workspace is an export with no .git; verify with find/ls, never git status"
-  - "the sandbox is network-off by default; package fetches (dotnet restore, npm ci) run only in the network-on pipeline steps and in per-step setup hooks (a one-shot network-on provision container runs before each step entry); agent turns never fetch packages"
+  - "the sandbox is network-off by default; package fetches (dotnet restore, npm ci) run only in the network-on command steps (prepare, restore, test, editor-tests, conformance, qa-prepare); agent turns never fetch packages"
   - "database-tagged tests never run in the loop: dotnet test always runs --filter __FILTER__"
 dev_impossible_set:
-  - "package-manager fetches outside network-on steps and setup hooks"
+  - "package-manager fetches outside the network-on command steps (prepare, restore, test, editor-tests, conformance, qa-prepare)"
   - "playwright browser downloads"
   - "database-category tests"
   - "commands that boot servers or need external services"
@@ -25,6 +25,16 @@ steps:
       - dotnet add
       - npx playwright
       - playwright
+    on_pass: prepare
+  - name: prepare
+    kind: command
+    command: 'if [ -d __FRONTEND_DIR__ ]; then cd __FRONTEND_DIR__ && npm ci && cd ..; fi && dotnet restore __SOLUTION__'
+    timeout: 3600
+    network: true
+    egress: {presets: [package-registries]}
+    mounts: [{path: ".", mode: rw}]
+    env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
+    rerun_on_resume: true
     on_pass: dev
   - name: dev
     kind: agent
@@ -41,7 +51,6 @@ steps:
       - dotnet add
       - npx playwright
       - playwright
-    setup: 'if [ -d __FRONTEND_DIR__ ]; then cd __FRONTEND_DIR__ && npm ci && cd ..; fi && dotnet restore __SOLUTION__'
     mounts: [{path: ".", mode: rw}]
     env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
     on_pass: restore
@@ -54,7 +63,7 @@ steps:
     mounts: [{path: ".", mode: rw}]
     env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
     on_pass: test
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: test
     kind: command
     command: 'dotnet test __SOLUTION__ --filter "__FILTER__"'
@@ -64,7 +73,7 @@ steps:
     mounts: [{path: ".", mode: rw}]
     env: {NUGET_PACKAGES: '{export}/.nuget-packages', DOTNET_ROLL_FORWARD: Major}
     on_pass: editor-tests
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: editor-tests
     kind: command
     command: 'cd __FRONTEND_DIR__ && npm ci && npm test'
@@ -74,7 +83,7 @@ steps:
     mounts: [{path: ".", mode: rw}]
     optional: {detect: __FRONTEND_DIR__/package.json}
     on_pass: conformance
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: conformance
     kind: command
     command: 'bash tools/run-conformance.sh'
@@ -84,7 +93,7 @@ steps:
     mounts: [{path: ".", mode: rw}]
     optional: {detect: tools/run-conformance.sh}
     on_pass: review
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: review
     kind: agent
     agent: review
@@ -100,8 +109,18 @@ steps:
       - dotnet add
       - npx playwright
       - playwright
+    on_pass: qa-prepare
+    on_fail: {goto: prepare, retry: true}
+  - name: qa-prepare
+    kind: command
+    command: 'if [ -d __QA_FRONTEND_DIR__ ]; then cd __QA_FRONTEND_DIR__ && npm ci; fi'
+    timeout: 3600
+    network: true
+    egress: {presets: [package-registries]}
+    env: {PLAYWRIGHT_BROWSERS_PATH: qa/.browsers}
+    mounts: [{path: ".", mode: rw}]
+    rerun_on_resume: true
     on_pass: qa
-    on_fail: {goto: dev, retry: true}
   - name: qa
     kind: agent
     agent: qa
@@ -110,13 +129,12 @@ steps:
     verdicts: {pass: PASS, fail: FAIL, unverifiable: UNVERIFIABLE, env: ENV}
     max_iterations: 100
     finalize_nudge_turns: 10
-    setup: 'if [ -d __QA_FRONTEND_DIR__ ]; then cd __QA_FRONTEND_DIR__ && npm ci; fi'
     network: true
     egress: {class: browser}
     env: {PLAYWRIGHT_BROWSERS_PATH: qa/.browsers}
     mounts: [{path: ".", mode: rw}]
     on_pass: commit
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
     on_unverifiable: commit
   - {name: commit, kind: action, action: commit,
      params: {message: "feat: construct {subject} (agent dev loop)"}, on_pass: success}

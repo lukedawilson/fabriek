@@ -67,7 +67,7 @@ def test_incompatible_version_is_refused_at_load_time(tmp_path):
     try:
         with pytest.raises(BackendVersionError) as exc:
             _load(tmp_path, [f"{name}:Extension"])
-        assert "99" in str(exc.value) and "1" in str(exc.value)
+        assert "99" in str(exc.value) and "2" in str(exc.value)
     finally:
         sys.modules.pop(name, None)
 

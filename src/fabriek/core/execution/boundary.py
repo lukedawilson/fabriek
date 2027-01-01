@@ -27,8 +27,6 @@ IMAGE_ENV_OVERRIDE = "FABRIEK_DEV_IMAGE"
 
 DEFAULT_EXEC_MEMORY = "4g"
 DEFAULT_EXEC_CPUS = 2.0
-DEFAULT_PROVISION_MEMORY = "8g"
-DEFAULT_PROVISION_CPUS = 4.0
 
 SANDBOX_ENV_BASE = {
     "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -190,10 +188,6 @@ class Sandbox(ABC):
     def close(self) -> None: ...
 
     def cancel(self, reason: str = "cancelled") -> None:
-        return None
-
-    def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
         return None
 
     @property

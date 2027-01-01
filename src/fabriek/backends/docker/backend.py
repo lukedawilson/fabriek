@@ -10,8 +10,7 @@ The sandbox mounts the per-run export (a .git-free copy of the repo's product
 files) plus host-side cache bind-mounts (052); the real repo is never mounted.
 The isolation state dir (host-side caches + audit JSONL) and the pipeline
 run-state dir (checkpoint DB + last-error.md) are never mounted - sandboxed
-code cannot reach them. Setup hooks run fresh, per step entry, into the export.
-A step may additionally bind host-side companion repositories read-only at
+code cannot reach them. A step may additionally bind host-side companion repositories read-only at
 ``/companions/<name>``; they are never part of the export or sync-back.
 """
 
@@ -48,8 +47,6 @@ from fabriek.core.execution.boundary import (
     DEFAULT_DEV_IMAGE_REF,
     DEFAULT_EXEC_CPUS,
     DEFAULT_EXEC_MEMORY,
-    DEFAULT_PROVISION_CPUS,
-    DEFAULT_PROVISION_MEMORY,
     IMAGE_ENV_OVERRIDE,
     SANDBOX_ENV_BASE,
     EffectiveProfile,
@@ -79,13 +76,6 @@ ENGINE_API_FLOOR = "1.43"
 
 TIMEOUT_EXIT_CODE = 124  # timeout(1) convention inside the container
 AUDIT_MAX_BYTES = 5 * 1024 * 1024
-# Provision is a trusted install/build - give it a generous hard bound so a
-# hung `setup:` hook can never wedge startup (BR-8 fail fast, not a hang).
-PROVISION_TIMEOUT_SECONDS = 3600
-# A tracked provision container is stopped until its worker clears the active
-# flag. The wait is bounded so an unresponsive daemon cannot wedge shutdown.
-PROVISION_STOP_GRACE_SECONDS = 30.0
-PROVISION_STOP_POLL_SECONDS = 0.05
 
 # 030 infra-failure classifier + orphan-container reaper (D1/D4).
 _EIO_PATTERN = re.compile(r"input/output error|I/O error", re.IGNORECASE)
@@ -363,10 +353,9 @@ def host_user_flag() -> str | None:
     """The ``docker --user`` value binding the sandbox to the host user.
 
     Container root with all capabilities dropped cannot write a host-owned
-    bind mount on native Linux - the CI-red AE-SBX-009/writable-probe
-    failures (Docker Desktop's virtiofs masks it on mac/Windows hosts).
-    Running as ``uid:gid`` fixes ownership end-to-end. On Windows hosts
-    (no os.getuid) the flag is omitted entirely.
+    bind mount on native Linux (Docker Desktop's virtiofs masks it on
+    mac/Windows hosts). Running as ``uid:gid`` fixes ownership end-to-end. On
+    Windows hosts (no os.getuid) the flag is omitted entirely.
     """
     if hasattr(os, "getuid") and hasattr(os, "getgid"):
         return f"{os.getuid()}:{os.getgid()}"
@@ -378,12 +367,6 @@ def exec_container_name(run_id: str, network: bool = False) -> str:
     land in a container on the per-run internal network (038); the default is the always-on
     network-none container (014 per-stage networking)."""
     return f"{run_id}-exec-net" if network else f"{run_id}-exec"
-
-
-def provision_container_name(run_id: str) -> str:
-    """The one-shot ``setup:`` container name for one run (052). Deterministic
-    so cancellation can stop it without waiting for the worker to return."""
-    return f"{run_id}-provision"
 
 
 def docker_create_payload(*, run_id: str, image: str, profile: EffectiveProfile,
@@ -400,7 +383,7 @@ def docker_create_payload(*, run_id: str, image: str, profile: EffectiveProfile,
     Mount set {export root} + declared caches (or {workspace} in the legacy
     model); ``--network none`` (the per-run internal network when ``network``
     is true - 038), --read-only, --cap-drop ALL; --user host uid:gid
-    (host-owned bind mounts, AE-SBX-009 root cause) with HOME=/tmp (the rootfs
+    (host-owned bind mounts) with HOME=/tmp (the rootfs
     is read-only; /tmp is a 1777 tmpfs). ``--rm`` lets the daemon auto-remove
     the container the instant it exits, however it exits (D1) - a SIGKILLed
     CLI never reaches close().
@@ -510,38 +493,6 @@ def docker_proxy_payload(*, run_id: str, image: str, name: str,
     return payload
 
 
-def docker_provision_payload(*, run_id: str, image: str, export_root: str,
-                             setup_cmd: str,
-                             cache_mounts: list[tuple[str, str, str]]
-                             | None = None,
-                             env: dict[str, str] | None = None,
-                             name: str | None = None) -> list[str]:
-    """Exact ``docker run --rm`` argv for the one-shot provision container
-    (052). Network ON (default bridge), rw rootfs, --cap-drop ALL, mount the
-    export root rw + the host-side cache bind-mounts; workdir = export root;
-    the declaring step's env block is injected so cache/registry env vars
-    resolve during setup; --user host uid:gid (AE-SBX-009) with HOME=/tmp."""
-    payload = [
-        "docker", "run", "--rm", "--name",
-        name or provision_container_name(run_id),
-        "--network", "bridge", "--cap-drop", "ALL",
-        "--memory", DEFAULT_PROVISION_MEMORY, "--cpus", str(DEFAULT_PROVISION_CPUS),
-    ]
-    user = host_user_flag()
-    if user is not None:
-        payload.extend(["--user", user, "--env", "HOME=/tmp"])
-    for key, value in (env or {}).items():
-        payload += ["--env", f"{key}={value}"]
-    payload += ["-v", f"{export_root}:{export_root}"]
-    for source, target, _mode in (cache_mounts or []):
-        payload += ["-v", f"{source}:{target}"]
-    payload.extend([
-        "--workdir", export_root,
-        image, "sh", "-c", setup_cmd,
-    ])
-    return payload
-
-
 def select_backend(platform: str, probe_result: ProbeResult) -> type["Sandbox"]:
     """Totality: exactly one backend for every input - DockerBackend. Retained
     as the seam where a future native/gVisor backend plugs in (BR-3.3)."""
@@ -634,13 +585,9 @@ class DockerBackend(Sandbox):
         # run (D1/D2). None until the exec path proves itself broken.
         self._infra_error: SandboxError | None = None
         # PR 20 review: a stop (cancel/close) that arrives while an execution
-        # or provision is in flight. Set before any container is stopped, so
-        # an interrupted execution never syncs partial export changes and a
-        # provision worker sees its container die.
+        # is in flight. Set before any container is stopped, so an interrupted
+        # execution never syncs partial export changes.
         self._stop = threading.Event()
-        self._provision_lock = threading.Lock()
-        self._provision_active = False
-        self._provision_container = provision_container_name(self._resource_id)
 
     @property
     def export_root(self) -> str | None:
@@ -791,48 +738,6 @@ class DockerBackend(Sandbox):
             self._runner.run(["docker", "rm", "-f", self._container], timeout=60)
             raise
         self._started = True
-
-    def provision(self, setup_cmd: str, *,
-                  env: dict[str, str] | None = None) -> None:
-        """Run one ``setup:`` hook in the one-shot provision container (052),
-        targeting the export root. Fresh every time - no stamping, no probes.
-        Nonzero exit -> AE-SBX-009 (loud halt).
-
-        The container is tracked for the whole ``docker run`` so cancel/close
-        can stop it while the worker is blocked; a stop requested first means
-        the hook never starts."""
-        if self._export_root is None:
-            raise SandboxError(
-                "AE-SBX-017: provision needs the .git-free export, which was "
-                "not materialised - the runtime must materialise an export "
-                "before setup (BR-2)")
-        payload = docker_provision_payload(
-            run_id=self._run_id, image=self._image, export_root=self._export_root,
-            setup_cmd=setup_cmd, cache_mounts=self._cache_mounts, env=env,
-            name=self._provision_container)
-        with self._provision_lock:
-            if self._stop.is_set():
-                raise SandboxError(
-                    "setup command cancelled: the run is shutting down")
-            if self._provision_active:
-                raise SandboxError(
-                    "setup command already running: provision is one-shot "
-                    "per step entry")
-            self._provision_active = True
-        try:
-            res = self._runner.run(payload, timeout=PROVISION_TIMEOUT_SECONDS)
-        finally:
-            with self._provision_lock:
-                self._provision_active = False
-        if self._stop.is_set():
-            raise SandboxError(
-                f"setup command cancelled: {setup_cmd!r} was stopped")
-        if res.exit_code != 0:
-            tail = (res.stdout or res.stderr or "")[-4000:]
-            raise SandboxError(
-                f"AE-SBX-009: setup command failed (exit {res.exit_code}): {tail} "
-                f"(docs/setup.md §5)")
-
 
     # -- execution ----------------------------------------------------------
 
@@ -1131,8 +1036,7 @@ class DockerBackend(Sandbox):
         return res.exit_code == 0 and res.stdout.strip() == "true"
 
     def _rm_container(self, name: str) -> None:
-        """Best-effort stop + rm for a proxy or provision container; never
-        raises."""
+        """Best-effort stop + rm for a proxy container; never raises."""
         self._runner.run(["docker", "stop", "-t", "5", name], timeout=60)
         self._runner.run(["docker", "rm", "-f", name], timeout=60)
 
@@ -1167,13 +1071,12 @@ class DockerBackend(Sandbox):
         return report
 
     def cancel(self, reason: str = "cancelled") -> None:
-        """Best-effort stop of this run's pooled containers, egress proxies,
-        and any in-flight provision container. close() still performs the full
-        reaping and network removal; cancellation only shortens the life of
-        already-started objects. The stop flag is set first so an execution
-        that returns after this point never syncs partial changes."""
+        """Best-effort stop of this run's pooled containers and egress proxies.
+        close() still performs the full reaping and network removal;
+        cancellation only shortens the life of already-started objects. The
+        stop flag is set first so an execution that returns after this point
+        never syncs partial changes."""
         self._stop.set()
-        self._stop_provision_container()
         for prof in list(self._pool.values()):
             if prof.started:
                 self._rm_container(prof.name)
@@ -1189,10 +1092,8 @@ class DockerBackend(Sandbox):
         runs, so a nonzero stop/rm exit code ("no such container") is treated
         as success, never raised (D2). Every pooled profile container and its
         proxy container are destroyed too (BR-10.2/BR-11.3), then the internal
-        network is removed and enforcement events are merged into the audit log.
-        A provision still in flight is stopped first, like cancel()."""
+        network is removed and enforcement events are merged into the audit log."""
         self._stop.set()
-        self._stop_provision_container()
         if self._started:
             self._runner.run(["docker", "stop", "-t", "5", self._container],
                              timeout=60)
@@ -1220,25 +1121,6 @@ class DockerBackend(Sandbox):
             self._network_created = False
         merge_egress_events(self._iso_state_dir, self._egress_events_path)
         self._verify_and_prune_registry()
-
-    def _stop_provision_container(self) -> None:
-        """Stop + remove a provision container whose worker is still active.
-
-        The worker holds ``_provision_active`` for the whole ``docker run``;
-        the fixed name lets a stop issued before the container exists be
-        retried until the worker sees the stop and clears the flag. Bounded so
-        an unresponsive daemon cannot wedge shutdown. Best effort: never
-        raises."""
-        deadline = time.monotonic() + PROVISION_STOP_GRACE_SECONDS
-        while time.monotonic() < deadline:
-            with self._provision_lock:
-                if not self._provision_active:
-                    return
-            self._rm_container(self._provision_container)
-            with self._provision_lock:
-                if not self._provision_active:
-                    return
-            time.sleep(PROVISION_STOP_POLL_SECONDS)
 
     def _register_container(self, name: str) -> None:
         """Record one exec/proxy container in the host registry (030 D4, 042
@@ -1614,7 +1496,7 @@ def _reap_entries(entries: list[dict], runner: CommandRunner,
 
 
 # ---------------------------------------------------------------------------
-# Eager startup (Q2) - probe → image → run -d --rm → provision all setups
+# Eager startup (Q2) - probe → image → run -d --rm
 # ---------------------------------------------------------------------------
 
 _MODULE_TAG = __name__.rsplit(".", 1)[-1]
@@ -1634,8 +1516,8 @@ def startup_sandbox(cfg: PipelineConfig, *, workspace: Path,
                     run_id: str | None = None) -> Sandbox:
     """Startup sequence (052): probe -> image -> reap -> resolve gitignored
     paths -> materialise export -> create host-side caches -> backend ->
-    ensure_image -> create+start exec container. No setup runs here: each step
-    entry provisions its own setup hook, fresh, into the export (052).
+    ensure_image -> create+start exec container. Dependency installation and
+    build preparation run as ordinary command steps.
 
     ``state_dir`` (the run state dir) hosts the .git-free export under
     ``exports/<run-id>/``, materialised here (BR-2/BR-3). Host-side caches live
