@@ -348,6 +348,9 @@ def test_failed_prep_command_ends_run_without_failed_marker_or_resume(
     assert run_status.current == "prepare"
     assert run_status.failed is True
     assert run_status.failed_step == "prepare"
+    terminal = original(final, captured["live"])
+    assert terminal.status is RunStatus.FAILED
+    assert terminal.outcome == "FAILED"
 
     runs_before = len(fake_sandbox.requests)
     thread = str(captured["live"].run_id)
