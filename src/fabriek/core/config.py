@@ -254,12 +254,13 @@ class IsolationConfig(BaseModel):
             if "sandbox_venv_dir" in data:
                 raise ValueError(
                     "isolation.sandbox_venv_dir was removed: venvs are "
-                    "per-run, built by a setup hook into the export; remove "
-                    "this key")
+                    "per-run, built by a dependency-setup command step into "
+                    "the export; remove this key")
             if "refresh" in data:
                 raise ValueError(
-                    "isolation.refresh was removed: setup now runs fresh at "
-                    "every step entry with no stamping; remove this key")
+                    "isolation.refresh was removed: dependency setup now runs "
+                    "as an ordinary command step with no stamping; remove "
+                    "this key")
         return data
 
     image: str | None = None            # per-pipeline override (KD-2 ref rules)
@@ -465,7 +466,6 @@ class StepConfig(BaseModel):
     llm: str | None = None
     custom_prompt: str | None = None  # agent steps only (040); file path resolved at load
     env: dict[str, str | None] | None = None  # NFR-1: null = inherit host value
-    setup: str | None = None  # command or agent steps; runs fresh at each step entry (052)
     forbidden_commands: list[str] = []  # banned-command regex deny-list (036 D1)
     network: bool = False  # per-stage egress (command/agent + sandbox actions; host-side actions reject at registry time)
     # Re-execute this command step on a resumed run, before re-entering the
@@ -503,11 +503,18 @@ class StepConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _reject_removed_keys(cls, data: Any) -> Any:
-        """052: removed step keys fail loud with a migration message."""
-        if isinstance(data, dict) and "setup_probe" in data:
-            raise ValueError(
-                "step setup_probe was removed: setup now runs fresh at every "
-                "step entry with no stamping; remove this key")
+        """Removed step keys fail loud with a migration message."""
+        if isinstance(data, dict):
+            if "setup" in data:
+                raise ValueError(
+                    "step setup was removed: move the command into an "
+                    "ordinary command step declaring network: true and an "
+                    "egress allowlist; remove this key")
+            if "setup_probe" in data:
+                raise ValueError(
+                    "step setup_probe was removed: dependency setup now runs "
+                    "as an ordinary command step declaring network: true and "
+                    "an egress allowlist; remove this key")
         return data
 
     @field_validator("produces", mode="before")
@@ -657,11 +664,6 @@ class StepConfig(BaseModel):
         if self.custom_prompt is not None and self.agent is None:
             raise ValueError(
                 f"step {self.name!r}: 'custom_prompt' requires 'agent'"
-            )
-        if self.setup is not None and self.command is None and self.agent is None:
-            raise ValueError(
-                f"step {self.name!r}: 'setup' is only allowed on 'command' or "
-                "'agent' steps (052)"
             )
         if self.rerun_on_resume and self.command is None:
             raise ValueError(

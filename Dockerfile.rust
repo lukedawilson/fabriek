@@ -17,7 +17,7 @@
 #
 # The per-run registry cache is NOT baked here: the engine bind-mounts the
 # declared .cargo-cache cache and the rust recipe points CARGO_HOME at it, so
-# network-on fetches (setup hooks, restore) are visible to the network-off
+# network-on command steps (prepare, restore) are visible to the network-off
 # exec container. The baked CARGO_HOME is only the fallback default.
 #
 # Network is per-stage in the engine; this image itself makes no network

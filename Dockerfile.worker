@@ -4,8 +4,6 @@
 # tools needed to clone the run repository at runtime. The repository, pipeline
 # and task sandbox image are not baked in: the pod clones the repository and
 # pulls its sandbox image itself, so the worker image stays standard.
-#
-# The pod needs at least 4 vCPUs: fabriek's provision container requests 4.
 
 FROM python:3.12-slim
 

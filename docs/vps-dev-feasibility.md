@@ -112,7 +112,7 @@ scope). Budget at 4 vCPU / 8 GB / 80 GB, per loop:
   (~30-80 MB idle); real consumption only during command execution: pip
   install 0.3-0.8 GiB, pytest 0.3-0.6 GiB, dotnet restore/build 0.5-1.5 GiB,
   chromium probe +0.5-0.9 GiB transient. The per-container memory LIMIT
-  defaults to 4g (provision container 8g), so four loops nominally carry 16g
+  defaults to 4g, so four loops nominally carry 16g
   of potential limit on an 8 GB box. Limits are per-pipeline overridable via
   `isolation.memory` (verified in `engine/isolation.py`); that knob is the
   load-bearing one for concurrency.

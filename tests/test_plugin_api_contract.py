@@ -61,7 +61,7 @@ def test_public_all_matches_the_pinned_surface():
 
 
 def test_version_constants_agree():
-    assert plugin.API_VERSION == 1
+    assert plugin.API_VERSION == 2
     assert plugin.SUPPORTED_API_MAJOR == plugin.API_VERSION
 
 
@@ -78,11 +78,11 @@ def test_public_values_are_frozen():
         plugin.ExportReport(),
         plugin.LogEvent(sequence=1, message="m"),
         plugin.BackendSelection(name="local"),
-        plugin.PluginDescriptor(name="p", api_version=1,
+        plugin.PluginDescriptor(name="p", api_version=2,
                                 capabilities=plugin.BackendCapabilities(),
                                 provider_factory=lambda: None),
         plugin.ConformanceCheck(name="c", passed=True),
-        plugin.ConformanceResult(plugin="p", api_version=1),
+        plugin.ConformanceResult(plugin="p", api_version=2),
         plugin.FanoutEntry(slug="a", label="a", invocation=()),
     ):
         assert dataclasses.is_dataclass(value)
@@ -114,8 +114,7 @@ def test_plugin_config_deep_freezes_and_detaches_nested_values():
 
 
 def test_backend_session_protocol_signatures_are_async_lifecycle():
-    for name in ("prepare", "provision", "execute", "export", "cancel",
-                 "close"):
+    for name in ("prepare", "execute", "export", "cancel", "close"):
         assert inspect.iscoroutinefunction(
             getattr(plugin.BackendSession, name)), name
     assert not inspect.iscoroutinefunction(plugin.BackendSession.logs)
@@ -231,7 +230,6 @@ def test_protocol_signatures_are_pinned():
     expected = {
         "logs": "(self) -> 'AsyncIterator[LogEvent]'",
         "prepare": "(self, request: 'PrepareRequest') -> 'PreparedWorkspace'",
-        "provision": "(self, command: 'str', env: 'Mapping[str, str]') -> 'None'",
         "execute": "(self, request: 'ExecutionRequest') -> 'BackendResult'",
         "export": "(self, request: 'ExportRequest') -> 'ExportReport'",
         "cancel": "(self, reason: 'str') -> 'None'",

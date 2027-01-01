@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
 from fabriek.core.execution import (
@@ -100,16 +100,6 @@ class DockerBackendSession:
         self._status = 'prepared'
         self._emit(f'prepared {path}')
         return PreparedWorkspace(root=path)
-
-    async def provision(self, command: str, env: Mapping[str, str]) -> None:
-        sandbox = self.sandbox
-        provision = getattr(sandbox, "provision", None)
-        if provision is None:
-            raise BackendError("container sandbox does not support provisioning")
-        self._emit('provision started')
-        await asyncio.to_thread(provision, command, env=dict(env))
-        self._status = 'provisioned'
-        self._emit('provision finished')
 
     async def execute(self, request: ExecutionRequest) -> BackendResult:
         sandbox = self.sandbox

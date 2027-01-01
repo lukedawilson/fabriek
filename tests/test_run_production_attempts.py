@@ -8,11 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from fabriek.core.config import PipelineConfig
 from fabriek.core.run import Run, StepOutcome
 from fabriek.engine import graph as graph_module
-from fabriek.engine.graph import run_pipeline
+from fabriek.engine.graph import build_graph, run_pipeline
 from openhands.sdk import LLM
 from fabriek.engine.registry import Registry, default_registry
 from fabriek.engine.stages import (
@@ -229,10 +230,7 @@ def _locked_cfg(steps):
         "lockfiles": ["uv.lock"], "steps": steps})
 
 
-def test_failure_paths_record_attempts(tmp_path, fake_sandbox, fake_agents,
-                                       monkeypatch):
-    from fabriek.backends.docker.backend import SandboxError
-    from fabriek.engine import stages as stages_module
+def test_failure_paths_record_attempts(tmp_path, fake_sandbox, fake_agents):
     from fabriek.engine.agents import BRIEF_AGENT_NAME
     from fabriek.engine.stages import make_brief_node
 
@@ -273,23 +271,6 @@ def test_failure_paths_record_attempts(tmp_path, fake_sandbox, fake_agents,
     assert update.get("failed") is not True
     assert runtime.run.step_attempts[-1].outcome is StepOutcome.UNVERIFIABLE
 
-    # provision failure
-    setup_cfg = _cfg([{"name": "test", "command": "true",
-                       "setup": "echo setup", "on_pass": "success"}])
-    runtime = _runtime(tmp_path, fake_sandbox, setup_cfg)
-    original = stages_module._provision_step
-
-    def boom(rt, st):
-        raise SandboxError("AE-SBX-009: setup failed")
-
-    monkeypatch.setattr(stages_module, "_provision_step", boom)
-    try:
-        update = make_command_node(runtime, setup_cfg.steps[0])(_state())
-    finally:
-        monkeypatch.setattr(stages_module, "_provision_step", original)
-    assert update["failed"] is True
-    assert runtime.run.step_attempts[-1].outcome is StepOutcome.FAILED
-
     # command failure
     cmd_cfg = _cfg([{"name": "test", "command": "false",
                      "on_pass": "success"}])
@@ -314,6 +295,81 @@ def test_failure_paths_record_attempts(tmp_path, fake_sandbox, fake_agents,
     update = node(state)
     assert update["failed"] is True
     assert runtime.run.step_attempts[-1].outcome is StepOutcome.FAILED
+
+
+def _failed_prep_pipeline(repo):
+    (repo / "pipeline.yaml").write_text(
+        "name: prep-fail\n"
+        "llm:\n"
+        "  model: openai/deepseek-flash\n"
+        "  base_url: https://api.deepseek.com\n"
+        "  api_key_env: TEST_LLM_KEY\n"
+        "state_dir: .pr\n"
+        "max_attempts: 2\n"
+        "agents_dir: sdk_agents\n"
+        "deps_policy: open\n"
+        "steps:\n"
+        "  - name: prepare\n"
+        "    command: \"exit 3\"\n"
+        "    on_pass: success\n")
+    _git(repo, "add", "pipeline.yaml")
+    _git(repo, "commit", "-m", "prep-fail pipeline")
+
+
+def test_failed_prep_command_ends_run_without_failed_marker_or_resume(
+        repo, fake_sandbox, monkeypatch):
+    from fabriek.core.config import load_config
+    from fabriek.core.run import RunStatus, run_snapshot_from_loop_state
+    from fabriek.engine.run_status import collect as collect_run_status
+
+    _failed_prep_pipeline(repo)
+    captured = {}
+    original = graph_module._terminal_run
+
+    def spy(final, live=None):
+        captured["final"] = dict(final)
+        captured["live"] = live
+        return original(final, live)
+
+    monkeypatch.setattr(graph_module, "_terminal_run", spy)
+    ok, attempts = run_pipeline("pipeline.yaml", _args())
+    assert ok is False
+    final = captured["final"]
+    assert final["step_verdicts"]["prepare"] == "fail"
+    assert final.get("outcome") == "FAILED"
+    assert final.get("failed") is not True
+    assert not final.get("failed_step")
+    assert not (repo / ".pr" / "last-error.md").exists()
+    snapshot = run_snapshot_from_loop_state(final)
+    assert snapshot.status is RunStatus.FAILED
+    assert snapshot.failed is False
+    run_status = collect_run_status(load_config(repo / "pipeline.yaml"))
+    assert run_status.status == "FAILED"
+    assert run_status.current == "prepare"
+    assert run_status.failed is True
+    assert run_status.failed_step == "prepare"
+    terminal = original(final, captured["live"])
+    assert terminal.status is RunStatus.FAILED
+    assert terminal.outcome == "FAILED"
+
+    runs_before = len(fake_sandbox.requests)
+    thread = str(captured["live"].run_id)
+    ok_again, _ = run_pipeline("pipeline.yaml", _args(resume=thread))
+    assert ok_again is False
+    assert len(fake_sandbox.requests) == runs_before
+
+
+def test_persist_terminal_failure_keeps_final_when_checkpoint_access_fails(
+        tmp_path, fake_sandbox):
+    cfg = _cfg([{"name": "prepare", "command": "true",
+                 "on_pass": "success"}])
+    runtime = _runtime(tmp_path, fake_sandbox, cfg)
+    with SqliteSaver.from_conn_string(
+            str(tmp_path / "checkpoints.sqlite")) as saver:
+        graph = build_graph(runtime, saver)
+    final = {"step_verdicts": {"prepare": "fail"}}
+    assert graph_module._persist_terminal_failure(
+        graph, {"configurable": {"thread_id": "t1"}}, final) is final
 
 
 def test_terminal_run_hydrates_from_the_final_state():

@@ -121,18 +121,6 @@ class LocalBackendSession:
         self._emit(f"prepared {self._root}")
         return PreparedWorkspace(root=self._root)
 
-    async def provision(self, command: str, env: Mapping[str, str]) -> None:
-        if not command:
-            return
-        self._emit("provision started")
-        result = await self._run(command, env, DEFAULT_TIMEOUT)
-        if result.exit_code != 0:
-            raise BackendError(
-                f"{self.backend_name} provision failed "
-                f"(exit {result.exit_code}): {result.stderr.strip()}")
-        self._status = "provisioned"
-        self._emit("provision finished")
-
     async def execute(self, request: ExecutionRequest) -> BackendResult:
         self._status = "executing"
         self._emit(f"execute: {request.command}", step=request.step)

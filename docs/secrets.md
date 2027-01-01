@@ -42,8 +42,8 @@ Variables that are already set take priority over the file.
 ## What fabriek does with them
 
 - Reads them once, on the host, when the run starts.
-- Passes each one only to the steps that list it. `setup:` commands never get
-  secrets, and action steps cannot list them.
+- Passes each one only to the steps that list it, including command
+  preparation steps when declared. Action steps cannot list them.
 - Replaces the value in captured output, notes, reports, and saved state.
 
 Scrubbing keeps secrets out of logs. It does not hide them from the step: an

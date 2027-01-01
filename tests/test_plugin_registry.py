@@ -18,7 +18,7 @@ from fabriek.engine.registry import Registry
 
 
 class _Provider:
-    def __init__(self, name: str = "clean", api_version: int = 1) -> None:
+    def __init__(self, name: str = "clean", api_version: int = 2) -> None:
         self.name = name
         self.api_version = api_version
         self.capabilities = BackendCapabilities()
@@ -33,7 +33,7 @@ def test_add_backend_registers_an_immutable_descriptor():
     assert registry.names() == ("clean",)
     descriptor = registry.descriptor("clean")
     assert descriptor.name == "clean"
-    assert descriptor.api_version == 1
+    assert descriptor.api_version == 2
     assert descriptor.capabilities.workspace_export is True
     assert descriptor.source == "unit-test"
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -44,9 +44,9 @@ def test_add_backend_registers_an_immutable_descriptor():
 def test_incompatible_major_version_names_both_versions():
     registry = BackendRegistry()
     with pytest.raises(BackendVersionError) as exc:
-        registry.add_backend(_Provider(api_version=2))
+        registry.add_backend(_Provider(api_version=3))
     message = str(exc.value)
-    assert "2" in message and "1" in message
+    assert "3" in message and "2" in message
     assert registry.names() == ()
 
 

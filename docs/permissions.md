@@ -74,7 +74,7 @@ steps:
   `${VAR}` is more dependable.
 - The step sees the whole folder, **including `.git`**. Do not use a checkout
   that contains secrets.
-- Brief steps, `setup:` commands, and the `commit` action cannot use companions.
+- Brief steps and the `commit` action cannot use companions.
 - Every companion must exist when a run or a dry run starts, even if no step
   uses it.
 
@@ -111,8 +111,9 @@ network: true
 egress: { targets: ["host.docker.internal:9000"] }
 ```
 
-### Setup commands are different
+### Install and preparation commands
 
-`setup:` runs before a step, in its own container, with open network access.
-`egress:` does not limit it. Prefer a networked command step when you can. See
-[Limitations](security.md#limitations).
+Dependency installation and build preparation are ordinary command steps.
+Declare `network: true` and an `egress:` allowlist on the step (for package
+installs, `presets: [package-registries]`). The proxy applies the same
+allowlist as any other networked step.

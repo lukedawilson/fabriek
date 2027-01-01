@@ -24,9 +24,17 @@ deps_policy: locked
 lockfiles: [uv.lock]
 
 steps:
+  - name: prepare
+    command: uv sync --locked
+    timeout: 3600
+    network: true
+    egress: { presets: [package-registries] }
+    mounts: [{ path: ., mode: rw }]
+    rerun_on_resume: true
+    on_pass: dev
+
   - name: dev
     agent: dev
-    setup: uv sync --locked
     mounts: [{ path: ., mode: rw }]
     produces: implementation-summary.md
     on_pass: test
@@ -36,7 +44,7 @@ steps:
     mounts: [{ path: ., mode: rw }]
     timeout: 900
     on_pass: review
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: review
     agent: review
@@ -44,7 +52,7 @@ steps:
     artifact: review-findings.md
     verdicts: { pass: APPROVED, fail: NEEDS CHANGES }
     on_pass: commit
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: commit
     action: commit
@@ -116,6 +124,12 @@ on_fail: { goto: dev, retry: true }
 no attempts are left, the run fails. Fabriek never loops unless you write a
 route that does.
 
+A failed command step with no `on_fail` ends the run at once. Its step verdict
+is `fail`, and the run records a terminal failure outcome but sets no
+hard-failure marker and writes no `last-error.md`, so `--resume` does not
+re-enter it. A failed `prepare` or `qa-prepare` command therefore needs a
+fresh run.
+
 ### Access
 
 These work on agent, command, and custom action steps. The `commit` action
@@ -162,13 +176,16 @@ prose.
 | `timeout` | `600` | Seconds before the command is stopped |
 | `rerun_on_resume` | `false` | Run this again when a run is resumed, to rebuild output that is not in git |
 
-### Setup and environment
+Dependency installation and build preparation are ordinary command steps:
+declare `network: true` and an `egress:` allowlist, then route to the next step
+with `on_pass`. There is no separate pre-step hook.
+
+### Environment
 
 For agent and command steps:
 
 | Field | Meaning |
 | --- | --- |
-| `setup` | A command to run first, every time the step starts. It has **open network access**. See [Limitations](security.md#limitations). |
 | `env` | Variables for the step |
 
 ```yaml

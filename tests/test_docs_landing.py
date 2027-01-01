@@ -159,6 +159,11 @@ def test_release_installs_docs_dependencies_for_rendering_tests():
     assert '.[dev,docs]' in install["run"]
 
 
+def test_setup_venv_installs_docs_dependencies_for_rendering_tests():
+    script = (REPO / "setup-venv.sh").read_text(encoding="utf-8")
+    assert '.[dev,docs]' in script
+
+
 def test_worker_image_waits_for_the_release_on_pypi():
     config = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
     steps = config["jobs"]["worker-image"]["steps"]

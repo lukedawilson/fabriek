@@ -500,13 +500,6 @@ class TestBriefStep:
         data = self._brief(terminal_timeout=900)
         assert _load(tmp_path, data).steps[0].terminal_timeout == 900
 
-    def test_setup_rejected(self, tmp_path):
-        data = self._brief(setup="make warm")
-        with pytest.raises(ValidationError,
-                           match="'setup' is only allowed on 'command' or 'agent'"):
-            _load(tmp_path, data)
-
-
 def test_artifact_without_verdicts_rejected(tmp_path):
     data = _base()
     data["steps"][0]["artifact"] = "a.md"
@@ -577,17 +570,17 @@ class TestIsolationConfig:
 
     def test_sandbox_venv_dir_rejected(self, tmp_path):
         """052: `sandbox_venv_dir` was removed - venvs are per-run, built by a
-        setup hook into the export. Loading it fails loud with a migration
-        message."""
+        dependency-setup command step into the export. Loading it fails loud
+        with a migration message."""
         data = _base() | {"isolation": {"sandbox_venv_dir":
                                         "~/.fabriek/venvs/engine"}}
         with pytest.raises(ValidationError, match="sandbox_venv_dir was removed"):
             _load(tmp_path, data)
 
     def test_refresh_rejected(self, tmp_path):
-        """052: `isolation.refresh` was removed - setup now runs fresh at every
-        step entry with no stamping. Loading it fails loud with a migration
-        message."""
+        """052: `isolation.refresh` was removed - dependency setup now runs as
+        an ordinary command step with no stamping. Loading it fails loud with a
+        migration message."""
         data = _base() | {"isolation": {"refresh": True}}
         with pytest.raises(ValidationError, match="refresh was removed"):
             _load(tmp_path, data)
@@ -619,41 +612,37 @@ class TestIsolationConfig:
             _load(tmp_path, data)
 
 
-class TestStepEnvAndSetup:
+class TestStepEnv:
     def test_env_accepts_null_and_values(self, tmp_path):
         data = _base()
         data["steps"][0]["env"] = {"A": "x", "B": None}
         step = _load(tmp_path, data).steps[0]
         assert step.env == {"A": "x", "B": None}
 
-    def test_setup_allowed_on_agent_step(self, tmp_path):
-        data = _base()
-        data["steps"] = [{"name": "dev", "agent": "dev", "setup": "npm i",
-                          "on_pass": "success"}]
-        assert _load(tmp_path, data).steps[0].setup == "npm i"
 
-    def test_setup_rejected_on_action_step(self, tmp_path):
+class TestRemovedSetupKeys:
+    def test_setup_rejected_with_migration_message(self, tmp_path):
         data = _base()
-        data["steps"] = [{"name": "x", "action": "commit", "setup": "npm i",
-                          "on_pass": "success"}]
-        with pytest.raises(
-                ValidationError,
-                match="'setup' is only allowed on 'command' or 'agent' steps"):
+        data["steps"] = [{"name": "dev", "agent": "dev",
+                          "setup": "npm i", "on_pass": "success"}]
+        with pytest.raises(ValidationError) as exc:
             _load(tmp_path, data)
+        message = str(exc.value)
+        assert "setup was removed" in message
+        assert "command step" in message
+        assert "network" in message and "egress" in message
 
-
-class TestSetupProbe:
-    def test_setup_probe_rejected(self, tmp_path):
-        """052: `setup_probe` was removed - setup now runs fresh at every step
-        entry with no stamping. Loading it fails loud with a migration
-        message."""
+    def test_setup_probe_rejected_with_migration_message(self, tmp_path):
         data = _base()
         data["steps"] = [{"name": "t", "command": "make",
-                          "setup": "make warm-cache",
                           "setup_probe": "file node_modules/esbuild/bin/esbuild | grep -q ELF",
                           "on_pass": "success"}]
-        with pytest.raises(ValidationError, match="setup_probe was removed"):
+        with pytest.raises(ValidationError) as exc:
             _load(tmp_path, data)
+        message = str(exc.value)
+        assert "setup_probe was removed" in message
+        assert "command step" in message
+        assert "network" in message and "egress" in message
 
 
 class TestStepNetwork:

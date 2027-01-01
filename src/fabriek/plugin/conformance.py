@@ -156,8 +156,6 @@ async def _run_checks(provider: object, config: PluginConfig,
                                            state_dir=str(root))),
             timeout, "prepare")
         record("prepare", lambda: _check_prepared(prepared))
-        record("provision", lambda: True)
-        await _bounded(session.provision("", {}), timeout, "provision")
         log_task = asyncio.create_task(
             _drain_logs(session, events, log_errors))
 

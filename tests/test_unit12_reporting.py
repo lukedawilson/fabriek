@@ -30,6 +30,7 @@ from fabriek.reporting.sources import (
     AuditRecord,
     RunRecord,
     _join_audit,
+    _status,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "unit12"
@@ -127,6 +128,11 @@ def test_status_classification_success_failed_running_interrupted():
     interrupted = _by_status(records, "interrupted")
     assert interrupted.run_id == "abcdef123456"
     assert interrupted.pending == ["dev"]
+
+
+def test_status_classification_recognizes_terminal_failure_outcome():
+    assert _status({"outcome": "FAILED"}, [], False) == "failed"
+    assert _status({"outcome": "failed"}, ["dev"], True) == "failed"
 
 
 def test_crashed_runs_carry_last_error_marker():

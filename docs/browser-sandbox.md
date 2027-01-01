@@ -12,9 +12,16 @@ isolation:
 caches: [qa/.browsers]
 
 steps:
+  - name: prepare
+    command: npx playwright-core install chromium
+    env: { PLAYWRIGHT_BROWSERS_PATH: "{export}/qa/.browsers" }
+    mounts: [{ path: ., mode: rw }]
+    network: true
+    egress: { class: browser }
+    on_pass: render
+
   - name: render
     command: python qa/render.py
-    setup: npx playwright-core install chromium
     env: { PLAYWRIGHT_BROWSERS_PATH: "{export}/qa/.browsers" }
     mounts: [{ path: ., mode: rw }]
     network: true
@@ -70,15 +77,16 @@ the sandbox's single workspace mount makes them visible:
 
 - **Install the browser into the workspace.** Use Playwright's
   `playwright-core install chromium` (or an equivalent bare-binary download)
-  so the binary lands under the workspace rather than the host. Do it in the
-  step's `setup:` command, so that an agent never has to download it.
+  so the binary lands under the workspace rather than the host. Do it in a
+  `prepare` command step before the render step, so that an agent never has to
+  download it.
 
 The binary alone is not enough: the chromium headless shell links against a
 set of system shared libraries (glib, nss, the X11 client set, gbm,
 xkbcommon, asound, atspi, and friends). `playwright-core install` fetches
 only the binary - it does not bring those libraries, and they cannot be
 installed at runtime: the sandbox runs as the host uid with `--cap-drop
-ALL`, and the one-shot provision container runs the same way, so `apt` has
+ALL`, so `apt` has
 no root and the syslibs have nowhere to go. They therefore live in the
 engine's `dev-dotnet-browser` image (the `playwright install-deps chromium`
 package set for Debian trixie: t64 variants where they exist, e.g.

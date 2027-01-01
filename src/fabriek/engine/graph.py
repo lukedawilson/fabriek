@@ -254,6 +254,19 @@ def _terminal_run(final: dict, live: Run | None = None) -> Run:
     return run
 
 
+def _persist_terminal_failure(graph, config: dict, final: dict) -> dict:
+    """Persist a terminal failure outcome without hard-failure semantics."""
+    if final.get("outcome") or final.get("failed"):
+        return final
+    try:
+        if graph.get_state(config).next:
+            return final
+        graph.update_state(config, {"outcome": "FAILED"})
+        return graph.get_state(config).values
+    except Exception:
+        # Checkpoint access can fail at run end; keep the unpersisted state.
+        return final
+
 
 def run_pipeline(cfg_path, args, *, viz_bus=None,
                  registry: Registry | None = None,
@@ -333,11 +346,10 @@ def run_pipeline(cfg_path, args, *, viz_bus=None,
         print(f"[companions] {companion.name} -> {companion.container_path} "
               f"(read-only from {companion.host_path})", flush=True)
 
-    # Startup (052): probe -> image -> create+start exec container. No setup
-    # runs here: each step entry provisions its own setup hook, fresh, into
-    # the export.
-    # 042 D3: startup is close-protected - a post-create provision failure
-    # must still reach close() and reap the container it created.
+    # Startup: probe -> image -> create+start exec container. Dependency
+    # installation and build preparation run as ordinary command steps.
+    # 042 D3: startup is close-protected - a post-create failure must still
+    # reach close() and reap the container it created.
     providers = [*registry.backend_providers, *(backend_providers or ())]
     backends = compose.build_backend_registry(
         providers, descriptors=registry.backend_descriptors)
@@ -608,6 +620,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                         except Exception:
                             final = None
                     if final is not None:
+                        final = _persist_terminal_failure(graph, config, final)
                         terminal = _terminal_run(final, runtime.run)
                         success = terminal.status is RunStatus.SUCCEEDED
                         attempts = terminal.attempt
@@ -624,6 +637,7 @@ def _run_pipeline(cfg, base, registry, state_dir, max_attempts, args, viz_bus,
                     capture.detach()
             else:
                 final = graph.invoke(initial, config)
+                final = _persist_terminal_failure(graph, config, final)
                 terminal = _terminal_run(final, runtime.run)
                 success = terminal.status is RunStatus.SUCCEEDED
                 attempts = terminal.attempt

@@ -29,8 +29,8 @@ To try an image without editing the pipeline, set `FABRIEK_DEV_IMAGE`.
 Commands run as **your user ID, not root**, with a read-only root filesystem and
 `HOME=/tmp`. So:
 
-- `apt-get install` does not work, even in `setup:`. Install system packages
-  when you build the image.
+- `apt-get install` does not work in a step. Install system packages when you
+  build the image.
 - Tools that write to their install folder fail. Point their cache at a folder in
   the workspace, using `env:` and [`caches:`](setup.md#4-caching).
 
@@ -67,10 +67,18 @@ name: go
 placeholders:
   __MODULE_DIR__: .
 steps:
+  - name: prepare
+    kind: command
+    command: cd __MODULE_DIR__ && go mod download
+    timeout: 3600
+    network: true
+    egress: { targets: [proxy.golang.org, sum.golang.org, storage.googleapis.com] }
+    mounts: [{ path: ".", mode: rw }]
+    rerun_on_resume: true
+    on_pass: dev
   - name: dev
     kind: agent
     agent: dev
-    setup: cd __MODULE_DIR__ && go mod download
     mounts: [{ path: ".", mode: rw }]
     on_pass: test
   - name: test
@@ -78,7 +86,7 @@ steps:
     command: cd __MODULE_DIR__ && go test ./...
     mounts: [{ path: ".", mode: rw }]
     on_pass: commit
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
   - name: commit
     kind: action
     action: commit

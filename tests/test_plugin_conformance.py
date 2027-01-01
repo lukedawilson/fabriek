@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-from collections.abc import Mapping
 
 import pytest
 
@@ -44,10 +43,6 @@ class _Session:
         assert isinstance(request, PrepareRequest)
         self._emit("prepared")
         return PreparedWorkspace(root=request.workspace)
-
-    async def provision(self, command: str, env: Mapping[str, str]) -> None:
-        assert isinstance(command, str)
-        assert isinstance(env, Mapping)
 
     async def execute(self, request: ExecutionRequest) -> BackendResult:
         assert isinstance(request, ExecutionRequest)

@@ -9,7 +9,6 @@ attribute the stage tests already assert on (``script``, ``requests``,
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
 
 from fabriek.core.backend import (
     BackendResult,
@@ -34,11 +33,6 @@ class _EchoSession:
             timed_out=bool(getattr(raw, "timed_out", False)),
             wrote_workspace=bool(getattr(raw, "wrote_workspace", False)),
             backend_name=str(getattr(raw, "backend", "fake") or "fake"))
-
-    async def provision(self, command: str, env: Mapping[str, str]) -> None:
-        provision = getattr(self._sandbox, "provision", None)
-        if provision is not None:
-            provision(command, env=dict(env))
 
 
 class LiveSandbox:
@@ -69,13 +63,6 @@ class LiveSandbox:
 
     def run(self, prepared: object) -> BackendResult:
         return self.execute_prepared(prepared)
-
-    def provision(self, command: str,
-                  env: Mapping[str, str] | None = None) -> None:
-        from fabriek.engine import compose
-
-        asyncio.run(compose.StepExecutor().provision(
-            self._session, command, env or {}))
 
     def export(self, request: ExportRequest | None = None) -> ExportReport:
         export = getattr(self._sandbox, "export", None)

@@ -4,9 +4,9 @@ placeholders:
 brief_env_facts:
   - "the workspace is an export with no .git; verify with find/ls, never git status"
   - "the sandbox is network-off by default; never run package-manager fetches"
-  - "the cargo registry cache lives in CARGO_HOME (.cargo-cache, bind-mounted); cargo build/check/test run offline against it, and cargo fetch runs only in the network-on restore step"
+  - "the cargo registry cache lives in CARGO_HOME (.cargo-cache, bind-mounted); cargo build/check/test run offline against it, and cargo fetch runs only in the network-on prepare and restore command steps"
 dev_impossible_set:
-  - "package-manager fetches after a new pin run only in the network-on restore step"
+  - "package-manager fetches after a new pin run only in the network-on prepare and restore command steps"
   - "rustup toolchain installs or updates (the sandbox bakes one Rust toolchain)"
 steps:
   - name: brief
@@ -17,6 +17,16 @@ steps:
       - cargo install
       - cargo update
       - rustup
+    on_pass: prepare
+  - name: prepare
+    kind: command
+    command: 'cd __CARGO_DIR__ && cargo fetch'
+    timeout: 3600
+    network: true
+    egress: {presets: [package-registries]}
+    env: {CARGO_HOME: '{export}/.cargo-cache'}
+    mounts: [{path: ".", mode: rw}]
+    rerun_on_resume: true
     on_pass: dev
   - name: dev
     kind: agent
@@ -30,7 +40,6 @@ steps:
       - cargo install
       - cargo update
       - rustup
-    setup: 'cd __CARGO_DIR__ && cargo fetch'
     env: {CARGO_HOME: '{export}/.cargo-cache'}
     mounts: [{path: ".", mode: rw}]
     on_pass: restore
@@ -43,7 +52,7 @@ steps:
     env: {CARGO_HOME: '{export}/.cargo-cache'}
     mounts: [{path: ".", mode: rw}]
     on_pass: test
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: test
     kind: command
     command: 'cd __CARGO_DIR__ && cargo test --locked --offline'
@@ -51,7 +60,7 @@ steps:
     env: {CARGO_HOME: '{export}/.cargo-cache'}
     mounts: [{path: ".", mode: rw}]
     on_pass: review
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: review
     kind: agent
     agent: review
@@ -65,7 +74,7 @@ steps:
       - cargo update
       - rustup
     on_pass: qa
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
   - name: qa
     kind: agent
     agent: qa
@@ -76,7 +85,7 @@ steps:
     finalize_nudge_turns: 10
     mounts: [{path: ".", mode: ro}]
     on_pass: commit
-    on_fail: {goto: dev, retry: true}
+    on_fail: {goto: prepare, retry: true}
     on_unverifiable: commit
   - {name: commit, kind: action, action: commit,
      params: {message: "feat: construct {subject} (agent dev loop)"}, on_pass: success}

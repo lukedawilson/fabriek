@@ -46,15 +46,10 @@ class _Recorder:
     def __init__(self, real):
         self.real = real
         self.executes = 0
-        self.provisions = 0
 
     async def execute(self, session, request):
         self.executes += 1
         return await self.real.execute(session, request)
-
-    async def provision(self, session, command, env=None):
-        self.provisions += 1
-        return await self.real.provision(session, command, env)
 
 
 def _state(**over):
@@ -133,9 +128,6 @@ class _HostSandboxBridge:
             command=command, env=dict(request.env),
             cwd=str(request.cwd), timeout=request.timeout)
         return asyncio.run(self._session.execute(core))
-
-    def provision(self, command, env=None):
-        asyncio.run(self._session.provision(command, env or {}))
 
     def close(self):
         asyncio.run(self._session.close())
@@ -216,10 +208,6 @@ def test_commit_action_never_uses_shared_executor(tmp_path, fake_sandbox,
 
         async def execute(self, session, request):  # pragma: no cover
             calls.append("execute")
-            raise AssertionError("commit must not use StepExecutor")
-
-        async def provision(self, session, command, env=None):  # pragma: no cover
-            calls.append("provision")
             raise AssertionError("commit must not use StepExecutor")
 
     monkeypatch.setattr(compose, "StepExecutor", _ExplodingExecutor)

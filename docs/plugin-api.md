@@ -88,7 +88,8 @@ class MyProvider:
 Fabriek accepts the same major and every supported minor on that major. A
 mismatch fails at load time and names both versions. Removing or changing a
 public symbol, signature, value type, capability, or error code requires a
-major-version bump.
+major-version bump. The current public API major version is 2; a provider built
+against version 1 is rejected at load time.
 
 ## Registration
 
@@ -224,7 +225,6 @@ class MySession:
     backend_name = "aks"
 
     async def prepare(self, request: PrepareRequest) -> PreparedWorkspace: ...
-    async def provision(self, command: str, env: Mapping[str, str]) -> None: ...
     async def execute(self, request: ExecutionRequest) -> BackendResult: ...
     async def export(self, request: ExportRequest) -> ExportReport: ...
     async def cancel(self, reason: str) -> None: ...
@@ -233,12 +233,11 @@ class MySession:
     status: str
 ```
 
-`status` is informational (`prepared`, `provisioned`, `executing`, `exported`,
-`closed`). A backend may skip a stage when it has no setup work; Fabriek never
-gates scheduling on the status.
+`status` is informational (`prepared`, `executing`, `exported`, `closed`).
+Fabriek never gates scheduling on the status.
 
-Fabriek calls `prepare` with the workspace before execution. If setup work
-exists, it calls `provision`. Every execution carries an `ExecutionRequest`
+Fabriek calls `prepare` with the workspace before execution. Every execution
+carries an `ExecutionRequest`
 and returns a `BackendResult` with exit code, output, duration, timeout flag,
 workspace-write flag, and backend name.
 
@@ -390,8 +389,8 @@ result = run_conformance(MyProvider())
 assert result.passed, result.failures
 ```
 
-It checks the provider name, version, capabilities, open, prepare, provision,
-execute, a failing command that must not report success, export, cancel, the
+It checks the provider name, version, capabilities, open, prepare, execute,
+a failing command that must not report success, export, cancel, the
 mandatory log stream, missing-credential handling, and idempotent close. Every
 operation is bounded. It needs no network access, cloud identity, or live
 cluster. The missing-credential check is always recorded: a provider that

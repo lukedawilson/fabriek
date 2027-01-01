@@ -141,8 +141,7 @@ class StepWorkspace:
                     ) -> "StepWorkspace":
         """Copy the workspace into the export, excluding ``.git``/gitignored
         paths/caches/``state_dir``/sync-excludes; pre-create the cache mount
-        targets so the rw bind-mounts have uid-owned destinations (the
-        AE-SBX-009 class)."""
+        targets so the rw bind-mounts have uid-owned destinations."""
         plan = plan_step_workspace(repo, cache_paths, platform, export_root,
                                    state_dir=state_dir, excludes=excludes,
                                    ignored=ignored,

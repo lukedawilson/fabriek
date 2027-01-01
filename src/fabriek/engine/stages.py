@@ -51,7 +51,7 @@ from fabriek.core.execution.egress_policy import assemble_egress_policy
 from .forbidden import resolve_forbidden_rules
 from fabriek.core.execution.boundary import (SandboxError, SandboxExecutionRequest, command_argv,
                         resolve_sandbox_env)
-from .compose import execute_sandbox_request, provision_sandbox
+from .compose import execute_sandbox_request
 from .llm import build_llm
 from fabriek.core.execution.mounts import resolve_mount_set
 from .outputs import CapturedOutput
@@ -158,7 +158,7 @@ class Runtime:
                   step: StepConfig | None = None) -> AgentResult:
         """Run one agent stage. The agent file's body is delivered as a system
         message suffix (AgentContext); the user turn carries only the task.
-        Any failure - setup or run - is reported to <state_dir>/last-error.md.
+        Any failure is reported to <state_dir>/last-error.md.
 
         For steps declaring outputs (produces/artifact), the final response is
         captured from conv.state.events (before conv.close()) and written by the
@@ -357,21 +357,6 @@ def _step_sandbox(runtime: Runtime, step: StepConfig):
     egress_policy = assemble_egress_policy(step.egress)
     companions = runtime.companions.for_step(step.companions)
     return cwd, mount_set, egress_policy, companions
-
-
-def _provision_step(runtime: Runtime, step: StepConfig) -> None:
-    """Run the step's setup hook at the step boundary (052), fresh, in the
-    provision container, targeting the export. No-op when there is no sandbox
-    or no setup. A setup failure raises SandboxError (AE-SBX-009) - the caller
-    turns it into a loud halt, never an on_fail verdict."""
-    if runtime.sandbox is None or step.setup is None:
-        return
-    if step.kind not in ("agent", "command"):
-        return
-    runtime_root = runtime.sandbox_cwd or runtime.workspace
-    provision_sandbox(
-        runtime.sandbox, step.setup,
-        resolve_sandbox_env(step.env, export_root=str(runtime_root)))
 
 
 @dataclass
@@ -898,17 +883,6 @@ def make_agent_node(runtime: Runtime, step: StepConfig):
         attempt = state["attempt"]
         subject = state["subject"]
         max_iterations = step.max_iterations or DEFAULT_MAX_ITERATIONS
-        try:
-            _provision_step(runtime, step)
-        except SandboxError:
-            err = redact_values(traceback.format_exc(),
-                                runtime.secrets.values())[-4000:]
-            print(err, file=sys.stderr, flush=True)
-            runtime.state_dir.mkdir(parents=True, exist_ok=True)
-            (runtime.state_dir / LAST_ERROR).write_text(
-                f"# Agent step failed\n\n```\n{err}\n```\n",
-                encoding="utf-8")
-            return {"failed": True, "failed_step": step.name}
         message = build_context(runtime, state["docs"], state["subject"],
                                 state["notes"],
                                 artifacts={k: v for k, v in
@@ -1223,7 +1197,6 @@ def make_command_node(runtime: Runtime, step: StepConfig):
         subject = state["subject"]
         print(f"[{subject}] Running command `{step.command}`...", flush=True)
         try:
-            _provision_step(runtime, step)
             execution = _run_command(
                 step.command, runtime.workspace, timeout, env,
                 sandbox=sandbox, pipeline=runtime.cfg.name, step=step.name,

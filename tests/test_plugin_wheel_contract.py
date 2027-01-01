@@ -57,9 +57,6 @@ class Session:
         self._emit("prepared")
         return PreparedWorkspace(root=self._root)
 
-    async def provision(self, command, env):
-        self._emit("provisioned")
-
     async def execute(self, request):
         timeout = request.timeout or 10
         process = subprocess.Popen(
@@ -164,7 +161,7 @@ def test_importing_fabriek_plugin_pulls_in_no_internal_package():
 def test_public_module_imports_from_a_clean_interpreter():
     code = (
         "from fabriek.plugin import API_VERSION, PluginConfig, run_conformance\n"
-        "assert API_VERSION == 1\n"
+        "assert API_VERSION == 2\n"
         "assert dict(PluginConfig({'k': 'v'})) == {'k': 'v'}\n"
         "assert callable(run_conformance)\n"
     )
@@ -212,7 +209,7 @@ def test_wheel_installs_into_a_clean_venv_and_loads_a_minimal_plugin(
         "import sys\n"
         "import minimal_plugin\n"
         "from fabriek.plugin import API_VERSION, run_conformance\n"
-        "assert API_VERSION == 1\n"
+        "assert API_VERSION == 2\n"
         "result = run_conformance(minimal_plugin.Provider)\n"
         "assert result.passed, result.failures\n"
         "bad = [n for n in sys.modules if n.startswith('fabriek.') and\n"

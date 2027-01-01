@@ -133,3 +133,9 @@ def test_doc_defines_run_id_as_the_stable_run_identity():
     assert "never delete a resource" in flat
     assert "`conformance`" in text
     assert "sessions are never shared across runs or fanout entries" in flat
+
+
+def test_doc_removes_the_provision_lifecycle_method_and_names_major_2():
+    text = DOC.read_text(encoding="utf-8")
+    assert "provision" not in text.lower()
+    assert "major version is 2" in text.lower()

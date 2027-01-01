@@ -20,7 +20,6 @@ Errors from the sandbox start with `AE-SBX`. For anything else, run
 | Code | What happened | What to do |
 | --- | --- | --- |
 | `AE-SBX-008` | A step tried to change git history | Remove the git command. To allow it, set `isolation.allow_git_mutations: true`. |
-| `AE-SBX-009` | A `setup:` command failed | Read the output shown with the error |
 | `AE-SBX-010` | A container could not start or run a command | Read the Docker error shown with it |
 | `AE-SBX-012` | Docker stopped during the run | Start it, then resume the run |
 | `AE-SBX-019` | Docker reported an internal failure | Check `docker info` and `docker system df`. A full disk is a common cause. |

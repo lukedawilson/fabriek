@@ -130,8 +130,8 @@ steps:
       A restore or dependency-audit failure is a required fix: restore only
       fails on new advisories beyond the baseline recorded at install; edit
       the manifest with the floor-pin pattern (AUDIT GATE)
-    # No setup hook: the deps step (pre-dev) builds .venv-sandbox once per
-    # run; goto dev retries re-enter clean, nothing re-installs at step entry.
+    # The deps step (pre-dev) builds .venv-sandbox once per run; goto dev
+    # retries re-enter clean, nothing re-installs at step entry.
     # Banned-command deny-list: custom entries append after the engine
     # defaults (git mutations, docker).
     # Releases and GitHub mutations stay operator-only: the loop never
