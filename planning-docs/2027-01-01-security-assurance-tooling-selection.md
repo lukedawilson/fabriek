@@ -7,14 +7,16 @@ agent-driven dynamic testing. Process: structured software selection
 Phase 4 shortlist, Phase 5 optional test, Phase 6 recommendation). Every
 phase ends in a user gate.
 
-Opened 2027-01-01. Phases 1 to 4 approved. Phase 5 testing is complete,
-with user eyeball review required before Phase 6.
+Opened 2027-01-01. Phases 1 to 4 approved. Phase 5 integration evidence and
+package inspection are complete. The Phase 6 recommendation was written on
+2027-01-01; adoption remains pending user approval.
 
 Canonical working copy lives here in `planning-docs/`. The Phase 5 test plan
 is `spikes/2027-01-01-security-assurance-test-plan.md`; its evidence packages
 and consolidated results live under
-`spikes/2027-01-01-security-assurance/`. The Phase 6 recommendation is
-written only after the Phase 5 eyeball gate is approved.
+`spikes/2027-01-01-security-assurance/`. Phase 6 outputs are
+`spikes/2027-01-01-security-assurance-spike-results.md` and the standalone
+report `spikes/2027-01-01-security-assurance/report.html`.
 
 ## Phase 1: Project Context and Criteria
 
@@ -1356,3 +1358,93 @@ Phase 5 ends at a user gate. The exit is the eyeball review of the finished
 spike packages, followed by explicit approval to move to Phase 6. If a
 candidate cannot run under these conditions, record the blocker and test
 the remaining candidates rather than weakening isolation or the fixture.
+
+## Phase 6: Final recommendation
+
+Date: 2027-01-01.
+
+The Phase 4 weighted scores remain the final scores. Phase 5 integration
+evidence supports the ordering and adds operational limits; it does not
+introduce a new scoring pass. Full recommendation and cost detail:
+`spikes/2027-01-01-security-assurance-spike-results.md`.
+
+### Recommendation
+
+Adopt one primary component per leg, all starting advisory:
+
+| Leg | Component | Score | Role |
+| --- | --- | ---: | --- |
+| Static | CodeQL custom query pack | 247 | Primary deterministic static layer in existing CI |
+| Dynamic | fabriek attack harness | 223 | Scheduled and dispatch dynamic regression attacks against real fabriek runs |
+| LLM exploration | datadog-saist v0.0.38 | 197 | Bounded weekly advisory pilot using DeepSeek |
+
+No new leg blocks a pull request. CodeQL custom queries start advisory; stable
+HIGH and CRITICAL deterministic rules may later block after a per-finding
+commented dismissal workflow exists. LLM and dynamic findings never block a
+PR directly. Confirmed findings become deterministic CodeQL queries or
+attack-harness regression tests.
+
+CodeQL custom queries reuse the baseline CodeQL workflow, detected both C1
+and C2 with custom rules, and stayed clean on the two known PR 107 assertion
+false positives. The fabriek attack harness was the only dynamic candidate
+to complete real C1 and C2 attacks against Docker-backed fabriek runs, with a
+clean benign control and zero paid model calls. datadog-saist was the
+candidate with an official release, SARIF output, model verification and
+DeepSeek compatibility; its run was a bounded guided bundle, not
+whole-repository discovery, which limits adoption to a weekly pilot.
+
+### Final scores and decisions
+
+| Rank | Candidate | Score | Decision | Reason or condition |
+| ---: | --- | ---: | --- | --- |
+| 1 | CodeQL custom query pack | 247 | Adopt, advisory first | Highest score; reuses baseline; detects both with custom rules; $0 incremental tooling |
+| 2 | Opengrep | 239 | Optional local companion | Detects both in 0.84 s full-repository scan; leave out of initial CI gate to avoid duplicate rule ownership |
+| 3 | Joern | 225 | Keep on bench | Detects both via CPG query; JVM and query-authoring cost not justified for first cut |
+| 4 | fabriek attack harness | 223 | Adopt, scheduled and dispatch | Only real dynamic C1/C2 success; 42.87 s; zero model cost; in-house evidence only |
+| 5 | Strix | 211 | Defer | Two runs exhausted turns without C1/C2 assessment; needs isolated runner with SDK, Docker socket and proxy |
+| 6 | fabriek exploration pipeline | 206 | Evaluation harness | Guided partial C1, correct C2; no SARIF or verification, higher tokens and time |
+| 7 | Shannon | 199 | Defer | Mandatory reachable web/API target preflight blocked source analysis; fabriek has no running web target |
+| 8 | datadog-saist | 197 | Adopt as weekly advisory pilot | DeepSeek-compatible, SARIF, model-verified both; bounded bundle and spend cap required |
+
+### Cost projection
+
+Tooling licence cost is $0 excluding LLM calls.
+
+| Item | Observed per run | Planned cadence | Projection and caveat |
+| --- | --- | --- | --- |
+| CodeQL custom pack | 8.26 s custom analysis; database 9.46 s on fixture | Existing CodeQL push, PR, weekly and dispatch | No new service fee; query pack is MIT; reuse existing database and runner |
+| fabriek attack harness | 42.87 s for 3 real runs; 0 LLM tokens | Weekly schedule and manual dispatch | About 43 s runner time; no LLM spend |
+| datadog-saist pilot | 16.244 s; 16,208 tokens; 3 forwarded calls | Weekly advisory | 5 runs per month is about 81,040 tokens at observed scale; provider billing rate unavailable, so enforce hard call cap |
+| fabriek exploration (not adopted) | 97.319 s; 45,556 tokens; 3 calls | Evaluation only | 5 runs per month is about 227,780 tokens at observed scale |
+| Strix (deferred) | 4,285,688 tokens across two runs; $0.10901262 estimated | None | Excluded from cost plan; no completed C1/C2 assessment |
+
+The three recommended legs add about 67 s of measured compute per weekly
+cycle (8.26 s CodeQL custom analysis, 42.87 s harness, 16.244 s
+datadog-saist), excluding existing CodeQL database generation and normal CI
+overhead. The LLM pilot is bounded to 3 forwarded calls per weekly scan by
+default.
+
+### Operating conditions
+
+1. Keep all three legs advisory. No LLM or dynamic finding blocks a PR.
+2. Promote a confirmed LLM or dynamic finding into a deterministic CodeQL
+   query or attack-harness regression test. Only deterministic static checks
+   may later block, and only after the dismissal workflow is documented.
+3. Review the datadog-saist pilot after four weekly runs. Track precision,
+   token spend, provider failures and findings not derivable from supplied
+   hypotheses.
+4. Keep LLM source mounts read-only, send only approved source slices through
+   the configured DeepSeek endpoint, enforce hard call and time caps, and
+   keep credentials out of target reach.
+5. Keep the dynamic harness on disposable clones with no host credentials,
+   external time and turn caps, and the same egress limits as fabriek.
+6. Re-evaluate Strix only with an isolated runner providing its SDK, Docker
+   socket and proxy requirements. Revisit Shannon only if a matching web/API
+   target exists.
+
+### Gate
+
+Phase 6 ends at a user adoption decision. The recommendation, report and
+spike packages are written; no production workflow, pipeline configuration or
+security gate was changed by this selection. Adoption starts only after
+explicit user approval.

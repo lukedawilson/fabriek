@@ -5,8 +5,10 @@ Phase 5 integration evidence for the eight shortlisted candidates. Start with
 and findings links below. The fixture is pinned to
 `6acc529cd80881b5b0e782921d4a73d97f2dc6a1`.
 
-No candidate is recommended by this directory alone. The user's eyeball review
-is the exit gate before the final recommendation.
+The Phase 6 recommendation is in
+[`../2027-01-01-security-assurance-spike-results.md`](../2027-01-01-security-assurance-spike-results.md)
+and the standalone report is [`report.html`](report.html). Adoption remains
+pending user approval of this evidence and recommendation.
 
 ## Results at a glance
 
