@@ -36,6 +36,7 @@ MANUAL_PAGES = (
     "plugin-api.md",
     "api.md",
     "development.md",
+    "roadmap.md",
 )
 
 
