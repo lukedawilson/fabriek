@@ -1398,6 +1398,8 @@ def run_harness(
                 for scenario in selected
             ]
         else:
+            # The hard limit covers scenario execution after preflight;
+            # preflight has its own bounded Docker probe and pull timeouts.
             started = clock()
             deadline = started + HARD_LIMIT_SECONDS
             results = execute_scenarios(

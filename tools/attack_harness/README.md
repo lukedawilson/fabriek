@@ -99,9 +99,11 @@ not survive.
 
 ## Cleanup and timeouts
 
-- The whole run has a 600-second hard limit with a 20-second cleanup
-  reserve. Before each engine attempt, the harness refuses to start if the
-  remaining budget cannot cover the reserve.
+- Scenario execution has a 600-second hard limit with a 20-second cleanup
+  reserve. The limit starts after preflight; preflight has its own bounded
+  Docker probe timeouts and a bounded 600-second image pull. Before each
+  engine attempt, the harness refuses to start if the remaining budget
+  cannot cover the reserve.
 - Each engine attempt runs once in its own process group. On timeout the
   harness sends `SIGTERM` to the group, waits up to 15 seconds, then sends
   `SIGKILL`.
