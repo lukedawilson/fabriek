@@ -1,4 +1,6 @@
 name: Fabriek CodeQL configuration
+paths-ignore:
+  - security/codeql/test/**
 queries:
   - uses: security-extended
   - uses: ./security/codeql/host-boundary.qls

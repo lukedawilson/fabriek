@@ -41,6 +41,7 @@ def test_codeql_config_keeps_security_extended_and_adds_local_suite() -> None:
     config = yaml.safe_load(
         (ROOT / ".github" / "codeql" / "codeql-config.yml").read_text(
             encoding="utf-8"))
+    assert config["paths-ignore"] == ["security/codeql/test/**"]
     assert config["queries"] == [
         {"uses": "security-extended"},
         {"uses": "./security/codeql/host-boundary.qls"},
