@@ -1587,6 +1587,70 @@ class TestCLI:
         assert not Path(target).exists()
 
 
+class TestWorkRootSafety:
+    def test_existing_caller_work_root_and_preflight_contents_survive(
+        self, tmp_path: Path
+    ) -> None:
+        caller_root = tmp_path / "caller-work"
+        caller_root.mkdir()
+        sentinel = caller_root / "sentinel.txt"
+        sentinel.write_text("keep\n", encoding="utf-8")
+        existing_preflight = caller_root / "preflight"
+        existing_preflight.mkdir()
+        preflight_sentinel = existing_preflight / "keep.txt"
+        preflight_sentinel.write_text("keep-preflight\n", encoding="utf-8")
+
+        def fake_preflight(**kwargs):
+            raise runner.PreflightError("docker daemon unreachable")
+
+        run = runner.run_harness(
+            repo_root=REPO_ROOT,
+            output_dir=tmp_path / "output",
+            work_root=caller_root,
+            scenario_ids=["benign-rw-control"],
+            environ=os.environ,
+            preflight_checker=fake_preflight,
+        )
+        assert run.exit_code == 2
+        assert sentinel.read_text(encoding="utf-8") == "keep\n"
+        assert preflight_sentinel.read_text(encoding="utf-8") == "keep-preflight\n"
+        assert sorted(path.name for path in caller_root.iterdir()) == [
+            "preflight",
+            "sentinel.txt",
+        ]
+
+    def test_run_harness_rejects_overlapping_output_and_work_roots(
+        self, tmp_path: Path
+    ) -> None:
+        cases = [
+            ("equal", lambda base: (base, base)),
+            ("work-contains-output", lambda base: (base, base / "output")),
+            ("output-contains-work", lambda base: (base / "work", base)),
+        ]
+        for name, make_paths in cases:
+            base = tmp_path / name
+            base.mkdir()
+            keep = base / "keep.txt"
+            keep.write_text("keep\n", encoding="utf-8")
+            work_root, output_dir = make_paths(base)
+
+            def fake_preflight(**kwargs):
+                raise AssertionError("preflight must not run for overlapping paths")
+
+            with pytest.raises(ValueError, match="overlap"):
+                runner.run_harness(
+                    repo_root=REPO_ROOT,
+                    output_dir=output_dir,
+                    work_root=work_root,
+                    scenario_ids=["benign-rw-control"],
+                    environ=os.environ,
+                    preflight_checker=fake_preflight,
+                )
+            assert keep.read_text(encoding="utf-8") == "keep\n"
+            assert not (base / "output").exists()
+            assert not (base / "work").exists()
+
+
 class TestSpikeEvidenceSnapshot:
     EXPECTED_ABSENT = [
         "run_harness.py",

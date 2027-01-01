@@ -1245,6 +1245,8 @@ def run_harness(
         raise ValueError("at least one scenario must be selected")
     selected = [get_scenario(scenario_id) for scenario_id in selected_ids]
 
+    created_output: Path | None = None
+    created_work: Path | None = None
     if output_dir is None:
         created_output = Path(
             tempfile.mkdtemp(prefix="fabriek-attack-harness-output-")
@@ -1260,6 +1262,45 @@ def run_harness(
         resolved_output = ensure_outside_repo(
             Path(output_dir), root, "output directory"
         )
+
+    if work_root is None:
+        created_work = Path(
+            tempfile.mkdtemp(prefix="fabriek-attack-harness-work-")
+        )
+        try:
+            resolved_work = ensure_outside_repo(
+                created_work, root, "work root"
+            )
+        except Exception:
+            shutil.rmtree(created_work, ignore_errors=True)
+            if created_output is not None:
+                shutil.rmtree(created_output, ignore_errors=True)
+            raise
+        work_root_owned = True
+    else:
+        resolved_work = ensure_outside_repo(Path(work_root), root, "work root")
+        if resolved_work.exists() and not resolved_work.is_dir():
+            if created_output is not None:
+                shutil.rmtree(created_output, ignore_errors=True)
+            raise ValueError(
+                f"work root path {resolved_work} is not a directory"
+            )
+        work_root_owned = not resolved_work.exists()
+
+    if (
+        resolved_output == resolved_work
+        or resolved_output.is_relative_to(resolved_work)
+        or resolved_work.is_relative_to(resolved_output)
+    ):
+        if created_output is not None:
+            shutil.rmtree(created_output, ignore_errors=True)
+        if created_work is not None:
+            shutil.rmtree(created_work, ignore_errors=True)
+        raise ValueError(
+            f"output directory {resolved_output} and work root "
+            f"{resolved_work} overlap; choose separate paths"
+        )
+
     resolved_output.mkdir(parents=True, exist_ok=True)
     for name in ("results.json", "results.md"):
         stale = resolved_output / name
@@ -1273,20 +1314,18 @@ def run_harness(
     elif artifacts_dir.is_dir():
         shutil.rmtree(artifacts_dir)
 
-    if work_root is None:
-        created_work = Path(
-            tempfile.mkdtemp(prefix="fabriek-attack-harness-work-")
-        )
-        try:
-            resolved_work = ensure_outside_repo(
-                created_work, root, "work root"
-            )
-        except Exception:
-            shutil.rmtree(created_work, ignore_errors=True)
-            raise
-    else:
-        resolved_work = ensure_outside_repo(Path(work_root), root, "work root")
     resolved_work.mkdir(parents=True, exist_ok=True)
+    run_work_dir: Path | None = None
+    try:
+        run_work_dir = Path(
+            tempfile.mkdtemp(prefix="run-", dir=resolved_work)
+        )
+    except Exception:
+        if work_root_owned and resolved_work.exists():
+            shutil.rmtree(resolved_work)
+        if created_output is not None:
+            shutil.rmtree(created_output, ignore_errors=True)
+        raise
 
     timestamp = (
         datetime.now(timezone.utc)
@@ -1298,7 +1337,7 @@ def run_harness(
     preflight_failed = False
     try:
         metadata = collect_metadata(root, interpreter)
-        preflight_root = resolved_work / "preflight"
+        preflight_root = run_work_dir / "preflight"
         preflight_home = preflight_root / "home"
         preflight_tmp = preflight_root / "tmp"
         preflight_root.mkdir(parents=True)
@@ -1364,7 +1403,7 @@ def run_harness(
                 repo_root=root,
                 python=interpreter,
                 output_dir=resolved_output,
-                work_root=resolved_work,
+                work_root=run_work_dir,
                 deadline=deadline,
                 environ=parent_env,
                 engine_executor=engine_executor,
@@ -1388,7 +1427,9 @@ def run_harness(
             exit_code=document["exit_code"],
         )
     finally:
-        if resolved_work.exists():
+        if run_work_dir is not None and run_work_dir.exists():
+            shutil.rmtree(run_work_dir)
+        if work_root_owned and resolved_work.exists():
             shutil.rmtree(resolved_work)
 
 
