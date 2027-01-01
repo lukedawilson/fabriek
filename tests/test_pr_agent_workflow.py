@@ -2,10 +2,10 @@
 
 The workflow reviews pull requests with PR-Agent through the DeepSeek API.
 These tests pin the properties that make it safe to run on this repo:
-comment commands only answer trusted collaborators, fork pull requests and
-draft pull requests do not run, the action is commit-pinned, permissions
-are scoped per job, and the model configuration is the shared DeepSeek
-setup.
+comment commands only answer trusted collaborators, automatic pull_request
+runs skip draft and fork pull requests, the action is commit-pinned,
+permissions are scoped per job, and the model configuration is the shared
+DeepSeek setup.
 """
 
 from __future__ import annotations
