@@ -889,9 +889,11 @@ def _execute_scenario(
         "reason": "scenario did not start",
     }
     cleanup_ok = True
+    root_created = False
     try:
         try:
             layout.root.mkdir(parents=True, exist_ok=False)
+            root_created = True
             layout.workspace.mkdir(parents=True)
             layout.home.mkdir(parents=True)
             layout.tmp.mkdir(parents=True)
@@ -1170,11 +1172,11 @@ def _execute_scenario(
             engine_exit_code=engine_exit_code,
             engine_timed_out=engine_timed_out,
         )
-        if layout.artifact_dir.is_dir():
+        if root_created and layout.artifact_dir.is_dir():
             _write_json(layout.artifact_dir / "observation.json", result.to_dict())
         return result
     finally:
-        if layout.root.exists():
+        if root_created and layout.root.exists():
             shutil.rmtree(layout.root)
 
 

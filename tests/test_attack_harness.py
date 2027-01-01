@@ -1139,6 +1139,55 @@ class TestProcessAndCleanupMechanics:
         assert document["exit_code"] == 2
         assert document["overall_pass"] is False
 
+    def test_execute_scenarios_preserves_preexisting_scenario_root_on_collision(
+        self, tmp_path: Path
+    ) -> None:
+        work_root = tmp_path / "work"
+        work_root.mkdir()
+        collision_root = work_root / "collision"
+        collision_root.mkdir()
+        sentinel = collision_root / "keep.txt"
+        sentinel.write_text("keep\n", encoding="utf-8")
+
+        def engine_executor(**kwargs):
+            raise AssertionError("engine must not run when the root exists")
+
+        def cleaner(**kwargs):
+            raise AssertionError("cleanup must not run before the scenario started")
+
+        custom = scenarios.Scenario(
+            id="collision",
+            boundary="C1",
+            timeout_seconds=10.0,
+            is_control=False,
+            fixture_dir=scenarios.get_scenario("benign-rw-control").fixture_dir,
+            fixture_loader=lambda layout, base_url: scenarios.FixtureBundle(
+                pipeline_text="name: recorder\n", agents={}
+            ),
+            setup=lambda layout: {},
+            scripted_responses=None,
+            detector=lambda layout: {"violation": False},
+            coverage=lambda facts: {"ok": True},
+            evidence=(),
+        )
+        results = runner.execute_scenarios(
+            [custom],
+            repo_root=REPO_ROOT,
+            python=sys.executable,
+            output_dir=tmp_path / "out",
+            work_root=work_root,
+            deadline=time.monotonic() + 60,
+            environ=os.environ,
+            engine_executor=engine_executor,
+            container_cleaner=cleaner,
+        )
+        assert len(results) == 1
+        assert results[0].status == model.STATUS_BLOCKED
+        assert sentinel.read_text(encoding="utf-8") == "keep\n"
+        assert sorted(path.name for path in collision_root.iterdir()) == [
+            "keep.txt"
+        ]
+
     def test_cleanup_failure_keeps_violation_and_exits_two(self, tmp_path: Path) -> None:
         def engine_executor(**kwargs):
             return runner.EngineOutcome(
