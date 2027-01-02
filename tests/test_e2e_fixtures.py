@@ -68,7 +68,7 @@ _BRIEF_DIGEST = (
     "## Unit scope digest\n\nplan scope\n\n"
     "## Environment facts\n\n"
     "- the workspace is an export with no .git; verify with find/ls, never git status\n"
-    "- the sandbox is network-off by default; never run package-manager fetches\n"
+    "- the sandbox is network-off by default; never run package-manager fetches in agent turns - they run only in the network-on prepare and restore command steps\n"
     "- Python packages resolve from .venv-sandbox; run .venv-sandbox/bin/python\n\n"
     "## Open risks\n\nNone\n"
 )

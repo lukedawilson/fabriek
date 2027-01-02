@@ -150,14 +150,14 @@ class TestTopologyMermaid:
         cfg = load_config(SELF_PIPELINE)
         source, nodes = topology_mermaid(cfg)
 
-        chain = ["brief", "deps", "dev", "restore", "test", "review", "qa", "commit", "success"]
+        chain = ["brief", "prepare", "dev", "restore", "test", "review", "qa", "commit", "success"]
         for src, dst in zip(chain, chain[1:]):
             assert f"{src} --> {dst};" in source
 
-        assert "restore -. &nbsp;fail&nbsp; .-> dev;" in source
-        assert "test -. &nbsp;fail&nbsp; .-> dev;" in source
-        assert "review -. &nbsp;NEEDS CHANGES&nbsp; .-> dev;" in source
-        assert "qa -. &nbsp;FAIL&nbsp; .-> dev;" in source
+        assert "restore -. &nbsp;fail&nbsp; .-> prepare;" in source
+        assert "test -. &nbsp;fail&nbsp; .-> prepare;" in source
+        assert "review -. &nbsp;NEEDS CHANGES&nbsp; .-> prepare;" in source
+        assert "qa -. &nbsp;FAIL&nbsp; .-> prepare;" in source
 
         assert "__start__" not in source
         assert "__end__" not in source
@@ -203,16 +203,16 @@ class TestTopologyMermaid:
     def test_topology_graph_structured_flow_and_edges(self):
         cfg = load_config(SELF_PIPELINE)
         dto = topology_graph(cfg)
-        chain = ["brief", "deps", "dev", "restore", "test", "review", "qa",
+        chain = ["brief", "prepare", "dev", "restore", "test", "review", "qa",
                  "commit", "success"]
         assert dto["nodes"] == chain
         assert dto["flow"] == [{"src": src, "dst": dst}
                                for src, dst in zip(chain, chain[1:])]
         assert dto["edges"] == [
-            {"src": "restore", "dst": "dev", "label": "fail"},
-            {"src": "test", "dst": "dev", "label": "fail"},
-            {"src": "review", "dst": "dev", "label": "NEEDS CHANGES"},
-            {"src": "qa", "dst": "dev", "label": "FAIL"},
+            {"src": "restore", "dst": "prepare", "label": "fail"},
+            {"src": "test", "dst": "prepare", "label": "fail"},
+            {"src": "review", "dst": "prepare", "label": "NEEDS CHANGES"},
+            {"src": "qa", "dst": "prepare", "label": "FAIL"},
         ]
         assert dto["mermaid"] == topology_mermaid(cfg)[0]
 

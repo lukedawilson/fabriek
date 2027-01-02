@@ -3,10 +3,10 @@
 Serves the real embedded page + the real self-loop topology (built from
 fabriek/pipeline.yaml, no LLM construction), then publishes a scripted
 run to the bus so every visual state can be eyeballed in the browser: pending
--> running -> passed/failed nodes across the FULL chain (brief, deps, dev,
+-> running -> passed/failed nodes across the FULL chain (brief, prepare, dev,
 restore, test, review, qa, commit, success), verdict badges (qa fails its
-verdict on attempt 1, the retry resets verdicts and re-runs dev through qa on
-attempt 2), the attempt counter, the scrolling event log, and the
+verdict on attempt 1, the retry resets verdicts and re-runs prepare through qa
+on attempt 2), the attempt counter, the scrolling event log, and the
 run_finished banner.
 
 Usage:
@@ -187,10 +187,10 @@ def real_topology() -> dict:
 
 
 # Console scripts for the mechanical steps, verbatim from pipeline.yaml:
-# deps bootstraps the sandbox venv, restore upgrades pip + reinstalls +
+# prepare bootstraps the sandbox venv, restore upgrades pip + reinstalls +
 # audits the pins, test is the exit-code gate. commit is the loop's action
 # step; success is the terminal.
-DEPS_LINES = (
+PREPARE_LINES = (
     "$ python -m venv .venv-sandbox",
     '$ .venv-sandbox/bin/pip install -e ".[dev]"',
     "$ .venv-sandbox/bin/python -m pip_audit --skip-editable --format json",
@@ -264,17 +264,17 @@ def emit_node(bus: viz.VizBus, name: str, state: dict | None = None,
 
 def run_scenario(bus: viz.VizBus, scenario: str, flood: int = 0,
                  max_attempts: int | None = None) -> None:
-    """Fabricate one run over the REAL pipeline topology: brief -> deps -> dev
-    -> restore -> test -> review -> qa -> commit -> success.
+    """Fabricate one run over the REAL pipeline topology: brief -> prepare ->
+    dev -> restore -> test -> review -> qa -> commit -> success.
 
-    `success`: brief/deps/dev/restore/test/review all pass; qa fails its
-    verdict on attempt 1; the retry resets verdicts and re-runs the dev ->
-    restore -> test -> review -> qa chain (dev re-enters per the pipeline's
-    `on_fail: goto dev`; restore re-audits the pins dev bumped); everything
-    passes on attempt 2 and commit runs. `failure`: the same chain through
-    review, then the qa node itself hard-fails (red node, failure banner).
-    `flood` lines are emitted by the attempt-1 dev node (see emit_node).
-    `max_attempts` defaults to the shipped pipeline's value."""
+    `success`: brief/prepare/dev/restore/test/review all pass; qa fails its
+    verdict on attempt 1; the retry resets verdicts and re-runs the prepare ->
+    dev -> restore -> test -> review -> qa chain (prepare re-enters per the
+    pipeline's `on_fail: goto prepare`; restore re-audits the pins dev bumped);
+    everything passes on attempt 2 and commit runs. `failure`: the same chain
+    through review, then the qa node itself hard-fails (red node, failure
+    banner). `flood` lines are emitted by the attempt-1 dev node (see
+    emit_node). `max_attempts` defaults to the shipped pipeline's value."""
     if max_attempts is None:
         max_attempts = load_config(EXAMPLE).max_attempts
     scenario_start = time.monotonic()
@@ -291,9 +291,9 @@ def run_scenario(bus: viz.VizBus, scenario: str, flood: int = 0,
     verdicts = {"brief": "pass"}
     emit_node(bus, "brief", {"step_verdicts": verdicts}, kind="brief",
               lines=BRIEF_LINES)
-    verdicts = {**verdicts, "deps": "pass"}
-    emit_node(bus, "deps", {"step_verdicts": verdicts}, kind="command",
-              lines=DEPS_LINES)
+    verdicts = {**verdicts, "prepare": "pass"}
+    emit_node(bus, "prepare", {"step_verdicts": verdicts}, kind="command",
+              lines=PREPARE_LINES)
     verdicts = {**verdicts, "dev": "pass"}
     emit_node(bus, "dev", {"step_verdicts": verdicts}, flood=flood)
     verdicts = {**verdicts, "restore": "pass"}
@@ -316,16 +316,19 @@ def run_scenario(bus: viz.VizBus, scenario: str, flood: int = 0,
     emit_node(bus, "qa", {"step_verdicts": verdicts})
 
     # Retry: the engine's bump node consumes an attempt, resets verdicts and
-    # re-enters dev. It is not a pipeline step, so it is not drawn; publish
+    # re-enters prepare. It is not a pipeline step, so it is not drawn; publish
     # its state update bare (plus a log line) instead of as a phantom node.
     bus.publish({"type": "console", "node": None, "stream": "stdout",
-                 "text": "[demo] qa verdict: FAIL - retrying from dev "
+                 "text": "[demo] qa verdict: FAIL - retrying from prepare "
                          "(attempt 2)"})
     bus.publish({"type": "state", "attempt": 2, "step_verdicts": {}})
 
-    # Attempt 2: dev re-enters clean (deps/brief ran once per run), restore
+    # Attempt 2: prepare re-enters (brief ran once per run), restore
     # re-audits, and verdicts accumulate fresh from the reset.
-    verdicts = {"dev": "pass"}
+    verdicts = {"prepare": "pass"}
+    emit_node(bus, "prepare", {"step_verdicts": verdicts}, kind="command",
+              lines=PREPARE_LINES)
+    verdicts = {**verdicts, "dev": "pass"}
     emit_node(bus, "dev", {"step_verdicts": verdicts})
     verdicts = {**verdicts, "restore": "pass"}
     emit_node(bus, "restore", {"step_verdicts": verdicts}, kind="command",

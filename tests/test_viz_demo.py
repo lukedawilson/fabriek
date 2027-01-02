@@ -1,7 +1,7 @@
 """Tests for viz_demo.py's fabricated run.
 
 The scripted scenarios must publish events for every step of the shipped
-pipeline (brief, deps, dev, restore, test, review, qa, commit, success) so
+pipeline (brief, prepare, dev, restore, test, review, qa, commit, success) so
 the demo eyeballs the real topology, not a stale subset (the 012-class
 demo-drift bug). ``run_scenario`` never sleeps here: the module's
 ``time.sleep`` is patched away so the whole scripted run is synchronous.
@@ -53,22 +53,22 @@ class TestDemoScenario:
             elif event["type"] == "console":
                 assert event["node"] is None or event["node"] in known
 
-    def test_success_retry_rewinds_to_dev(self, monkeypatch):
+    def test_success_retry_rewinds_to_prepare(self, monkeypatch):
         events = self._collect(monkeypatch, "success")
         started = self._named(events, "node_started")
-        for name in ("brief", "deps", "commit", "success"):
+        for name in ("brief", "commit", "success"):
             assert started.count(name) == 1
-        for name in ("dev", "restore", "test", "review", "qa"):
+        for name in ("prepare", "dev", "restore", "test", "review", "qa"):
             assert started.count(name) == 2
         order = [(e["type"], e["node"]) for e in events
                  if e["type"] in ("node_started", "node_finished")]
         i = order.index(("node_finished", "qa"))
-        assert order[i + 1] == ("node_started", "dev")
+        assert order[i + 1] == ("node_started", "prepare")
 
     def test_failure_stops_before_commit(self, monkeypatch):
         events = self._collect(monkeypatch, "failure")
         started = self._named(events, "node_started")
-        assert started == ["brief", "deps", "dev", "restore", "test",
+        assert started == ["brief", "prepare", "dev", "restore", "test",
                            "review", "qa"]
         qa_finish = [e for e in events
                      if e["type"] == "node_finished" and e["node"] == "qa"]
@@ -82,7 +82,7 @@ class TestDemoScenario:
         events = self._collect(monkeypatch, "success")
         commands = {e["text"] for e in events
                     if e["type"] == "console"
-                    and e["node"] in ("deps", "restore", "test")
+                    and e["node"] in ("prepare", "restore", "test")
                     and e["text"].startswith("$ ")}
         assert len(commands) >= 3
         assert any("pip install" in c for c in commands)
@@ -95,24 +95,26 @@ class TestDemoScenario:
                      if e["type"] == "state" and "step_verdicts" in e]
         expected = [
             {"brief": "pass"},
-            {"brief": "pass", "deps": "pass"},
-            {"brief": "pass", "deps": "pass", "dev": "pass"},
-            {"brief": "pass", "deps": "pass", "dev": "pass", "restore": "pass"},
-            {"brief": "pass", "deps": "pass", "dev": "pass", "restore": "pass",
+            {"brief": "pass", "prepare": "pass"},
+            {"brief": "pass", "prepare": "pass", "dev": "pass"},
+            {"brief": "pass", "prepare": "pass", "dev": "pass", "restore": "pass"},
+            {"brief": "pass", "prepare": "pass", "dev": "pass", "restore": "pass",
              "test": "pass"},
-            {"brief": "pass", "deps": "pass", "dev": "pass", "restore": "pass",
+            {"brief": "pass", "prepare": "pass", "dev": "pass", "restore": "pass",
              "test": "pass", "review": "pass"},
-            {"brief": "pass", "deps": "pass", "dev": "pass", "restore": "pass",
+            {"brief": "pass", "prepare": "pass", "dev": "pass", "restore": "pass",
              "test": "pass", "review": "pass", "qa": "fail"},
             {},
-            {"dev": "pass"},
-            {"dev": "pass", "restore": "pass"},
-            {"dev": "pass", "restore": "pass", "test": "pass"},
-            {"dev": "pass", "restore": "pass", "test": "pass", "review": "pass"},
-            {"dev": "pass", "restore": "pass", "test": "pass", "review": "pass",
-             "qa": "pass"},
-            {"dev": "pass", "restore": "pass", "test": "pass", "review": "pass",
-             "qa": "pass", "commit": "pass"},
+            {"prepare": "pass"},
+            {"prepare": "pass", "dev": "pass"},
+            {"prepare": "pass", "dev": "pass", "restore": "pass"},
+            {"prepare": "pass", "dev": "pass", "restore": "pass", "test": "pass"},
+            {"prepare": "pass", "dev": "pass", "restore": "pass", "test": "pass",
+             "review": "pass"},
+            {"prepare": "pass", "dev": "pass", "restore": "pass", "test": "pass",
+             "review": "pass", "qa": "pass"},
+            {"prepare": "pass", "dev": "pass", "restore": "pass", "test": "pass",
+             "review": "pass", "qa": "pass", "commit": "pass"},
         ]
         assert snapshots == expected
         attempts = [e["attempt"] for e in events

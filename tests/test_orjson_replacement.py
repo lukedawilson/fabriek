@@ -34,9 +34,9 @@ def test_dogfood_pipeline_uninstalls_orjson_after_install():
     pipeline = yaml.safe_load(
         (ROOT / "fabriek" / "pipeline.yaml").read_text(encoding="utf-8"))
     steps = {step["name"]: step for step in pipeline["steps"]}
-    deps = steps["deps"]["command"]
+    prepare = steps["prepare"]["command"]
     restore = steps["restore"]["command"]
-    for command in (deps, restore):
+    for command in (prepare, restore):
         install = command.index("pip install -e")
         uninstall = command.index("pip uninstall -y orjson")
         audit = command.index("pip_audit")
