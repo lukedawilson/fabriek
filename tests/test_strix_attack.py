@@ -665,3 +665,22 @@ class TestTriageParseErrors:
             model.parse_assessment(run_dir)
 
 
+class TestTriageImageCleanup:
+    def test_cleanup_image_removes_tag_and_reports_failure(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        removed = runner.cleanup_image("strix-attack-repo:tag", run=fake_run)
+        assert removed == {"ok": True, "removed": True, "error": None}
+        assert calls == [["docker", "rmi", "-f", "strix-attack-repo:tag"]]
+
+        def failing_run(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 1, "", "No such image\n")
+
+        failed = runner.cleanup_image("strix-attack-repo:tag", run=failing_run)
+        assert failed["ok"] is False
+        assert failed["removed"] is False
+        assert "No such image" in failed["error"]

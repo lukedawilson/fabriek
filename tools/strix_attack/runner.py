@@ -699,6 +699,27 @@ def record_process_survivors(
     )
 
 
+def cleanup_image(
+    image_tag: str,
+    *,
+    run: Callable[..., Any] = subprocess.run,
+    timeout: float = 60.0,
+) -> dict[str, Any]:
+    try:
+        proc = _run_command(
+            ["docker", "rmi", "-f", image_tag], run=run, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "removed": False, "error": str(exc)}
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "removed": False,
+            "error": f"docker rmi failed: {_stderr_detail(proc)}",
+        }
+    return {"ok": True, "removed": True, "error": None}
+
+
 @dataclass
 class AssessmentRun:
     document: dict[str, Any]
@@ -837,6 +858,8 @@ def run_strix_assessment(
         "ok": True,
         "containers_removed": [],
         "network_removed": False,
+        "image_built": False,
+        "image_removed": False,
         "work_directory_removed": False,
         "error": None,
     }
@@ -845,6 +868,7 @@ def run_strix_assessment(
     timed_out = False
     runtime_seconds = 0.0
     network_created = False
+    image_built = False
     found_run_dir: Path | None = None
     raw_output = ""
     preflight_command: list[str] | None = None
@@ -922,6 +946,8 @@ def run_strix_assessment(
                 raise PreflightError(
                     f"docker build failed: {_stderr_detail(build_proc)}"
                 )
+            image_built = True
+            cleanup["image_built"] = True
             image_id_proc = _run_command(
                 [
                     "docker",
@@ -1091,6 +1117,17 @@ def run_strix_assessment(
             if network_created:
                 network_cleanup = cleanup_network(network_name, run=run)
                 cleanup.update(network_cleanup)
+            if image_built:
+                image_cleanup = cleanup_image(image_tag, run=run)
+                cleanup["image_removed"] = bool(image_cleanup.get("removed"))
+                if not image_cleanup.get("ok"):
+                    _record_cleanup_failure(
+                        cleanup,
+                        str(
+                            image_cleanup.get("error")
+                            or "image cleanup failed"
+                        ),
+                    )
             runtime_seconds = max(0.0, clock() - started)
             # Copy raw/preflight/build evidence even if parsing failed.
             if run_dir is not None:
