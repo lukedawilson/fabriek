@@ -68,6 +68,7 @@ CONSUMER_ADOPTION_PLANS = {
     "-restore-audit-dev-feedback": "plan 065",
     "-consumer-setup-story": "plan 071",
     "-worktree-isolated-runs": "plan 073",
+    "-remove-step-setup-hooks": "plan 103",
 }
 
 
