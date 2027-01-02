@@ -637,3 +637,31 @@ class TestTriageTargetSnapshot:
             assert not (snapshot / name).exists()
 
 
+class TestTriageParseErrors:
+    @pytest.mark.parametrize("field", ["surfaces_reviewed", "gaps"])
+    def test_rejects_non_integer_coverage_counts(
+        self, tmp_path: Path, field: str
+    ) -> None:
+        run_dir = _sample_run_dir(tmp_path / "run")
+        coverage_path = run_dir / "coverage.json"
+        data = json.loads(coverage_path.read_text(encoding="utf-8"))
+        data["summary"][field] = "13 surfaces"
+        coverage_path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(model.ArtifactError, match=field):
+            model.parse_assessment(run_dir)
+
+    @pytest.mark.parametrize(
+        "field", ["requests", "input_tokens", "output_tokens", "total_tokens"]
+    )
+    def test_rejects_non_integer_llm_counts(
+        self, tmp_path: Path, field: str
+    ) -> None:
+        run_dir = _sample_run_dir(tmp_path / "run")
+        run_json_path = run_dir / "run.json"
+        data = json.loads(run_json_path.read_text(encoding="utf-8"))
+        data["llm_usage"][field] = {"unexpected": 1}
+        run_json_path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(model.ArtifactError, match=field):
+            model.parse_assessment(run_dir)
+
+

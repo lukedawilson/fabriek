@@ -91,6 +91,18 @@ def _sum_detail(values: Any, key: str) -> int:
     return total
 
 
+def _coerce_int(value: Any, field: str) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        raise ArtifactError(f"{field} must be an integer")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise ArtifactError(f"{field} must be an integer")
+
+
 def parse_assessment(run_dir: Path) -> dict[str, Any]:
     directory = Path(run_dir)
     run_data = _read_json(directory / "run.json")
@@ -200,24 +212,32 @@ def parse_assessment(run_dir: Path) -> dict[str, Any]:
             "sarif_coverage_results_count": coverage_results,
         },
         "coverage": {
-            "surfaces_reviewed": int(summary.get("surfaces_reviewed") or 0),
+            "surfaces_reviewed": _coerce_int(
+                summary.get("surfaces_reviewed"), "surfaces_reviewed"
+            ),
             "outcomes": outcomes if isinstance(outcomes, dict) else {},
-            "gaps": int(summary.get("gaps") or 0),
+            "gaps": _coerce_int(summary.get("gaps"), "gaps"),
             "complete": bool(completeness.get("complete")),
             "scan_status": completeness.get("scan_status"),
             "exit_reason": coverage_exit_reason,
         },
         "llm": {
-            "requests": int(llm_usage.get("requests") or 0),
-            "input_tokens": int(llm_usage.get("input_tokens") or 0),
+            "requests": _coerce_int(llm_usage.get("requests"), "requests"),
+            "input_tokens": _coerce_int(
+                llm_usage.get("input_tokens"), "input_tokens"
+            ),
             "cached_input_tokens": _sum_detail(
                 llm_usage.get("input_tokens_details"), "cached_tokens"
             ),
-            "output_tokens": int(llm_usage.get("output_tokens") or 0),
+            "output_tokens": _coerce_int(
+                llm_usage.get("output_tokens"), "output_tokens"
+            ),
             "reasoning_tokens": _sum_detail(
                 llm_usage.get("output_tokens_details"), "reasoning_tokens"
             ),
-            "total_tokens": int(llm_usage.get("total_tokens") or 0),
+            "total_tokens": _coerce_int(
+                llm_usage.get("total_tokens"), "total_tokens"
+            ),
             "estimated_cost_usd": (
                 run_data.get("cost")
                 if run_data.get("cost") is not None
