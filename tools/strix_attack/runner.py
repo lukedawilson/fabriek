@@ -634,17 +634,21 @@ def _copy_assessment_artifacts(
 
 
 def _write_cleanup_evidence(
-    run_dir: Path,
     output_dir: Path,
     cleanup: Mapping[str, Any],
     evidence: dict[str, str],
 ) -> None:
     text = json.dumps(dict(cleanup), indent=2, sort_keys=True) + "\n"
-    _write_ascii(run_dir / "cleanup.txt", text)
     artifact_dir = Path(output_dir) / "artifacts" / "strix"
-    if artifact_dir.is_dir():
-        _write_ascii(artifact_dir / "cleanup.txt", text)
-        evidence["cleanup"] = "artifacts/strix/cleanup.txt"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    _write_ascii(artifact_dir / "cleanup.txt", text)
+    evidence["cleanup"] = "artifacts/strix/cleanup.txt"
+
+
+def _record_cleanup_failure(cleanup: dict[str, Any], message: str) -> None:
+    existing = cleanup.get("error")
+    cleanup["ok"] = False
+    cleanup["error"] = f"{existing}; {message}" if existing else message
 
 
 @dataclass
@@ -1055,24 +1059,24 @@ def run_strix_assessment(
                         shutil.rmtree(run_dir)
                     cleanup["work_directory_removed"] = True
                 except OSError as exc:
-                    cleanup["ok"] = False
-                    cleanup["error"] = (
-                        f"{cleanup.get('error')}; work directory removal failed: {exc}"
-                        if cleanup.get("error")
-                        else f"work directory removal failed: {exc}"
+                    _record_cleanup_failure(
+                        cleanup, f"work directory removal failed: {exc}"
                     )
-                try:
-                    _write_cleanup_evidence(
-                        run_dir, resolved_output, cleanup, evidence
-                    )
-                except OSError:
-                    pass
         cleanup_ok = bool(cleanup.get("ok")) and bool(
             cleanup.get("work_directory_removed")
         )
         cleanup["ok"] = cleanup_ok
         if not cleanup_ok and error is None:
             error = cleanup.get("error") or "Strix cleanup failed"
+        try:
+            _write_cleanup_evidence(resolved_output, cleanup, evidence)
+        except OSError as exc:
+            _record_cleanup_failure(
+                cleanup, f"cleanup evidence write failed: {exc}"
+            )
+            cleanup_ok = False
+            if error is None:
+                error = cleanup.get("error") or "Strix cleanup failed"
         document = model.build_results_document(
             timestamp_utc=datetime.now(timezone.utc)
             .replace(microsecond=0)

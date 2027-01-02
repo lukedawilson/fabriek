@@ -551,3 +551,31 @@ class TestCLI:
         code = cli.main(["--output-dir", str(tmp_path / "out")])
         assert code == 2
         assert (tmp_path / "out" / "results.json").is_file()
+
+
+class TestTriageCleanupEvidence:
+    def test_write_cleanup_evidence_creates_artifact_directory(
+        self, tmp_path: Path
+    ) -> None:
+        output_dir = tmp_path / "out"
+        cleanup = {"ok": True, "work_directory_removed": True}
+        evidence: dict[str, str] = {}
+        runner._write_cleanup_evidence(output_dir, cleanup, evidence)
+        cleanup_path = output_dir / "artifacts" / "strix" / "cleanup.txt"
+        assert cleanup_path.is_file()
+        assert json.loads(cleanup_path.read_text(encoding="utf-8")) == cleanup
+        assert evidence["cleanup"] == "artifacts/strix/cleanup.txt"
+
+    def test_missing_api_key_writes_cleanup_evidence(self, tmp_path: Path) -> None:
+        run = runner.run_strix_assessment(
+            repo_root=REPO_ROOT,
+            output_dir=tmp_path / "out",
+            work_root=tmp_path / "work",
+            environ={"PATH": os.environ["PATH"]},
+        )
+        assert run.exit_code == 2
+        cleanup_path = tmp_path / "out" / "artifacts" / "strix" / "cleanup.txt"
+        assert cleanup_path.is_file()
+        assert run.document["evidence"]["cleanup"] == "artifacts/strix/cleanup.txt"
+
+
