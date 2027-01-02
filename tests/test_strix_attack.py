@@ -579,3 +579,26 @@ class TestTriageCleanupEvidence:
         assert run.document["evidence"]["cleanup"] == "artifacts/strix/cleanup.txt"
 
 
+class TestTriageSurvivors:
+    def test_record_process_survivors_records_details_and_pids(self) -> None:
+        from types import SimpleNamespace
+
+        outcome = SimpleNamespace(
+            group=runner.GroupDrainResult(
+                survivors=[{"pid": 4321, "pgid": 4321, "command": "sleep 60"}],
+                action="stuck",
+                stray_group=True,
+            )
+        )
+        cleanup: dict[str, object] = {"ok": True}
+        message = runner.record_process_survivors(outcome, cleanup)
+        assert message is not None
+        assert "4321" in message
+        assert cleanup["process_group_survivors"] == [
+            {"pid": 4321, "pgid": 4321, "command": "sleep 60"}
+        ]
+        assert runner.record_process_survivors(
+            SimpleNamespace(group=runner.GroupDrainResult()), cleanup
+        ) is None
+
+

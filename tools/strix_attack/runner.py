@@ -651,6 +651,34 @@ def _record_cleanup_failure(cleanup: dict[str, Any], message: str) -> None:
     cleanup["error"] = f"{existing}; {message}" if existing else message
 
 
+def record_process_survivors(
+    outcome: ProcessOutcome, cleanup: dict[str, Any]
+) -> str | None:
+    group = getattr(outcome, "group", None)
+    survivors = getattr(group, "survivors", None)
+    if survivors is None and isinstance(group, dict):
+        survivors = group.get("survivors")
+    members = [
+        dict(member) if isinstance(member, dict) else member
+        for member in (survivors or [])
+    ]
+    if not members:
+        return None
+    cleanup["process_group_survivors"] = members
+    action = getattr(group, "action", None)
+    if action is not None:
+        cleanup["process_group_action"] = action
+    pids = [
+        str(member.get("pid", "unknown"))
+        for member in members
+        if isinstance(member, dict)
+    ]
+    return (
+        "Strix process group has surviving processes after SIGKILL: "
+        + (", ".join(pids) or "unknown")
+    )
+
+
 @dataclass
 class AssessmentRun:
     document: dict[str, Any]
@@ -1001,6 +1029,9 @@ def run_strix_assessment(
             raw_output = outcome.output
             raw_path.parent.mkdir(parents=True, exist_ok=True)
             raw_path.write_text(model.ascii_text(raw_output), encoding="utf-8")
+            survivor_error = record_process_survivors(outcome, cleanup)
+            if survivor_error is not None:
+                raise PreflightError(survivor_error)
             runs_root = strix_work_dir / "strix_runs"
             if runs_root.is_dir():
                 candidates = [
