@@ -1,8 +1,8 @@
 # Strix attack tool
 
 `tools/strix_attack` runs the pinned Strix 1.8.1 assessment against the
-current fabriek checkout. It replaces the former deterministic attack
-harness with a real-model exploratory host-boundary assessment.
+current fabriek checkout for a real-model exploratory host-boundary
+assessment.
 
 ## How it runs
 
