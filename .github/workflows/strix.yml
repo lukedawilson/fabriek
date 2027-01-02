@@ -1,0 +1,41 @@
+name: Strix
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  strix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Create temporary Strix virtual environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/strix-venv"
+          "$RUNNER_TEMP/strix-venv/bin/python" -m pip install uv "strix-agent==1.8.1"
+          echo "$RUNNER_TEMP/strix-venv/bin" >> "$GITHUB_PATH"
+      - name: Run the Strix assessment
+        env:
+          OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: python -m tools.strix_attack --output-dir "${{ runner.temp }}/strix-results"
+      - name: Upload Strix results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: strix-results
+          path: ${{ runner.temp }}/strix-results
+          if-no-files-found: error
+      - name: Write Strix step summary
+        if: always()
+        run: |
+          if [ -f "${{ runner.temp }}/strix-results/results.md" ]; then
+            cat "${{ runner.temp }}/strix-results/results.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Strix results.md was not produced." >> "$GITHUB_STEP_SUMMARY"
+          fi

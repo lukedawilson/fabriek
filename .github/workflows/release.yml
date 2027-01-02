@@ -141,13 +141,6 @@ jobs:
       - run: pip install -e ".[dev,docs]"
       - run: pytest tests/ -q
 
-  # Attack harness is manual-only for now. Uncomment this job and add
-  # attack-harness to release needs when it should gate releases again.
-  # attack-harness:
-  #   needs: [resolve, test]
-  #   if: needs.resolve.outputs.should_release == 'true'
-  #   uses: ./.github/workflows/attack-harness.yml
-
   release:
     needs: [resolve, test]
     if: needs.resolve.outputs.should_release == 'true'

@@ -871,18 +871,21 @@ class TestReleaseWorkflow:
         assert '"--is-ancestor"' in text
         assert "already_published" in text
 
-    def test_attack_harness_is_commented_out_of_release_workflow(self):
+    def test_release_workflow_has_no_removed_dynamic_harness_references(self):
         loaded = yaml.safe_load(self.WORKFLOW.read_text())
         jobs = loaded["jobs"]
         assert "attack-harness" not in jobs
+        assert "strix" not in jobs
         text = self.WORKFLOW.read_text()
-        assert "# attack-harness:" in text
-        assert "#   uses: ./.github/workflows/attack-harness.yml" in text
-        assert "uses: ./.github/workflows/attack-harness.yml" not in (
-            loaded["jobs"]["release"]
-        )
+        assert "attack-harness" not in text.lower()
+        assert "strix" not in text.lower()
+        for workflow in (REPO_ROOT / ".github" / "workflows").glob("*.yml"):
+            workflow_text = workflow.read_text().lower()
+            assert "attack-harness" not in workflow_text
+            assert "tools.attack_harness" not in workflow_text
+            assert "tools/attack_harness" not in workflow_text
 
-    def test_release_does_not_wait_for_attack_harness(self):
+    def test_release_keeps_its_existing_dependency_chain(self):
         loaded = yaml.safe_load(self.WORKFLOW.read_text())
         jobs = loaded["jobs"]
         assert jobs["release"]["needs"] == ["resolve", "test"]
@@ -893,8 +896,11 @@ class TestReleaseWorkflow:
         assert set(jobs["docs"]["needs"]) == {"resolve", "release"}
         assert set(jobs["worker-image"]["needs"]) == {"resolve", "test", "release"}
 
-    def test_publish_command_does_not_mention_attack_harness(self):
+    def test_publish_command_does_not_mention_dynamic_harnesses(self):
         text = (
             REPO_ROOT / ".opencode" / "commands" / "publish.md"
         ).read_text()
-        assert "attack harness" not in text.lower()
+        lowered = text.lower()
+        assert "attack harness" not in lowered
+        assert "attack-harness" not in lowered
+        assert "strix" not in lowered

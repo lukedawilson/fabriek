@@ -1,4 +1,4 @@
-"""Contract tests for the manual attack harness workflow."""
+"""Contract tests for the manual Strix workflow."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
-WORKFLOW = WORKFLOWS_DIR / "attack-harness.yml"
+WORKFLOW = WORKFLOWS_DIR / "strix.yml"
 ZIZMOR = REPO_ROOT / "zizmor.yml"
 
 VERIFIED_PINS = {
@@ -17,14 +17,12 @@ VERIFIED_PINS = {
     "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
 }
 SHA_PIN = re.compile(r"^[^@]+@[0-9a-f]{40}$")
-PROVIDER_CREDENTIAL_NAMES = (
-    "OPENAI_API_KEY",
-    "DEEPSEEK_API_KEY",
+FORBIDDEN_SECRETS = (
     "ANTHROPIC_API_KEY",
-    "FABRIEK_FANOUT_TOKEN",
-    "AWS_SECRET_ACCESS_KEY",
-    "GH_TOKEN",
     "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "AWS_SECRET_ACCESS_KEY",
+    "FABRIEK_FANOUT_TOKEN",
 )
 
 
@@ -69,31 +67,25 @@ def step_inputs(step: dict) -> dict:
 
 def test_triggers_are_workflow_dispatch_only() -> None:
     workflow = load_workflow()
-    assert workflow.get("name") == "Attack harness"
+    assert workflow.get("name") == "Strix"
     declared = triggers(workflow)
     assert set(declared) == {"workflow_dispatch"}
-    for forbidden in (
-        "workflow_call",
-        "pull_request",
-        "push",
-        "schedule",
-        "issues",
-    ):
+    for forbidden in ("workflow_call", "pull_request", "push", "schedule", "issues"):
         assert forbidden not in declared
 
 
-def test_top_level_and_job_permissions_are_minimal() -> None:
+def test_permissions_are_minimal() -> None:
     workflow = load_workflow()
     assert workflow.get("permissions") == {}
     workload_jobs = jobs(workflow)
-    assert set(workload_jobs) == {"attack-harness"}
-    job = workload_jobs["attack-harness"]
+    assert set(workload_jobs) == {"strix"}
+    job = workload_jobs["strix"]
     assert job.get("permissions") == {"contents": "read"}
 
 
 def test_job_shape_and_timeout_are_bounded() -> None:
     workflow = load_workflow()
-    job = jobs(workflow)["attack-harness"]
+    job = jobs(workflow)["strix"]
     assert job.get("runs-on") == "ubuntu-latest"
     timeout = job.get("timeout-minutes")
     assert isinstance(timeout, int)
@@ -123,7 +115,7 @@ def test_actions_are_commit_pinned_to_verified_shas() -> None:
 
 def test_checkout_has_no_persisted_credentials() -> None:
     workflow = load_workflow()
-    job = jobs(workflow)["attack-harness"]
+    job = jobs(workflow)["strix"]
     checkout = step_by_uses(job, "actions/checkout@")
     inputs = step_inputs(checkout)
     assert inputs.get("persist-credentials") is False or str(
@@ -131,26 +123,44 @@ def test_checkout_has_no_persisted_credentials() -> None:
     ).lower() == "false"
 
 
-def test_run_step_invokes_module_with_output_under_runner_temp() -> None:
+def test_venv_installs_pinned_strix_and_uv() -> None:
     workflow = load_workflow()
-    job = jobs(workflow)["attack-harness"]
-    run_steps = [step for step in steps(job) if "run" in step]
-    text = "\n".join(str(step["run"]) for step in run_steps)
-    assert "python -m tools.attack_harness" in text
-    assert "--output-dir" in text
-    assert "${{ runner.temp }}" in text
+    job = jobs(workflow)["strix"]
+    text = "\n".join(str(step.get("run", "")) for step in steps(job))
     assert "venv" in text
-    assert "pip install -e ." in text
+    assert "strix-agent==1.8.1" in text
+    assert "pip install" in text
+    assert "uv" in text
+
+
+def test_run_step_invokes_module_with_secret_mapping_only() -> None:
+    workflow = load_workflow()
+    job = jobs(workflow)["strix"]
+    run_step = next(
+        step for step in steps(job)
+        if "tools.strix_attack" in str(step.get("run", ""))
+    )
+    run = str(run_step["run"])
+    assert "python -m tools.strix_attack" in run
+    assert "--output-dir" in run
+    assert "${{ runner.temp }}" in run
+    env = run_step.get("env") or {}
+    assert env.get("OPENAI_API_KEY") == "${{ secrets.DEEPSEEK_API_KEY }}"
+    full_text = WORKFLOW.read_text(encoding="utf-8")
+    assert full_text.count("secrets.") == 1
+    for name in FORBIDDEN_SECRETS:
+        assert name not in full_text
 
 
 def test_artifacts_and_step_summary_always_run_with_guards() -> None:
     workflow = load_workflow()
-    job = jobs(workflow)["attack-harness"]
+    job = jobs(workflow)["strix"]
     upload = step_by_uses(job, "actions/upload-artifact@")
     assert str(upload.get("if", "")).strip() == "always()"
     inputs = step_inputs(upload)
     assert inputs.get("if-no-files-found") == "error"
     assert "${{ runner.temp }}" in str(inputs.get("path", ""))
+    assert "strix-results" in str(inputs.get("path", ""))
 
     summary_steps = [
         step for step in steps(job)
@@ -161,15 +171,8 @@ def test_artifacts_and_step_summary_always_run_with_guards() -> None:
     assert str(summary.get("if", "")).strip() == "always()"
     run = str(summary["run"])
     assert "results.md" in run
+    assert "strix-results" in run
     assert "if [ -f" in run or "[ -f" in run
-
-
-def test_workflow_has_no_secrets_or_provider_credentials() -> None:
-    text = WORKFLOW.read_text(encoding="utf-8")
-    assert "secrets." not in text
-    assert "${{ secrets" not in text
-    for name in PROVIDER_CREDENTIAL_NAMES:
-        assert name not in text
 
 
 def test_zizmor_does_not_suppress_the_new_workflow() -> None:
@@ -180,18 +183,13 @@ def test_zizmor_does_not_suppress_the_new_workflow() -> None:
         rule = rules.get(rule_name, {}) or {}
         ignored = list(rule.get("ignore", []) or [])
         ignored += list((rule.get("config") or {}).get("ignore", []) or [])
-        assert "attack-harness.yml" not in ignored
+        assert "strix.yml" not in ignored
 
 
-def test_no_pr_or_schedule_workflow_references_attack_harness() -> None:
+def test_no_pr_or_schedule_workflow_references_strix() -> None:
     workflow_files = sorted(WORKFLOWS_DIR.glob("*.yml"))
     assert workflow_files
-    references = (
-        "attack-harness.yml",
-        "tools.attack_harness",
-        "tools/attack_harness",
-        "attack_harness",
-    )
+    references = ("strix.yml", "tools.strix_attack", "tools/strix_attack", "strix_attack")
     for path in workflow_files:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
