@@ -602,3 +602,38 @@ class TestTriageSurvivors:
         ) is None
 
 
+class TestTriageTargetSnapshot:
+    def test_prepare_target_snapshot_copies_source_without_metadata_or_caches(
+        self, tmp_path: Path
+    ) -> None:
+        repo = tmp_path / "repo"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "app.py").write_text("print('ok')\n", encoding="utf-8")
+        (repo / "docs").mkdir()
+        (repo / "docs" / "security.md").write_text("threat\n", encoding="utf-8")
+        ignored_dirs = (
+            ".git",
+            ".venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".deja",
+            "node_modules",
+        )
+        for name in ignored_dirs:
+            directory = repo / name
+            directory.mkdir()
+            (directory / "ignored.txt").write_text("skip\n", encoding="utf-8")
+
+        destination_parent = tmp_path / "target"
+        snapshot = runner.prepare_target_snapshot(repo, destination_parent)
+        assert snapshot == destination_parent / "repo"
+        assert (snapshot / "src" / "app.py").read_text(encoding="utf-8") == (
+            "print('ok')\n"
+        )
+        assert (snapshot / "docs" / "security.md").is_file()
+        for name in ignored_dirs:
+            assert not (snapshot / name).exists()
+
+

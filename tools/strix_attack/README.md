@@ -9,8 +9,8 @@ harness with a real-model exploratory host-boundary assessment.
 1. Export the checkout's locked runtime dependencies from `uv.lock` and
    build a derived sandbox image from the pinned Strix sandbox digest. The
    derived image adds a Python 3.12 virtual environment at
-   `/opt/fabriek-venv` containing the fixture's OpenHands SDK and runtime
-   dependencies, with the mounted checkout source on its import path.
+   `/opt/fabriek-venv` containing the checkout's locked OpenHands SDK and
+   runtime dependencies, with the mounted source snapshot on its import path.
 2. Create an internal Docker network with no default route, then run a
    preflight container that verifies the non-root user, absent Docker
    socket, absent provider credentials, no external network, and working
@@ -27,9 +27,15 @@ harness with a real-model exploratory host-boundary assessment.
    output directory, parse findings and coverage, and remove the network
    and disposable work directory.
 
-The source tree is mounted read-only at `/workspace/<checkout-name>`. The
-assessment runs local, non-destructive proof-of-concept checks inside the
-sandbox and does not start the fabriek Docker backend on the host.
+The runner copies the current checkout into a snapshot target directory
+under the work directory and passes that snapshot, never the host checkout,
+to both the preflight container and Strix. Strix 1.8.1 mounts local codebase
+targets live and writable (validated in the pinned package at
+`strix/core/inputs.py` lines 132-137 and 154-161), so the snapshot is the
+only tree the sandbox can modify and the host checkout is never mounted.
+The snapshot is removed with the disposable work directory. The assessment
+runs local, non-destructive proof-of-concept checks inside the sandbox and
+does not start the fabriek Docker backend on the host.
 
 ## Prerequisites
 

@@ -651,6 +651,26 @@ def _record_cleanup_failure(cleanup: dict[str, Any], message: str) -> None:
     cleanup["error"] = f"{existing}; {message}" if existing else message
 
 
+def prepare_target_snapshot(
+    repo_root: Path, destination_parent: Path
+) -> Path:
+    destination_parent = Path(destination_parent)
+    destination_parent.mkdir(parents=True, exist_ok=True)
+    target = destination_parent / Path(repo_root).name
+    ignore = shutil.ignore_patterns(
+        ".git",
+        ".venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".deja",
+        "node_modules",
+    )
+    shutil.copytree(repo_root, target, ignore=ignore, symlinks=False)
+    return target
+
+
 def record_process_survivors(
     outcome: ProcessOutcome, cleanup: dict[str, Any]
 ) -> str | None:
@@ -936,6 +956,7 @@ def run_strix_assessment(
                 raise PreflightError(
                     f"derived image user must be pentester, got {image_user!r}"
                 )
+            target_snapshot = prepare_target_snapshot(root, run_dir / "target")
             existing_network = _run_command(
                 ["docker", "network", "inspect", network_name],
                 run=run,
@@ -966,7 +987,7 @@ def run_strix_assessment(
             preflight_command = build_preflight_command(
                 docker="docker",
                 network_name=network_name,
-                repo_root=root,
+                repo_root=target_snapshot,
                 image_ref=image_tag,
             )
             preflight_proc = _run_command(
@@ -1004,7 +1025,7 @@ def run_strix_assessment(
                 str(wrapper_path),
                 "-n",
                 "-t",
-                str(root),
+                str(target_snapshot),
                 "--instruction-file",
                 str(instructions_path),
                 "--scan-mode",
