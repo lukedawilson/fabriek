@@ -63,7 +63,7 @@ options: `--strix-python PATH` (default current interpreter), `--max-turns`
 seconds), `--per-call-timeout` (default 120 seconds), `--build-timeout`
 (default 600 seconds), and `--uv PATH`.
 
-A manual GitHub Actions workflow `.github/workflows/strix.yml` runs the
+A manual GitHub Actions workflow `.github/workflows/pen-test.yml` runs the
 same tool on `workflow_dispatch` only. It installs `strix-agent==1.8.1`
 and `uv` in a temporary virtual environment and maps the repository
 `DEEPSEEK_API_KEY` secret to `OPENAI_API_KEY`.

@@ -9,7 +9,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
-WORKFLOW = WORKFLOWS_DIR / "strix.yml"
+WORKFLOW = WORKFLOWS_DIR / "pen-test.yml"
 ZIZMOR = REPO_ROOT / "zizmor.yml"
 
 VERIFIED_PINS = {
@@ -67,7 +67,7 @@ def step_inputs(step: dict) -> dict:
 
 def test_triggers_are_workflow_dispatch_only() -> None:
     workflow = load_workflow()
-    assert workflow.get("name") == "Strix"
+    assert workflow.get("name") == "Pen test"
     declared = triggers(workflow)
     assert set(declared) == {"workflow_dispatch"}
     for forbidden in ("workflow_call", "pull_request", "push", "schedule", "issues"):
@@ -183,13 +183,13 @@ def test_zizmor_does_not_suppress_the_new_workflow() -> None:
         rule = rules.get(rule_name, {}) or {}
         ignored = list(rule.get("ignore", []) or [])
         ignored += list((rule.get("config") or {}).get("ignore", []) or [])
-        assert "strix.yml" not in ignored
+        assert "pen-test.yml" not in ignored
 
 
 def test_no_pr_or_schedule_workflow_references_strix() -> None:
     workflow_files = sorted(WORKFLOWS_DIR.glob("*.yml"))
     assert workflow_files
-    references = ("strix.yml", "tools.strix_attack", "tools/strix_attack", "strix_attack")
+    references = ("pen-test.yml", "tools.strix_attack", "tools/strix_attack", "strix_attack")
     for path in workflow_files:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
