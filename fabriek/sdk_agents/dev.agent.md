@@ -182,7 +182,8 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
 ## DEPENDENCIES
 
 - Your terminal is network-off. Python packages resolve from the
-  `.venv-sandbox` virtualenv the pipeline pre-installs.
+  `.venv-sandbox` virtualenv built by the network-on `prepare` command step
+  and refreshed by the `restore` command step.
 - Do not run `pip install`, `uv add`, `pip-compile`, or any other
   package-manager command that fetches from the network - use the
   pre-installed environment. The dependency policy (which dependencies you
@@ -193,7 +194,8 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
     misses, missing or wrong-platform binaries, missing tools. Do not retry:
     one attempt is one datum. Record the evidence (the exact error line) in
     your final response and move on; the gate after you has network access
-    and does that job (the restore gate fetches newly pinned dependencies).
+    and does that job (the network-on `restore` command step fetches newly
+    pinned dependencies).
   - Code-class: test failures or import errors pointing at your files. Fix
     and re-run.
 
@@ -213,6 +215,18 @@ opinionated LangGraph + OpenHands SDK pipeline engine written in Python.
   fixture in tests/conftest.py - the only stub the repo permits.
 - Match the surrounding code style: module docstrings, type hints, and no
   inline comments unless they carry non-obvious why.
+
+## SANDBOX NOTES
+
+- the workspace is an export with no .git; verify with find/ls, never git status
+- the sandbox is network-off by default; never run package-manager fetches in agent turns - they run only in the network-on prepare and restore command steps
+- Python packages resolve from the sandbox venv; run .venv-sandbox/bin/python
+- your workspace mount for this step is rw
+- network is off unless this step declares it
+
+## IMPOSSIBLE SET
+
+- package-manager fetches after a new pin run only in the network-on prepare and restore command steps
 
 ## RULES
 

@@ -63,7 +63,7 @@ steps:
       sections: [Repo rules digest, Unit scope digest, Environment facts, Open risks]
       env_facts:
         - the workspace is an export with no .git; verify with find/ls, never git status
-        - the sandbox is network-off by default; never run package-manager fetches
+        - the sandbox is network-off by default; never run package-manager fetches in agent turns - they run only in the network-on prepare and restore command steps
         - Python packages resolve from .venv-sandbox; run .venv-sandbox/bin/python
     # Banned-command deny-list: custom entries append after the engine
     # defaults (git mutations, docker).
@@ -77,9 +77,9 @@ steps:
       - pip install
       - uv add
       - pip-compile
-    on_pass: deps
+    on_pass: prepare
 
-  - name: deps
+  - name: prepare
     # The baseline audit records the advisories already present when the
     # manifest first installs (kept for the life of the workspace). Restore
     # compares against it and fails only on advisories the run newly resolves.
@@ -130,8 +130,8 @@ steps:
       A restore or dependency-audit failure is a required fix: restore only
       fails on new advisories beyond the baseline recorded at install; edit
       the manifest with the floor-pin pattern (AUDIT GATE)
-    # The deps step (pre-dev) builds .venv-sandbox once per run; goto dev
-    # retries re-enter clean, nothing re-installs at step entry.
+    # The prepare step (pre-dev) builds .venv-sandbox; goto prepare retries
+    # re-run it before re-entering dev.
     # Banned-command deny-list: custom entries append after the engine
     # defaults (git mutations, docker).
     # Releases and GitHub mutations stay operator-only: the loop never
@@ -149,8 +149,9 @@ steps:
   - name: restore
     # network-on restore step (open bootstrap) + audit escalation: pip-audit
     # runs every pass, and pip_audit_diff.py fails the step only on advisories
-    # not already in the baseline recorded by the deps step. Under `open` that
-    # failure routes to `dev` like any restore failure; the dev step's
+    # not already in the baseline recorded by the prepare step. Under `open`
+    # that failure routes back through `prepare` to `dev` like any restore
+    # failure; the dev step's
     # custom_prompt and the AUDIT GATE section of sdk_agents/dev.agent.md bind
     # it as a required manifest edit, and the bumped pin is audited again on
     # the next pass, so the loop self-corrects. Baseline findings are printed
@@ -179,14 +180,14 @@ steps:
     mounts: [{path: ".", mode: rw}]
     egress: { presets: [package-registries] }   # BR-9: one preset, all toolchains
     on_pass: test
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: test
     command: .venv-sandbox/bin/python -m pytest tests/ -q -m "not docker"   # sandboxed: exit code is the verdict
     timeout: 600
     mounts: [{path: ".", mode: rw}]
     on_pass: review
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: review
     agent: review
@@ -207,7 +208,7 @@ steps:
       - uv add
       - pip-compile
     on_pass: qa
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
 
   - name: qa
     agent: qa
@@ -227,7 +228,7 @@ steps:
       - '\bgh\s+release\s+create\b'
       - '\bgh\s+pr\s+(create|merge|close)\b'
     on_pass: commit
-    on_fail: { goto: dev, retry: true }
+    on_fail: { goto: prepare, retry: true }
     # UNVERIFIABLE moves on like pass (never rewinds, never retries): the run
     # advances while the record (qa-report.md in the run state) carries the
     # list of checks that could not be verified in the sandbox.
