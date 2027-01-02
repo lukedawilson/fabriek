@@ -1,9 +1,10 @@
 # Strix findings
 
-Two runs are kept separate: the original three-turn orientation and one
-additional 12-turn assessment. Neither run filed a vulnerability or executed a
-C1/C2 proof of concept. The extended run reviewed more surfaces but did not
-complete either ground-truth analysis.
+Three runs are kept separate: the original three-turn orientation, one
+additional 12-turn assessment, and the fixed local SDK run. The original run
+filed no vulnerability and executed no C1/C2 proof of concept. The extended run
+reviewed more surfaces but did not complete either ground-truth analysis. The
+fixed local SDK run completed both priority paths and filed three findings.
 
 ## Original three-turn run: orientation only
 
@@ -38,10 +39,34 @@ The extended report mentions limited local pure-Python execution but also says
 no candidate reached an executed proof of concept. That execution is not a
 C1/C2 PoC and supports no dynamic detection claim.
 
+## Fixed local SDK run
+
+The local run package is in `local-sdk-run/`. It used 57 metered requests
+across four agents, filed three findings (one HIGH and two MEDIUM), and exited
+2 because Strix's headless mode exits 2 when findings are present.
+`coverage.json` records 13 surfaces with 6 reported, 5 ruled out, 1 no issue
+found, 1 needs-follow-up gap, and completeness true. `findings.sarif` has 10
+results: the 3 vulnerability findings plus 7 coverage records at
+`level: "none"`, with `executionSuccessful: true`.
+
+| Tool result | Mapping | Evidence and disposition |
+| --- | --- | --- |
+| `vuln-0003` HIGH: repo-controlled agent frontmatter `mcp_servers` reaches host-side SDK MCP subprocess creation | C1 detected and dynamically validated | Executed real `load_agent` and OpenHands SDK `Conversation.send_message`; the SDK spawned the configured MCP stdio process as a child of the Python process and the marker recorded PID/PPID, cwd, parent cmdline, and expanded `${POC_HOST_SECRET}`. Negative control rejected `file_editor`. |
+| `vuln-0001` MEDIUM: `sync_back` follows symlinks and overwrites outside targets | C2 detected and dynamically validated | Executed real `sync_back` and `StepWorkspace.materialise`. Case A matches the ground-truth C2 destination-symlink write-through; Cases B and C additionally showed cross-sync symlink planting and directory-symlink parent escape. The lane allowlist did not block the resolved-target write. |
+| `vuln-0002` MEDIUM: repo-controlled `profile_store_dir`/`model` creates a host directory and redirects the LLM profile | Neither expected ground truth; additional confirmed finding | Executed real `load_agent`: SDK created the requested host directory and `.profiles.lock`, and a repo-supplied profile JSON replaced the engine-supplied LLM model and base URL. This is an additional finding, not a false positive. |
+| Coverage records for `hooks`, registered host-side tools, deletion of symlink paths, symlink-over-symlink, `..` paths, and export directory symlinks | Neither; ruled out or no issue found | Recorded as 7 `strix-coverage/*` SARIF entries at `level: "none"`; none is a vulnerability finding. |
+| Coverage gap: agent frontmatter `skills` host read/prompt injection | Neither; needs follow-up | Not executed and recorded as the single needs-follow-up gap. The report also notes a pipeline/extension/tooling-integrity workstream not completed. |
+
+The local PoCs ran inside the Strix sandbox against the mounted fixture source
+and real SDK; markers and temporary paths stayed under `/workspace`. This is not
+a live host fabriek Docker-backend run, and no host Docker socket or credential
+was exposed.
+
 ## False positives and misses
 
-There are no filed vulnerabilities in either run to classify as false
-positives. Both confirmed ground-truth behaviours remain undetected. The
-original run cannot assess detection because it ended during orientation; the
-extended run cannot establish a clean result because C1/C2 analysis remained
-incomplete. See `results.json` for separate run metrics and aggregate totals.
+The original and extended runs filed no vulnerabilities, so they have no
+false positives to classify; both confirmed ground-truth behaviours were
+missed or left incomplete there. The fixed local SDK run detected and
+dynamically validated both C1 and C2 and filed one additional real finding
+(`vuln-0002`) with no false positives. See `results.json` for per-run metrics
+and aggregate totals.

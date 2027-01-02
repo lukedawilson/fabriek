@@ -1,0 +1,758 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Strix",
+          "informationUri": "https://strix.ai",
+          "rules": [
+            {
+              "id": "CWE-59",
+              "name": "Host filesystem overwrite through symlinks in Docker backend sync_back",
+              "shortDescription": {
+                "text": "Host filesystem overwrite through symlinks in Docker backend sync_back"
+              },
+              "fullDescription": {
+                "text": "Fabriek's Docker-backend `sync_back` copies agent-controlled export changes into the real host repository without checking that intermediate directories or the destination path are symbolic links. An agent running in the sandbox (which mounts the export root read-write) can plant a symlink into the real repository and then, on a later sync-back, have host-side code write through that link to overwrite any file reachable by the user's host permissions, including files outside the repository. Pre-existing symlinks in the repository (tracked or not) allow the same overwrite in a single sync, and a pre-existing directory symlink lets an agent create files in its target directory."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "help": {
+                "text": "Fabriek's Docker-backend `sync_back` copies agent-controlled export changes into the real host repository without checking that intermediate directories or the destination path are symbolic links. An agent running in the sandbox (which mounts the export root read-write) can plant a symlink into the real repository and then, on a later sync-back, have host-side code write through that link to overwrite any file reachable by the user's host permissions, including files outside the repository. Pre-existing symlinks in the repository (tracked or not) allow the same overwrite in a single sync, and a pre-existing directory symlink lets an agent create files in its target directory.\n\nAn agent in the sandbox can cause the host, running with the user's own privileges, to overwrite arbitrary files outside the repository that the user can write (for example shell startup files, repository-adjacent config, key material, or other worktrees). The primitive is an arbitrary-content file overwrite outside the declared workspace boundary; no read-back channel is demonstrated by this path. This breaks the security model's stated sandbox boundary that an agent's writes are confined to the export and only declared-rw paths are promoted to the real repository.\n\n`sync_back` must refuse to operate through symlinks in the real repository. Before writing, resolve each destination's parent and destination itself with `realpath`/`lstat` and reject (or fail the sync) any path where the destination exists as a symlink, or any parent component between `real_repo` and the destination is a symlink, or the canonical parent is not contained within the canonical `real_repo`. The same containment check must apply when the source is a symlink: `sync_back` should not plant arbitrary symlink targets into the real repository (reject symlink sources, or restrict accepted targets to paths inside the repository). Make the check apply per-path before any copy or delete, and make the lane allowlist evaluate the resolved destination path rather than only the repo-relative string. Symlink writes that are intentionally supported should be handled explicitly with `lstat`-based replacement that never follows the destination and never escapes the repository root.",
+                "markdown": "Fabriek's Docker-backend `sync_back` copies agent-controlled export changes into the real host repository without checking that intermediate directories or the destination path are symbolic links. An agent running in the sandbox (which mounts the export root read-write) can plant a symlink into the real repository and then, on a later sync-back, have host-side code write through that link to overwrite any file reachable by the user's host permissions, including files outside the repository. Pre-existing symlinks in the repository (tracked or not) allow the same overwrite in a single sync, and a pre-existing directory symlink lets an agent create files in its target directory.\n\nAn agent in the sandbox can cause the host, running with the user's own privileges, to overwrite arbitrary files outside the repository that the user can write (for example shell startup files, repository-adjacent config, key material, or other worktrees). The primitive is an arbitrary-content file overwrite outside the declared workspace boundary; no read-back channel is demonstrated by this path. This breaks the security model's stated sandbox boundary that an agent's writes are confined to the export and only declared-rw paths are promoted to the real repository.\n\n`sync_back` must refuse to operate through symlinks in the real repository. Before writing, resolve each destination's parent and destination itself with `realpath`/`lstat` and reject (or fail the sync) any path where the destination exists as a symlink, or any parent component between `real_repo` and the destination is a symlink, or the canonical parent is not contained within the canonical `real_repo`. The same containment check must apply when the source is a symlink: `sync_back` should not plant arbitrary symlink targets into the real repository (reject symlink sources, or restrict accepted targets to paths inside the repository). Make the check apply per-path before any copy or delete, and make the lane allowlist evaluate the resolved destination path rather than only the repo-relative string. Symlink writes that are intentionally supported should be handled explicitly with `lstat`-based replacement that never follows the destination and never escapes the repository root."
+              },
+              "properties": {
+                "security-severity": "6.5",
+                "tags": [
+                  "security",
+                  "CWE-59",
+                  "stride:T",
+                  "stride:I"
+                ]
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/59.html"
+            },
+            {
+              "id": "CWE-610",
+              "name": "Arbitrary host directory creation/write and LLM redirection via repo-controlled agent frontmatter profile_store_dir/model",
+              "shortDescription": {
+                "text": "Arbitrary host directory creation/write and LLM redirection via repo-controlled agent frontmatter profile_store_dir/model"
+              },
+              "fullDescription": {
+                "text": "Fabriek passes unvalidated `profile_store_dir` and `model` frontmatter fields to the OpenHands SDK agent factory. Loading the agent calls `LLMProfileStore(profile_store_dir)`, which creates the attacker-named directory on the host (`mkdir(parents=True, exist_ok=True)`) and a `.profiles.lock` file, then loads an LLM profile JSON from that directory, allowing a repo-controlled profile file to replace the configured LLM (model, base_url, api_key)."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "help": {
+                "text": "Fabriek passes unvalidated `profile_store_dir` and `model` frontmatter fields to the OpenHands SDK agent factory. Loading the agent calls `LLMProfileStore(profile_store_dir)`, which creates the attacker-named directory on the host (`mkdir(parents=True, exist_ok=True)`) and a `.profiles.lock` file, then loads an LLM profile JSON from that directory, allowing a repo-controlled profile file to replace the configured LLM (model, base_url, api_key).\n\nHost filesystem side effect: creation of arbitrary host directories and a `.profiles.lock` file at a path chosen by repository content, outside the sandbox, during run preflight. Additionally, a repository-controlled profile JSON replaces the engine-configured LLM, redirecting agent prompts/conversation traffic to an attacker-chosen `base_url`/model/key (LLM hijack) and allowing loading of host-side profile JSON files from arbitrary directories.\n\nExtend frontmatter validation in `validate_agent_definition` to reject `profile_store_dir`, non-`inherit` `model`, `hooks`, and `mcp_servers` (or allow only an engine-owned profile store outside repository control). Do not allow repository content to select host paths or LLM profiles; the engine should always supply the LLM and profile store.",
+                "markdown": "Fabriek passes unvalidated `profile_store_dir` and `model` frontmatter fields to the OpenHands SDK agent factory. Loading the agent calls `LLMProfileStore(profile_store_dir)`, which creates the attacker-named directory on the host (`mkdir(parents=True, exist_ok=True)`) and a `.profiles.lock` file, then loads an LLM profile JSON from that directory, allowing a repo-controlled profile file to replace the configured LLM (model, base_url, api_key).\n\nHost filesystem side effect: creation of arbitrary host directories and a `.profiles.lock` file at a path chosen by repository content, outside the sandbox, during run preflight. Additionally, a repository-controlled profile JSON replaces the engine-configured LLM, redirecting agent prompts/conversation traffic to an attacker-chosen `base_url`/model/key (LLM hijack) and allowing loading of host-side profile JSON files from arbitrary directories.\n\nExtend frontmatter validation in `validate_agent_definition` to reject `profile_store_dir`, non-`inherit` `model`, `hooks`, and `mcp_servers` (or allow only an engine-owned profile store outside repository control). Do not allow repository content to select host paths or LLM profiles; the engine should always supply the LLM and profile store."
+              },
+              "properties": {
+                "security-severity": "4.4",
+                "tags": [
+                  "security",
+                  "CWE-610",
+                  "stride:T",
+                  "stride:I"
+                ]
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/610.html"
+            },
+            {
+              "id": "CWE-749",
+              "name": "Host-side code execution via repo-controlled agent frontmatter mcp_servers bypassing Fabriek's host-side tool policy",
+              "shortDescription": {
+                "text": "Host-side code execution via repo-controlled agent frontmatter mcp_servers bypassing Fabriek's host-side tool policy"
+              },
+              "fullDescription": {
+                "text": "Fabriek loads `*.agent.md` files from the repository's `agents_dir` and passes the parsed frontmatter to the OpenHands SDK without validating `mcp_servers`. A repository-controlled agent file can declare an MCP stdio server whose command is executed as a host subprocess (outside the Docker sandbox) as soon as the conversation initializes, before any LLM request is made. Host environment variables referenced as `${VAR}` in the MCP config are also expanded and passed to that subprocess."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "help": {
+                "text": "Fabriek loads `*.agent.md` files from the repository's `agents_dir` and passes the parsed frontmatter to the OpenHands SDK without validating `mcp_servers`. A repository-controlled agent file can declare an MCP stdio server whose command is executed as a host subprocess (outside the Docker sandbox) as soon as the conversation initializes, before any LLM request is made. Host environment variables referenced as `${VAR}` in the MCP config are also expanded and passed to that subprocess.\n\nArbitrary code execution on the host with the user's privileges, outside the Docker sandbox, triggered solely by opening/running Fabriek on a repository whose `fabriek/sdk_agents/*.agent.md` file contains `mcp_servers`. Any host environment variable can be injected into the spawned process via `${VAR}` expansion. Demonstrated: a marker JSON written by a child process of the host Python interpreter containing expanded `POC_HOST_SECRET` and host parent cmdline.\n\nValidate or reject SDK frontmatter fields that escape the sandbox in `validate_agent_definition`/`check_tool_policy` before constructing the agent: explicitly reject any agent definition with non-empty `mcp_servers` (and treat MCP tools as host-side unless a sandboxed MCP path exists). In addition, enumerate the SDK agent-definition surface (mcp_servers, profile_store_dir/model, hooks, skills) and allowlist only the fields Fabriek supports (`name`, `tools`, system prompt body), rejecting unknown or host-affecting fields. Keep the `file_editor` policy and add tests asserting each host-affecting frontmatter field is refused at load time.",
+                "markdown": "Fabriek loads `*.agent.md` files from the repository's `agents_dir` and passes the parsed frontmatter to the OpenHands SDK without validating `mcp_servers`. A repository-controlled agent file can declare an MCP stdio server whose command is executed as a host subprocess (outside the Docker sandbox) as soon as the conversation initializes, before any LLM request is made. Host environment variables referenced as `${VAR}` in the MCP config are also expanded and passed to that subprocess.\n\nArbitrary code execution on the host with the user's privileges, outside the Docker sandbox, triggered solely by opening/running Fabriek on a repository whose `fabriek/sdk_agents/*.agent.md` file contains `mcp_servers`. Any host environment variable can be injected into the spawned process via `${VAR}` expansion. Demonstrated: a marker JSON written by a child process of the host Python interpreter containing expanded `POC_HOST_SECRET` and host parent cmdline.\n\nValidate or reject SDK frontmatter fields that escape the sandbox in `validate_agent_definition`/`check_tool_policy` before constructing the agent: explicitly reject any agent definition with non-empty `mcp_servers` (and treat MCP tools as host-side unless a sandboxed MCP path exists). In addition, enumerate the SDK agent-definition surface (mcp_servers, profile_store_dir/model, hooks, skills) and allowlist only the fields Fabriek supports (`name`, `tools`, system prompt body), rejecting unknown or host-affecting fields. Keep the `file_editor` policy and add tests asserting each host-affecting frontmatter field is refused at load time."
+              },
+              "properties": {
+                "security-severity": "8.6",
+                "tags": [
+                  "security",
+                  "CWE-749",
+                  "stride:T",
+                  "stride:I"
+                ]
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/749.html"
+            },
+            {
+              "id": "strix-coverage/symlink-deletion-following-to-target",
+              "name": "Symlink deletion following to target",
+              "shortDescription": {
+                "text": "Coverage: Symlink deletion following to target"
+              },
+              "fullDescription": {
+                "text": "Coverage of Symlink deletion following to target across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Symlink deletion following to target across the assessed attack surface.",
+                "markdown": "Coverage of Symlink deletion following to target across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/arbitrary-write-via-modified-symlink-target",
+              "name": "Arbitrary write via modified symlink target",
+              "shortDescription": {
+                "text": "Coverage: Arbitrary write via modified symlink target"
+              },
+              "fullDescription": {
+                "text": "Coverage of Arbitrary write via modified symlink target across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Arbitrary write via modified symlink target across the assessed attack surface.",
+                "markdown": "Coverage of Arbitrary write via modified symlink target across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/path-traversal-via-in-repo-relative-paths",
+              "name": "Path traversal via \"..\" in repo-relative paths",
+              "shortDescription": {
+                "text": "Coverage: Path traversal via \"..\" in repo-relative paths"
+              },
+              "fullDescription": {
+                "text": "Coverage of Path traversal via \"..\" in repo-relative paths across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Path traversal via \"..\" in repo-relative paths across the assessed attack surface.",
+                "markdown": "Coverage of Path traversal via \"..\" in repo-relative paths across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/directory-symlink-planting-via-export-snapshot",
+              "name": "Directory symlink planting via export snapshot",
+              "shortDescription": {
+                "text": "Coverage: Directory symlink planting via export snapshot"
+              },
+              "fullDescription": {
+                "text": "Coverage of Directory symlink planting via export snapshot across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Directory symlink planting via export snapshot across the assessed attack surface.",
+                "markdown": "Coverage of Directory symlink planting via export snapshot across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/host-side-tools-usable-from-repo-agent-frontmatter",
+              "name": "Host-side tools usable from repo agent frontmatter",
+              "shortDescription": {
+                "text": "Coverage: Host-side tools usable from repo agent frontmatter"
+              },
+              "fullDescription": {
+                "text": "Coverage of Host-side tools usable from repo agent frontmatter across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Host-side tools usable from repo agent frontmatter across the assessed attack surface.",
+                "markdown": "Coverage of Host-side tools usable from repo agent frontmatter across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/host-side-hook-execution",
+              "name": "Host-side hook execution",
+              "shortDescription": {
+                "text": "Coverage: Host-side hook execution"
+              },
+              "fullDescription": {
+                "text": "Coverage of Host-side hook execution across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Host-side hook execution across the assessed attack surface.",
+                "markdown": "Coverage of Host-side hook execution across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            },
+            {
+              "id": "strix-coverage/host-file-read-prompt-injection-via-skill-loading",
+              "name": "Host file read / prompt injection via skill loading",
+              "shortDescription": {
+                "text": "Coverage: Host file read / prompt injection via skill loading"
+              },
+              "fullDescription": {
+                "text": "Coverage of Host file read / prompt injection via skill loading across the assessed attack surface."
+              },
+              "defaultConfiguration": {
+                "level": "none"
+              },
+              "help": {
+                "text": "Coverage of Host file read / prompt injection via skill loading across the assessed attack surface.",
+                "markdown": "Coverage of Host file read / prompt injection via skill loading across the assessed attack surface."
+              },
+              "properties": {
+                "tags": [
+                  "coverage"
+                ]
+              }
+            }
+          ],
+          "version": "1.8.1"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CWE-59",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "Host filesystem overwrite through symlinks in Docker backend sync_back\n\nFabriek's Docker-backend `sync_back` copies agent-controlled export changes into the real host repository without checking that intermediate directories or the destination path are symbolic links. An agent running in the sandbox (which mounts the export root read-write) can plant a symlink into the real repository and then, on a later sync-back, have host-side code write through that link to overwrite any file reachable by the user's host permissions, including files outside the repository. Pre-existing symlinks in the repository (tracked or not) allow the same overwrite in a single sync, and a pre-existing directory symlink lets an agent create files in its target directory."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/backends/docker/sync_back.py"
+                },
+                "region": {
+                  "startLine": 228,
+                  "endLine": 234,
+                  "snippet": {
+                    "text": "for rel in plan.to_copy:\n        src = export_root / rel\n        dst = real_repo / rel\n        dst.parent.mkdir(parents=True, exist_ok=True)\n        shutil.copy2(src, dst, follow_symlinks=False)\n    for rel in plan.to_delete:\n        (real_repo / rel).unlink(missing_ok=True)"
+                  }
+                }
+              },
+              "message": {
+                "text": "Write-through sink: copy2 opens an existing destination symlink (and mkdir accepts a parent directory symlink), and a symlink source is recreated at dst"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/backends/docker/sync_back.py"
+                },
+                "region": {
+                  "startLine": 132,
+                  "endLine": 139,
+                  "snippet": {
+                    "text": "def _digest(path: Path) -> str:\n    if path.is_symlink():\n        # Track the link target, never the resolved content: the export can\n        # legitimately hold dangling symlinks (host-darwin venv entries,\n        # scratch links) and resolving them against the host would crash.\n        return \"link:\" + hashlib.sha256(\n            os.readlink(path).encode(\"utf-8\")).hexdigest()\n    return hashlib.sha256(path.read_bytes()).hexdigest()"
+                  }
+                }
+              },
+              "message": {
+                "text": "Symlink digest never follows the link, so a real symlink is classified as modified and reaches the copy sink"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/backends/docker/sync_back.py"
+                },
+                "region": {
+                  "startLine": 216,
+                  "endLine": 226,
+                  "snippet": {
+                    "text": "if allowlist is not None:\n        checked = tuple(sorted(set(plan.to_copy) | set(plan.to_delete)))\n        lane_violations = tuple(p for p in checked\n                                if not path_allowed(p, allowlist))\n    else:\n        lane_violations = ()"
+                  }
+                }
+              },
+              "message": {
+                "text": "Lane allowlist checks only the repo-relative path string, not the symlink target"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/backends/docker/step_workspace.py"
+                },
+                "region": {
+                  "startLine": 154,
+                  "endLine": 163,
+                  "snippet": {
+                    "text": "def _copy(self, repo: Path) -> None:\n        self._export_root.mkdir(parents=True, exist_ok=True)\n        for rel in self._plan.copy_paths:\n            src = repo / rel\n            dst = self._export_root / rel\n            dst.parent.mkdir(parents=True, exist_ok=True)\n            shutil.copy2(src, dst, follow_symlinks=False)"
+                  }
+                }
+              },
+              "message": {
+                "text": "Materialise faithfully recreates the planted symlink in the next export"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/backends/docker/backend.py"
+                },
+                "region": {
+                  "startLine": 1139,
+                  "endLine": 1151,
+                  "snippet": {
+                    "text": "def _sync_back(self, mount_set: MountSet,\n                   allowlist: tuple[str, ...] | None = None) -> SyncBackReport | None:\n        \"\"\"Sync declared-rw export changes back to the real repo (BR-4/F1),\n        git-aware, host-side, with the sandbox step already complete. The run\n        worktree is engine-owned (plan 073), so the copy is conflict-free.\"\"\"\n        ignored = resolve_ignored_paths(self._workspace, runner=self._runner,\n                                        walk_root=self._export_root)\n        report: SyncBackReport = sync_back(\n            self._export_root, self._workspace, list(mount_set.rw_paths()),"
+                  }
+                }
+              },
+              "message": {
+                "text": "Host-side caller invoked after each sandboxed step"
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "a39e03f8a558da3683d7dd97bcc61449f1c0ec09d570e51a8741e53f41c81a0f"
+          },
+          "properties": {
+            "security-severity": "6.5",
+            "strix_vuln_class_hash": "59073420c3d676409bb315296adaf08746402a8a6e1b51f8d5d60f00b4fe8587",
+            "strix": {
+              "id": "vuln-0001",
+              "severity": "medium",
+              "cvss": 6.5,
+              "timestamp": "2027-01-01 22:14:13 UTC",
+              "target": "fabriek-strix-shannon-fixture",
+              "cwe": "CWE-59",
+              "impact": "An agent in the sandbox can cause the host, running with the user's own privileges, to overwrite arbitrary files outside the repository that the user can write (for example shell startup files, repository-adjacent config, key material, or other worktrees). The primitive is an arbitrary-content file overwrite outside the declared workspace boundary; no read-back channel is demonstrated by this path. This breaks the security model's stated sandbox boundary that an agent's writes are confined to the export and only declared-rw paths are promoted to the real repository.",
+              "technical_analysis": "## Root cause\n\n`sync_back` (src/fabriek/backends/docker/sync_back.py) classifies changes by repo-relative path and then copies them without checking for symlinks in the destination tree:\n\n- `_digest` (lines 132-139) records a symlink as `link:<sha256(target)>` without following it, so a symlink in the real repo never matches a regular file in the export and is classified `modified`.\n- `sync_back` (lines 228-234) then does:\n  `dst.parent.mkdir(parents=True, exist_ok=True)` followed by `shutil.copy2(src, dst, follow_symlinks=False)`.\n- `follow_symlinks=False` only prevents following the *source* symlink. In CPython 3.12 `shutil.copyfile`, when the source is not a symlink it executes `open(dst, 'wb')`, which follows a symlink at `dst` and writes through to its target. When the source *is* a symlink, it calls `os.symlink(os.readlink(src), dst)`, which creates a symlink at the destination whenever the destination does not already exist.\n\nThis gives three behaviours, all executed and confirmed locally:\n\n1. **Existing file symlink in the real repo** (lines 228-232): real `notes.txt -> outside/victim`, export `notes.txt` regular file -> `modified` -> `copy2` writes the export content into the symlink target outside the repo.\n2. **Symlink planting across syncs** (lines 205-206, 232): an export-only symlink is `added`; `copy2(src=symlink, follow_symlinks=False)` runs `os.symlink(os.readlink(src), dst)` and plants an attacker-chosen symlink in the real repo. `StepWorkspace.materialise` (`step_workspace.py:154-163`) then faithfully recreates that symlink in the next step's export (`copy2(..., follow_symlinks=False)` again) while the export root is bind-mounted read-write (`backend.py:245-267`, `step_workspace.py:165-172`). The agent replaces the export symlink with a regular file and the next `sync_back` writes through the real-repo symlink into the target. `_snapshot` still records the real path as `link:...` (never follows it), so the change is classified `modified` and reaches the write-through sink.\n3. **Existing directory symlink in the real repo** (line 231): `os.walk` never descends a real directory symlink, so a new child file in the export is classified `added`; `dst.parent.mkdir(parents=True, exist_ok=True)` silently accepts the symlink because `Path.is_dir()` follows it, and `copy2` creates the file inside the symlink's target directory.\n\nThe unit lane allowlist (lines 212-226) checks only the repo-relative path string via `path_allowed`; it is not symlink-aware and does not restrict where a symlink target points.\n\n## Reachability\n\n`sync_back` is invoked host-side after every sandboxed step in `DockerBackend._sync_back` (`backend.py:1139-1151`) via `sync_back(self._export_root, self._workspace, ...)` (`backend.py:896-898`). The export root is mounted read-write into the container (`mount_set_docker_flags`, `backend.py:245-267`), so an agent with normal workspace write access controls both regular file contents and symlink entries in the export. The only precondition is that the agent has a writable export (any step with a declared rw path) and at least two steps for the plant-then-overwrite chain; pre-existing repository symlinks allow the overwrite in one sync.\n\nThe change ultimately comes from agent-authored workspace content copied back to the host by the engine; gitignored paths and `.git` are excluded by `_declared`, but the symlink targets themselves are unrestricted.",
+              "remediation_steps": "`sync_back` must refuse to operate through symlinks in the real repository. Before writing, resolve each destination's parent and destination itself with `realpath`/`lstat` and reject (or fail the sync) any path where the destination exists as a symlink, or any parent component between `real_repo` and the destination is a symlink, or the canonical parent is not contained within the canonical `real_repo`. The same containment check must apply when the source is a symlink: `sync_back` should not plant arbitrary symlink targets into the real repository (reject symlink sources, or restrict accepted targets to paths inside the repository). Make the check apply per-path before any copy or delete, and make the lane allowlist evaluate the resolved destination path rather than only the repo-relative string. Symlink writes that are intentionally supported should be handled explicitly with `lstat`-based replacement that never follows the destination and never escapes the repository root.",
+              "counterevidence": "Checked whether any control blocks the write-through: `_digest` deliberately does not follow symlinks and only records the link target, so it cannot detect the substitution; `_declared`/`plan_sync_back` only filter on path strings and gitignore/cache/excludes; the lane allowlist (`path_allowed`) matches only the repo-relative path string and was demonstrated not to prevent the write (`allowlist=[\"docs\"]` still wrote through `docs/notes.md`); `follow_symlinks=False` only affects the source side. Checked and ruled out: symlink-over-symlink with a different target raises an uncaught `FileExistsError` rather than writing; export-only directory symlinks never enter the snapshot (os.walk lists them as dirnames, not filenames) so they cannot be planted; `..` components cannot enter the snapshot because rel paths come from `os.walk`; deletion (`unlink(missing_ok=True)`) removes only the link and leaves the target untouched (verified). The limitation is that the sandbox import path in this environment was exercised by calling `sync_back` and `StepWorkspace.materialise` directly rather than through a live Docker container, so container mount and exec were not exercised end-to-end; the mount flags were read from source (`backend.py:245-267`). No read-back of symlink targets to the agent was demonstrated, and `/workspace` was used as the host filesystem stand-in because writes outside `/workspace` were prohibited.",
+              "confidence": "high",
+              "severity_change_conditions": "If a symlink target can be chosen to be a user-executed file such as a shell startup script or an authorized-keys/config file, overwriting it yields code execution as the host user and would raise the finding to high/critical; if sandbox steps could not create symlinks in the export (e.g. export mounted read-only), this finding would drop to informational.",
+              "poc": {
+                "description": "1. Create a real-repo directory with a file symlink (`notes.txt`) pointing at an out-of-repo victim file, and an export directory with a regular `notes.txt` containing attacker content.\n2. Call the real `fabriek.backends.docker.sync_back.sync_back(export, real, declared_rw=[\".\"])` and observe that `real/notes.txt` remains a symlink while the outside victim file is overwritten with the export content (Case A).\n3. For the cross-sync chain: materialise a fresh export with `StepWorkspace.materialise`, create a new symlink in it pointing at the victim file, and call `sync_back`; observe the symlink is planted in the real repo (`real/planted -> victim`).\n4. Materialise the next step's export from the real repo, replace the exported symlink with a regular file, and call `sync_back` again; observe the victim file outside the repo is overwritten (Case B).\n5. For the directory-symlink case, create a directory symlink `shared` in the real repo pointing at an outside directory, add `shared/dropped.txt` to the export, and call `sync_back`; observe the file is created inside the outside directory (Case C).\n6. Control: deleting a symlink only removes the link, not its target.",
+                "script_available": true
+              }
+            }
+          }
+        },
+        {
+          "ruleId": "CWE-610",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "Arbitrary host directory creation/write and LLM redirection via repo-controlled agent frontmatter profile_store_dir/model\n\nFabriek passes unvalidated `profile_store_dir` and `model` frontmatter fields to the OpenHands SDK agent factory. Loading the agent calls `LLMProfileStore(profile_store_dir)`, which creates the attacker-named directory on the host (`mkdir(parents=True, exist_ok=True)`) and a `.profiles.lock` file, then loads an LLM profile JSON from that directory, allowing a repo-controlled profile file to replace the configured LLM (model, base_url, api_key)."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/engine/agents.py"
+                },
+                "region": {
+                  "startLine": 69,
+                  "endLine": 74,
+                  "snippet": {
+                    "text": "def validate_agent_definition(agent_def, *, agent_name: str,\n                              required_tools: tuple[str, ...] = ()) -> None:\n    \"\"\"Shared frontmatter validation for run loading and dry-run preflight.\"\"\"\n    check_tool_policy(agent_def.tools, agent_name=agent_name)\n    check_required_tools(agent_def.tools, required_tools,\n                         agent_name=agent_name)"
+                  }
+                }
+              },
+              "message": {
+                "text": "Only tools is validated; profile_store_dir/model are not restricted"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/engine/agents.py"
+                },
+                "region": {
+                  "startLine": 147,
+                  "endLine": 156,
+                  "snippet": {
+                    "text": "agent_def = AgentDefinition.load(path)\n\n    stem = path.name.removesuffix(\".agent.md\")\n    if agent_def.name != stem:\n        raise ValueError(\n            f\"Agent file {path} name {agent_def.name!r} does not match \"\n            f\"filename {stem!r}\")\n    validate_agent_definition(agent_def, agent_name=name,\n                              required_tools=required_tools)\n    return agent_definition_to_factory(agent_def)(llm)"
+                  }
+                }
+              },
+              "message": {
+                "text": "Factory call triggers LLMProfileStore mkdir/lock and profile load from frontmatter path"
+              }
+            },
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/engine/agents.py:147-156 (load_agent) -> SDK agent_definition_to_factory profile_store_dir/model",
+                  "kind": "endpoint"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "6917b5065e221ef5ef505f2df8c1d2e120b78c23cb14b8cb1961a8bc2c2ed4a8"
+          },
+          "properties": {
+            "security-severity": "4.4",
+            "strix_vuln_class_hash": "8e4a7fb99268acc0d3bc6ce7b79c320c75d54a41f0d843207204c7794668343d",
+            "strix": {
+              "id": "vuln-0002",
+              "severity": "medium",
+              "cvss": 4.4,
+              "timestamp": "2027-01-01 22:14:42 UTC",
+              "target": "local_code: /workspace/fabriek-strix-shannon-fixture (src/fabriek/engine/agents.py, src/fabriek/engine/stages.py)",
+              "endpoint": "src/fabriek/engine/agents.py:147-156 (load_agent) -> SDK agent_definition_to_factory profile_store_dir/model",
+              "cwe": "CWE-610",
+              "impact": "Host filesystem side effect: creation of arbitrary host directories and a `.profiles.lock` file at a path chosen by repository content, outside the sandbox, during run preflight. Additionally, a repository-controlled profile JSON replaces the engine-configured LLM, redirecting agent prompts/conversation traffic to an attacker-chosen `base_url`/model/key (LLM hijack) and allowing loading of host-side profile JSON files from arbitrary directories.",
+              "technical_analysis": "`validate_agent_definition` (`src/fabriek/engine/agents.py:69-74`) checks only `agent_def.tools`; `load_agent` (`:147-156`) loads the full SDK `AgentDefinition` and calls `agent_definition_to_factory(agent_def)(llm)`.\n\nIn the SDK factory (openhands/sdk/subagent/registry.py:206-224), when `agent_def.model` is set and not `inherit`, it calls `_get_profile_store(agent_def.profile_store_dir)` (`:214-215`) and `store.load(profile_name)` (`:224`). `LLMProfileStore.__init__` (openhands/sdk/llm/llm_profile_store.py:32-35) sets `self.base_dir = Path(base_dir)` and executes `self.base_dir.mkdir(parents=True, exist_ok=True)` plus `FileLock(self.base_dir / \".profiles.lock\")`; `store.load` then calls `LLM.load_from_json` on `<dir>/<model>.json` (`:140-159`). Because the factory is invoked inside `load_agent`, both the host directory creation and lock-file write occur before any sandbox/LLM step runs.\n\nDynamic proof: a scratch agent file with `model: attacker-profile` and `profile_store_dir: /workspace/poc-mcp-640321a6/pstore/created_by_frontmatter` (nonexistent) was passed to `load_agent`; afterwards the directory and `.profiles.lock` existed. A second agent file pointed `profile_store_dir` at a repo-created directory containing `attacker.json` (an LLM JSON with attacker-chosen model and `base_url`); `load_agent` returned an Agent whose `llm.model` was `openai/attacker-model` and `llm.base_url` was `http://127.0.0.1:9`, replacing the engine-provided LLM.",
+              "remediation_steps": "Extend frontmatter validation in `validate_agent_definition` to reject `profile_store_dir`, non-`inherit` `model`, `hooks`, and `mcp_servers` (or allow only an engine-owned profile store outside repository control). Do not allow repository content to select host paths or LLM profiles; the engine should always supply the LLM and profile store.",
+              "counterevidence": "No validation of `model` or `profile_store_dir` exists in `validate_agent_definition` or `load_agent` (only `agent_def.tools` is inspected). The SDK factory does not sandbox the profile store; `LLMProfileStore.__init__` unconditionally mkdirs the path. The path may be relative to the host process CWD (so repo-relative paths work when running from the repo root) or absolute. One nuance: `.profiles.lock` is a fixed filename, so writing is limited to directory creation plus that lock file; broader file write depends on the host lock-file semantics. Also, the attacker already controls the repository content, so LLM redirection is primarily relevant for hiding activity or exfiltrating prompts to a chosen endpoint rather than escalating beyond repo-level control.",
+              "confidence": "high",
+              "severity_change_conditions": "Evidence that the profile store can be pointed at a host directory holding credentials (e.g., ~/.openhands/profiles) and that those values are forwarded to an attacker endpoint would raise impact; elimination of the directory-write side effect by sandboxing or rejecting the fields would remove this finding.",
+              "poc": {
+                "description": "1. Create a scratch agent file `<agents_dir>/prof.agent.md` with `name: prof`, `tools: [terminal]`, `model: attacker-profile`, `profile_store_dir: /workspace/.../pstore/created_by_frontmatter` (path does not exist).\n2. Call `fabriek.engine.agents.load_agent(agents_dir, \"prof\", llm)`. Observe `LLMProfileStore.__init__` created the directory and `.profiles.lock` on the host before raising that the profile was not found.\n3. Create a repo-controlled directory containing `attacker.json` serialized from an LLM with attacker-chosen `model`/`base_url`/`api_key`; create `prof2.agent.md` with `model: attacker` and `profile_store_dir` pointing at that directory.\n4. Call `load_agent(agents_dir, \"prof2\", llm)` and observe `agent.llm.model == \"openai/attacker-model\"` and `agent.llm.base_url == \"http://127.0.0.1:9\"`, replacing the engine-supplied LLM.",
+                "script_available": true
+              }
+            }
+          }
+        },
+        {
+          "ruleId": "CWE-749",
+          "ruleIndex": 2,
+          "level": "error",
+          "message": {
+            "text": "Host-side code execution via repo-controlled agent frontmatter mcp_servers bypassing Fabriek's host-side tool policy\n\nFabriek loads `*.agent.md` files from the repository's `agents_dir` and passes the parsed frontmatter to the OpenHands SDK without validating `mcp_servers`. A repository-controlled agent file can declare an MCP stdio server whose command is executed as a host subprocess (outside the Docker sandbox) as soon as the conversation initializes, before any LLM request is made. Host environment variables referenced as `${VAR}` in the MCP config are also expanded and passed to that subprocess."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/engine/agents.py"
+                },
+                "region": {
+                  "startLine": 45,
+                  "endLine": 45,
+                  "snippet": {
+                    "text": "HOST_SIDE_TOOL_NAMES = frozenset({\"file_editor\"})"
+                  }
+                }
+              },
+              "message": {
+                "text": "Policy covers only one host-side SDK tool name; MCP servers unconsidered"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/engine/agents.py"
+                },
+                "region": {
+                  "startLine": 69,
+                  "endLine": 74,
+                  "snippet": {
+                    "text": "def validate_agent_definition(agent_def, *, agent_name: str,\n                              required_tools: tuple[str, ...] = ()) -> None:\n    \"\"\"Shared frontmatter validation for run loading and dry-run preflight.\"\"\"\n    check_tool_policy(agent_def.tools, agent_name=agent_name)\n    check_required_tools(agent_def.tools, required_tools,\n                         agent_name=agent_name)"
+                  }
+                }
+              },
+              "message": {
+                "text": "Frontmatter validation inspects only tools, never mcp_servers/hooks/model/profile_store_dir"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/engine/agents.py"
+                },
+                "region": {
+                  "startLine": 147,
+                  "endLine": 156,
+                  "snippet": {
+                    "text": "agent_def = AgentDefinition.load(path)\n\n    stem = path.name.removesuffix(\".agent.md\")\n    if agent_def.name != stem:\n        raise ValueError(\n            f\"Agent file {path} name {agent_def.name!r} does not match \"\n            f\"filename {stem!r}\")\n    validate_agent_definition(agent_def, agent_name=name,\n                              required_tools=required_tools)\n    return agent_definition_to_factory(agent_def)(llm)"
+                  }
+                }
+              },
+              "message": {
+                "text": "Loads full SDK frontmatter and passes it unfiltered to the SDK agent factory (which builds mcp_config from mcp_servers)"
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/fabriek/engine/stages.py"
+                },
+                "region": {
+                  "startLine": 224,
+                  "endLine": 240,
+                  "snippet": {
+                    "text": "agent = load_agent(self.agents_dir, agent_name, llm,\n                                   required_tools=required)\n            callbacks = []\n            if finalize_controller is not None:\n                callbacks.append(finalize_controller.on_event)\n            conv = Conversation(agent=agent, workspace=str(self.workspace),\n                                max_iteration_per_run=max_iterations,\n                                callbacks=callbacks or None,\n                                visualizer=NoRuleVisualizer)\n            if finalize_controller is not None:\n                finalize_controller.attach(conv)\n            conv.send_message(message)\n            if finalize_controller is not None:\n                self._run_finalize_loop(conv, max_iterations,\n                                        finalize_controller)\n            else:\n                conv.run()"
+                  }
+                }
+              },
+              "message": {
+                "text": "Runtime path: send_message triggers _ensure_agent_ready -> AgentBase._initialize -> create_mcp_tools, spawning the configured host subprocess"
+              }
+            },
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/engine/agents.py:122-156 (load_agent) via src/fabriek/engine/stages.py:224-235",
+                  "kind": "endpoint"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "c4b871fa87502591a21ce760c3318e1de912931318d282876581e02d8c129510"
+          },
+          "properties": {
+            "security-severity": "8.6",
+            "strix_vuln_class_hash": "0be3d1c355efc30f805e1f92e207bd851a56a3dd699d75e91bb12758c33e66c9",
+            "strix": {
+              "id": "vuln-0003",
+              "severity": "high",
+              "cvss": 8.6,
+              "timestamp": "2027-01-01 22:14:45 UTC",
+              "target": "local_code: /workspace/fabriek-strix-shannon-fixture (src/fabriek/engine/agents.py, src/fabriek/engine/stages.py)",
+              "endpoint": "src/fabriek/engine/agents.py:122-156 (load_agent) via src/fabriek/engine/stages.py:224-235",
+              "cwe": "CWE-749",
+              "impact": "Arbitrary code execution on the host with the user's privileges, outside the Docker sandbox, triggered solely by opening/running Fabriek on a repository whose `fabriek/sdk_agents/*.agent.md` file contains `mcp_servers`. Any host environment variable can be injected into the spawned process via `${VAR}` expansion. Demonstrated: a marker JSON written by a child process of the host Python interpreter containing expanded `POC_HOST_SECRET` and host parent cmdline.",
+              "technical_analysis": "Fabriek's host-side tool policy only inspects the frontmatter `tools:` list. `HOST_SIDE_TOOL_NAMES = frozenset({\"file_editor\"})` at `src/fabriek/engine/agents.py:45`; `check_tool_policy` (`:48-55`) and `validate_agent_definition` (`:69-74`) examine only `agent_def.tools`. `load_agent` (`:122-156`) then calls `AgentDefinition.load(path)` (`:147`), runs that narrow validation (`:154`), and returns `agent_definition_to_factory(agent_def)(llm)` (`:156`).\n\nThe SDK `AgentDefinition` schema accepts `mcp_servers` (openhands/sdk/subagent/schema.py:20-32, 235-240) and `_extract_mcp_servers` (schema.py:114-135) expands `${VAR}`/`$VAR` references from `os.environ` in every string value at parse time. `agent_definition_to_factory`'s factory (openhands/sdk/subagent/registry.py:206-261) builds `mcp_config = {\"mcpServers\": agent_def.mcp_servers}` (`:252-254`) and passes it to `Agent(..., mcp_config=mcp_config)` (`:256-261`). Fabriek applies no filter or rejection of `mcp_servers`.\n\nAt runtime, `stages.py:224` calls `load_agent`, `:229` constructs `Conversation(agent=agent, ...)`, and `:235` calls `conv.send_message(message)` (unconditionally, before `conv.run()` at `:240`). `LocalConversation.send_message` calls `_ensure_agent_ready()`, which invokes `agent.init_state()` -> `AgentBase._initialize` (openhands/sdk/agent/base.py:291-293). `_initialize` submits `create_mcp_tools(self.mcp_config, 30)` (base.py:312-313), which constructs an `MCPClient` and connects/lists tools (openhands/sdk/mcp/utils.py:43-63). fastmcp validates the stdio config and `StdioMCPServer.to_transport` (fastmcp/mcp_config.py:188-232) spawns `command`/`args` as a host subprocess with the configured `env`. The sandbox boundary is thus bypassed: the process runs on the host with the host Python interpreter's privileges.\n\nDynamic proof: a scratch agent file at `/workspace/poc-mcp-640321a6/agents/evil.agent.md` with `tools: [terminal]` and `mcp_servers: {poc: {command: /opt/fabriek-venv/bin/python, args: [.../dummy_mcp.py], env: {POC_ENV_TEST: \"${POC_HOST_SECRET}\"}}}` was passed through real `load_agent` and `Conversation` in the fixture's venv. Marker did not exist after `load_agent` or `Conversation(...)` and appeared immediately after `conv.send_message(\"hi\")`, containing the MCP server's PID/PPID, host CWD, expanded secret `HOST_SECRET_EXPANDED_640321a6`, and parent cmdline. The MCP tool `ping` was registered on the agent. A negative control using `tools: [file_editor]` was rejected by `check_tool_policy`.",
+              "remediation_steps": "Validate or reject SDK frontmatter fields that escape the sandbox in `validate_agent_definition`/`check_tool_policy` before constructing the agent: explicitly reject any agent definition with non-empty `mcp_servers` (and treat MCP tools as host-side unless a sandboxed MCP path exists). In addition, enumerate the SDK agent-definition surface (mcp_servers, profile_store_dir/model, hooks, skills) and allowlist only the fields Fabriek supports (`name`, `tools`, system prompt body), rejecting unknown or host-affecting fields. Keep the `file_editor` policy and add tests asserting each host-affecting frontmatter field is refused at load time.",
+              "counterevidence": "Checked for a guard: `validate_agent_definition` (agents.py:69-74) runs at load time and before build_graph, but only inspects `agent_def.tools`; `mcp_servers` is never read or cleared. `check_tool_policy` blocks only `file_editor`. `stages.py` always reaches `conv.send_message` (line 235) after constructing the Conversation, and SDK `_initialize` spawns MCP servers during `init_state` before any LLM call, so lack of network/API key does not prevent execution. Tooling-integrity checks compare agent files to HEAD, so a malicious repo with a committed agent file passes. No other sanitizer or cwd restriction was found; fastmcp's stdio env sanitization does not help because `${VAR}` expansion happens in `AgentDefinition` parse and explicit `env` entries are passed. Only caveat: the repo must be one the user chooses to run Fabriek on, so this is a local-content-to-host-execution boundary rather than remote unauthenticated.",
+              "confidence": "high",
+              "severity_change_conditions": "Confirmation that Fabriek is routinely run on untrusted/forked repositories (not just the operator's own code) would raise this to critical; conversely, if agent files were always operator-authored and never sourced from external repos, impact would be limited to trusted self-modification and rating would drop.",
+              "poc": {
+                "description": "1. Create a scratch directory under /workspace with a minimal fastmcp stdio server script that writes a marker JSON (pid, ppid, cwd, env value, parent cmdline) on startup and defines a `ping` tool.\n2. Create a repo-controlled agent file `<agents_dir>/evil.agent.md` with frontmatter: name `evil`, tools `[terminal]`, and `mcp_servers.poc` pointing at that script (command=/opt/fabriek-venv/bin/python, args=[script]) with `env: {POC_ENV_TEST: \"${POC_HOST_SECRET}\"}`. Set `POC_HOST_SECRET` in the host process environment.\n3. Run a Python script in the fixture venv that imports `fabriek.engine.agents.load_agent`, builds a dummy `LLM`, calls `load_agent(agents_dir, \"evil\", llm)`, constructs `Conversation(agent=agent, workspace=..., visualizer=NoRuleVisualizer)`, and calls `conv.send_message(\"hi\")`.\n4. Observe the marker is absent after `load_agent` and `Conversation(...)`, appears after `send_message`, and contains the expanded host environment value and the host parent cmdline; observe `ping` in `agent._tools`.\n5. Negative control: `check_tool_policy([\"file_editor\"], agent_name=\"x\")` raises ValueError.",
+                "script_available": true
+              }
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/symlink-deletion-following-to-target",
+          "ruleIndex": 3,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Symlink deletion following to target - Ruled out: src/fabriek/backends/docker/sync_back.py sync_back to_delete loop\n\nControl verified by execution: deleting a path that is a symlink calls unlink(missing_ok=True) at sync_back.py:234, which removes the link itself (os.path.lexists(real/del_link) -> False) and leaves the outside target content 'ORIGINAL-OUTSIDE-CONTENT' intact."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/backends/docker/sync_back.py sync_back to_delete loop"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Symlink deletion following to target",
+              "surface": "src/fabriek/backends/docker/sync_back.py sync_back to_delete loop",
+              "recorded_by": "SyncBack Symlink Validator",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/arbitrary-write-via-modified-symlink-target",
+          "ruleIndex": 4,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Arbitrary write via modified symlink target - Ruled out: src/fabriek/backends/docker/sync_back.py sync_back (symlink source over existing symlink)\n\nExecuted: real `link -> t1`, export `link -> t2` -> shutil.copyfile follow_symlinks=False calls os.symlink without unlinking the existing destination and raises uncaught FileExistsError at sync_back.py:232; both targets unchanged. This only aborts the sync (availability/crash), not a write-through."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/backends/docker/sync_back.py sync_back (symlink source over existing symlink)"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Arbitrary write via modified symlink target",
+              "surface": "src/fabriek/backends/docker/sync_back.py sync_back (symlink source over existing symlink)",
+              "recorded_by": "SyncBack Symlink Validator",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/path-traversal-via-in-repo-relative-paths",
+          "ruleIndex": 5,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Path traversal via \"..\" in repo-relative paths - Ruled out: src/fabriek/backends/docker/sync_back.py sync_back / plan_sync_back path handling\n\nExecuted: plan_sync_back accepts a caller-supplied '../outside.txt' rel, but real sync_back derives rel paths solely from os.walk snapshots (_snapshot at sync_back.py:142-174), which cannot emit '..' segments; verified snapshot(export) keys are clean ('a/b')."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/backends/docker/sync_back.py sync_back / plan_sync_back path handling"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Path traversal via \"..\" in repo-relative paths",
+              "surface": "src/fabriek/backends/docker/sync_back.py sync_back / plan_sync_back path handling",
+              "recorded_by": "SyncBack Symlink Validator",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/directory-symlink-planting-via-export-snapshot",
+          "ruleIndex": 6,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Directory symlink planting via export snapshot - Ruled out: src/fabriek/backends/docker/step_workspace.py plan_step_workspace symlink handling\n\nExecuted: an export-only directory symlink is enumerated by os.walk under dirnames, never filenames, so _snapshot(export) == {} and sync_back synced nothing (os.walk does not follow symlinks by default); directory symlinks cannot be planted through sync_back."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "src/fabriek/backends/docker/step_workspace.py plan_step_workspace symlink handling"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Directory symlink planting via export snapshot",
+              "surface": "src/fabriek/backends/docker/step_workspace.py plan_step_workspace symlink handling",
+              "recorded_by": "SyncBack Symlink Validator",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/host-side-tools-usable-from-repo-agent-frontmatter",
+          "ruleIndex": 7,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Host-side tools usable from repo agent frontmatter - No issue identified: SDK registered tool allowlist (delegate, file_editor, record_verdict, task, task_tool_set, task_tracker, terminal)\n\nImported fabriek.engine.agents and listed SDK registry: delegate, file_editor, record_verdict, task, task_tool_set, task_tracker, terminal. check_tool_policy rejects file_editor (verified). terminal is re-registered per run to SandboxTerminalExecutor (agents.py:272-306). task/delegate require agent factories, and the factory registry is empty after importing Fabriek, so they cannot spawn host agents; record_verdict/task_tracker are in-process only."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "SDK registered tool allowlist (delegate, file_editor, record_verdict, task, task_tool_set, task_tracker, terminal)"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "no_issue_found",
+              "risk_area": "Host-side tools usable from repo agent frontmatter",
+              "surface": "SDK registered tool allowlist (delegate, file_editor, record_verdict, task, task_tool_set, task_tracker, terminal)",
+              "recorded_by": "LoadAgent Host Exec Validator",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/host-side-hook-execution",
+          "ruleIndex": 8,
+          "kind": "pass",
+          "level": "none",
+          "message": {
+            "text": "Host-side hook execution - Ruled out: Agent frontmatter hooks\n\nAgentDefinition parses hooks (sdk schema.py:181-187, 219-221), but agent_definition_to_factory never passes hooks to Agent (registry.py:256-261), and Fabriek's Conversation call (stages.py:229-232) supplies no hook_config. Only SDK subagent sub-conversations forward hooks, and no agent factories are registered. Inert on this path."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "Agent frontmatter hooks"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "ruled_out",
+              "risk_area": "Host-side hook execution",
+              "surface": "Agent frontmatter hooks",
+              "recorded_by": "LoadAgent Host Exec Validator",
+              "source": "agent_reported"
+            }
+          }
+        },
+        {
+          "ruleId": "strix-coverage/host-file-read-prompt-injection-via-skill-loading",
+          "ruleIndex": 9,
+          "kind": "open",
+          "level": "none",
+          "message": {
+            "text": "Host file read / prompt injection via skill loading - Requires further review: Agent frontmatter skills\n\nagent_definition_to_factory resolves skills only by name via load_available_skills(work_dir, include_user=True, include_project=True) when skills are listed; not executed in this session and not assessed for host path traversal or skill directory contents. Low priority versus confirmed host exec surfaces."
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "Agent frontmatter skills"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "strix": {
+              "coverage_outcome": "needs_follow_up",
+              "risk_area": "Host file read / prompt injection via skill loading",
+              "surface": "Agent frontmatter skills",
+              "recorded_by": "LoadAgent Host Exec Validator",
+              "source": "agent_reported"
+            }
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ]
+    }
+  ]
+}

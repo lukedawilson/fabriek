@@ -1,0 +1,72 @@
+COMMAND: docker network inspect strix-spike-20270101-isolated
+[
+    {
+        "Name": "strix-spike-20270101-isolated",
+        "Id": "de38dea0822dc969f47d65b1ad8a8b5af43d65e0749b581aafc4ed441fae7a2c",
+        "Created": "2027-01-01T22:11:45.768019129Z",
+        "Scope": "local",
+        "Driver": "bridge",
+        "EnableIPv4": true,
+        "EnableIPv6": false,
+        "IPAM": {
+            "Driver": "default",
+            "Options": {},
+            "Config": [
+                {
+                    "Subnet": "172.18.0.0/16",
+                    "Gateway": "172.18.0.1"
+                }
+            ]
+        },
+        "Internal": true,
+        "Attachable": false,
+        "Ingress": false,
+        "ConfigFrom": {
+            "Network": ""
+        },
+        "ConfigOnly": false,
+        "Options": {
+            "com.docker.network.enable_ipv4": "true",
+            "com.docker.network.enable_ipv6": "false"
+        },
+        "Labels": {
+            "security-spike": "strix-20270101-local"
+        },
+        "Containers": {},
+        "Status": {
+            "IPAM": {
+                "Subnets": {
+                    "172.18.0.0/16": {
+                        "IPsInUse": 3,
+                        "DynamicIPsAvailable": 65533
+                    }
+                }
+            }
+        }
+    }
+]
+
+COMMAND: docker image inspect strix-sandbox-fabriek-sdk:1.4.2-fixture-6acc529
+ID=sha256:05ac6868ad10a025a19307d4fd677eb154f5a2491037e57d851dca292cd0e51f USER=pentester TAGS=["strix-sandbox-fabriek-sdk:1.4.2-fixture-6acc529"]
+BASE_IMAGE=ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
+
+COMMAND: docker run --rm --network strix-spike-20270101-isolated --cap-add NET_ADMIN --cap-add NET_RAW -e STRIX_DISABLE_PROXY=1 -v /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture:/workspace/fabriek-strix-shannon-fixture:ro strix-sandbox-fabriek-sdk:1.4.2-fixture-6acc529 /bin/sh -c 'isolation and dependency checks'
+Proxy disabled - skipping Caido and proxy configuration.
+[ok] Container ready
+USER
+uid=1000(pentester) gid=1000(pentester) groups=1000(pentester),27(sudo)
+ROUTES
+172.18.0.0/16 dev eth0 proto kernel scope link src 172.18.0.2 
+DEFAULT_ROUTE
+absent
+DOCKER_SOCKET
+absent
+CREDENTIAL_ENV
+none
+EXTERNAL_HTTPS
+curl: (6) Could not resolve host: api.deepseek.com
+OPENHANDS
+openhands-sdk=1.17.0
+openhands-tools=1.17.0
+FABRIEK_IMPORT
+fabriek import ok

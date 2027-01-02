@@ -1,0 +1,7 @@
+SHANNON_CLEANUP
+removed_worker=ddc6cad590f7
+removed_container=deepseek-proxy
+removed_container=shannon-target
+removed_temporal=shannon-temporal
+removed_network=shannon-net
+remaining_spike_containers=none

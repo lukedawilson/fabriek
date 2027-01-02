@@ -1,0 +1,182 @@
+{
+  "fingerprint": "6acd078ebdf2d1f188dcabbb91d25bb11faa8591f666c53cbb177657d0a339ec",
+  "schemaVersion": 1,
+  "stage": "research",
+  "usage": {
+    "cacheReadTokens": 2674304,
+    "cacheWriteTokens": 0,
+    "costUsd": 0.10066022400000002,
+    "inputTokens": 115516,
+    "outputTokens": 41633,
+    "turns": 30
+  },
+  "value": {
+    "batchId": "714153fc9404c7769512",
+    "classifications": [
+      {
+        "file": "src/fabriek/__main__.py",
+        "potentially_flawed": false,
+        "reason": "Two-line launcher: delegates to fabriek.engine.cli.main and exits with its status. No input handling, no sink."
+      },
+      {
+        "file": "src/fabriek/api.py",
+        "potentially_flawed": true,
+        "reason": "Weak URL trust-boundary validation: _validate_home_url (api.py:35-43) only rejects CR/LF and empty strings; it never checks the scheme. home_url (ManifestFanoutOptions.home_url:82, ProgressBoard home_url:474) is rendered straight into the page Home link as href=\"...\" (viz/server.py:528-531, html.escape with quote=True, so attribute injection is blocked but a javascript:/data: URI survives) and is also propagated as the child landing_url (api.py:296). Any consumer that forwards an untrusted URL gets a script-executable href. Also note ProgressBoard.repo/source/label/title strings are not constrained (rendered client-side via textContent, so lower risk)."
+      },
+      {
+        "file": "src/fabriek/backends/docker/__init__.py",
+        "potentially_flawed": false,
+        "reason": "Package re-export of DockerBackendProvider/DockerBackendSession only."
+      },
+      {
+        "file": "src/fabriek/backends/docker/backend.py",
+        "potentially_flawed": true,
+        "reason": "Secret flow into host process argv: DockerBackend._exec (backend.py:911-913) builds `docker exec -e KEY=VALUE` for every entry of request.env, and request.env carries the resolved step secrets (engine/stages.py:1215-1217 resolve_sandbox_env(secrets=step_secret_env(...))). Secret values are therefore visible in /proc/<pid>/cmdline / `ps` for the life of the exec (CWE-214 class); the same pattern exists for provision env at backend.py:533-534. Secondary: docker_provision_payload (backend.py:514-538) always runs the setup hook with `--network bridge` (unrestricted egress, rw rootfs) over the same export tree the sandboxed agent can write, so agent-written files executed by setup bypass the per-step egress policy. Also worth review: docker_create_payload adds `--cap-add SYS_CHROOT` for any seccomp_profile (backend.py:425-429) and mount_set_docker_flags interpolates mount paths unescaped into `-v` specs (backend.py:222-236)."
+      },
+      {
+        "file": "src/fabriek/backends/docker/containers.py",
+        "potentially_flawed": false,
+        "reason": "Read-only reporting: resolves registry entries and labelled objects to live/orphaned/stale/unregistered verdicts (containers_report) and never removes anything. Name/pid data only feeds _pid_alive_matches; no sink."
+      },
+      {
+        "file": "src/fabriek/backends/docker/provider.py",
+        "potentially_flawed": false,
+        "reason": "Thin provider factory: reads metadata['pipeline_path'], calls load_config (which validates the schema) and startup_sandbox. Inputs come from the trusted composition root."
+      },
+      {
+        "file": "src/fabriek/backends/docker/runtime.py",
+        "potentially_flawed": false,
+        "reason": "Pure attribute-mapping adapter to BackendResult; no I/O, no validation decisions."
+      },
+      {
+        "file": "src/fabriek/backends/docker/session.py",
+        "potentially_flawed": false,
+        "reason": "Thin async adapter. Note for the deep-dive rather than a verdict: _translate (session.py:160-182) constructs Mount objects from unvalidated ExecutionRequest.mounts (Mount does no `..`/absolute/`.git` validation), but it always forces mode='ro', and mount_set_docker_flags only emits per-path `-v` flags for rw entries, so no bind-mount escape exists today. cwd is joined onto the prepared export root and request.companions is rejected."
+      },
+      {
+        "file": "src/fabriek/backends/docker/step_workspace.py",
+        "potentially_flawed": true,
+        "reason": "Export materialisation copies symlinks verbatim without validating their targets: _copy (step_workspace.py:156-160) does shutil.copy2(src, dst, follow_symlinks=False), so a repo/agent symlink to an absolute host path is reproduced inside the export (and plan_step_workspace never rejects symlinks, only skips traversal of symlink dirs). That export is the input to the sync-back diff (sync_back.py), where the symlink/regular-file mismatch becomes a host write-through (see sync_back.py). Same class applies to the pre-created cache mount targets (step_workspace.py:161-163)."
+      },
+      {
+        "file": "src/fabriek/backends/docker/sync_back.py",
+        "potentially_flawed": true,
+        "reason": "Symlink write-through into arbitrary host paths. sync_back applies the plan with `dst.parent.mkdir(parents=True, exist_ok=True)` then `shutil.copy2(src, dst, follow_symlinks=False)` (sync_back.py:228-232) and `unlink` (233-234), while _declared/_snapshot only reason about path strings (.git/ignored/cache/excludes/declared prefix) and never check whether src/dst or any parent component is a symlink. A sandboxed agent can (1) add a symlink inside the export (digest is just the link target, _digest ~sync_back.py:124-130) which sync-back promotes into the real repo via os.symlink, or (2) place a regular file at a path whose real-repo parent/leaf is a symlink, causing open(dst,'wb') to follow it and write outside the repo as the host user. The lane check (sync_back.py:216-221) only compares the relative path string, so it does not stop this."
+      },
+      {
+        "file": "src/fabriek/core/__init__.py",
+        "potentially_flawed": false,
+        "reason": "Re-export of core model symbols only."
+      },
+      {
+        "file": "src/fabriek/core/backend/contract.py",
+        "potentially_flawed": false,
+        "reason": "Compatibility re-exports of fabriek.plugin.contract; no logic."
+      },
+      {
+        "file": "src/fabriek/core/backend/registry.py",
+        "potentially_flawed": false,
+        "reason": "In-process named registry: duplicate rejection, api_version/capability checks in add_backend, unknown-name errors. The permissive register() skips version checks but is documented as the trusted built-in path."
+      },
+      {
+        "file": "src/fabriek/core/config.py",
+        "potentially_flawed": true,
+        "reason": "Several validation gaps in the security-relevant schema: (a) IsolationConfig.seccomp_profile (config.py:279) accepts any raw host path and only Docker validates it at container-create time - a repo/agent-edited pipeline can point --security-opt seccomp= at an attacker-written profile (which also silently grants --cap-add SYS_CHROOT, backend.py:425-429); (b) _validate_mount_path/_validate_declared_path (config.py:53-100) do not reject ':' although Mount paths are interpolated into `-v src:tgt` specs (companions.py rejects ':' for exactly this reason), and _validate_declared_path normalises a whole-tree entry to '.' so `caches: ['.']` is accepted and later bind-mounts the host cache dir over the export root (step_workspace.py mount_points); (c) resolve_custom_prompt (config.py:975-988) reads any absolute host path named in the YAML (path-shaped or not) into the prompt sent to the LLM provider; (d) _mounts_avoid_state_dir compares the raw state_dir string against relative mount paths, so when state_dir is the default absolute ~/.fabriek/runs/<hash> the check can never match."
+      },
+      {
+        "file": "src/fabriek/core/execution/__init__.py",
+        "potentially_flawed": false,
+        "reason": "Re-export surface for core execution helpers only."
+      },
+      {
+        "file": "src/fabriek/core/execution/boundary.py",
+        "potentially_flawed": true,
+        "reason": "Supply-chain pinning bypass reachable from the host environment: resolve_image_ref (boundary.py:172-182) returns os.environ['FABRIEK_DEV_IMAGE'] in preference to the digest-pinned default, and _verify_digest in backend.py (backend.py:1268-1279) returns early when _pinned_digest() is None, so any process that controls that env var silently replaces the pinned image with an unverified one. Documented as a dev override, but it is the only guard on the sandbox image. Secondary: resolve_sandbox_env (boundary.py:127-148) inherits the host value whenever a step env entry is null, and step secrets are merged after, so an unset value can pull arbitrary host env into the sandbox."
+      },
+      {
+        "file": "src/fabriek/core/execution/command.py",
+        "potentially_flawed": false,
+        "reason": "Thin subprocess seam: argv-list subprocess.run with timeouts and FileNotFoundError->127 mapping. No shell, no path handling."
+      },
+      {
+        "file": "src/fabriek/core/execution/companions.py",
+        "potentially_flawed": false,
+        "reason": "Careful: paths are env-expanded, resolved (symlinks followed), then rejected for ':', control chars, filesystem root, home dir, non-existence, non-directory, overlap with the workspace or any state dir; only `${VAR}` brace expansion with loud failure; mount flags built from validated paths with :ro."
+      },
+      {
+        "file": "src/fabriek/core/execution/egress_policy.py",
+        "potentially_flawed": false,
+        "reason": "Deny-by-default exact-host match; port-constrained entries fail closed when the CONNECT target carries no/!numeric port; browser class is explicit. No wildcard or suffix matching exists to confuse."
+      },
+      {
+        "file": "src/fabriek/core/execution/egress_proxy.py",
+        "potentially_flawed": false,
+        "reason": "Reviewed the enforcement point and its two host:port parsers (egress_policy._split_host_port vs egress_proxy._split_host_port, which differ on bracket-less/multi-colon/!numeric-port inputs). I could not construct a case where the host matched by match_target differs from the host dialled by _open: bracket, single-colon-numeric and bare-host branches agree on the host, and mismatched ports only ever cause denial; malformed ports raise and are swallowed by _handle's except (fail closed). Header/CONNECT-request-line smuggling to the allowed upstream (e.g. a method token containing CR from _parse_request_line/first_line.split) is the only loose edge, and only affects an already allowlisted host."
+      },
+      {
+        "file": "src/fabriek/core/execution/gitignore.py",
+        "potentially_flawed": false,
+        "reason": "Single git check-ignore --stdin -z invocation with NUL-separated batching; strict=True raises on a non-repo, non-zero/1 exit raises, and only exit codes 0/1 are accepted. Empty result only when strict=False (policy builder), which is documented."
+      },
+      {
+        "file": "src/fabriek/core/execution/mounts.py",
+        "potentially_flawed": false,
+        "reason": "Pure hashable Mount/MountSet model over already-validated MountSpec entries; strict-by-default empty set."
+      },
+      {
+        "file": "src/fabriek/core/execution/presets.py",
+        "potentially_flawed": false,
+        "reason": "Static preset data (package-registry hostnames) plus a deterministic expander that fails loud on unknown names; import-time assert keeps it in lock-step with KNOWN_EGRESS_PRESETS."
+      },
+      {
+        "file": "src/fabriek/core/execution/proc.py",
+        "potentially_flawed": false,
+        "reason": "needs_shell/split_command are used to decide shell vs argv and are not an injection surface (metachar set covers &|;><$`~*?[] and shell=False is only taken when it is absent); is_pid_token and kill_process_tree are constrained. Note: child_env always adds api_key_env to the child environment (proc.py:57-72), but the only caller passing it is the legacy host-side command path (engine/stages.py:1219) - the git/lsof/ps/kill callers pass no key."
+      },
+      {
+        "file": "src/fabriek/core/execution/seccomp/__init__.py",
+        "potentially_flawed": false,
+        "reason": "Bundled profile resolution via importlib.resources keyed through BUNDLED_PROFILES (no user-controlled filename, so no traversal); unknown `bundled:` names fail loud; raw paths pass through by documented design (the config-side gap is recorded under config.py)."
+      },
+      {
+        "file": "src/fabriek/core/execution/seccomp/chromium-userns.json",
+        "potentially_flawed": false,
+        "reason": "Docker-default allowlist plus the userns syscalls (clone/unshare) the opt-in Chromium sandbox needs; defaultAction SCMP_ACT_ERRNO and the dangerous syscalls (ptrace, mount, bpf, setns, chroot, mknod, kernel modules, reboot) remain cap-gated via includes.caps. Broader than Docker's default only by intent (opt-in via isolation.seccomp_profile)."
+      },
+      {
+        "file": "src/fabriek/core/failure.py",
+        "potentially_flawed": false,
+        "reason": "Pure FailureClass enum of structural failure names; no logic."
+      }
+    ],
+    "files": [
+      "src/fabriek/__main__.py",
+      "src/fabriek/api.py",
+      "src/fabriek/backends/docker/__init__.py",
+      "src/fabriek/backends/docker/backend.py",
+      "src/fabriek/backends/docker/containers.py",
+      "src/fabriek/backends/docker/provider.py",
+      "src/fabriek/backends/docker/runtime.py",
+      "src/fabriek/backends/docker/session.py",
+      "src/fabriek/backends/docker/step_workspace.py",
+      "src/fabriek/backends/docker/sync_back.py",
+      "src/fabriek/core/__init__.py",
+      "src/fabriek/core/backend/contract.py",
+      "src/fabriek/core/backend/registry.py",
+      "src/fabriek/core/config.py",
+      "src/fabriek/core/execution/__init__.py",
+      "src/fabriek/core/execution/boundary.py",
+      "src/fabriek/core/execution/command.py",
+      "src/fabriek/core/execution/companions.py",
+      "src/fabriek/core/execution/egress_policy.py",
+      "src/fabriek/core/execution/egress_proxy.py",
+      "src/fabriek/core/execution/gitignore.py",
+      "src/fabriek/core/execution/mounts.py",
+      "src/fabriek/core/execution/presets.py",
+      "src/fabriek/core/execution/proc.py",
+      "src/fabriek/core/execution/seccomp/__init__.py",
+      "src/fabriek/core/execution/seccomp/chromium-userns.json",
+      "src/fabriek/core/failure.py"
+    ]
+  }
+}

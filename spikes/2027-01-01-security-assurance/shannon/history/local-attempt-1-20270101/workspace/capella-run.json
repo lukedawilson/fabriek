@@ -1,0 +1,35 @@
+{
+  "capellaFormatVersion": "1",
+  "completedStages": [],
+  "failure": {
+    "attempt": 1,
+    "code": "INVALID_RESULT",
+    "error": "An agentic SAST step failed.",
+    "retryable": true,
+    "stage": "architecture"
+  },
+  "finalState": "running",
+  "inputFingerprint": "9a8019491f9643641ee408ffe1de283b11832cfa3fe48911375d8d96957d6d38",
+  "promptSetVersion": "capella-prompts.v1",
+  "schemaVersion": 1,
+  "stageUsage": {
+    "architecture": {
+      "cacheReadTokens": 5675776,
+      "cacheWriteTokens": 0,
+      "costUsd": 0,
+      "inputTokens": 228855,
+      "outputTokens": 30060,
+      "turns": 80
+    }
+  },
+  "usage": {
+    "cacheReadTokens": 5675776,
+    "cacheWriteTokens": 0,
+    "costUsd": 0,
+    "inputTokens": 228855,
+    "outputTokens": 30060,
+    "turns": 80
+  },
+  "usageAccountingComplete": true,
+  "warnings": []
+}

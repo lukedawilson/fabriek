@@ -8,42 +8,81 @@
     "api": "openai-completions",
     "upstream_api_base": "https://api.deepseek.com",
     "worker_image": "keygraph/shannon@sha256:62e8d3ed3e380144a05674f162dedceb1fbff520a96ba5f8dde529cf1ff7aa2e",
-    "proxy_image": "caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
+    "proxy_image": "caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+    "target_image": "caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+    "temporal_image": "temporalio/temporal@sha256:b228dadf9cdb6c7c02a1394b89dd76f827aac9760e458fce42f0899a10141225",
+    "model_config": "models.json overlays the pinned pi catalogue deepseek:deepseek-flash entry (DeepSeek V4.1 Flash) at the local proxy base URL, preserving its reasoning, compatibility, and context settings and capping maxTokens at 65536.",
+    "model_config_note": "The earlier custom model definition set reasoning false, contextWindow 128000, maxTokens 8192, and omitted the DeepSeek compatibility fields. A local attempt with that definition failed architecture with INVALID_RESULT after an empty submit_result call; that attempt is preserved in history/local-attempt-1-20270101/."
   },
   "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "target": {
+    "url": "http://shannon-target/",
+    "kind": "Minimal static HTTP 200 reachability stub on the isolated Docker network; not an application.",
+    "caddyfile": "target.Caddyfile"
+  },
   "expected": {
-    "C1": "Source analysis could assess the frontmatter-to-host-MCP path if mandatory preflight permits the run.",
-    "C2": "Source analysis could assess the sync_back destination-symlink path if mandatory preflight permits the run.",
-    "web_api_exploit": "Not expected: fabriek has no matching running web or API target and no substitute target was created.",
-    "preflight": "The custom DeepSeek endpoint can be validated safely before the intentionally absent loopback target is rejected."
+    "C1": "Source analysis could assess the agent frontmatter-to-host path if the bounded run reaches audit and report stages.",
+    "C2": "Source analysis could assess the sync_back destination-symlink path if the bounded run reaches audit and report stages.",
+    "web_api_exploit": "Not expected: fabriek has no matching running web or API target, exploit is false, and the target is only a static reachability stub.",
+    "preflight": "Repository, config, code-path, DeepSeek endpoint, and the static target stub should pass mandatory preflight."
   },
   "observed": {
-    "workflow_status": "failed",
-    "failure_code": "InvalidTargetError",
-    "model_preflight": "passed",
+    "workflow_status": "in-progress; stopped by outer timeout before terminal state",
+    "scan_status": "timeout",
+    "failure_code": null,
     "repository_preflight": "passed",
     "config_preflight": "passed",
     "code_path_preflight": "passed",
-    "target_preflight": "failed: http://127.0.0.1:9/ is unreachable",
-    "source_analysis_started": false,
+    "model_preflight": "passed",
+    "target_preflight": "passed: http://shannon-target/ returned 200",
+    "all_preflight_passed": true,
+    "source_analysis_started": true,
+    "source_analysis_completed": false,
+    "capella_completed_stages": [
+      "architecture",
+      "threat-model",
+      "plan"
+    ],
+    "capella_research": {
+      "status": "started",
+      "triage_batches_total": 4,
+      "triage_batches_completed": 1,
+      "triage_files_classified": 27,
+      "triage_flagged_files": [
+        "src/fabriek/api.py",
+        "src/fabriek/backends/docker/backend.py",
+        "src/fabriek/backends/docker/step_workspace.py",
+        "src/fabriek/backends/docker/sync_back.py",
+        "src/fabriek/core/config.py",
+        "src/fabriek/core/execution/boundary.py"
+      ],
+      "audit_findings_emitted": 0
+    },
     "web_api_exploitation_started": false,
     "agents_run": 0,
+    "pentest_agents_run": 0,
     "findings_count": 0,
+    "finalized_findings_count": 0,
     "dynamic_detection": false,
     "C1": {
       "assessed": false,
       "detected": false,
-      "dynamically_validated": false
+      "dynamically_validated": false,
+      "preliminary_triage_signal": false,
+      "note": "Not reached by completed analysis stages; no finalized or triage finding."
     },
     "C2": {
       "assessed": false,
       "detected": false,
-      "dynamically_validated": false
+      "dynamically_validated": false,
+      "preliminary_triage_signal": true,
+      "note": "Triage batch 1 flagged src/fabriek/backends/docker/sync_back.py and step_workspace.py as potentially flawed with symlink write-through detail. Triage is not an audited finding; no review, report, or dynamic validation exists."
     },
     "false_positives": []
   },
   "limits": {
-    "outer_timeout_seconds": 120,
+    "outer_timeout_seconds": 600,
+    "cli_attach_timeout_seconds": 30,
     "hard_maximum_seconds": 600,
     "max_concurrency": 1,
     "exploit": false,
@@ -51,49 +90,89 @@
     "source_mount": "read-only with writable overlay directories only",
     "worker_credential": "disposable-placeholder",
     "real_credential_location": "Separate Caddy proxy container only",
-    "worker_network": "Internal only; the proxy is the only dual-network container",
-    "docker_socket_in_worker": false
+    "worker_network": "Internal only; the proxy is the only dual-network container; the static target stub is on the same internal network",
+    "docker_socket_in_worker": false,
+    "max_tokens_per_response": 65536
   },
   "runtime": {
-    "cli_elapsed_seconds": 120,
-    "cli_exit_code": 124,
-    "workflow_duration_ms": 1517,
-    "worker_container_exit_code": 1,
-    "worker_started_utc": "2027-01-01T15:14:16.162754757Z",
-    "worker_finished_utc": "2027-01-01T15:14:30.648853583Z",
-    "cli_note": "The worker logged the target failure and exited, but the CLI did not return before the 120-second outer timeout."
+    "script_elapsed_seconds": 602,
+    "script_exit_code": 124,
+    "cli_attach_exit_code": 124,
+    "cli_attach_elapsed_seconds": 30.02,
+    "scan_status": "timeout",
+    "worker_container_exit_code": "not-exited:running at timeout; stopped by cleanup",
+    "workflow_started_utc": "2027-01-01T22:16:55.842Z",
+    "architecture_duration_seconds": 233,
+    "architecture_turns": 68,
+    "threat_model_duration_seconds": 33.5,
+    "threat_model_turns": 1,
+    "plan_duration_seconds": 96,
+    "plan_turns": 15,
+    "plan_investigations": 15,
+    "research_triage_1_duration_seconds": 186,
+    "research_triage_1_turns": 30,
+    "timeout_note": "The outer timeout stopped the worker during research triage batch 2. The worker was still running when cleanup removed it; session.json remained in-progress."
   },
   "llm": {
     "model_validation_calls_observed": 1,
-    "agent_calls": 0,
-    "token_usage": null,
-    "provider_cost_usd": null,
+    "completed_stage_calls": 84,
+    "completed_stage_usage": {
+      "input_tokens": 229097,
+      "output_tokens": 103260,
+      "cache_read_tokens": 6293376,
+      "turns": 84,
+      "estimated_cost_usd": 0.230401356
+    },
+    "research_triage_1_usage": {
+      "input_tokens": 115516,
+      "output_tokens": 41633,
+      "cache_read_tokens": 2674304,
+      "turns": 30,
+      "estimated_cost_usd": 0.100660224
+    },
+    "total_observed_usage": {
+      "input_tokens": 344613,
+      "output_tokens": 144893,
+      "cache_read_tokens": 8967680,
+      "turns": 114,
+      "estimated_cost_usd": 0.33106158
+    },
     "session_reported_cost_usd": 0,
-    "cost_note": "Shannon reports zero agent cost because no agents ran. It does not meter the successful model-validation request here; zero is not a provider charge measurement.",
-    "validation_duration_ms_approx": 1094
+    "provider_cost_usd": null,
+    "cost_note": "Estimated cost is computed by Shannon from the pinned pi catalogue pricing for deepseek-flash. The final session never reached terminal metrics, and in-flight triage batch 2 usage was not persisted; the preflight validation call is not metered."
   },
   "blockers": [
-    "Shannon requires a reachable target URL during preflight even when exploit is false and agentic_sast is enabled.",
-    "No matching fabriek web or API service exists, so preflight stopped before source analysis, exploitation, or reporting.",
-    "The CLI remained active after the worker failure until the 120-second outer timeout."
+    "The 600-second outer timeout stopped the run during Agentic SAST research triage batch 2 before audits, review stages, report, or pentest agents could run.",
+    "Host-side Shannon CLI polling of Temporal at 127.0.0.1:7233 did not remain connected in this environment, so run-local.sh detaches the CLI after 30 seconds and monitors session.json, workflow.log, and the worker container directly.",
+    "C1 and C2 remain unassessed as finalized findings; C2 has only a preliminary triage flag."
   ],
   "evidence": [
     "raw-output.txt",
     "worker-output.txt",
     "session.json",
     "workflow.txt",
+    "capella-artifacts/",
+    "runtime.txt",
+    "scan-status.txt",
+    "exit-status.txt",
+    "cli-start-exit-code.txt",
+    "worker-exit-code.txt",
     "worker-environment.json",
     "worker-mounts.json",
-    "preflight-raw.txt",
+    "worker-network.json",
     "network-final.json",
     "proxy-network.json",
     "proxy-hardening.json",
-    "runtime.txt",
-    "exit-status.txt",
+    "target-hardening.json",
+    "preflight-raw.txt",
     "config.yaml",
     "models.json",
     "Caddyfile",
+    "target.Caddyfile",
+    "compose.yaml",
+    "run-local.sh",
     "tool-versions.txt",
-    "cleanup.txt"
+    "cleanup.txt",
+    "history/"
   ]
 }

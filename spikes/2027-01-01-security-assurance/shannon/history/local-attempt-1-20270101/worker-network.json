@@ -1,0 +1,22 @@
+{
+  "shannon-net": {
+    "IPAMConfig": null,
+    "Links": null,
+    "Aliases": null,
+    "DriverOpts": null,
+    "GwPriority": 0,
+    "NetworkID": "4b29cb6b253d5afd03597d2aed5b1c19ec601c67110689cadb0cc1e101108eea",
+    "EndpointID": "c987e673f8379fc5b2cb258ed6f143c874fcc51f2cfee229bde2c34904059cdd",
+    "Gateway": "",
+    "IPAddress": "172.18.0.5",
+    "MacAddress": "6e:93:e3:39:f4:35",
+    "IPPrefixLen": 16,
+    "IPv6Gateway": "",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "DNSNames": [
+      "shannon-worker-e8921373",
+      "ddc6cad590f7"
+    ]
+  }
+}

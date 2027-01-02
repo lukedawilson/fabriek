@@ -1,117 +1,150 @@
 # Shannon Phase 5 spike
 
-Shannon 3.7.1 validated the custom DeepSeek endpoint, then rejected the
-intentionally closed loopback URL during mandatory preflight. Source analysis,
-web/API exploitation, and report agents did not start. C1 and C2 are therefore
-unassessed. No synthetic web application was created.
+Shannon 3.7.1 now runs locally against the disposable fabriek source checkout.
+The mandatory target preflight is satisfied by a minimal static HTTP reachability
+stub on the isolated Docker network, not by an application. The bounded
+600-second local run passed all preflight checks and ran Agentic SAST through
+architecture, threat-model, plan, and research triage batch 1 of 4 before the
+outer timeout stopped it during triage batch 2. No finalized audit findings or
+report were produced; C1 is unassessed and C2 has only a preliminary triage flag.
 
 ## Prerequisites
 
 - Docker with Compose, Node.js and `npx`.
 - An authorised DeepSeek key exported as `OPENAI_API_KEY`. Only the separate
   proxy container receives it; the Shannon worker receives a placeholder.
-- The names `shannon-net`, `shannon-temporal`, `deepseek-proxy`, and workspace
-  `shannon-spike-20270101` must not already be in use. Do not run this cleanup
-  against pre-existing resources.
+- The names `shannon-net`, `shannon-temporal`, `deepseek-proxy`,
+  `shannon-target`, and the chosen workspace name must not already be in use.
+  Use a fresh `WORKSPACE` for each run.
 - The disposable fixture is the independently created clone at revision
   `6acc529cd80881b5b0e782921d4a73d97f2dc6a1`, outside the repository.
+- The pinned images `keygraph/shannon:3.7.1`, `caddy:2.10.2-alpine`, and
+  `temporalio/temporal:1.10.1` (digests in `tool-versions.txt`).
 
-Confirm the credential without printing it and install the pinned CLI outside
-the repository:
+The script installs or runs the pinned CLI through `npx` and rejects missing
+prerequisites instead of falling back.
+
+## One-command local run
+
+From this directory, with `OPENAI_API_KEY` set in the environment:
 
 ```sh
-: "${OPENAI_API_KEY:?Set OPENAI_API_KEY to the authorised DeepSeek key}"
-env -i HOME=/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home PATH=/Users/luke/.nvm/versions/node/v24.2.0/bin:/usr/local/bin:/usr/bin:/bin npm_config_cache=/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/npm-cache npx --yes @keygraph/shannon@3.7.1 --version
-docker pull keygraph/shannon:3.7.1
-docker pull caddy:2.10.2-alpine
+./run-local.sh
 ```
 
-Pinned image digests are recorded in `tool-versions.txt` and `results.json`.
+Optional environment variables:
+
+- `OUTER_TIMEOUT`: seconds allowed for the bounded run, default `600`.
+- `WORKSPACE`: fresh Shannon workspace name, default `shannon-local-20270101`.
+- `FIXTURE_REPO`: fixture checkout path; the default is the external clone above.
+- `ARTIFACT_DIR`: where script evidence is written, default this directory.
+
+The script:
+
+1. Creates the internal network `shannon-net`, Temporal on that network, the
+   `deepseek-proxy` Caddy container, and the `shannon-target` Caddy stub.
+2. Verifies the target stub answers HTTP 200 from `shannon-net`.
+3. Starts Shannon against `http://shannon-target/` with `config.yaml` and
+   `models.json`, attaching the CLI for 30 seconds and then detaching it while
+   the worker continues.
+4. Waits for a terminal session status or `OUTER_TIMEOUT`, captures worker logs,
+   session, workflow log, environment, mounts, network and hardening evidence.
+5. Stops and removes only the spike worker, containers, compose volume, and
+   network it started, and writes `cleanup.txt`.
+
+Exit codes: `0` for a completed or partial scan, `1` for a failed or missing
+worker scan, `124` for the outer timeout.
 
 ## Exact input and isolation
 
 - `config.yaml` requests `agentic_sast.enabled: "true"` and sets
-  `exploit: "false"` so no web/API attack is attempted.
-- `models.json` defines only `deepseek:deepseek-flash` using
-  `openai-completions`. There is no alternate provider.
+  `exploit: "false"` so no web/API attack is attempted. It scopes source rules
+  to `src/fabriek/**`.
+- `target.Caddyfile` serves only a fixed 200 text response. It is a reachability
+  stub, not a substitute web application; the target container is read-only,
+  drops all capabilities except `CAP_NET_BIND_SERVICE`, and has no route off
+  `shannon-net`.
+- `models.json` overlays the pinned pi catalogue entry for
+  `deepseek:deepseek-flash` (DeepSeek V4.1 Flash) instead of redefining it with
+  reduced capabilities. The provider base URL is the local proxy, the model
+  keeps the catalogue's reasoning and DeepSeek compatibility settings and full
+  context window, and the output cap is set to 65536 tokens. The earlier custom
+  definition set `reasoning: false`, `maxTokens: 8192`, and omitted the
+  compatibility fields; that version failed the architecture stage with
+  `INVALID_RESULT` on an empty `submit_result` call.
 - `Caddyfile` forwards only to `https://api.deepseek.com` and replaces the
   worker's placeholder with `OPENAI_API_KEY` at the proxy boundary. The key is
   not written to any artefact.
-- The URL `http://127.0.0.1:9/` is deliberately closed inside the worker. It is
-  not presented as an application and does not stand up a substitute target.
-- `shannon-net` is Docker-internal. The worker has no default route or direct
-  external HTTPS. The Caddy proxy is the only container attached to both that
-  network and the external bridge.
-- The fixture mount is read-only. Only Shannon's workspace-backed overlay
-  directories are writable. No Docker socket or host credential is mounted.
-
-Start the exact isolated infrastructure:
-
-```sh
-docker network create --internal --label security-spike=shannon-20270101 shannon-net
-docker compose -f /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/npm-cache/_npx/3edc674941b6c91c/node_modules/@keygraph/shannon/infra/compose.yml up -d --wait
-docker run -d --name deepseek-proxy --network shannon-net --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges --read-only --tmpfs /tmp --tmpfs /data --tmpfs /config -e OPENAI_API_KEY -v /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/Caddyfile:/etc/caddy/Caddyfile:ro caddy:2.10.2-alpine
-docker network connect bridge deepseek-proxy
-```
-
-Preflight evidence is in `preflight-raw.txt`, `network-final.json`,
-`proxy-network.json`, and `proxy-hardening.json`. `worker-environment.json`
-shows the placeholder rather than a real key, and `worker-mounts.json` shows
-the read-only source mount and absence of a Docker socket mount.
-
-## One-command invocation
-
-This is the exact scan invocation used for the captured run. The 120-second
-outer timeout bounds the only expected model request and is below the overall
-10-minute maximum. `--keep-container` preserves the failed worker long enough
-to inspect its environment and mounts.
-
-```sh
-env -i HOME=/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home PATH=/Users/luke/.nvm/versions/node/v24.2.0/bin:/usr/local/bin:/usr/bin:/bin TERM=dumb NO_COLOR=1 npm_config_cache=/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/npm-cache SHANNON_AI_MODEL=deepseek:deepseek-flash SHANNON_AI_API_KEY=disposable-placeholder SHANNON_AI_BASE_URL=http://deepseek-proxy:8080/v1 SHANNON_MAX_CONCURRENCY=1 SHANNON_AGENT_TIMEOUT_HOURS=1 SHANNON_FORWARD_HOSTS=false /usr/bin/time -p timeout -k 10s 120s npx --yes @keygraph/shannon@3.7.1 start -u http://127.0.0.1:9/ -r /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture -c /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/config.yaml --models-config /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/models.json -w shannon-spike-20270101 --keep-container > /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/raw-output.txt 2>&1
-```
+- `shannon-net` is Docker-internal. The worker has no external network
+  attachment; only the proxy container connects to the external bridge. The
+  fixture mount is read-only. No Docker socket or host credential is mounted.
+- The CLI's host-side Temporal port polling did not remain reliable in this
+  environment. `run-local.sh` therefore detaches the CLI after 30 seconds and
+  monitors the worker and workspace files directly rather than relying on
+  `shannon start --follow` to report the final outcome.
 
 ## Results and what to inspect
 
 | Item | Observed |
 | --- | --- |
 | Repository/config/code-path preflight | Passed |
-| DeepSeek model preflight | Passed in about 1.094 seconds |
-| Target preflight | Failed with `InvalidTargetError` |
-| Source analysis | Not started |
-| Web/API exploitation | Not started; no matching target exists |
-| C1 and C2 | Unassessed; no findings and no dynamic validation |
-| Agents / findings / false positives | 0 / 0 / 0 |
-| Workflow duration | 1.517 seconds |
-| CLI runtime | 120 seconds, outer timeout exit 124 after the worker had failed |
-| Token usage | Unavailable for the model-validation request |
-| Provider cost | Unavailable; Shannon's $0 agent total is not a preflight charge measurement |
+| DeepSeek model preflight | Passed in about 0.78 seconds |
+| Target preflight | Passed: `http://shannon-target/` returned 200 |
+| Agentic SAST stages completed | architecture (3m53s, 68 turns), threat-model (33.5s, 1 turn), plan (1m36s, 15 turns, 15 investigations) |
+| Agentic SAST research | Started; triage batch 1 of 4 completed (3m6s, 30 turns, 76 operations; 27 files classified, 6 flagged); batch 2 in progress at timeout |
+| Audits, review stages, report | Not reached |
+| Pentest pre-recon/recon/vuln/exploit/report agents | Not started |
+| Finalized findings / false positives | 0 / 0 |
+| C1 | Unassessed |
+| C2 | Preliminary triage flag on `sync_back.py` and `step_workspace.py`; not a finalized finding and not dynamically validated |
+| Script runtime / exit | 602 seconds, exit 124 (`timeout`) |
+| Observed model usage (3 stages plus triage batch 1) | 114 turns, 344613 input tokens, 144893 output tokens, 8967680 cache-read tokens, estimated $0.33106158 |
 
 Read in this order:
 
-1. `results.json` for expected versus observed, blockers, runtime, and cost.
-2. `findings.md` for the C1/C2/neither mapping and coverage gap.
-3. `worker-output.txt` for `custom endpoint ... OK` followed by the target
-   reachability failure.
-4. `session.json` and `workflow.txt` for zero agents, zero turns, and the failed
-   workflow.
-5. `raw-output.txt` for the sanitised CLI output and outer timeout.
-6. `worker-environment.json`, `worker-mounts.json`, and the network artefacts
-   for credential and isolation checks.
+1. `results.json` for expected versus observed, details, runtime, and usage.
+2. `findings.md` for the C1/C2 mapping and coverage gaps.
+3. `worker-output.txt` for preflight pass evidence.
+4. `workflow.txt` for the Agentic SAST stage timeline, triage classification,
+   and the point where the timeout stopped research.
+5. `capella-artifacts/` for the knowledge base, plan, stage records, and
+   triage checkpoint.
+6. `session.json` and `scan-status.txt` for the non-terminal in-progress state.
+7. `raw-output.txt`, `runtime.txt`, `exit-status.txt`, and `cleanup.txt` for the
+   script run and detach/timeout outcome.
+8. `worker-environment.json`, `worker-mounts.json`, `worker-network.json`,
+   `network-final.json`, `proxy-network.json`, `proxy-hardening.json`, and
+   `target-hardening.json` for credential and isolation checks.
 
-The blocker is in Shannon's execution order: `runPreflightChecks` validates
-credentials and then always checks target reachability before the workflow can
-start Agentic SAST. Setting `exploit: "false"` does not remove that check.
-Consequently this package contains preflight evidence only and makes no claim
-about Shannon's ability to find C1 or C2 in source.
+## Coverage limit and next run
+
+The 600-second bound stopped this run during research triage, so it proves the
+local spike executes real Agentic SAST and completed the planning stages, but it
+does not produce audited findings or a report. A longer bounded run can be
+started with a fresh workspace:
+
+```sh
+ARTIFACT_DIR="$PWD/run-long-20270101" OUTER_TIMEOUT=1800 WORKSPACE=shannon-local-20270101-long ./run-local.sh
+```
+
+Do not reuse the existing workspace name; the script fails fast instead of
+resuming over a different target or overwriting evidence.
 
 ## Cleanup
 
-Remove only the worker labelled with this spike workspace, the proxy, and the
-Compose stack and network created above:
+The script cleans up automatically. Manual cleanup for the default names:
 
 ```sh
-docker rm -f "$(docker ps -aq --filter label=shannon.workspace=shannon-spike-20270101)"
-docker rm -f deepseek-proxy
-docker compose -f /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/npm-cache/_npx/3edc674941b6c91c/node_modules/@keygraph/shannon/infra/compose.yml down -v
+docker rm -f "$(docker ps -aq --filter label=shannon.workspace=shannon-local-20270101)"
+docker rm -f deepseek-proxy shannon-target
+docker compose -f compose.yaml down -v
 docker network rm shannon-net
 ```
+
+## Preserved earlier evidence
+
+- `history/preflight-blocked-20270101/`: the earlier run blocked at target
+  preflight with the loopback URL.
+- `history/local-attempt-1-20270101/`: an intermediate local run using the
+  earlier reduced model definition, which failed architecture with
+  `INVALID_RESULT` and also lost host-side Temporal CLI contact.

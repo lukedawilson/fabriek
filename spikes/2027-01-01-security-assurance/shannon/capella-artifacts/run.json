@@ -1,0 +1,48 @@
+{
+  "capellaFormatVersion": "1",
+  "completedStages": [
+    "architecture",
+    "threat-model",
+    "plan"
+  ],
+  "finalState": "running",
+  "inputFingerprint": "9a8019491f9643641ee408ffe1de283b11832cfa3fe48911375d8d96957d6d38",
+  "promptSetVersion": "capella-prompts.v1",
+  "schemaVersion": 1,
+  "stageUsage": {
+    "architecture": {
+      "cacheReadTokens": 5707904,
+      "cacheWriteTokens": 0,
+      "costUsd": 0.159588924,
+      "inputTokens": 152073,
+      "outputTokens": 66433,
+      "turns": 68
+    },
+    "plan": {
+      "cacheReadTokens": 585472,
+      "cacheWriteTokens": 0,
+      "costUsd": 0.053008632,
+      "inputTokens": 55098,
+      "outputTokens": 27472,
+      "turns": 15
+    },
+    "threat-model": {
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "costUsd": 0.0178038,
+      "inputTokens": 21926,
+      "outputTokens": 9355,
+      "turns": 1
+    }
+  },
+  "usage": {
+    "cacheReadTokens": 6293376,
+    "cacheWriteTokens": 0,
+    "costUsd": 0.230401356,
+    "inputTokens": 229097,
+    "outputTokens": 103260,
+    "turns": 84
+  },
+  "usageAccountingComplete": true,
+  "warnings": []
+}

@@ -1,0 +1,7 @@
+LOCAL_STRIX_CLEANUP
+containers_before_network_removal={}
+COMMAND: docker network rm strix-spike-20270101-isolated
+strix-spike-20270101-isolated
+network_present_after_cleanup=no
+remaining_containers=0
+work_directory_removed=true

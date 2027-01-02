@@ -1,0 +1,45 @@
+{
+  "session": {
+    "id": "shannon-local-20270101",
+    "webUrl": "http://shannon-target/",
+    "status": "in-progress",
+    "createdAt": "2027-01-01T22:03:38.448Z",
+    "resumeAttempts": [],
+    "originalWorkflowId": "shannon-local-20270101_shannon-1798841015969",
+    "repoPath": "/repos/fabriek-strix-shannon-fixture"
+  },
+  "metrics": {
+    "total_duration_ms": 0,
+    "total_agent_duration_ms": 0,
+    "total_operational_duration_ms": 0,
+    "total_cost_usd": 0,
+    "total_turns": 0,
+    "usage_accounting_complete": true,
+    "phases": {},
+    "agents": {},
+    "operational": {},
+    "stages": {},
+    "runs": {}
+  },
+  "durableScanState": {
+    "schema_version": 1,
+    "exploit": false,
+    "participating_classes": [
+      "injection",
+      "xss",
+      "auth",
+      "authz",
+      "ssrf"
+    ],
+    "expected_agents": [
+      "pre-recon",
+      "recon",
+      "injection-vuln",
+      "xss-vuln",
+      "auth-vuln",
+      "authz-vuln",
+      "ssrf-vuln",
+      "report"
+    ]
+  }
+}

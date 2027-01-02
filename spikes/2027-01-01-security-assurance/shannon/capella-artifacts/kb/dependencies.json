@@ -1,0 +1,202 @@
+{
+  "src/fabriek/backends/docker/backend.py": [
+    "src/fabriek/backends/docker/__init__.py",
+    "src/fabriek/backends/docker/containers.py",
+    "src/fabriek/engine/compose.py",
+    "src/fabriek/engine/cli.py"
+  ],
+  "src/fabriek/backends/docker/runtime.py": [
+    "src/fabriek/backends/docker/session.py"
+  ],
+  "src/fabriek/backends/docker/step_workspace.py": [
+    "src/fabriek/backends/docker/backend.py"
+  ],
+  "src/fabriek/backends/docker/sync_back.py": [
+    "src/fabriek/backends/docker/backend.py",
+    "src/fabriek/backends/docker/step_workspace.py"
+  ],
+  "src/fabriek/core/backend/contract.py": [
+    "src/fabriek/core/backend/__init__.py",
+    "src/fabriek/core/backend/registry.py",
+    "src/fabriek/core/orchestration/step_executor.py"
+  ],
+  "src/fabriek/core/backend/registry.py": [
+    "src/fabriek/core/backend/__init__.py",
+    "src/fabriek/engine/compose.py"
+  ],
+  "src/fabriek/core/config.py": [
+    "src/fabriek/core/execution/boundary.py",
+    "src/fabriek/core/execution/egress_policy.py",
+    "src/fabriek/core/execution/mounts.py",
+    "src/fabriek/core/workspace_policy.py",
+    "src/fabriek/engine/allowlist.py",
+    "src/fabriek/engine/secrets.py",
+    "src/fabriek/engine/llm.py",
+    "src/fabriek/backends/docker/backend.py",
+    "src/fabriek/viz/server.py"
+  ],
+  "src/fabriek/core/execution/__init__.py": [
+    "src/fabriek/engine/compose.py"
+  ],
+  "src/fabriek/core/execution/boundary.py": [
+    "src/fabriek/core/execution/__init__.py",
+    "src/fabriek/core/workspace_policy.py",
+    "src/fabriek/backends/docker/backend.py",
+    "src/fabriek/engine/agents.py",
+    "src/fabriek/engine/stages.py",
+    "src/fabriek/engine/graph.py",
+    "src/fabriek/engine/dryrun.py",
+    "src/fabriek/engine/cli.py",
+    "src/fabriek/engine/cli_errors.py",
+    "src/fabriek/engine/fanout.py"
+  ],
+  "src/fabriek/core/execution/companions.py": [
+    "src/fabriek/core/execution/__init__.py",
+    "src/fabriek/core/execution/boundary.py",
+    "src/fabriek/backends/docker/backend.py"
+  ],
+  "src/fabriek/core/execution/egress_policy.py": [
+    "src/fabriek/core/execution/__init__.py",
+    "src/fabriek/core/execution/boundary.py",
+    "src/fabriek/core/execution/egress_proxy.py",
+    "src/fabriek/backends/docker/backend.py"
+  ],
+  "src/fabriek/core/execution/egress_proxy.py": [
+    "src/fabriek/backends/docker/backend.py"
+  ],
+  "src/fabriek/core/execution/mounts.py": [
+    "src/fabriek/core/execution/__init__.py",
+    "src/fabriek/core/execution/boundary.py",
+    "src/fabriek/core/workspace_policy.py",
+    "src/fabriek/backends/docker/backend.py"
+  ],
+  "src/fabriek/core/execution/proc.py": [
+    "src/fabriek/core/execution/__init__.py",
+    "src/fabriek/core/execution/boundary.py",
+    "src/fabriek/backends/docker/backend.py",
+    "src/fabriek/engine/agents.py",
+    "src/fabriek/engine/stages.py",
+    "src/fabriek/engine/actions.py",
+    "src/fabriek/engine/hostboundary.py"
+  ],
+  "src/fabriek/core/execution/seccomp/__init__.py": [
+    "src/fabriek/core/execution/boundary.py"
+  ],
+  "src/fabriek/core/orchestration/step_executor.py": [
+    "src/fabriek/engine/compose.py"
+  ],
+  "src/fabriek/core/paths.py": [
+    "src/fabriek/core/config.py",
+    "src/fabriek/backends/docker/sync_back.py",
+    "src/fabriek/backends/docker/step_workspace.py"
+  ],
+  "src/fabriek/core/run/model.py": [
+    "src/fabriek/core/run/__init__.py",
+    "src/fabriek/core/orchestration/step_executor.py",
+    "src/fabriek/engine/stages.py"
+  ],
+  "src/fabriek/core/verdict.py": [
+    "src/fabriek/core/__init__.py",
+    "src/fabriek/engine/agents.py",
+    "src/fabriek/engine/stages.py"
+  ],
+  "src/fabriek/core/workspace_policy.py": [
+    "src/fabriek/engine/graph.py"
+  ],
+  "src/fabriek/engine/actions.py": [
+    "src/fabriek/engine/registry.py",
+    "src/fabriek/engine/graph.py"
+  ],
+  "src/fabriek/engine/agents.py": [
+    "src/fabriek/engine/stages.py"
+  ],
+  "src/fabriek/engine/cli.py": [
+    "src/fabriek/__main__.py"
+  ],
+  "src/fabriek/engine/compose.py": [
+    "src/fabriek/engine/agents.py",
+    "src/fabriek/engine/stages.py",
+    "src/fabriek/engine/cli.py",
+    "src/fabriek/engine/fanout.py",
+    "src/fabriek/engine/graph.py"
+  ],
+  "src/fabriek/engine/forbidden.py": [
+    "src/fabriek/engine/agents.py",
+    "src/fabriek/engine/stages.py"
+  ],
+  "src/fabriek/engine/graph.py": [
+    "src/fabriek/engine/cli.py",
+    "src/fabriek/engine/fanout.py",
+    "src/fabriek/engine/dryrun.py"
+  ],
+  "src/fabriek/engine/hostboundary.py": [
+    "src/fabriek/engine/graph.py",
+    "src/fabriek/engine/dryrun.py",
+    "src/fabriek/engine/cli_errors.py"
+  ],
+  "src/fabriek/engine/loaders.py": [
+    "src/fabriek/engine/registry.py",
+    "src/fabriek/engine/allowlist.py"
+  ],
+  "src/fabriek/engine/outputs.py": [
+    "src/fabriek/engine/stages.py"
+  ],
+  "src/fabriek/engine/plugin_audit.py": [
+    "src/fabriek/engine/registry.py"
+  ],
+  "src/fabriek/engine/provider_wire.py": [
+    "src/fabriek/engine/llm.py"
+  ],
+  "src/fabriek/engine/registry.py": [
+    "src/fabriek/engine/cli.py",
+    "src/fabriek/engine/dryrun.py",
+    "src/fabriek/engine/graph.py",
+    "src/fabriek/engine/loaders.py",
+    "src/fabriek/engine/stages.py",
+    "src/fabriek/engine/fanout.py"
+  ],
+  "src/fabriek/engine/secrets.py": [
+    "src/fabriek/engine/llm.py",
+    "src/fabriek/engine/outputs.py",
+    "src/fabriek/engine/stages.py",
+    "src/fabriek/engine/graph.py",
+    "src/fabriek/engine/dryrun.py",
+    "src/fabriek/engine/cli_errors.py"
+  ],
+  "src/fabriek/engine/stages.py": [
+    "src/fabriek/engine/graph.py"
+  ],
+  "src/fabriek/plugin/contract.py": [
+    "src/fabriek/core/backend/contract.py",
+    "src/fabriek/core/backend/registry.py",
+    "src/fabriek/plugin/registry.py",
+    "src/fabriek/engine/registry.py",
+    "src/fabriek/plugins/local/provider.py",
+    "src/fabriek/plugins/local/session.py"
+  ],
+  "src/fabriek/plugin/loaders.py": [
+    "src/fabriek/plugin/__init__.py",
+    "src/fabriek/engine/registry.py",
+    "src/fabriek/engine/loaders.py"
+  ],
+  "src/fabriek/plugins/local/session.py": [
+    "src/fabriek/plugins/local/provider.py"
+  ],
+  "src/fabriek/reporting/render.py": [
+    "src/fabriek/core/view/read_model.py",
+    "src/fabriek/engine/cli.py"
+  ],
+  "src/fabriek/viz/layout.py": [
+    "src/fabriek/viz/__init__.py"
+  ],
+  "src/fabriek/viz/page.py": [
+    "src/fabriek/viz/server.py"
+  ],
+  "src/fabriek/viz/runs_view.py": [
+    "src/fabriek/viz/server.py"
+  ],
+  "src/fabriek/viz/server.py": [
+    "src/fabriek/viz/__init__.py",
+    "src/fabriek/engine/cli.py"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	log {
+		output discard
+	}
+	respond "Local reachability probe only. Not an application." 200
+}

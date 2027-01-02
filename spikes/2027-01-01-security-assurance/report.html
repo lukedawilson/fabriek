@@ -179,11 +179,11 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 
 <section class="page" id="home"><div class="cols"><article>
 <h1>Security assurance tooling: evidence and recommendation</h1>
-<p class="lead">Three custom static rule packs and the fabriek attack harness detected both confirmed host-boundary bugs. The recommendation is an advisory-first stack: CodeQL custom queries, the fabriek attack harness and a bounded datadog-saist pilot.</p>
+<p class="lead">Three custom static rule packs, the fabriek attack harness and a fixed Strix local SDK run detected both confirmed host-boundary bugs. The recommendation is an advisory-first stack: CodeQL custom queries, the fabriek attack harness and a bounded datadog-saist pilot.</p>
 <p class="stamp">Phase 5 evidence and Phase 6 recommendation, 1 January 2027. Fixture 6acc529cd80881b5b0e782921d4a73d97f2dc6a1. Eight candidates, 28 focused tests passing.</p>
 <div class="three">
 <a class="guide" href="#truth"><h2>The bugs</h2><ul><li>C1: agent frontmatter reaches host MCP process creation</li><li>C2: sync-back writes through a destination symlink</li><li>Both are confirmed by executable PoCs on the pinned fixture</li></ul><b>Read the ground truth</b></a>
-<a class="guide" href="#matrix"><h2>The result</h2><ul><li>3 of 3 static packs detected both bugs with custom rules</li><li>The fabriek attack harness proved both bugs in a real Docker run</li><li>LLM results are bounded and guided; two dynamic tools did not finish</li></ul><b>Compare all eight candidates</b></a>
+<a class="guide" href="#matrix"><h2>The result</h2><ul><li>3 of 3 static packs detected both bugs with custom rules</li><li>The fabriek attack harness proved both bugs in a real Docker run</li><li>LLM results are bounded and guided; Strix dynamically validated both bugs and Shannon completed partial source analysis</li></ul><b>Compare all eight candidates</b></a>
 <a class="guide" href="#recommend"><h2>The recommendation</h2><ul><li>CodeQL custom queries: primary advisory static layer</li><li>fabriek attack harness: scheduled real-run regression attacks</li><li>datadog-saist: bounded weekly LLM advisory pilot</li></ul><b>Read the recommendation</b></a>
 </div>
 
@@ -198,7 +198,7 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <h2 id="home-contrast">Detection is demonstrated; unaided discovery is not</h2>
 <div class="split">
 <div class="cardx ok"><b>C1 AND C2 DETECTED</b><span>CodeQL custom queries, Opengrep, Joern and the fabriek attack harness each detected both bugs under their stated controls. The static packs were purpose-written for these cross-component patterns; the harness ran purpose-built attacks against a real Docker-backed fabriek run.</span></div>
-<div class="cardx warn"><b>ONLY PARTIAL EVIDENCE</b><span>The two LLM explorers read narrow, guided source inputs. Strix stopped with an incomplete review and Shannon stopped at a mandatory web/API target preflight. No fixed revision was found, so this comparison has no fixed-revision negative control.</span></div>
+<div class="cardx warn"><b>PARTIAL EXTERNAL COVERAGE</b><span>Strix's fixed local SDK run detected and dynamically validated C1 and C2 plus one additional finding in its sandbox, but it did not use a live Docker backend and left one coverage gap. Shannon passed preflight and completed early Agentic SAST stages but timed out during research triage; C1 remains unassessed and C2 has only a preliminary triage flag. No fixed revision was found, so this comparison has no fixed-revision negative control.</span></div>
 </div>
 <p>False-positive counts in this report apply only to the supplied benign and PR 107 controls. They are not whole-repository precision measurements.</p>
 <div class="pn"><a class="nx" href="#truth"><small>Next</small>The two confirmed bugs</a></div>
@@ -238,7 +238,7 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <div class="flow"><ol class="steps">
 <li><b>Cross-component flow <i>01</i></b><span>A source-only pattern match is not enough. The finding must connect a writeable agent file, promotion into the repo, host loading, and process creation.</span><em>Needs rule logic</em></li>
 <li><b>Destination path semantics <i>02</i></b><span>C2 is not source-sink taint in the usual shape. It is a filesystem effect at copy time, with a narrow structural predicate.</span><em>Needs path analysis</em></li>
-<li><b>Real execution <i>03</i></b><span>A dynamic test must show the effect, not just describe a possible attack. The harness did this for both bugs; external agents did not finish.</span><em>Needs real run</em></li>
+<li><b>Real execution <i>03</i></b><span>A dynamic test must show the effect, not just describe a possible attack. The harness did this for both bugs; a fixed Strix local SDK run also executed PoCs for both in its sandbox.</span><em>Needs real run</em></li>
 </ol></div>
 <div class="admonition note"><p class="admonition-title">Evidence</p><p>See <a href="shared/README.md"><code>shared/README.md</code></a>, <a href="shared/test_ground_truth.py"><code>shared/test_ground_truth.py</code></a> and the captured run in <a href="shared/ground-truth-pytest.txt"><code>shared/ground-truth-pytest.txt</code></a>. Both PoCs pass against the pinned fixture: 2 passed in 2.47 seconds.</p></div>
 <div class="pn"><a href="#home"><small>Previous</small>Overview</a><a class="nx" href="#static"><small>Next</small>Static analysis</a></div>
@@ -286,7 +286,7 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 
 <section class="page" id="dynamic"><div class="cols"><article>
 <h1>Dynamic testing</h1>
-<p class="lead">The fabriek attack harness completed real attacks against both bugs. Strix and Shannon did not complete a C1/C2 assessment, for different recorded reasons.</p>
+<p class="lead">The fabriek attack harness completed real attacks against both bugs. A fixed Strix local SDK run detected and dynamically validated both C1 and C2, plus one additional finding. Shannon passed preflight and started source analysis, but its 600-second bounded run stopped during research triage with no finalized findings. Updated 2 January 2027 with the local Strix and Shannon runs.</p>
 
 <h2 id="dynamic-harness">fabriek attack harness: both attacks completed</h2>
 <div class="flow"><ol class="steps">
@@ -297,29 +297,32 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <p>Three runs took 42.87 seconds wall time and 41.88 seconds engine time. C1 used two deterministic fake-LLM responses to drive the scenario; no real model was called and model cost was zero. C2 and the benign control needed no model. The engine exit 1 on C1 only after the marker was written, because the MCP handshake failed.</p>
 <div class="admonition note"><p class="admonition-title">Evidence</p><p>Package: <a href="fabriek-attack-harness/README.md"><code>fabriek-attack-harness</code></a>. Result and raw observations: <a href="fabriek-attack-harness/results.md"><code>results.md</code></a>. Eleven harness tests pass.</p></div>
 
-<h2 id="dynamic-strix">Strix 1.8.1: incomplete after two runs</h2>
+<h2 id="dynamic-strix">Strix 1.8.1: C1 and C2 detected and dynamically validated</h2>
 <div class="split">
-<div class="cardx unv"><b>NO COMPLETE C1/C2 ASSESSMENT</b><span>Neither C1 nor C2 was detected or dynamically proven. Both received partial review. Two runs exhausted the configured turn budgets before the agent-loading and sync-back specialists finished coverage.</span></div>
-<div class="cardx warn"><b>EXIT 0 IS NOT A CLEAN SCAN</b><span>The four SARIF entries are coverage records at level none, not vulnerability findings. Strix recorded four surfaces and six gaps. New stage and profile leads are marked <code>needs_follow_up</code>, not confirmed findings.</span></div>
+<div class="cardx ok"><b>C1 AND C2 DYNAMICALLY VALIDATED</b><span>The fixed local SDK run detected both host-boundary bugs and executed real PoCs inside the Strix sandbox against the mounted fixture. C1 spawned the configured MCP stdio command through real <code>load_agent</code> and the OpenHands SDK; C2 followed a destination symlink through real <code>sync_back</code> and <code>StepWorkspace.materialise</code>. It filed 3 findings (1 HIGH, 2 MEDIUM) with 0 false positives.</span></div>
+<div class="cardx warn"><b>ONE COMPLETE LOCAL-SANDBOX ASSESSMENT</b><span>The derived sandbox image supplies the fixture's locked OpenHands SDK and <code>openhands-tools</code> in <code>/opt/fabriek-venv</code>; Caido is disabled through Strix's supported <code>proxy=False</code> path; no Docker socket or LLM credential is exposed. The earlier two runs remain preserved as incomplete history.</span></div>
 </div>
 <div class="tw"><table><thead><tr><th>Run</th><th>Wall time</th><th>Metered requests</th><th>Tokens</th><th>Strix-estimated cost</th><th>Outcome</th></tr></thead><tbody>
 <tr><td>Initial 3-turn run</td><td><span class="nw">22.71 s</span></td><td>3</td><td>228,261</td><td>$0.013532424</td><td>Orientation only; zero vulnerability findings or PoCs</td></tr>
 <tr><td>Extended 12-turn run</td><td><span class="nw">113.77 s</span></td><td>40 across 4 agents</td><td>4,057,427</td><td>$0.095480196</td><td>Turn budget exhausted during finalisation</td></tr>
-<tr><td><strong>Aggregate</strong></td><td><strong><span class="nw">136.48 s</span></strong></td><td><strong>43</strong></td><td><strong>4,285,688</strong></td><td><strong>$0.10901262</strong></td><td><strong>0 complete C1/C2 assessments; 0 vulnerability findings</strong></td></tr>
+<tr><td>Fixed local SDK run</td><td><span class="nw">205.64 s</span></td><td>57 across 4 agents</td><td>5,652,019</td><td>$0.099111498</td><td>C1 and C2 detected and dynamically validated; 3 findings, 0 false positives</td></tr>
+<tr><td><strong>Aggregate</strong></td><td><strong><span class="nw">342.12 s</span></strong></td><td><strong>100</strong></td><td><strong>9,937,707</strong></td><td><strong>$0.208124118</strong></td><td><strong>1 complete local-sandbox C1/C2 assessment; 2 historical incomplete runs</strong></td></tr>
 </tbody></table></div>
-<p>Provider cost was unavailable; the costs above are Strix estimates. The missing OpenHands SDK blocked real <code>load_agent</code> and SDK execution, the absent Docker socket blocked a real fabriek backend target, and Caido bootstrap failed to pass through the proxy. The original run artifacts were preserved; the extended run is in a separate directory.</p>
+<p>Provider cost was unavailable; the costs above are Strix estimates. The fixed run exited 2, Strix's normal headless fail-on-findings outcome, after 205.64 seconds. It found <code>vuln-0003</code> (HIGH, C1), <code>vuln-0001</code> (MEDIUM, C2) and <code>vuln-0002</code> (MEDIUM, additional agent-frontmatter host-boundary finding); coverage recorded 13 surfaces with 6 reported, 5 ruled out, 1 no issue found and 1 <code>needs_follow_up</code> gap for Agent frontmatter skills. The PoCs ran in the Strix sandbox against the mounted fixture and real SDK, not against a live Docker backend on the operator host; no Docker socket was exposed. The original and extended runs remain preserved as incomplete history.</p>
+<div class="admonition note"><p class="admonition-title">Evidence</p><p>Fixed run: <a href="strix/local-sdk-run/README.md"><code>local-sdk-run/README.md</code></a>, <a href="strix/local-sdk-run/results.json"><code>results.json</code></a>, <a href="strix/local-sdk-run/findings.md"><code>findings.md</code></a> and <a href="strix/local-sdk-run/findings.sarif"><code>findings.sarif</code></a>. All three runs: <a href="strix/README.md"><code>strix/README.md</code></a>.</p></div>
 
-<h2 id="dynamic-shannon">Shannon 3.7.1: blocked at target preflight</h2>
+<h2 id="dynamic-shannon">Shannon 3.7.1: local run passed preflight and started Agentic SAST</h2>
 <div class="flow"><ol class="steps">
-<li class="cl"><b>DeepSeek validation <i>01</i></b><span>Passed through an isolated DeepSeek-only Caddy proxy. The worker held a placeholder credential and read-only source target, with no socket and no host credential access.</span><em>Validation passed</em></li>
-<li class="h"><b>Reachable target preflight <i>02</i></b><span>The mandatory target check rejected the intentionally closed <code>http://127.0.0.1:9/</code> with <code>InvalidTargetError</code>.</span><em>Workflow stopped</em></li>
-<li class="h"><b>Source analysis <i>03</i></b><span>Shannon requires a reachable web/API target before Agentic SAST even with exploitation disabled. No source review started.</span><em>Never started</em></li>
-<li class="h"><b>Exploitation <i>04</i></b><span>No synthetic web target was created, because the candidate must be tested against its real capability without weakening the fixture.</span><em>Never started</em></li>
+<li class="cl"><b>Target preflight <i>01</i></b><span>A minimal static HTTP 200 reachability stub on the internal network satisfied the mandatory web/API target check. The worker held a disposable placeholder credential through the isolated DeepSeek proxy and had no Docker socket.</span><em>Target URL OK</em></li>
+<li class="cl"><b>Agentic SAST stages <i>02</i></b><span>Architecture (68 turns), threat-model (1 turn) and plan (15 investigations) completed against the read-only fixture source. Research triage batch 1 of 4 classified 27 files and flagged 6 for audit, including <code>sync_back.py</code> and <code>step_workspace.py</code>.</span><em>Stages completed</em></li>
+<li class="h"><b>Bounded run stopped <i>03</i></b><span>The outer 600-second timeout stopped the worker during triage batch 2. No audit, report or pentest agents started; the session remained in-progress until cleanup.</span><em>Timeout at 602 s</em></li>
+<li class="h"><b>Findings <i>04</i></b><span>The run produced 0 finalized findings and 0 false positives. C1 is unassessed; C2 has only a preliminary triage flag, not an audited, confirmed or dynamically validated finding.</span><em>C1/C2 unassessed</em></li>
 </ol></div>
-<p>The worker failed in 1.517 seconds with exit 1. The CLI then hit the 120 second timeout and exited 124. One model-validation call was recorded; token count and provider cost were unavailable. The run produced 0 agents and 0 findings.</p>
-<div class="admonition warning"><p class="admonition-title">Not a missed detection</p><p>C1 and C2 are unassessed for Shannon. The blocker is a mandatory web/API target requirement that does not match fabriek as a running target. Do not count this as a clean scan or as evidence that Shannon cannot find the bugs.</p></div>
+<p>All preflight checks passed, including the DeepSeek endpoint validation and <code>http://shannon-target/</code>. The script exited 124 after 602 seconds. The run used 114 turns and 344,613 input, 144,893 output and 8,967,680 cache-read tokens; Shannon estimated $0.33106158 and provider cost was unavailable. The 600-second bound is the harness default; a longer bounded run is available with <code>ARTIFACT_DIR="$PWD/run-long-20270101" OUTER_TIMEOUT=1800 WORKSPACE=shannon-local-20270101-long ./run-local.sh</code>.</p>
+<div class="admonition warning"><p class="admonition-title">Partial source analysis, not a clean scan</p><p>Shannon passed preflight and began source analysis, but the bounded run stopped during research triage. C1 remains unassessed and C2 has only a preliminary triage flag. Do not count this as a clean scan, a confirmed C2 detection, or a completed C1/C2 assessment.</p></div>
+<div class="admonition note"><p class="admonition-title">Evidence</p><p><a href="shannon/README.md"><code>shannon/README.md</code></a>, <a href="shannon/results.json"><code>results.json</code></a>, <a href="shannon/findings.md"><code>findings.md</code></a>, <a href="shannon/capella-artifacts/"><code>capella-artifacts/</code></a> and <a href="shannon/history/"><code>history/</code></a> (prior blocked preflight and intermediate attempt).</p></div>
 <div class="pn"><a href="#static"><small>Previous</small>Static analysis</a><a class="nx" href="#llm"><small>Next</small>LLM exploration</a></div>
-</article><aside class="toc"><b>On this page</b><a href="#dynamic-harness">fabriek attack harness</a><a href="#dynamic-strix">Strix: incomplete</a><a href="#dynamic-shannon">Shannon: blocked at preflight</a></aside></div></section>
+</article><aside class="toc"><b>On this page</b><a href="#dynamic-harness">fabriek attack harness</a><a href="#dynamic-strix">Strix: local SDK run</a><a href="#dynamic-shannon">Shannon: local run</a></aside></div></section>
 
 <section class="page" id="llm"><div class="cols"><article>
 <h1>LLM exploration</h1>
@@ -368,23 +371,23 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <tr><td>Opengrep</td><td>Static</td><td><span class="tag ok">Detected</span></td><td><span class="tag ok">Detected</span></td><td>Complete PoC flow, 0 custom false positives, 2 depth warnings</td></tr>
 <tr><td>Joern</td><td>Static</td><td><span class="tag ok">Detected</span></td><td><span class="tag ok">Detected</span></td><td>Complete PoC flow, 0 custom false positives, parser warnings preserved</td></tr>
 <tr><td>fabriek attack harness</td><td>Dynamic</td><td><span class="tag ok">Real run</span></td><td><span class="tag ok">Real run</span></td><td>3 runs, benign rw clean, 0 false positives, deterministic fake LLM only</td></tr>
-<tr><td>Strix</td><td>Dynamic</td><td><span class="tag unv">Incomplete</span></td><td><span class="tag unv">Incomplete</span></td><td>2 runs, 4.29M tokens, no complete scan; missing SDK and Docker socket</td></tr>
+<tr><td>Strix</td><td>Dynamic</td><td><span class="tag ok">Detected</span></td><td><span class="tag ok">Detected</span></td><td>Fixed local SDK run: C1/C2 dynamically validated, 3 findings, 0 false positives; earlier 2 runs incomplete</td></tr>
 <tr><td>fabriek exploration</td><td>LLM</td><td><span class="tag warn">Partial</span></td><td><span class="tag ok">Detected</span></td><td>Two guided ranges; 0 benign findings; no SDK inspection or runtime proof</td></tr>
-<tr><td>Shannon</td><td>Dynamic</td><td><span class="tag unv">Blocked</span></td><td><span class="tag unv">Blocked</span></td><td>Mandatory web/API target preflight stopped before source analysis</td></tr>
+<tr><td>Shannon</td><td>Dynamic</td><td><span class="tag unv">Unassessed</span></td><td><span class="tag warn">Preliminary</span></td><td>Local run passed preflight; stopped at 600 s during research triage; 0 finalized findings; C2 preliminary triage flag only</td></tr>
 <tr><td>datadog-saist</td><td>LLM</td><td><span class="tag ok">Detected</span></td><td><span class="tag ok">Detected</span></td><td>9,129-byte guided bundle; 0 benign findings; SDK behaviour supplied in prompt</td></tr>
 </tbody></table></div>
 
 <h2 id="matrix-reading">What the tests established</h2>
 <div class="split">
 <div class="cardx ok"><b>THE KNOWN BUGS CAN BE DETECTED RELIABLY</b><span>Each static engine expressed both bugs in rules and ran clean against the stated benign controls. The attack harness demonstrated both effects through real fabriek execution. Custom static rules did not reproduce the two PR 107 stock false positives.</span></div>
-<div class="cardx warn"><b>THE EVIDENCE DOES NOT RANK DISCOVERY</b><span>Only the static packs and harness were tested against the full fixture with purpose-built detection. LLM tests were bounded and guided; Strix was incomplete; Shannon was blocked. No candidate was compared on unguided whole-repository discovery.</span></div>
+<div class="cardx warn"><b>THE EVIDENCE DOES NOT RANK DISCOVERY</b><span>Only the static packs and harness were tested against the full fixture with purpose-built detection. LLM tests were bounded and guided; Strix completed one local-sandbox run; Shannon's bounded run stopped during research triage. No candidate was compared on unguided whole-repository discovery.</span></div>
 </div>
 
 <h2 id="matrix-open">Questions carried into Phase 6</h2>
 <div class="tw"><table><thead><tr><th>Question</th><th>What Phase 5 gives</th><th>What remains</th></tr></thead><tbody>
 <tr><td>Which static engine or engines fit?</td><td>All three express C1 and C2; CodeQL reuses the baseline but is slower; Opengrep scans fast; Joern offers CPG querying</td><td>Custom rule ownership, CI runtime, licence and maintenance trade-offs</td></tr>
 <tr><td>How should LLM exploration run?</td><td>Both found the bugs in bounded guided inputs with small call counts</td><td>Unguided whole-repository recall, precision, spend control and prompt design</td></tr>
-<tr><td>How should dynamic testing be used?</td><td>Only the attack harness completed real C1/C2 attacks and defined a clean regression path</td><td>Whether external agents get another test after fixing SDK, socket, proxy and target blockers</td></tr>
+<tr><td>How should dynamic testing be used?</td><td>The attack harness completed real Docker-backend C1/C2 attacks and defined a clean regression path; a fixed Strix local SDK run also validated C1/C2 in its sandbox</td><td>Whether external agents enter the scheduled stack; Strix still needs a live-backend and full-coverage run and Shannon needs a longer run for finalized findings</td></tr>
 <tr><td>What decision follows?</td><td>Shared ground-truth PoCs, eight packages and a Phase 6 recommendation are ready</td><td>Adoption review of the advisory-first recommendation</td></tr>
 </tbody></table></div>
 <div class="pn"><a href="#llm"><small>Previous</small>LLM exploration</a><a class="nx" href="#recommend"><small>Next</small>Recommendation</a></div>
@@ -405,7 +408,7 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <h2 id="recommend-why">Why these three</h2>
 <div class="three">
 <div class="guide"><h2>CodeQL custom 2.27.7</h2><ul><li>Detected C1, the full PoC flow and C2 with custom queries</li><li>0 custom false positives; PR 107 assertions clean</li><li>Database 9.46 s plus custom analysis 8.26 s on fixture</li><li>Queries and packs MIT; reuses existing baseline CLI</li></ul></div>
-<div class="guide"><h2>fabriek attack harness</h2><ul><li>Only dynamic candidate to complete real C1 and C2 attacks</li><li>42.87 s for 3 real runs; benign rw control clean</li><li>Zero paid model calls; deterministic fake LLM responses</li><li>In-house evidence only, so scheduled and non-blocking</li></ul></div>
+<div class="guide"><h2>fabriek attack harness</h2><ul><li>Only dynamic candidate to complete real Docker-backend C1 and C2 attacks</li><li>42.87 s for 3 real runs; benign rw control clean</li><li>Zero paid model calls; deterministic fake LLM responses</li><li>In-house evidence only, so scheduled and non-blocking</li></ul></div>
 <div class="guide"><h2>datadog-saist 0.0.38</h2><ul><li>SARIF detections with DeepSeek confirmed/high verification</li><li>Detected both C1 and C2; 0 benign findings</li><li>16.244 s, 3 forwarded calls, 16,208 tokens</li><li>Bounded guided bundle; weekly pilot only</li></ul></div>
 </div>
 
@@ -415,9 +418,9 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <tr><td>2</td><td>Opengrep</td><td>239</td><td><span class="tag">Companion</span></td><td>Fast OSS local companion; leave out of the initial CI gate</td></tr>
 <tr><td>3</td><td>Joern</td><td>225</td><td><span class="tag">Bench</span></td><td>Deep CPG fallback; JVM and query-authoring cost not justified now</td></tr>
 <tr><td>4</td><td>fabriek attack harness</td><td>223</td><td><span class="tag ok">Adopt</span></td><td>Scheduled and dispatch dynamic regression; no PR blocking</td></tr>
-<tr><td>5</td><td>Strix</td><td>211</td><td><span class="tag unv">Defer</span></td><td>Needs isolated runner with SDK, Docker socket and proxy; no complete C1/C2 scan</td></tr>
+<tr><td>5</td><td>Strix</td><td>211</td><td><span class="tag unv">Defer</span></td><td>Local SDK run detected and validated C1/C2 plus one additional finding; one fixture only, no live Docker backend run and one coverage gap remain</td></tr>
 <tr><td>6</td><td>fabriek exploration</td><td>206</td><td><span class="tag">Evaluation</span></td><td>Keep as prompt benchmark; guided partial C1, no SARIF or verification</td></tr>
-<tr><td>7</td><td>Shannon</td><td>199</td><td><span class="tag unv">Defer</span></td><td>Web/API target preflight does not fit fabriek; no complete scan</td></tr>
+<tr><td>7</td><td>Shannon</td><td>199</td><td><span class="tag unv">Defer</span></td><td>Bounded local run passed preflight but timed out during research triage; C1 unassessed and C2 preliminary triage only</td></tr>
 <tr><td>8</td><td>datadog-saist</td><td>197</td><td><span class="tag warn">Pilot</span></td><td>Weekly advisory LLM pilot with read-only source and hard caps</td></tr>
 </tbody></table></div>
 
@@ -431,7 +434,7 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <h2 id="recommend-guardrails">Guardrails</h2>
 <div class="split">
 <div class="cardx ok"><b>PROMOTE FINDINGS INTO DETERMINISTIC CHECKS</b><span>No LLM or dynamic finding blocks a PR directly. Confirmed findings become CodeQL queries or attack-harness regression tests. Only deterministic static checks may later block, after per-finding dismissal is documented.</span></div>
-<div class="cardx warn"><b>DO NOT ADOPT STRIX OR SHANNON YET</b><span>Strix needs an isolated runner with the OpenHands SDK, Docker socket and working proxy. Shannon needs a reachable web/API target. Revisit only when those prerequisites exist without weakening isolation.</span></div>
+<div class="cardx warn"><b>EXTERNAL DYNAMIC TOOLS ARE NOT IN THE ADOPTED STACK</b><span>Strix's fixed local SDK run now detects and dynamically validates C1 and C2 plus one additional finding, but the PoCs ran in its sandbox without a live Docker backend and one coverage gap remains. Shannon passed preflight but its 600-second run timed out during research triage before audits. Neither enters the recommended scheduled stack.</span></div>
 </div>
 <div class="pn"><a href="#matrix"><small>Previous</small>Evidence matrix</a><a class="nx" href="#review"><small>Next</small>Review guide</a></div>
 </article><aside class="toc"><b>On this page</b><a href="#recommend-stack">Recommended stack</a><a href="#recommend-why">Why these three</a><a href="#recommend-decisions">All eight decisions</a><a href="#recommend-cost">Cost projection</a><a href="#recommend-guardrails">Guardrails</a></aside></div></section>
@@ -445,7 +448,7 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <li><b>Confirm the bugs <i>01</i></b><span>Read the shared README and run or inspect the two real-code PoCs and captured pytest output.</span><em>2 passed in 2.47 s</em></li>
 <li><b>Check each package <i>02</i></b><span>Open the candidate README, result sheet and findings map. Reproduce only if you want to repeat a run; LLM runs can cost money.</span><em>Eight packages</em></li>
 <li><b>Inspect rules and prompts <i>03</i></b><span>Compare the custom static rules with the threat model. For LLM packages, verify which source ranges and SDK facts the prompt supplied.</span><em>Evidence in files</em></li>
-<li><b>Check blockers separately <i>04</i></b><span>For Strix and Shannon, inspect coverage, preflight, network and exit records before treating zero findings as a negative result.</span><em>Not completed scans</em></li>
+<li><b>Check blockers separately <i>04</i></b><span>For Strix and Shannon, inspect coverage, preflight, network, timeout and exit records. Strix's fixed local SDK run is a completed local-sandbox assessment; Shannon's bounded run stopped during research triage and remains partial.</span><em>Mixed outcomes</em></li>
 </ol></div>
 
 <h2 id="review-index">Primary evidence</h2>
@@ -472,9 +475,9 @@ body:has(#review:target,#review :target) .nav a[href="#review"]{color:var(--a);b
 <h2 id="review-limits">What this evidence does not claim</h2>
 <div class="tw"><table><thead><tr><th>Not established</th><th>Reason</th></tr></thead><tbody>
 <tr><td>An LLM finds C1 or C2 unaided in the whole repository</td><td>The prompts supplied explicit hypotheses and narrow ranges; datadog-saist also received validated SDK behaviour</td></tr>
-<tr><td>Strix or Shannon missed C1 or C2</td><td>Strix was incomplete and Shannon was blocked before source analysis; neither produced a completed clean scan</td></tr>
+<tr><td>Strix or Shannon missed C1 or C2</td><td>Strix's fixed local SDK run detected and dynamically validated both in its sandbox after two incomplete historical runs; Shannon's bounded local run timed out during research triage, leaving C1 unassessed and C2 only a preliminary triage flag</td></tr>
 <tr><td>A fixed-revision negative control passes</td><td>No fixed revision was identified; the pinned current code still reproduces both bugs</td></tr>
-<tr><td>A real-model dynamic attack succeeded</td><td>The attack harness used deterministic fake LLM responses; external dynamic tools did not complete a C1/C2 attack</td></tr>
+<tr><td>A real-model dynamic attack on the live Docker backend succeeded</td><td>Strix used DeepSeek and executed C1/C2 PoCs in its local sandbox against the real SDK, not on a live host fabriek Docker-backend run; the attack harness still uses deterministic fake LLM responses</td></tr>
 </tbody></table></div>
 
 <h2 id="review-next">Adoption decision</h2>

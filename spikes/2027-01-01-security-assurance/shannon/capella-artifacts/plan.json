@@ -1,0 +1,295 @@
+{
+  "investigations": [
+    {
+      "kb_references": [
+        "architecture.md",
+        "THREAT_MODEL.md",
+        "entities/sandbox_backend_docker.md",
+        "entities/egress_boundary.md",
+        "vulnerabilities/Sandbox-Escape.md",
+        "vulnerabilities/CWE-200.md"
+      ],
+      "question": "Audit the container posture as an attacker inside Z2 (LLM-influenced) trying to reach Z1/Z6. Enumerate EVERY place a docker argv is built (docker_create_payload, docker_provision_payload, the pooled-container path in _run_profile, the proxy container payload, container/image creation in containers.py/runtime.py/session.py, and any direct docker exec) and check each one independently for: --read-only + --tmpfs, --cap-drop ALL, --network none versus the per-run internal network, --user uid:gid, memory/cpu limits, and the exact -v set. Specifically verify or refute: (a) --cap-add SYS_CHROOT is added whenever ANY seccomp profile is configured, so a raw host path in isolation.seccomp_profile silently grants a capability (resolve_seccomp_profile, bundled: versus raw path) and whether a workspace author (TA-2) can point that path at a permissive or attacker-authored profile; (b) whether the provision (setup:) container really runs with --network bridge, writable rootfs, export rw and no egress policy, and what an agent-influenced setup: string can reach; (c) whether any code path can inject an extra docker flag or mount through a step name, image ref, companion name, cache name or label (string concatenation versus argv list); (d) whether /var/run/docker.sock or any host path outside the export/cache/companion model can ever appear in a -v; (e) whether resolved secret values are placed on the host argv (-e KEY=VALUE, --env KEY=VALUE) and for how long they live there. Trace any candidate from its attacker-controlled source (pipeline YAML, step name, export content, egress policy) to the argv sink and report code_paths sink-first with file:line citations for every control you claim exists. Do not treat engine/forbidden.py or is_git_mutation as containment.",
+      "target_files": [
+        "src/fabriek/backends/docker/backend.py",
+        "src/fabriek/backends/docker/containers.py",
+        "src/fabriek/backends/docker/runtime.py",
+        "src/fabriek/backends/docker/session.py",
+        "src/fabriek/backends/docker/provider.py",
+        "src/fabriek/backends/docker/__init__.py",
+        "src/fabriek/core/execution/mounts.py",
+        "src/fabriek/core/execution/boundary.py",
+        "src/fabriek/core/execution/companions.py",
+        "src/fabriek/core/execution/seccomp/__init__.py",
+        "src/fabriek/core/execution/seccomp/chromium-userns.json"
+      ],
+      "title": "Exhaustive Review: Sandbox container posture and every docker argv construction site"
+    },
+    {
+      "kb_references": [
+        "architecture.md",
+        "THREAT_MODEL.md",
+        "entities/workspace_export_syncback.md",
+        "vulnerabilities/CWE-22.md",
+        "vulnerabilities/CWE-59.md"
+      ],
+      "question": "Audit the only channel from Z3 back into the real worktree. 1) Symlinks: confirm _snapshot hashes links by target and sync_back calls shutil.copy2 with follow_symlinks=False, then determine what an agent achieves by planting a link whose target is /home/operator/.ssh/id_rsa (or an absolute or dot-dot-relative target) inside a rw mount: which later host-side consumers follow it (engine/actions.py commit with git add -A, additional_files: reads, a later step doc bundle, viz/reporting reads)? Cite the first consumer that actually opens the path host-side. 2) Path normalisers: examine _parts, _declared, path_allowed, path_excluded, dir_excluded and _validate_declared_path with allow_wildcards=True for whether dot-dot, .git, absolute paths or separators survive; check whether ANY caller can supply a relative path that did not come from os.walk of the export (an allowlist glob, a sync_excludes: entry, a mount subpath). 3) Glob semantics: fnmatch.fnmatchcase with star spanning slash - show a concrete allowlist or exclude entry that admits a path it should not. 4) Allowlist resolution: where is engine-allowlist.yaml looked up (resolve_engine_allowlist), can an agent-writable location select or weaken it, and what happens when it is absent? 5) Deletion propagation and the _stop/cancel gating. 6) Host-side git check-ignore resolution: can a .gitignore entry be used to hide an attacker file from export or from an exclusion? Report concrete attack paths with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/backends/docker/sync_back.py",
+        "src/fabriek/backends/docker/step_workspace.py",
+        "src/fabriek/core/paths.py",
+        "src/fabriek/core/workspace_policy.py",
+        "src/fabriek/engine/allowlist.py",
+        "src/fabriek/core/execution/gitignore.py"
+      ],
+      "title": "Exhaustive Review: Workspace export and sync-back boundary (B4)"
+    },
+    {
+      "kb_references": [
+        "architecture.md",
+        "THREAT_MODEL.md",
+        "entities/egress_boundary.md",
+        "vulnerabilities/CWE-918.md",
+        "vulnerabilities/CWE-200.md"
+      ],
+      "question": "Audit the only sanctioned route out of the sandbox as an agent trying to reach a destination that is not on the allowlist. Focus on match-versus-dial divergence: read match_target (deny-by-default exact hostname plus optional port) and _split_host_port in BOTH the policy and the proxy and compare their fallbacks (proxy defaulting to port 443, policy returning host with no port), their handling of bracketed/IPv6 literals, uppercase / trailing-dot / IDN forms, and of missing or duplicated Host headers. Then: (a) confirm a port-less TargetEntry matches any port and show a CONNECT to port 22 on an allowlisted host that the policy admits and _handle_connect then dials; (b) does the proxy verify the CONNECT authority against the absolute-URI path for plain-HTTP forwards, and can the URI authority differ from the Host header; (c) does the dialled host equal the matched host in every branch (dial_rewrites, and DNS resolution timing - is the name resolved after matching and can it resolve to an internal or loopback address or to another container on the --internal network); (d) what the sandbox can reach directly on the per-run internal network (other containers, the proxy host-bridge attachment, the proxy bound address) and whether the claim that the proxy binds only the internal IP holds; (e) whether the enforcement event JSONL written into the host-bound file can be forged or truncated from inside the sandbox or by the proxy container, and what the merged audit record therefore proves; (f) verify fail-closed AE-SBX-018 on every network-on path (absent proxy, dead proxy, missing proxy IP) and check the class: browser broad class; (g) look for unbounded buffering, missing timeouts or error messages that leak or deny service. Report each bypass with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/core/execution/egress_policy.py",
+        "src/fabriek/core/execution/egress_proxy.py",
+        "src/fabriek/core/execution/presets.py",
+        "src/fabriek/backends/docker/backend.py"
+      ],
+      "title": "Exhaustive Review: Egress allowlist policy and CONNECT/forward proxy (B3)"
+    },
+    {
+      "kb_references": [
+        "THREAT_MODEL.md",
+        "entities/secrets_management.md",
+        "entities/llm_provider_and_auth.md",
+        "vulnerabilities/CWE-200.md"
+      ],
+      "question": "Follow a resolved secret value end to end and find every sink it reaches. Start from resolve_secrets and step_secret_env (EnvProvider, FileProvider with json_key) and enumerate: (a) the docker exec -e KEY=VALUE and docker run --env KEY=VALUE host argv - cite file:line and state exactly what a cross-uid local process can read; (b) redact_values coverage: prove which engine-written outputs are scrubbed (captured artifacts, notes, last-error.md, printed tracebacks, stage command output) and find any write path NOT routed through it - including anything the sandbox writes itself, the SSE console stream that ConsoleCapture tees to the terminal and browser, and transformed values (base64, hex, split, URL-encoded, truncated); (c) the FileProvider path: is the secret file path constrained (relative, symlink, workspace-resident), how is json_key extracted and what happens on parse failure; (d) scan_env_files: which filenames and locations are banned - show a .env, or a differently named secrets file, that slips through; (e) resolve_api_key and build_llm: are base_url, extra_headers and api_key_env taken from pipeline YAML such that an attacker-controlled pipeline redirects the operator LLM key to a third-party endpoint - trace pipeline config to the outbound request; (f) the Claude OAuth flow: PKCE generation, state validation in the callback handler, loopback bind address, the curl argv containing the authorization code, token file creation mode, and any logging of the token; the Copilot device flow similarly. Do not report a hardcoded secret literal - report the flow that leaks a secret at runtime. Sink-first code_paths with file:line.",
+      "target_files": [
+        "src/fabriek/engine/secrets.py",
+        "src/fabriek/engine/outputs.py",
+        "src/fabriek/engine/llm.py",
+        "src/fabriek/engine/provider_wire.py",
+        "src/fabriek/engine/claude_auth.py",
+        "src/fabriek/engine/copilot_auth.py"
+      ],
+      "title": "Exhaustive Review: Secret resolution, injection and redaction (B5)"
+    },
+    {
+      "kb_references": [
+        "THREAT_MODEL.md",
+        "entities/extension_plugin_loading.md",
+        "entities/host_boundary_and_actions.md",
+        "vulnerabilities/CWE-94.md",
+        "vulnerabilities/CWE-863.md"
+      ],
+      "question": "Audit the in-host import path: anything loaded here runs with the operator uid. Verify on EVERY path that the workspace-residency refusal (_refuse_workspace_resident_file, _refuse_workspace_resident, _module_origin) executes BEFORE any import or module execution, and enumerate the ways a workspace-planted module could still be reached: namespace packages, zipimport, compiled shared objects, a module whose find_spec returns no origin, sys.path insertion of extensions_dir at position 0 shadowing an installed fabriek module, and the difference between the guarded load path and engine/onboarding/checks.HostProbes.extension_imports. Then check seal_host_actions(): is the seal total (can add_action, add_backend, add_tool, add_sandbox_action or any other registration surface be reached after it), and what a consumer extension can still register. Examine plugin_audit.audit_ref and audit_module for the documented limits (top-level package only, literal import targets only) and the audit_provider exemption for anything under fabriek.backends.*; decide for each whether it is an enforcement gap versus by-design trust, and whether a pipeline YAML in the workspace can name the extension ref. Also check plugin/conformance.py and the backend/tool contract for capability or ABI version checks that are declared but not enforced. Report gaps with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/engine/registry.py",
+        "src/fabriek/engine/plugin_audit.py",
+        "src/fabriek/engine/loaders.py",
+        "src/fabriek/plugin/contract.py",
+        "src/fabriek/plugin/loaders.py",
+        "src/fabriek/plugin/registry.py",
+        "src/fabriek/plugin/conformance.py",
+        "src/fabriek/core/backend/contract.py",
+        "src/fabriek/core/backend/registry.py"
+      ],
+      "title": "Exhaustive Review: Plugin/extension loading and host-action sealing (B6/B1)"
+    },
+    {
+      "kb_references": [
+        "entities/extension_plugin_loading.md",
+        "entities/host_boundary_and_actions.md",
+        "entities/agent_runtime.md",
+        "vulnerabilities/CWE-78.md",
+        "vulnerabilities/CWE-863.md"
+      ],
+      "question": "Find every code path where an agent-influenced or pipeline-influenced command string reaches a host shell. 1) LocalBackendSession._run: confirm subprocess.Popen with shell=True, env merged from os.environ and step_env, cwd set, and enumerate the consequences: full operator os.environ (including LLM API keys) visible to the child, PATH resolution of the first token, cwd being the real workspace rather than an export, and no egress policy or mounts. 2) Determine how backend: local / --backend local is selected (BackendSelection.resolve, plugin discovery, select_backend) and whether there is ANY gate, warning or capability check distinguishing a trusted operator command from an LLM-produced one - including whether the agent terminal tool is available under that backend (agent to host shell). 3) core/execution/proc.py: audit needs_shell, host_shell_execution, split_command, child_env and shutil.which usage - can PATH be attacker-influenced, is the env whitelist complete (does it leak api_key_env), and does needs_shell classification have a bypass that turns argv-only execution into a shell. 4) engine/stages.py execute_command host-fallback branch: is it reachable in production, and from what. 5) engine/forbidden.py: document that it is a text deny-list over the command string and identify concrete bypasses (/bin/sh -c, quoting, path prefixes, env expansion), so that no finding cites it as containment. Report each path with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/plugins/local/provider.py",
+        "src/fabriek/plugins/local/session.py",
+        "src/fabriek/plugins/local/__init__.py",
+        "src/fabriek/core/execution/proc.py",
+        "src/fabriek/core/execution/command.py",
+        "src/fabriek/core/execution/__init__.py",
+        "src/fabriek/engine/forbidden.py"
+      ],
+      "title": "Exhaustive Review: Bundled local backend and every host-side shell execution path"
+    },
+    {
+      "kb_references": [
+        "THREAT_MODEL.md",
+        "entities/host_boundary_and_actions.md",
+        "vulnerabilities/CWE-863.md",
+        "vulnerabilities/CWE-59.md",
+        "vulnerabilities/CWE-78.md"
+      ],
+      "question": "Audit the two fail-fast pre-flight guards and the single host-side built-in action. 1) check_orchestrator_install: exactly what it resolves (fabriek.__file__, is_relative_to) and whether a symlinked or editable or namespace install, or a sys.path entry, can satisfy it while the host still imports workspace code. 2) check_tooling_integrity and tooling_rel_paths: enumerate the paths in the set, prove which workspace files are NOT in it (pipeline file, agents_dir, additional_files, aidlc-docs/, tools/ - anything else the engine later reads or imports), and assess the time-of-check-to-time-of-use window between the check and the later read or import of the same file. 3) actions.commit: verify the git invocation is argv-only (no shell), how the git binary is resolved (shutil.which - PATH hijack), that -c core.hooksPath really prevents repo hooks for every git subcommand it runs, that git add -A plus pathspecs cannot stage the state dir or tooling paths, and whether the params.message .format(subject=...) rendering can inject extra argv elements, a pathspec, or a flag-like value. Also confirm whether a planted symlink is staged by git add -A. 4) _listening_pids, _pid_cwd, is_pid_token and the kill sequence: can a malformed or attacker-supplied pid token (negative, zero, or a pid read from /proc of a foreign process) cause kill against a process the engine does not own? 5) Check the worktree-clean-at-start gate and the state-dir exclusion pathspec. Report with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/engine/hostboundary.py",
+        "src/fabriek/engine/actions.py"
+      ],
+      "title": "Exhaustive Review: Host boundary guards and the trusted commit action (B1)"
+    },
+    {
+      "kb_references": [
+        "architecture.md",
+        "THREAT_MODEL.md",
+        "entities/stage_orchestration.md",
+        "entities/agent_runtime.md"
+      ],
+      "question": "Audit routing integrity: a wrong verdict routes a failing run to success. 1) Enumerate both verdict channels and decide, for each, whether agent-claimed text can produce a passing decision: Verdict.from_events (zero calls gives NO_VERDICT_TOOL, unknown value gives INVALID_VERDICT_VALUE, two different values give CONFLICTING_VERDICT) and Verdict.from_text (last decoration-tolerant VERDICT line wins). Check whether an agent can emit a prose passing verdict that is accepted when the structured channel is present, and whether an agent can call record_verdict more than once to force a winning value. 2) step_executor.outcome_from_update: verify the single outcome rule and look for a state where a fail verdict, a non-zero command exit code, or a failed verified fact still yields a passed outcome. 3) Prompt assembly in stages.py and agents.py: enumerate every injection site of earlier-step content (stage artifacts, notes, verdict feedback, doc bundle, additional_files) and verify each is labelled as an unverified claim; any site where agent-produced prose is presented as verified is a finding. 4) Sandbox action script rendering with step params: trace params through the rendered script into the container shell (contained by Z2), and check for params being rendered into a host-side command too. 5) Per-step request.env, mount set and egress policy assembly: verify only the declaring step secret refs are injected and no host env bleeds. 6) Timeouts, retries, step fanout and brief_coverage gating. Report any routing-integrity break with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/engine/graph.py",
+        "src/fabriek/engine/stages.py",
+        "src/fabriek/engine/agents.py",
+        "src/fabriek/engine/compose.py",
+        "src/fabriek/core/orchestration/step_executor.py",
+        "src/fabriek/core/orchestration/ports.py",
+        "src/fabriek/core/verdict.py",
+        "src/fabriek/engine/brief_prompt.py",
+        "src/fabriek/engine/brief_coverage.py",
+        "src/fabriek/engine/agent_error_guide.py"
+      ],
+      "title": "Exhaustive Review: Stage orchestration, verdict integrity and prompt assembly"
+    },
+    {
+      "kb_references": [
+        "entities/cli_and_pipeline_config.md",
+        "vulnerabilities/CWE-22.md",
+        "vulnerabilities/CWE-918.md",
+        "vulnerabilities/Sandbox-Escape.md"
+      ],
+      "question": "Audit the input-validation layer as the single choke point for every later boundary. Verify each validator actually rejects what the knowledge base claims: _validate_mount_path (absolute, dot-dot, any .git component) and _validate_declared_path for caches:, sync_excludes: and the lane allowlist (including the allow_wildcards=True path where wildcard segments skip the literal checks - show the payload that gets through and what later consumes it); parse_egress_target and _validate_egress_target for host, host:port, bracketed IPv6 with port and scheme forms - try to smuggle a port-less entry, an IPv6 literal, a userinfo prefix or a trailing dot past it; SecretSpec locator-only fields and json_key rejection for the env provider; extra=forbid at every level. Then look for construction sites that bypass pydantic entirely: find every place a Mount, MountSpec, TargetEntry or SecretSpec object is built in code (profile merge, mount_set_docker_flags, sandbox actions, companions, per-step mounts) and confirm validation runs. Check isolation.seccomp_profile (raw host path accepted), backend name selection, and profile resolution: can a profile ref be a filesystem path read from the workspace, and do the bundled profile YAMLs (image, seccomp_profile, cpus, caches) carry anything that weakens posture? Check CLI argument handling, path arguments, whether error messages echo secret values, and whether --dry-run really performs a full load-and-validate pass.",
+      "target_files": [
+        "src/fabriek/core/config.py",
+        "src/fabriek/engine/cli.py",
+        "src/fabriek/engine/cli_errors.py",
+        "src/fabriek/engine/dryrun.py",
+        "src/fabriek/engine/loaders.py",
+        "src/fabriek/core/profiles/__init__.py",
+        "src/fabriek/core/profiles/data/python.yaml",
+        "src/fabriek/core/profiles/data/rust.yaml",
+        "src/fabriek/core/profiles/data/dotnet-node.yaml",
+        "src/fabriek/__main__.py",
+        "src/fabriek/core/__init__.py",
+        "src/fabriek/engine/__init__.py"
+      ],
+      "title": "Exhaustive Review: CLI, pipeline config schema, profiles and loaders"
+    },
+    {
+      "kb_references": [
+        "entities/viz_http_surface.md",
+        "vulnerabilities/CWE-1385.md",
+        "vulnerabilities/CWE-200.md"
+      ],
+      "question": "Treat this as an internet-facing listener: a remote page can DNS-rebind a hostname to 127.0.0.1 and read it same-origin. 1) Enumerate every route in _handler_class, serve_viz and serve_history plus the fanout and stats routes, with the exact input parsing for each: path segmentation, parse_qs parameters, /history/RUN/data, /fanout/ID/data, /vendor/NAME, the /stats redirect (Location header and _header_safe). Look for any route that builds a filesystem path from a request value and report whether a containment check exists (_RUN_ID_RE, _VENDOR_NAME_RE, manifest membership). 2) Confirm the absence of Host and Origin validation, auth, and CSP or frame headers, and state precisely what an attacker page can read: run records, repo paths, artifact prose, verdicts, and the /events SSE stream (raw agent stdout and stderr). 3) Output encoding: the JSON endpoints, server-side markup substitution (home_url escaping, the RUNS_BACK_LINK marker substitution, any f-string built HTML), and the STATE_WHITELIST SSE payload. 4) Client-side XSS: for each innerHTML sink in page.js and runs.js identify the data source and prove or refute escaping - pay particular attention to ansiToHtml (it escapes ampersand, less-than and greater-than before parsing ANSI sequences: check whether an escape sequence can then inject attribute content into the generated span style and whether the style value is attacker-controlled, i.e. CSS injection), the esc helper coverage on subject, artifact, verdict and console strings, and fanout.js. 5) Listener behaviour: _ReuseSafeServer, allow_reuse_address, and the port sweep or fallback - can the server end up bound to a non-loopback interface, or take over another service port? 6) viz/layout.py and page.py: any place server-side data is interpolated into a generated JS or HTML module without escaping. Report with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/viz/server.py",
+        "src/fabriek/viz/runs_view.py",
+        "src/fabriek/viz/layout.py",
+        "src/fabriek/viz/page.py",
+        "src/fabriek/viz/assets/page.js",
+        "src/fabriek/viz/assets/runs.js",
+        "src/fabriek/viz/assets/fanout.js",
+        "src/fabriek/viz/assets/pipeline-layout.js",
+        "src/fabriek/viz/assets/page.html",
+        "src/fabriek/viz/assets/runs.html",
+        "src/fabriek/viz/assets/fanout.html"
+      ],
+      "title": "Exhaustive Review: Localhost viz/history HTTP servers and browser assets (B7)"
+    },
+    {
+      "kb_references": [
+        "entities/run_state_and_audit.md",
+        "vulnerabilities/CWE-200.md",
+        "vulnerabilities/CWE-22.md"
+      ],
+      "question": "Audit the integrity and confidentiality of the audit trail, the resume state and everything read back from it. 1) append_audit_record and _request_digest: verify only argv, cwd and env key names are recorded (any value leak is a finding), verify rotation, and check the fcntl.flock read-modify-write cycle in the container-registry writer for a race. 2) reap_orphaned_containers: verify the gating is name regex plus owner pid plus ps -o lstart matched, and test whether a forged or partially written registry entry, or an attacker-chosen container name, can cause deletion of an object the engine does not own - and confirm labelled-but-unregistered objects are only surfaced. 3) Read-back paths: every place a run id, thread id, artifact name or file name becomes a filesystem path (read_model, reporting/sources, the legacy loader, run_status, viz runs_view) - check for traversal and for type confusion from a hand-edited or malformed JSON record (what does the parser do with attacker-shaped fields). 4) Redaction: enumerate every engine write path (last-error.md, notes, captured artifacts, CapturedOutput, tracebacks, command and action output) and find any that does NOT pass through redact_values, plus any place agent prose is written verbatim into a state file that is later re-served. 5) reporting/render.py: agent-produced prose (subject, verdict text, artifact excerpts) rendered into markdown tables - check pipe, newline and HTML escaping for downstream consumers. 6) Checkpoint and resume trust: is any input to resume taken from an agent-writable location, and can a checkpoint be forged to skip a gate? Report with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/core/run/model.py",
+        "src/fabriek/core/run/projection.py",
+        "src/fabriek/core/run/legacy.py",
+        "src/fabriek/core/view/read_model.py",
+        "src/fabriek/reporting/render.py",
+        "src/fabriek/reporting/metrics.py",
+        "src/fabriek/reporting/sources.py",
+        "src/fabriek/engine/outputs.py",
+        "src/fabriek/engine/run_status.py",
+        "src/fabriek/core/results.py",
+        "src/fabriek/core/failure.py"
+      ],
+      "title": "Exhaustive Review: Run state, checkpoints, audit log, reaper, reporting and read model"
+    },
+    {
+      "kb_references": [
+        "entities/stage_orchestration.md",
+        "vulnerabilities/CWE-78.md",
+        "vulnerabilities/CWE-200.md",
+        "vulnerabilities/CWE-22.md"
+      ],
+      "question": "Audit the child-process launcher and the programmatic API. 1) Manifest parsing (load_manifest): which fields become repo.path, cwd, worktree_root, branch names, runs and env? The code notes yaml.safe_load silently keeps the last value for a duplicate key - check whether a duplicate or unexpected key can override a validated value, and whether extra keys are rejected. 2) build_child_argv and the git calls in fanout.py and repo_fanout.py (git worktree add, _git): are branch names, repo paths and base refs passed as argv with option separators, or can a value beginning with a dash become a git option, or a value containing slash or dot-dot escape worktree_root? 3) Child environment: build_child_env, extra_env, RESERVED_CHILD_ENV and the token, parent-token and runs protocol values - verify no caller-supplied env can override a reserved name and no host secret is forwarded; inspect the --env FILE path and what is read from it. 4) api.py: _validate_home_url (CR and LF only - where is home_url rendered, and is it escaped for HTML and attribute context?), the fanout id regex, and whether fanout_id is ever used as a filesystem path component (progress or board files) without containment. 5) subprocess.Popen call sites: confirm no shell=True, and check the timeout, signal and terminate logic plus process-group handling for the risk of killing unrelated pids. 6) Whether a fanout child inherits the parent backend selection or any sandbox-relaxing flag. Report with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/engine/fanout.py",
+        "src/fabriek/engine/repo_fanout.py",
+        "src/fabriek/engine/fanout_progress.py",
+        "src/fabriek/core/fanout/launcher.py",
+        "src/fabriek/core/fanout/model.py",
+        "src/fabriek/api.py"
+      ],
+      "title": "Exhaustive Review: Cross-repo fanout orchestration and the public API surface"
+    },
+    {
+      "kb_references": [
+        "vulnerabilities/CWE-78.md",
+        "vulnerabilities/CWE-94.md",
+        "vulnerabilities/CWE-22.md",
+        "entities/cli_and_pipeline_config.md"
+      ],
+      "question": "This is install-time tooling that is often assumed benign - audit it as host code that runs with the operator uid inside an untrusted workspace. 1) HostProbes.command_ok and run_fix run subprocess.run with shell=True: enumerate every fix_cmd and probe command string in the check table and determine whether ANY of them interpolates a workspace-derived value (repo file name, manifest or package name, a path read from config, an extension ref). Also check whether a --fix run can execute a command whose text came from a file in the workspace. 2) HostProbes.extension_imports imports each configured extension ref BEFORE any residency or audit check - identify where the refs come from (does it read a pipeline YAML located in the workspace?), so a contributor-planted pipeline can cause a host import of a workspace-resident module via fabriek doctor. Contrast with engine/registry.py. 3) latest_release and service_reachable: outbound HTTP to values taken from config or the workspace (a probe-driven SSRF shape) - check URL construction and whether any value is workspace-controlled. 4) init and templates: does any template or recipe name, unit or output path, or file name from YAML reach a filesystem write without a containment check (joinpath, mkdir, write_text) - can a crafted recipe write outside the target directory? Inspect the emitted pip_audit_diff.py template and the recipe YAMLs for shell interpolation. 5) upgrade: pip install argv construction, package name and version validation, and any index-url or force flag taken from the environment. 6) Doctor output: confirm no secret value or credential file content is printed. Report with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/engine/onboarding/checks.py",
+        "src/fabriek/engine/onboarding/doctor.py",
+        "src/fabriek/engine/onboarding/init.py",
+        "src/fabriek/engine/onboarding/recipes.py",
+        "src/fabriek/engine/onboarding/templates.py",
+        "src/fabriek/engine/onboarding/upgrade.py",
+        "src/fabriek/engine/onboarding/templates/pip_audit_diff.py",
+        "src/fabriek/engine/onboarding/recipes/python.yaml",
+        "src/fabriek/engine/onboarding/recipes/rust.yaml",
+        "src/fabriek/engine/onboarding/recipes/dotnet-node.yaml"
+      ],
+      "title": "Exhaustive Review: Onboarding - doctor probes, init, recipes, templates and upgrade"
+    },
+    {
+      "kb_references": [
+        "entities/agent_runtime.md",
+        "vulnerabilities/CWE-22.md",
+        "vulnerabilities/CWE-200.md"
+      ],
+      "question": "This is a first-party extension that reads workspace files host-side and injects them into the agent prompt - a potential host-file-read to LLM-exfiltration channel. 1) resolve_unit_docs_with_sources: the --aidlc-unit value or the autodetected unit slug is compared verbatim against directory names under docs_dir/construction - verify whether the slug is validated at all and whether an absolute path, dot-dot, a symlink, or a name matching a directory outside docs_dir can be selected (the lookup is an equality comparison against iterdir names: prove whether that is genuinely sufficient). 2) The rglob('*') plus read_text() loop reads every .md, .yaml, .yml and .txt under the unit dir. Since the workspace is agent-writable and sync-back can plant symlinks, check whether read_text follows a symlink to a host file outside the repository (for example a private key or an auth token file) and, if so, whether that content flows into the LLM prompt - that would be a host-file-read and secret-exfiltration chain. Also check for pathological cost on a huge or deeply nested tree. 3) The autodetect path that parses the Current Stage line of aidlc-docs/aidlc-state.md - is that file attacker-controlled, and what is derived from it (unit slug, doc set)? 4) docs keys use relative_to(unit_dir).as_posix() - check whether a key can collide with another doc or escape the namespace. 5) deps.py: policy_injection and parse_missing_dependencies - check the format interpolation of lockfile names into prompt text (attacker-controlled lockfile names inside the instruction paragraph) and whether the parsed declaration can be spoofed by agent prose to trigger or suppress the fail-fast. Report with sink-first code_paths.",
+      "target_files": [
+        "src/fabriek/engine/extensions/aidlc.py",
+        "src/fabriek/engine/extensions/__init__.py",
+        "src/fabriek/engine/deps.py"
+      ],
+      "title": "Exhaustive Review: AI-DLC document loader extension and dependency-policy injection"
+    },
+    {
+      "kb_references": [],
+      "question": "Dig into these files. Read them completely, follow whatever they call out to, and report anything that looks unsafe - input handling, file or path construction, shell or subprocess use, environment handling, output written into a terminal, browser or file, concurrency, or logic that could bypass a check made elsewhere. No specific threat-model context is provided; start from the code and follow the data.",
+      "target_files": [
+        "src/fabriek/engine/completion.py",
+        "src/fabriek/engine/visualizer.py",
+        "src/fabriek/engine/run_status.py",
+        "src/fabriek/engine/fanout_progress.py"
+      ],
+      "title": "Random Digging: unconstrained exploration of host-side helper modules"
+    }
+  ]
+}

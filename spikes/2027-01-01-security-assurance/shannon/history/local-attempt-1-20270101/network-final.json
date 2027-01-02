@@ -1,0 +1,73 @@
+{
+  "Name": "shannon-net",
+  "Id": "4b29cb6b253d5afd03597d2aed5b1c19ec601c67110689cadb0cc1e101108eea",
+  "Created": "2027-01-01T22:03:15.451201004Z",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+    "Driver": "default",
+    "Options": {},
+    "Config": [
+      {
+        "Subnet": "172.18.0.0/16",
+        "Gateway": "172.18.0.1"
+      }
+    ]
+  },
+  "Internal": true,
+  "Attachable": false,
+  "Ingress": false,
+  "ConfigFrom": {
+    "Network": ""
+  },
+  "ConfigOnly": false,
+  "Options": {
+    "com.docker.network.enable_ipv4": "true",
+    "com.docker.network.enable_ipv6": "false"
+  },
+  "Labels": {
+    "security-spike": "shannon-20270101"
+  },
+  "Containers": {
+    "2ac54c04e2081271700e635122f240eada2ce94fb4fb3c1cfdbc6a613f4edab1": {
+      "Name": "shannon-target",
+      "EndpointID": "15683bccb5058d0fd3d95e9eb5b74322741aad4bd78351906e65322d9e7a1d57",
+      "MacAddress": "8a:3d:b4:c9:03:7e",
+      "IPv4Address": "172.18.0.4/16",
+      "IPv6Address": ""
+    },
+    "ddc6cad590f7f1c35e5ab4b36ea26f114dc4d4b0cd66cb1bec009aecd52be995": {
+      "Name": "shannon-worker-e8921373",
+      "EndpointID": "c987e673f8379fc5b2cb258ed6f143c874fcc51f2cfee229bde2c34904059cdd",
+      "MacAddress": "6e:93:e3:39:f4:35",
+      "IPv4Address": "172.18.0.5/16",
+      "IPv6Address": ""
+    },
+    "dff6b79cd2db9ab9a088c68593424a9ffca9dda510c2b66528c54c150466acc6": {
+      "Name": "shannon-temporal",
+      "EndpointID": "32d4cb1ba912dddd3b0446d99165f5680630944b308c26fcf8cea0aa641caf5a",
+      "MacAddress": "92:9a:2b:38:6d:81",
+      "IPv4Address": "172.18.0.2/16",
+      "IPv6Address": ""
+    },
+    "e4e95b4d87d1325488fb7bda22064d7cab8930ef75688fa60ad77723138266f6": {
+      "Name": "deepseek-proxy",
+      "EndpointID": "eef46d5fde2c85327a9db97fb0a2892118246b0d537a2ac66d9d5e24927b9f8a",
+      "MacAddress": "06:11:40:7a:b7:bb",
+      "IPv4Address": "172.18.0.3/16",
+      "IPv6Address": ""
+    }
+  },
+  "Status": {
+    "IPAM": {
+      "Subnets": {
+        "172.18.0.0/16": {
+          "IPsInUse": 7,
+          "DynamicIPsAvailable": 65529
+        }
+      }
+    }
+  }
+}

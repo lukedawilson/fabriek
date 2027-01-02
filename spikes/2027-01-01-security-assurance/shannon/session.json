@@ -1,16 +1,15 @@
 {
   "session": {
-    "id": "shannon-spike-20270101",
-    "webUrl": "http://127.0.0.1:9/",
-    "status": "failed",
-    "createdAt": "2027-01-01T15:14:27.899Z",
+    "id": "shannon-local-20270101",
+    "webUrl": "http://shannon-target/",
+    "status": "in-progress",
+    "createdAt": "2027-01-01T22:16:55.840Z",
     "resumeAttempts": [],
-    "originalWorkflowId": "shannon-spike-20270101_shannon-1798816455848",
-    "repoPath": "/repos/fabriek-strix-shannon-fixture",
-    "completedAt": "2027-01-01T15:14:29.307Z"
+    "originalWorkflowId": "shannon-local-20270101_shannon-1798841814358",
+    "repoPath": "/repos/fabriek-strix-shannon-fixture"
   },
   "metrics": {
-    "total_duration_ms": 1517,
+    "total_duration_ms": 0,
     "total_agent_duration_ms": 0,
     "total_operational_duration_ms": 0,
     "total_cost_usd": 0,
@@ -18,22 +17,9 @@
     "usage_accounting_complete": true,
     "phases": {},
     "agents": {},
-    "operational": {
-      "shannon-spike-20270101_shannon-1798816455848": {}
-    },
-    "stages": {
-      "shannon-spike-20270101_shannon-1798816455848": {}
-    },
-    "runs": {
-      "shannon-spike-20270101_shannon-1798816455848": {
-        "status": "failed",
-        "started_at": "2027-01-01T15:14:27.790Z",
-        "ended_at": "2027-01-01T15:14:29.307Z",
-        "wall_duration_ms": 1517,
-        "usage_accounting_complete": true,
-        "usage_accounting_warnings": []
-      }
-    }
+    "operational": {},
+    "stages": {},
+    "runs": {}
   },
   "durableScanState": {
     "schema_version": 1,

@@ -1,0 +1,334 @@
+Connecting to Temporal at shannon-temporal:7233...
+=== NEW NAMED WORKSPACE ===
+Workspace: shannon-local-20270101
+
+Preparing scan...
+2027-01-01T22:03:38.231Z [INFO] asset workflow-bundle-96c9948ddb1569100e00.js 2.01 MiB [emitted] [immutable] (name: main)
+runtime modules 670 bytes 3 modules
+modules by path ./node_modules/.pnpm/ 407 KiB
+  modules by path ./node_modules/.pnpm/@temporalio+common@1.15.0/node_modules/@temporal...(truncated) 144 KiB 33 modules
+  modules by path ./node_modules/.pnpm/@temporalio+workflow@1.15.0/node_modules/@tempor...(truncated) 184 KiB 21 modules
+  modules by path ./node_modules/.pnpm/nexus-rpc@0.0.1/node_modules/nexus-rpc/lib/ 25.6 KiB 17 modules
+  ./node_modules/.pnpm/long@5.3.2/node_modules/long/umd/index.js 49.8 KiB [built] [code generated]
+  ./node_modules/.pnpm/ms@3.0.0-canary.1/node_modules/ms/dist/index.cjs 3.41 KiB [built] [code generated]
+modules by path ./apps/worker/dist/ 174 KiB
+  modules by path ./apps/worker/dist/temporal/ 81.1 KiB 6 modules
+  modules by path ./apps/worker/dist/ai/sast/ 29.2 KiB 6 modules
+  modules by path ./apps/worker/dist/types/*.js 55.6 KiB 6 modules
+  ./apps/worker/dist/audit/safe-fields.js 7.66 KiB [built] [code generated]
+optional modules 30 bytes [optional]
+  __temporal_custom_payload_converter (ignored) 15 bytes [optional] [built] [code generated]
+  __temporal_custom_failure_converter (ignored) 15 bytes [optional] [built] [code generated]
+webpack 5.105.4 compiled successfully in 409 ms
+2027-01-01T22:03:38.233Z [INFO] Workflow bundle created { size: '2.01MB' }
+2027-01-01T22:03:38.365Z [INFO] Worker state changed {
+  sdkComponent: 'worker',
+  taskQueue: 'shannon-e8921373',
+  state: 'RUNNING'
+}
+2027-01-01T22:03:38.366Z [INFO] No Nexus services registered, not polling for Nexus tasks { sdkComponent: 'worker', taskQueue: 'shannon-e8921373' }
+2027-01-01T22:03:38.470Z [INFO] Running preflight validation... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.470Z [INFO] Checking repository path... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation',
+  repoPath: '/repos/fabriek-strix-shannon-fixture'
+}
+2027-01-01T22:03:38.471Z [INFO] Repository path OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.471Z [INFO] Validating configuration file... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation',
+  configPath: '/app/configs/config.yaml'
+}
+2027-01-01T22:03:38.472Z [INFO] Configuration file OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.472Z [INFO] Validating 1 code_path rule(s) against repo... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.480Z [INFO] All code_path rules matched {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.480Z [INFO] Model: deepseek:deepseek-flash {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.509Z [INFO] Model config: /app/models.json {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:38.510Z [INFO] Validating custom endpoint (http://deepseek-proxy:8080/v1) via pi... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:39.377Z [INFO] custom endpoint (http://deepseek-proxy:8080/v1) OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:39.377Z [INFO] Checking target URL reachability... {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:39.380Z [INFO] Target URL OK {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:39.380Z [INFO] All preflight checks passed {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:39.381Z [INFO] Preflight validation passed {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgCygBMgEyQhZydW5QcmVmbGlnaHRWYWxpZGF0aW9uSggIARClgEAYAQ==',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '2',
+  activityType: 'runPreflightValidation'
+}
+2027-01-01T22:03:39.412Z [INFO] Cyber access verification: skipped (provider deepseek) {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgESgBMgEzQhpydW5DeWJlckFjY2Vzc1ZlcmlmaWNhdGlvbkoICAEQtIBAGAE=',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '3',
+  activityType: 'runCyberAccessVerification'
+}
+2027-01-01T22:03:39.426Z [INFO] Playwright stealth config: wrote /home/pentest/.playwright/cli.config.json {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgFygBMgE0QhtzeW5jUGxheXdyaWdodFN0ZWFsdGhDb25maWdKCAgBEMOAQBgB',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '4',
+  activityType: 'syncPlaywrightStealthConfig'
+}
+2027-01-01T22:03:39.440Z [INFO] No authentication configured  -  skipping credential validation {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgHSgBMgE1QhtydW5BdXRoZW50aWNhdGlvblZhbGlkYXRpb25KCAgBENKAQBgB',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '5',
+  activityType: 'runAuthenticationValidation'
+}
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set --global advice.defaultBranchName false"
+2027-01-01T22:03:39.539Z [INFO] No code_path deny rules; pi-permission-system config cleared {
+  sdkComponent: 'activity',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSLHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5GiQwMWEyZDM0Ny1hODA4LTdhYWMtOGYxMi00ODg2ODI5NGY3NWIgKSgBMgE3QhVzeW5jQ29kZVBhdGhEZW55UnVsZXNKCAgBEPCAQBgB',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969',
+  workflowRunId: '01a2d347-a808-7aac-8f12-48868294f75b',
+  workflowType: 'pentestPipelineWorkflow',
+  activityId: '7',
+  activityType: 'syncCodePathDenyRules'
+}
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+2027-01-01T22:08:58.605Z [WARN] Activity failed {
+  sdkComponent: 'worker',
+  taskQueue: 'shannon-e8921373',
+  isLocal: false,
+  attempt: 1,
+  namespace: 'default',
+  taskToken: 'CiQwMWEyZDM0Ny00ZmNlLTcyODEtOTAyYi01ZjlkZjE4MzRlY2YSNHNoYW5ub24tbG9jYWwtMjAyNzAxMDFfc2hhbm5vbi0xNzk4ODQxMDE1OTY5LWNhcGVsbGEaJDAxYTJkMzQ3LWFjYTMtNzI2My1iOWUyLWJmOGRhY2MyNmQyYyAKKAEyATFCE2NhcGVsbGFBcmNoaXRlY3R1cmVKCAgBELWBQBgB',
+  workflowId: 'shannon-local-20270101_shannon-1798841015969-capella',
+  workflowRunId: '01a2d347-aca3-7263-b9e2-bf8dacc26d2c',
+  workflowType: 'capellaWorkflow',
+  activityId: '1',
+  activityType: 'capellaArchitecture',
+  error: ApplicationFailure: An agentic SAST step failed.
+      at ApplicationFailure.create (/app/node_modules/.pnpm/@temporalio+common@1.15.0/node_modules/@temporalio/common/lib/failure.js:183:16)
+      at runStageActivity (file:///app/apps/worker/dist/ai/sast/capella/temporal/activities.js:549:34)
+      at async Activity.execute (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/activity.js:101:20)
+      at async NativeConnection.withAbortSignal (/app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/connection.js:172:16)
+      at async Client.withAbortSignal (/app/node_modules/.pnpm/@temporalio+client@1.15.0/node_modules/@temporalio/client/lib/base-client.js:65:16)
+      at async /app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/activity.js:161:32
+      at async /app/node_modules/.pnpm/@temporalio+worker@1.15.0_tslib@2.8.1/node_modules/@temporalio/worker/lib/worker.js:776:30 {
+    cause: undefined,
+    failure: undefined,
+    type: 'AgentExecutionError',
+    nonRetryable: false,
+    details: [ [Object] ],
+    nextRetryDelay: undefined,
+    category: undefined
+  },
+  durationMs: 319002
+}
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running
+[1s] Phase: auth-validation | Agent: none | Completed: 0/8 | Agentic SAST: running

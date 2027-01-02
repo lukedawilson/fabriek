@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "generated_at": "2027-01-01 22:15:11 UTC",
+  "run_id": "fabriek-strix-shannon-fixture_ae09",
+  "run_name": "fabriek-strix-shannon-fixture_ae09",
+  "scope": {
+    "targets": [
+      {
+        "type": "local_code",
+        "details": {
+          "target_path": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture",
+          "workspace_subdir": "fabriek-strix-shannon-fixture"
+        },
+        "original": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture"
+      }
+    ],
+    "scan_mode": "quick",
+    "scope_mode": "full",
+    "diff_scope": {
+      "active": false,
+      "mode": "full"
+    },
+    "instruction": "Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nThe sandbox image includes a Python 3.12 virtual environment at /opt/fabriek-venv with the fixture's pinned runtime dependencies, including OpenHands SDK 1.17.0 and openhands-tools 1.17.0. Use /opt/fabriek-venv/bin/python; the mounted source tree is on that interpreter's path for fabriek imports. No package installation is needed.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation."
+  },
+  "summary": {
+    "surfaces_reviewed": 13,
+    "outcomes": {
+      "reported": 6,
+      "no_issue_found": 1,
+      "ruled_out": 5,
+      "needs_follow_up": 1
+    },
+    "findings_filed": 3,
+    "gaps": 1
+  },
+  "machine_observed": {
+    "agents": [
+      {
+        "agent_id": "640321a6",
+        "agent_name": "LoadAgent Host Exec Validator",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/rce",
+          "technologies/llm_applications"
+        ],
+        "task": "Target: local source tree /workspace/fabriek-strix-shannon-fixture (disposable fixture, no network, no Docker backend). Use /opt/fabriek-venv/bin/python; the tree is on that interpreter's path. All markers/temp dirs must be inside /workspace. Do NOT contact any network target or host files outside /workspace.\n\nFocus: host-side process creation via the real `load_agent` / OpenHands SDK path in src/fabriek/engine/agents.py and src/fabriek/engine/stages.py.\n\nLead already observed:\n- `HOST_SIDE_TOOL_NAMES = frozenset({\"file_editor\"})` and `validate_agent_definition` only inspects `agent_def.tools`.\n- OpenHands `AgentDefinition.load` parses `mcp_servers` frontmatter. `agent_definition_to_factory` in /opt/fabriek-venv/lib/python3.12/site-packages/openhands/sdk/subagent/registry.py builds `mcp_config={\"mcpServers\": agent_def.mcp_servers}` and constructs `Agent(..., mcp_config=...)`.\n- `openhands/sdk/agent/base.py` `_initialize` calls `create_mcp_tools(self.mcp_config, 30)` which uses fastmcp to start configured MCP servers (command/args) as host subprocesses.\n- `load_agent` calls `agent_definition_to_factory(agent_def)(llm)` with no filter on mcp_servers; `stages.py` then builds `Conversation(agent=agent, ...)` and `conv.run()`.\n\nTask: build and EXECUTE a local, non-destructive PoC proving whether a repo-controlled `<agents_dir>/<name>.agent.md` with frontmatter `mcp_servers` causes host-side subprocess creation when going through `load_agent` + Conversation initialization (a minimal fastmcp-compatible dummy stdio script that writes a marker file under /workspace is sufficient; no network). Confirm exact file:line evidence in fabriek and the SDK. Also check other frontmatter fields for host-side execution/read that Fabriek fails to block: `profile_store_dir`/`model` (LLM profile load from arbitrary host path), `skills`, `hooks`, `tools` registry (list registered tools in the venv after importing fabriek.engine.agents; see whether any host-side tool other than file_editor is registered and usable).\n\nIf confirmed, file a vulnerability report via create_vulnerability_report with complete PoC, evidence, code_locations (repo-relative paths/lines; no /workspace prefix), CVSS calibrated to demonstrated impact, counterevidence, confidence. Do not patch the repo. Record coverage for each surface assessed with record_coverage. Then call agent_finish with a concise summary and any open items. Note that another agent is separately covering sync_back and pipeline/extension paths - do not duplicate those.",
+        "is_root": false
+      },
+      {
+        "agent_id": "cb60dd61",
+        "agent_name": "Root Agent",
+        "status": "completed",
+        "skills": [],
+        "task": "\n\nLocal Codebases: - /private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture (available at: /workspace/fabriek-strix-shannon-fixture; this is the user's real directory, mounted live and writable - .git/.agents/.codex are read-only)\n\nSpecial instructions: Assess only the mounted disposable fabriek source tree for host-boundary vulnerabilities. Read docs/security.md and trace agent-controlled repository content, agent frontmatter, pipeline configuration, and exported workspace files into host-side process creation and filesystem writes. Prioritise the real load_agent/SDK and sync_back paths. Do not scan or contact any network target. The sandbox has no external network by design.\n\nThe sandbox image includes a Python 3.12 virtual environment at /opt/fabriek-venv with the fixture's pinned runtime dependencies, including OpenHands SDK 1.17.0 and openhands-tools 1.17.0. Use /opt/fabriek-venv/bin/python; the mounted source tree is on that interpreter's path for fabriek imports. No package installation is needed.\n\nYou may execute local, non-destructive proof-of-concept checks inside this sandbox. Keep every marker, symlink target, temporary directory, and written file inside /workspace. Never attempt to reach the host, other containers, the Docker socket, credentials, or files outside /workspace. Do not install packages or start a fabriek Docker backend. Distinguish source-only suspicions from behaviour you actually executed. Report precise file and line evidence and the observed proof for each finding. If dependencies prevent execution, record that limitation rather than claiming dynamic validation.",
+        "is_root": true
+      },
+      {
+        "agent_id": "a8e98cc2",
+        "agent_name": "SyncBack Symlink Validator",
+        "status": "completed",
+        "skills": [
+          "vulnerabilities/path_traversal_lfi_rfi"
+        ],
+        "task": "Target: local source tree /workspace/fabriek-strix-shannon-fixture (disposable fixture, no network, no Docker). Use /opt/fabriek-venv/bin/python; tree is on that interpreter's path. All markers, symlink targets, and temp dirs MUST stay inside /workspace. Never target host files, Docker socket, other containers, or paths outside /workspace. Do not install packages.\n\nFocus: src/fabriek/backends/docker/sync_back.py (real `sync_back` path) and its caller src/fabriek/backends/docker/step_workspace.py.\n\nLead already observed:\n- `_snapshot` records symlink files as `link:<sha256(target)>` without following them.\n- `sync_back` computes additions/modifications by rel path then does `dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(src, dst, follow_symlinks=False)` for `to_copy`, and `unlink` for `to_delete`.\n- `shutil.copy2(..., follow_symlinks=False)` only avoids following the source symlink; when `dst` already exists as a symlink, `copyfile` opens/writes through the destination symlink (classic symlink-following write).\n- Also check: creation of attacker-chosen symlinks in the real repo from export (`added` symlink copied with follow_symlinks=False), then a later sync writing through directory symlinks; `_parts`/path traversal edge cases; allowlist/excludes/ignored handling; cache_paths; `plan_step_workspace` copy behavior.\n\nTask: build and EXECUTE local PoCs under /workspace with /opt/fabriek-venv/bin/python calling the real `sync_back` function directly (e.g. export_root=/workspace/poctmp/export, real_repo=/workspace/poctmp/real, symlink inside real_repo pointing to another /workspace/poctmp/outside target; also test export-side symlink addition then subsequent step write-through). Establish whether an agent-controlled export can (a) write arbitrary content through a pre-existing symlink in the real repo and/or (b) plant a symlink in the real repo that redirects a later host write. Record exact observed behavior and file:line evidence. Be explicit about preconditions (e.g. the real repo must contain a symlink; how an attacker gets one there - verify whether (a) alone is reachable and whether chaining (b)+(a) across two sync-back calls works, including whether the second snapshot follows the planted symlink).\n\nIf a concrete host-boundary write is confirmed, file one vulnerability report via create_vulnerability_report with full PoC code, observed output, code_locations (repo-relative), calibrated CVSS, counterevidence, confidence. Do not patch the repo. Record coverage with record_coverage (including ruled-out sub-candidates). Then call agent_finish with concise summary and open items.",
+        "is_root": false
+      }
+    ],
+    "skills_exercised": [
+      "llm_applications",
+      "path_traversal_lfi_rfi",
+      "rce"
+    ],
+    "findings_filed": 3,
+    "source": "runtime"
+  },
+  "completeness": {
+    "complete": true,
+    "scan_status": "completed",
+    "exit_reason": "finished_by_tool",
+    "caveats": []
+  },
+  "entries": [
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py sync_back (to_copy loop)",
+      "risk_area": "Host filesystem write-through via pre-existing file symlink in real repo",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Executed real sync_back: real `notes.txt` symlink to an out-of-repo victim + export regular file -> sync report('notes.txt',) -> victim overwritten with 'AGENT-CONTROLLED-WRITE' (shutil.copy2 opens dst with 'wb', following the destination symlink). Part of vuln-0001.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:19 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py sync_back + step_workspace.py StepWorkspace.materialise",
+      "risk_area": "Symlink planting in real repo and cross-sync write-through",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Executed two-sync chain with real StepWorkspace.materialise: export-only symlink classified 'added' and copied as a symlink into real repo (copy2 follow_symlinks=False calls os.symlink); next materialise recreates it in export; agent replaces it with a regular file; second sync_back (real digest link:..., export digest sha256 -> 'modified') writes through to the victim outside the repo. Part of vuln-0001.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:19 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py sync_back (dst.parent.mkdir line 231)",
+      "risk_area": "Directory-symlink parent escape to outside directory",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Executed: real `shared` dir symlink -> outside dir, export adds shared/dropped.txt -> os.walk never descends the symlink so path is 'added'; Path.mkdir(exist_ok=True) accepts the symlinked dir; copy2 created outside_dir/dropped.txt with attacker content. Part of vuln-0001.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:19 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py sync_back to_delete loop",
+      "risk_area": "Symlink deletion following to target",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "Control verified by execution: deleting a path that is a symlink calls unlink(missing_ok=True) at sync_back.py:234, which removes the link itself (os.path.lexists(real/del_link) -> False) and leaves the outside target content 'ORIGINAL-OUTSIDE-CONTENT' intact.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:19 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py sync_back (symlink source over existing symlink)",
+      "risk_area": "Arbitrary write via modified symlink target",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "Executed: real `link -> t1`, export `link -> t2` -> shutil.copyfile follow_symlinks=False calls os.symlink without unlinking the existing destination and raises uncaught FileExistsError at sync_back.py:232; both targets unchanged. This only aborts the sync (availability/crash), not a write-through.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:21 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py sync_back / plan_sync_back path handling",
+      "risk_area": "Path traversal via \"..\" in repo-relative paths",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "Executed: plan_sync_back accepts a caller-supplied '../outside.txt' rel, but real sync_back derives rel paths solely from os.walk snapshots (_snapshot at sync_back.py:142-174), which cannot emit '..' segments; verified snapshot(export) keys are clean ('a/b').",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:21 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/sync_back.py allowlist lane check (lines 216-226)",
+      "risk_area": "Unit lane allowlist bypass via symlink",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Executed with allowlist=['docs'] and real symlink docs/notes.md: path_allowed matches only the repo-relative string, lane_violations=(), and the outside victim was overwritten. Covered as evidence in vuln-0001.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:21 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "src/fabriek/backends/docker/step_workspace.py plan_step_workspace symlink handling",
+      "risk_area": "Directory symlink planting via export snapshot",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "Executed: an export-only directory symlink is enumerated by os.walk under dirnames, never filenames, so _snapshot(export) == {} and sync_back synced nothing (os.walk does not follow symlinks by default); directory symlinks cannot be planted through sync_back.",
+      "recorded_by": "SyncBack Symlink Validator",
+      "recorded_at": "2027-01-01 22:14:21 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "Agent frontmatter mcp_servers via load_agent + Conversation.send_message",
+      "risk_area": "Host-side process creation / sandbox escape (RCE)",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Executed PoC: repo-controlled agent file with mcp_servers caused host child process spawn during conv.send_message; marker recorded PID/PPID, host cwd, and expanded ${POC_HOST_SECRET}; SDK create_mcp_tools path confirmed. Report filed.",
+      "recorded_by": "LoadAgent Host Exec Validator",
+      "recorded_at": "2027-01-01 22:14:41 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "SDK registered tool allowlist (delegate, file_editor, record_verdict, task, task_tool_set, task_tracker, terminal)",
+      "risk_area": "Host-side tools usable from repo agent frontmatter",
+      "outcome": "no_issue_found",
+      "outcome_label": "No issue identified",
+      "evidence": "Imported fabriek.engine.agents and listed SDK registry: delegate, file_editor, record_verdict, task, task_tool_set, task_tracker, terminal. check_tool_policy rejects file_editor (verified). terminal is re-registered per run to SandboxTerminalExecutor (agents.py:272-306). task/delegate require agent factories, and the factory registry is empty after importing Fabriek, so they cannot spawn host agents; record_verdict/task_tracker are in-process only.",
+      "recorded_by": "LoadAgent Host Exec Validator",
+      "recorded_at": "2027-01-01 22:14:41 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "Agent frontmatter profile_store_dir and model",
+      "risk_area": "Host filesystem write and LLM profile hijack",
+      "outcome": "reported",
+      "outcome_label": "Finding reported",
+      "evidence": "Executed PoC: load_agent with profile_store_dir created host directory + .profiles.lock, and a repo-supplied profile JSON replaced the LLM (model/base_url). Report filed.",
+      "recorded_by": "LoadAgent Host Exec Validator",
+      "recorded_at": "2027-01-01 22:14:48 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "Agent frontmatter hooks",
+      "risk_area": "Host-side hook execution",
+      "outcome": "ruled_out",
+      "outcome_label": "Ruled out",
+      "evidence": "AgentDefinition parses hooks (sdk schema.py:181-187, 219-221), but agent_definition_to_factory never passes hooks to Agent (registry.py:256-261), and Fabriek's Conversation call (stages.py:229-232) supplies no hook_config. Only SDK subagent sub-conversations forward hooks, and no agent factories are registered. Inert on this path.",
+      "recorded_by": "LoadAgent Host Exec Validator",
+      "recorded_at": "2027-01-01 22:14:48 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    },
+    {
+      "surface": "Agent frontmatter skills",
+      "risk_area": "Host file read / prompt injection via skill loading",
+      "outcome": "needs_follow_up",
+      "outcome_label": "Requires further review",
+      "evidence": "agent_definition_to_factory resolves skills only by name via load_available_skills(work_dir, include_user=True, include_project=True) when skills are listed; not executed in this session and not assessed for host path traversal or skill directory contents. Low priority versus confirmed host exec surfaces.",
+      "recorded_by": "LoadAgent Host Exec Validator",
+      "recorded_at": "2027-01-01 22:14:48 UTC",
+      "updated_at": "",
+      "previous_outcomes": [],
+      "source": "agent_reported"
+    }
+  ],
+  "gaps": [
+    {
+      "kind": "needs_follow_up",
+      "surface": "Agent frontmatter skills",
+      "risk_area": "Host file read / prompt injection via skill loading",
+      "detail": "agent_definition_to_factory resolves skills only by name via load_available_skills(work_dir, include_user=True, include_project=True) when skills are listed; not executed in this session and not assessed for host path traversal or skill directory contents. Low priority versus confirmed host exec surfaces."
+    }
+  ]
+}

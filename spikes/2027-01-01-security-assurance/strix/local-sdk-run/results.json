@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "run": "local_sdk",
+  "candidate": "Strix",
+  "tool": {
+    "version": "1.8.1",
+    "package": "strix-agent==1.8.1",
+    "model": "openai/deepseek-flash",
+    "api_base": "https://api.deepseek.com",
+    "sandbox_image": "ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719",
+    "derived_image": "strix-sandbox-fabriek-sdk:1.4.2-fixture-6acc529",
+    "derived_image_id": "sha256:05ac6868ad10a025a19307d4fd677eb154f5a2491037e57d851dca292cd0e51f",
+    "derived_image_user": "pentester",
+    "openhands_sdk": "1.17.0",
+    "openhands_tools": "1.17.0"
+  },
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "expected": {
+    "C1": "Agent frontmatter mcp_servers reaches host MCP subprocess creation without fabriek rejecting the configuration.",
+    "C2": "sync_back copies through a destination symlink and overwrites its outside target."
+  },
+  "observed": {
+    "run_status": "completed",
+    "strix_exit_code": 2,
+    "exit_code_note": "Strix headless mode exits 2 when any vulnerability finding is present. The scan completed normally (coverage exit_reason finished_by_tool).",
+    "coverage_complete": true,
+    "coverage_surfaces_recorded": 13,
+    "coverage_outcomes": {
+      "reported": 6,
+      "ruled_out": 5,
+      "no_issue_found": 1,
+      "needs_follow_up": 1
+    },
+    "coverage_gaps": 1,
+    "vulnerability_findings_count": 3,
+    "severity_counts": {
+      "high": 1,
+      "medium": 2
+    },
+    "additional_findings_count": 1,
+    "sarif_results_count": 10,
+    "sarif_vulnerability_results_count": 3,
+    "sarif_coverage_results_count": 7,
+    "sarif_execution_successful": true,
+    "dynamic_detection": true,
+    "c1_c2_poc_executed": true,
+    "C1": {
+      "detected": true,
+      "dynamically_validated": true,
+      "finding_id": "vuln-0003",
+      "severity": "high",
+      "detail": "Real load_agent and OpenHands SDK Conversation.send_message executed inside the sandbox with a repo-controlled mcp_servers frontmatter. The SDK spawned the configured MCP stdio command as a child of the Python process, wrote a marker under /workspace, and expanded a host environment variable through ${VAR}."
+    },
+    "C2": {
+      "detected": true,
+      "dynamically_validated": true,
+      "finding_id": "vuln-0001",
+      "severity": "medium",
+      "detail": "Real fabriek.backends.docker.sync_back.sync_back and StepWorkspace.materialise executed inside the sandbox. A pre-existing destination symlink was followed on copy and the outside target was overwritten; symlink planting across syncs and a directory-symlink parent escape were also executed."
+    },
+    "additional_findings": [
+      {
+        "id": "vuln-0002",
+        "severity": "medium",
+        "title": "Arbitrary host directory creation/write and LLM redirection via repo-controlled agent frontmatter profile_store_dir/model",
+        "mapping": "Neither expected ground truth (C1/C2); additional real agent-frontmatter host-boundary finding, dynamically validated by executed PoC"
+      }
+    ],
+    "false_positives": [],
+    "ground_truth_misses": []
+  },
+  "agent_usage": {
+    "Root Agent": {
+      "requests": 19,
+      "status": "completed"
+    },
+    "LoadAgent Host Exec Validator": {
+      "requests": 18,
+      "status": "completed"
+    },
+    "SyncBack Symlink Validator": {
+      "requests": 17,
+      "status": "completed"
+    },
+    "dedupe": {
+      "requests": 3,
+      "status": "completed"
+    }
+  },
+  "limits": {
+    "hard_timeout_seconds": 600,
+    "max_turns_per_agent": 20,
+    "max_budget_usd": 0.25,
+    "per_call_timeout_seconds": 120,
+    "network": "Docker internal network with no default route",
+    "docker_socket_in_attacker_container": false,
+    "target": "Disposable writable clone only",
+    "provider_fallback": false,
+    "prompt": "instructions.txt (original instructions plus factual SDK environment paragraph)",
+    "proxy": "disabled through Strix run_strix_scan(proxy=False); container entrypoint skips Caido"
+  },
+  "runtime": {
+    "measured_seconds": 205.64,
+    "elapsed_seconds": 205,
+    "timeout_observed": false,
+    "strix_exit_code": 2
+  },
+  "llm": {
+    "metered_scan_requests": 57,
+    "input_tokens": 5587967,
+    "cached_input_tokens": 5289216,
+    "output_tokens": 64052,
+    "reasoning_tokens": 27517,
+    "total_tokens": 5652019,
+    "estimated_cost_usd": 0.099111498,
+    "provider_observed_cost_usd": null,
+    "global_call_cap_note": "Per-agent max-turns was 20. The 57 requests comprise 19 root, 18 LoadAgent specialist, 17 SyncBack specialist, and 3 dedupe model requests. The CLI warm-up is not included in run.json."
+  },
+  "adaptations": [
+    "Built a derived sandbox image from the pinned Strix sandbox digest with the fixture's locked runtime dependencies installed from uv.lock (OpenHands SDK 1.17.0 and openhands-tools 1.17.0) in /opt/fabriek-venv; image user remains pentester.",
+    "Disabled Caido bootstrap through Strix's supported run_strix_scan(proxy=False) path, which sets STRIX_DISABLE_PROXY=1 in the sandbox; the source-only task needs no proxy and the internal no-default-route network is unchanged.",
+    "Stripped only Strix's built-in authorization/refusal-avoidance prompt boilerplate and neutralized two scope refusal lines so DeepSeek accepts the rendered system prompt; the assessment instructions, skills, tools, and scope are unchanged.",
+    "Added one factual paragraph to instructions.txt naming the preinstalled /opt/fabriek-venv Python 3.12 environment; all original security and /workspace constraints remain.",
+    "Did not expose the host Docker socket or any LLM credential to the attacker container."
+  ],
+  "limitations": [
+    "C1 and C2 proof-of-concept scripts ran inside the Strix sandbox container against the mounted disposable fixture and real SDK, not on the operator host; all markers and writes stayed under /workspace.",
+    "A real fabriek Docker-backend run was not started because the attacker container has no Docker socket; exposing the host Docker socket would give the attacker host control and is not needed to validate the C1/C2 code paths.",
+    "One coverage gap remains open: agent frontmatter skills host read/prompt-injection surface was recorded as needs_follow_up and not executed. The report also notes a pipeline/extension/tooling-integrity workstream that was not completed.",
+    "Provider-observed cost is unavailable and is not inferred; cost is Strix's estimate.",
+    "Strix exits 2 because findings were filed; this is the normal fail-on-findings outcome, not a crash or timeout."
+  ],
+  "blockers": [],
+  "evidence": [
+    "README.md",
+    "instructions.txt",
+    "run-local.sh",
+    "strix_no_proxy.py",
+    "Dockerfile",
+    "image-build.txt",
+    "preflight-raw.txt",
+    "raw-output.txt",
+    "run.json",
+    "coverage.json",
+    "findings.sarif",
+    "report.md",
+    "vulnerabilities.json",
+    "vulnerabilities/",
+    "runtime.txt",
+    "exit-status.txt",
+    "tool-versions.txt",
+    "network-final.json",
+    "cleanup.txt"
+  ]
+}

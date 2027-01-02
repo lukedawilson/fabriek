@@ -1,0 +1,17 @@
+[
+  "TEMPORAL_ADDRESS=shannon-temporal:7233",
+  "SHANNON_AI_MODEL=deepseek:deepseek-flash",
+  "SHANNON_AI_BASE_URL=http://deepseek-proxy:8080/v1",
+  "SHANNON_AI_API_KEY=disposable-placeholder",
+  "SHANNON_MAX_CONCURRENCY=1",
+  "SHANNON_AGENT_TIMEOUT_HOURS=1",
+  "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin",
+  "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+  "PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers",
+  "NODE_ENV=production",
+  "SHANNON_DOCKER=true",
+  "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1",
+  "PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium-browser",
+  "NO_UPDATE_NOTIFIER=1",
+  "HOME=/home/pentest"
+]

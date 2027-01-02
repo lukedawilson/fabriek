@@ -1,1 +1,39 @@
-{"bridge":{"IPAMConfig":{},"Links":null,"Aliases":[],"DriverOpts":{},"GwPriority":0,"NetworkID":"cbdc1b83d1b8b5d69fd0214910a3f260369f0887235c8ee1931411d1c8be3372","EndpointID":"ebd4961ebca66c318a18db673db6a3115e6d466b5ac803d4edbf9df427f74781","Gateway":"172.17.0.1","IPAddress":"172.17.0.2","MacAddress":"86:9e:d3:74:93:51","IPPrefixLen":16,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null},"shannon-net":{"IPAMConfig":null,"Links":null,"Aliases":null,"DriverOpts":null,"GwPriority":0,"NetworkID":"ff429ac7648c44dbbc0cd664d2c7ccb00125a38f6894593f9a34f6638406b1e5","EndpointID":"b79f1d977ff299296673084de65c68912fa34edbbab8d304de080af15fd6aa17","Gateway":"","IPAddress":"172.19.0.3","MacAddress":"b2:91:67:a0:25:1e","IPPrefixLen":16,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":["deepseek-proxy","6ccb7281a23a"]}}
+{
+  "bridge": {
+    "IPAMConfig": {},
+    "Links": null,
+    "Aliases": [],
+    "DriverOpts": {},
+    "GwPriority": 0,
+    "NetworkID": "cbdc1b83d1b8b5d69fd0214910a3f260369f0887235c8ee1931411d1c8be3372",
+    "EndpointID": "350bb354a00e949266e67c83eca9063f21e822c23af44b3effedf71e98852d26",
+    "Gateway": "172.17.0.1",
+    "IPAddress": "172.17.0.2",
+    "MacAddress": "8e:c8:42:fe:fb:22",
+    "IPPrefixLen": 16,
+    "IPv6Gateway": "",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "DNSNames": null
+  },
+  "shannon-net": {
+    "IPAMConfig": null,
+    "Links": null,
+    "Aliases": null,
+    "DriverOpts": null,
+    "GwPriority": 0,
+    "NetworkID": "f3c89e558663646459570373e16aa0e5959b82d40e7690f03c52b163a548912f",
+    "EndpointID": "fbdb59a28518d8feb95e59b30cafae64221ac4f0f97ee78b96a6ea9b31d57d70",
+    "Gateway": "",
+    "IPAddress": "172.18.0.3",
+    "MacAddress": "f2:38:af:1b:1e:b4",
+    "IPPrefixLen": 16,
+    "IPv6Gateway": "",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "DNSNames": [
+      "deepseek-proxy",
+      "85cf53fed59d"
+    ]
+  }
+}

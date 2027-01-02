@@ -1,0 +1,12 @@
+{
+  "CapDrop": [
+    "ALL"
+  ],
+  "CapAdd": [
+    "CAP_NET_BIND_SERVICE"
+  ],
+  "SecurityOpt": [
+    "no-new-privileges"
+  ],
+  "ReadonlyRootfs": true
+}

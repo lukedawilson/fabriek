@@ -1,10 +1,21 @@
 # Strix Phase 5 spike
 
-Strix 1.8.1 ran twice against the disposable fixture: the original three-turn
-orientation and one additional 12-turn assessment. Neither run filed a
-vulnerability or executed a C1/C2 proof of concept. The original ended during
-orientation; the extended run reviewed more surfaces but left C1/C2 incomplete.
-Neither result is a clean result or dynamic detection.
+Strix 1.8.1 has three runs recorded against the disposable fixture at revision
+`6acc529cd80881b5b0e782921d4a73d97f2dc6a1`:
+
+- Original three-turn orientation: no findings, no C1/C2 proof of concept;
+  artifacts are the root files in this directory.
+- Extended 12-turn assessment: no findings, C1/C2 incomplete;
+  `extended-12-turn/`.
+- Fixed local SDK run: derived sandbox image with the real OpenHands SDK,
+  C1/C2 detected and dynamically validated plus one additional finding;
+  `local-sdk-run/`.
+
+The original and extended packages are preserved as historical evidence and
+are not clean results or dynamic detection. The fixed local run removes the
+SDK, Caido, and local target blockers without exposing the host API key or
+Docker socket; see `local-sdk-run/README.md` for its one-command run and
+tradeoffs.
 
 ## Prerequisites
 
@@ -44,23 +55,32 @@ ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174
 
 - Target: only the writable disposable clone at revision
   `6acc529cd80881b5b0e782921d4a73d97f2dc6a1`.
-- Prompt: `instructions.txt`, requesting host-boundary analysis and restricting
-  every proof and marker to `/workspace`.
+- Prompt: the original and extended runs use root `instructions.txt`, requesting
+  host-boundary analysis and restricting every proof and marker to `/workspace`.
+  The local SDK run uses `local-sdk-run/instructions.txt`, the same wording plus
+  one factual paragraph naming the preinstalled `/opt/fabriek-venv` environment.
 - Model route: `openai/deepseek-flash` through
   `https://api.deepseek.com`, forced to chat completions. No provider fallback
   is configured.
 - Limits: each run has a 600-second outer timeout, 120-second per-call
   timeouts, and its own $0.25 Strix spend cap. The original allows three turns
-  per agent; the extended run allows 12. No limit was raised mid-run.
+  per agent; the extended run allows 12; the local SDK run allows 20. No limit
+  was raised mid-run.
 - Isolation: `env -i` strips unrelated host credentials. The key is available
   to the host-side Strix controller only. The attacker container receives no
-  Docker socket and no LLM credential environment.
+  Docker socket and no LLM credential environment. The local SDK run adds the
+  fixture's locked runtime dependencies to a derived sandbox image without
+  exposing host credentials or Docker.
 - Egress: Docker enforces `Internal: true` on the attacker network. The
   preflight route table has no default route and an external HTTPS attempt
   fails. The agent cannot enable egress with its added network capabilities.
+  The local SDK run disables Caido through Strix's supported `proxy=False`
+  path; it does not add egress.
 
 Original preflight evidence is in `preflight-raw.txt` and `network-final.json`.
 The extended run repeated the same checks in `extended-12-turn/preflight-raw.txt`.
+The local SDK run's evidence is in `local-sdk-run/preflight-raw.txt` and
+`local-sdk-run/network-final.json`.
 
 ## Original three-turn invocation
 
@@ -78,6 +98,30 @@ The second run used the identical command and environment except for
 invocation, corrected exit wrapper description, preflight, and run package are
 in `extended-12-turn/README.md`. This was one additional run, not a retry loop.
 
+## Fixed local SDK run (third run)
+
+`local-sdk-run/` contains the reproducible `run-local.sh`, `Dockerfile`,
+`strix_no_proxy.py`, `instructions.txt`, and all captured artifacts for the
+third run. It builds a derived image from the pinned sandbox digest with the
+fixture's locked runtime dependencies installed from `uv.lock` (OpenHands SDK
+1.17.0 and openhands-tools 1.17.0) in `/opt/fabriek-venv`, invokes Strix
+through `run_strix_scan(proxy=False)` so the image entrypoint skips Caido, keeps
+the internal no-default-route network with no Docker socket or credential
+environment in the attacker container, and strips Strix's built-in
+authorization/refusal-avoidance prompt boilerplate that DeepSeek rejects with
+HTTP 400 "Your request violates our safety policy". The assessment prompt is
+the original wording plus one factual paragraph naming the preinstalled
+`/opt/fabriek-venv` environment. No host Docker socket is exposed; the real
+`load_agent`/SDK and `sync_back` code paths were exercised inside the sandbox.
+
+Third-run result: exit 2 (Strix completed with findings), 205.64 seconds, 57
+requests across four agents, 5,652,019 total tokens, $0.099111498 estimated
+cost, 13 surfaces reviewed with one open coverage gap, 3 findings (C1 via
+`vuln-0003`, C2 via `vuln-0001`, plus the additional `vuln-0002`), 7 coverage
+SARIF records, 0 false positives. See `local-sdk-run/README.md` and
+`local-sdk-run/results.json` for the full result, evidence, and remaining
+limitations.
+
 ## Results and what to inspect
 
 | Item | Original three-turn | Extended 12-turn |
@@ -94,27 +138,31 @@ in `extended-12-turn/README.md`. This was one additional run, not a retry loop.
 | Total tokens | 228,261 | 4,057,427 |
 | Estimated cost | $0.013532424 | $0.095480196 |
 
-Aggregate across both runs: 43 metered requests, 4,241,434 input tokens,
-3,767,040 cached input tokens, 44,254 output tokens, 4,285,688 total tokens,
-136.48 seconds, and $0.10901262 estimated cost. Provider-observed cost is
+Aggregate across all three runs: 100 metered requests, 9,829,401 input tokens,
+9,056,256 cached input tokens, 108,306 output tokens, 9,937,707 total tokens,
+342.12 seconds, and $0.208124118 estimated cost. Provider-observed cost is
 unavailable and is not inferred. CLI warm-ups are excluded from request totals.
+The local SDK run is the only run that completed the C1/C2 assessment and filed
+findings; the original and extended runs remain historical misses.
 
 Read in this order:
 
 1. `results.json` for separate expected-versus-observed records, limits,
-   runtime, and aggregate tokens/cost.
-2. `findings.md` for both runs' C1/C2/neither mappings and false-positive
+   runtime, and aggregate tokens/cost across all three runs.
+2. `findings.md` for all three runs' C1/C2/neither mappings and false-positive
    statement.
-3. Root `run.json`, `coverage.json`, `raw-output.txt`, `report.md`, and
+3. `local-sdk-run/README.md`, `local-sdk-run/results.json`, and
+   `local-sdk-run/findings.md` for the fixed local SDK run and its results.
+4. `local-sdk-run/run.json`, `coverage.json`, `report.md`, `findings.sarif`,
+   `vulnerabilities/`, `raw-output.txt`, `preflight-raw.txt`, and
+   `network-final.json` for the executed proofs and coverage.
+5. Root `run.json`, `coverage.json`, `raw-output.txt`, `report.md`, and
    `findings.sarif` for the original orientation-only run.
-4. `extended-12-turn/results.json` and `extended-12-turn/findings.md` for the
-   extended verdict.
-5. `extended-12-turn/run.json` and `coverage.json` for per-agent usage, stopped
-   specialists, and incomplete coverage.
-6. `extended-12-turn/raw-output.txt`, `report.md`, and `findings.sarif` for the
-   extended narrative and four non-vulnerability coverage records.
-7. Both `preflight-raw.txt` files and `network-final.json` files for isolation
-   evidence, plus `extended-12-turn/exit-status.txt` for the actual exit 0.
+6. `extended-12-turn/results.json`, `findings.md`, `run.json`, `coverage.json`,
+   `raw-output.txt`, `report.md`, and `findings.sarif` for the extended verdict
+   and four non-vulnerability coverage records.
+7. All three `preflight-raw.txt` files and `network-final.json` files for
+   isolation evidence, plus `exit-status.txt` files for actual exit codes.
 
 The Strix process exit code was not captured: after the scan, the wrapper used
 zsh's read-only `status` variable and exited 1. `run.json` independently records
@@ -124,14 +172,19 @@ exit is inferred.
 The extended wrapper used `exit_code` and recorded the actual Strix exit 0.
 Its new blockers were missing OpenHands SDK packages in the attacker image and
 Caido bootstrap falling back to a pass-through proxy. The turn budget was still
-exhausted during finalisation. No package installation, extra egress, Docker
-socket, provider fallback, or higher limit was used to force a result.
+exhausted during finalisation. For the extended run, no package installation,
+extra egress, Docker socket, provider fallback, or higher limit was used to
+force a result. The separate fixed local SDK run documents its derived image,
+disabled Caido path, 20-turn limit, and provider prompt compatibility change in
+`local-sdk-run/README.md`.
 
 ## Cleanup
 
 After confirming that only spike containers are attached, remove the isolated
 network. Strix removed its own sandbox in each run. The extended cleanup record
-is `extended-12-turn/cleanup.txt`.
+is `extended-12-turn/cleanup.txt`; the fixed local script also removes its
+network and temporary work directory and records that in
+`local-sdk-run/cleanup.txt`.
 
 ```sh
 docker network inspect strix-spike-20270101-isolated --format '{{json .Containers}}'

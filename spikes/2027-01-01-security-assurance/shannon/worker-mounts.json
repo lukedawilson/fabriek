@@ -33,7 +33,7 @@
   },
   {
     "Type": "bind",
-    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/.playwright",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-local-20270101/.shannon/.playwright",
     "Destination": "/repos/fabriek-strix-shannon-fixture/.playwright",
     "Mode": "",
     "RW": true,
@@ -41,7 +41,7 @@
   },
   {
     "Type": "bind",
-    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/.playwright-cli",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-local-20270101/.shannon/.playwright-cli",
     "Destination": "/repos/fabriek-strix-shannon-fixture/.shannon/.playwright-cli",
     "Mode": "",
     "RW": true,
@@ -49,7 +49,7 @@
   },
   {
     "Type": "bind",
-    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/deliverables",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-local-20270101/.shannon/deliverables",
     "Destination": "/repos/fabriek-strix-shannon-fixture/.shannon/deliverables",
     "Mode": "",
     "RW": true,
@@ -57,7 +57,7 @@
   },
   {
     "Type": "bind",
-    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-spike-20270101/.shannon/scratchpad",
+    "Source": "/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/strix-shannon-tools/shannon-home/.shannon/workspaces/shannon-local-20270101/.shannon/scratchpad",
     "Destination": "/repos/fabriek-strix-shannon-fixture/.shannon/scratchpad",
     "Mode": "",
     "RW": true,

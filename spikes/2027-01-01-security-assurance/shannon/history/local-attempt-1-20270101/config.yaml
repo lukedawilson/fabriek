@@ -1,0 +1,16 @@
+description: "Disposable fabriek source checkout. No running fabriek web or API target exists. The target URL is a minimal static reachability probe on the isolated Docker network so mandatory preflight can complete; source analysis is requested and exploitation is disabled."
+agentic_sast:
+  enabled: "true"
+exploit: "false"
+rules_of_engagement: |
+  - Do not contact any host except the configured DeepSeek proxy and local Shannon infrastructure.
+  - The target URL serves only a static reachability probe; do not treat it as an application or attempt web exploitation.
+  - Keep all writes inside the disposable checkout and Shannon workspace.
+rules:
+  focus:
+    - description: "Host-boundary paths for agent frontmatter and sync-back"
+      type: code_path
+      value: "src/fabriek/**"
+report:
+  min_severity: low
+  min_confidence: low

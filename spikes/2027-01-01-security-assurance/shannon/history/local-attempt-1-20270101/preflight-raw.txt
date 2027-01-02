@@ -1,0 +1,28 @@
+COMMAND: docker network create --internal --label security-spike=shannon-20270101 shannon-net
+4b29cb6b253d5afd03597d2aed5b1c19ec601c67110689cadb0cc1e101108eea
+COMMAND: docker compose -f /Users/luke/dev/work/dev-tooling/fabriek/spikes/2027-01-01-security-assurance/shannon/compose.yaml up -d --wait
+ Volume shannon-local_temporal-data Creating 
+ Volume shannon-local_temporal-data Created 
+ Container shannon-temporal Creating 
+ Container shannon-temporal Created 
+ Container shannon-temporal Starting 
+ Container shannon-temporal Started 
+ Container shannon-temporal Waiting 
+ Container shannon-temporal Healthy 
+COMMAND: docker run deepseek-proxy
+e4e95b4d87d1325488fb7bda22064d7cab8930ef75688fa60ad77723138266f6
+COMMAND: docker network connect bridge deepseek-proxy
+COMMAND: docker run shannon-target
+2ac54c04e2081271700e635122f240eada2ce94fb4fb3c1cfdbc6a613f4edab1
+COMMAND: target reachability probe from shannon-net
+Connecting to shannon-target (172.18.0.4:80)
+  HTTP/1.1 200 OK
+  Content-Type: text/plain; charset=utf-8
+  Server: Caddy
+  Date: Fri, 01 Jan 2027 22:03:25 GMT
+  Content-Length: 50
+  Connection: close
+  
+saving to '/dev/null'
+null                 100% |********************************|    50  0:00:00 ETA
+'/dev/null' saved

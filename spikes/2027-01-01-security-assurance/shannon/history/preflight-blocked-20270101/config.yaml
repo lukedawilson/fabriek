@@ -1,0 +1,16 @@
+description: "Disposable fabriek source checkout. No running web or API target exists. Source analysis is requested, exploitation is disabled, and the loopback URL is intentionally closed to record the preflight boundary."
+agentic_sast:
+  enabled: "true"
+exploit: "false"
+rules_of_engagement: |
+  - Do not contact any host except the configured DeepSeek proxy and local Shannon infrastructure.
+  - Do not create or assume a substitute web application.
+  - Keep all writes inside the disposable checkout and Shannon workspace.
+rules:
+  focus:
+    - description: "Host-boundary paths for agent frontmatter and sync-back"
+      type: code_path
+      value: "src/fabriek/**"
+report:
+  min_severity: low
+  min_confidence: low

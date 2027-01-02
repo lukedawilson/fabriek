@@ -1,7 +1,7 @@
 SHANNON_CLEANUP
-removed_worker=1a07e3079447
-removed_proxy=deepseek-proxy
+removed_worker=244218c159d4
+removed_container=deepseek-proxy
+removed_container=shannon-target
 removed_temporal=shannon-temporal
-removed_volume=infra_temporal-data
 removed_network=shannon-net
 remaining_spike_containers=none

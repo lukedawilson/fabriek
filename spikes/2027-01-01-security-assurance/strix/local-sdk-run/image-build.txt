@@ -1,0 +1,5 @@
+base_image=ghcr.io/usestrix/strix-sandbox@sha256:3f1bf575830745935d8102aadcf70de66e4c3df174ecc375c715c51bf81ca719
+image_tag=strix-sandbox-fabriek-sdk:1.4.2-fixture-6acc529
+image_id=sha256:05ac6868ad10a025a19307d4fd677eb154f5a2491037e57d851dca292cd0e51f
+image_user=pentester
+requirements_source=/private/var/folders/9_/y5nzr0ts3f75mxtnw3vpgy880000gn/T/opencode/fabriek-strix-shannon-fixture/uv.lock via uv export --frozen --no-dev --no-emit-project --no-hashes

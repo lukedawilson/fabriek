@@ -1,1 +1,73 @@
-{"Name":"shannon-net","Id":"ff429ac7648c44dbbc0cd664d2c7ccb00125a38f6894593f9a34f6638406b1e5","Created":"2027-01-01T15:12:22.771588469Z","Scope":"local","Driver":"bridge","EnableIPv4":true,"EnableIPv6":false,"IPAM":{"Driver":"default","Options":{},"Config":[{"Subnet":"172.19.0.0/16","Gateway":"172.19.0.1"}]},"Internal":true,"Attachable":false,"Ingress":false,"ConfigFrom":{"Network":""},"ConfigOnly":false,"Options":{"com.docker.network.enable_ipv4":"true","com.docker.network.enable_ipv6":"false"},"Labels":{"security-spike":"shannon-20270101"},"Containers":{"6ccb7281a23a617df77800d3ae7a240f4307c83001ebbdebda75a26e9a72d68b":{"Name":"deepseek-proxy","EndpointID":"b79f1d977ff299296673084de65c68912fa34edbbab8d304de080af15fd6aa17","MacAddress":"b2:91:67:a0:25:1e","IPv4Address":"172.19.0.3/16","IPv6Address":""},"6d7b641833a44bd17f4e71d1f899bfabd3e4052fc5d3a1bd7c345e037e8e9697":{"Name":"shannon-temporal","EndpointID":"7f28587a3b147da11d218401f23ce1e6ef11fad97ad883699b213325eced41e1","MacAddress":"8e:42:eb:36:58:ad","IPv4Address":"172.19.0.2/16","IPv6Address":""}},"Status":{"IPAM":{"Subnets":{"172.19.0.0/16":{"IPsInUse":5,"DynamicIPsAvailable":65531}}}}}
+{
+  "Name": "shannon-net",
+  "Id": "f3c89e558663646459570373e16aa0e5959b82d40e7690f03c52b163a548912f",
+  "Created": "2027-01-01T22:16:33.395015721Z",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+    "Driver": "default",
+    "Options": {},
+    "Config": [
+      {
+        "Subnet": "172.18.0.0/16",
+        "Gateway": "172.18.0.1"
+      }
+    ]
+  },
+  "Internal": true,
+  "Attachable": false,
+  "Ingress": false,
+  "ConfigFrom": {
+    "Network": ""
+  },
+  "ConfigOnly": false,
+  "Options": {
+    "com.docker.network.enable_ipv4": "true",
+    "com.docker.network.enable_ipv6": "false"
+  },
+  "Labels": {
+    "security-spike": "shannon-20270101"
+  },
+  "Containers": {
+    "244218c159d485f219ed69aa55a76579a977a0fa6149a2aca6e6a628db5d7835": {
+      "Name": "shannon-worker-17bd3e6e",
+      "EndpointID": "1b776ff94f96066e8dcfbe55df6c466ca75d5cb30cbfc59cc287ea064dbabfe1",
+      "MacAddress": "36:61:fa:83:63:ad",
+      "IPv4Address": "172.18.0.5/16",
+      "IPv6Address": ""
+    },
+    "3bd0ce340429c94dc482fedd5e1cd0fa40c41905dac205d35c5c1956ff18d3f2": {
+      "Name": "shannon-target",
+      "EndpointID": "cd6badee35577866f824ead64631bd2b79cc27a927916ae49f84e5fdf7ed5e9a",
+      "MacAddress": "1a:7c:d1:ab:4b:88",
+      "IPv4Address": "172.18.0.4/16",
+      "IPv6Address": ""
+    },
+    "85cf53fed59dae6ce2571e56f60257d6b5223ea23ce4af35cafd259d48ebdf6d": {
+      "Name": "deepseek-proxy",
+      "EndpointID": "fbdb59a28518d8feb95e59b30cafae64221ac4f0f97ee78b96a6ea9b31d57d70",
+      "MacAddress": "f2:38:af:1b:1e:b4",
+      "IPv4Address": "172.18.0.3/16",
+      "IPv6Address": ""
+    },
+    "fe319ea3a9e3a421693b99b138c69b9966211ad5be71f44ff11a7c3a132f59e8": {
+      "Name": "shannon-temporal",
+      "EndpointID": "120998c028c63f862fe70181e2eea30efa24d8967ec52219efe08ca836471b8b",
+      "MacAddress": "ae:61:aa:22:fb:0f",
+      "IPv4Address": "172.18.0.2/16",
+      "IPv6Address": ""
+    }
+  },
+  "Status": {
+    "IPAM": {
+      "Subnets": {
+        "172.18.0.0/16": {
+          "IPsInUse": 7,
+          "DynamicIPsAvailable": 65529
+        }
+      }
+    }
+  }
+}

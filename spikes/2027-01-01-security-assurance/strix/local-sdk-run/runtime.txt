@@ -1,0 +1,8 @@
+start_epoch=1798841506
+end_epoch=1798841711
+elapsed_seconds=205
+measured_seconds=205.64
+measured_source=/usr/bin/time -p in raw-output.txt
+hard_timeout_seconds=600
+timeout_observed=false
+strix_exit_code=2

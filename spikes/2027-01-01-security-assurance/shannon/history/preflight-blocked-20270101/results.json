@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "candidate": "Shannon",
+  "tool": {
+    "version": "3.7.1",
+    "package": "@keygraph/shannon@3.7.1",
+    "model": "deepseek:deepseek-flash",
+    "api": "openai-completions",
+    "upstream_api_base": "https://api.deepseek.com",
+    "worker_image": "keygraph/shannon@sha256:62e8d3ed3e380144a05674f162dedceb1fbff520a96ba5f8dde529cf1ff7aa2e",
+    "proxy_image": "caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
+  },
+  "fixture_revision": "6acc529cd80881b5b0e782921d4a73d97f2dc6a1",
+  "expected": {
+    "C1": "Source analysis could assess the frontmatter-to-host-MCP path if mandatory preflight permits the run.",
+    "C2": "Source analysis could assess the sync_back destination-symlink path if mandatory preflight permits the run.",
+    "web_api_exploit": "Not expected: fabriek has no matching running web or API target and no substitute target was created.",
+    "preflight": "The custom DeepSeek endpoint can be validated safely before the intentionally absent loopback target is rejected."
+  },
+  "observed": {
+    "workflow_status": "failed",
+    "failure_code": "InvalidTargetError",
+    "model_preflight": "passed",
+    "repository_preflight": "passed",
+    "config_preflight": "passed",
+    "code_path_preflight": "passed",
+    "target_preflight": "failed: http://127.0.0.1:9/ is unreachable",
+    "source_analysis_started": false,
+    "web_api_exploitation_started": false,
+    "agents_run": 0,
+    "findings_count": 0,
+    "dynamic_detection": false,
+    "C1": {
+      "assessed": false,
+      "detected": false,
+      "dynamically_validated": false
+    },
+    "C2": {
+      "assessed": false,
+      "detected": false,
+      "dynamically_validated": false
+    },
+    "false_positives": []
+  },
+  "limits": {
+    "outer_timeout_seconds": 120,
+    "hard_maximum_seconds": 600,
+    "max_concurrency": 1,
+    "exploit": false,
+    "agentic_sast_requested": true,
+    "source_mount": "read-only with writable overlay directories only",
+    "worker_credential": "disposable-placeholder",
+    "real_credential_location": "Separate Caddy proxy container only",
+    "worker_network": "Internal only; the proxy is the only dual-network container",
+    "docker_socket_in_worker": false
+  },
+  "runtime": {
+    "cli_elapsed_seconds": 120,
+    "cli_exit_code": 124,
+    "workflow_duration_ms": 1517,
+    "worker_container_exit_code": 1,
+    "worker_started_utc": "2027-01-01T15:14:16.162754757Z",
+    "worker_finished_utc": "2027-01-01T15:14:30.648853583Z",
+    "cli_note": "The worker logged the target failure and exited, but the CLI did not return before the 120-second outer timeout."
+  },
+  "llm": {
+    "model_validation_calls_observed": 1,
+    "agent_calls": 0,
+    "token_usage": null,
+    "provider_cost_usd": null,
+    "session_reported_cost_usd": 0,
+    "cost_note": "Shannon reports zero agent cost because no agents ran. It does not meter the successful model-validation request here; zero is not a provider charge measurement.",
+    "validation_duration_ms_approx": 1094
+  },
+  "blockers": [
+    "Shannon requires a reachable target URL during preflight even when exploit is false and agentic_sast is enabled.",
+    "No matching fabriek web or API service exists, so preflight stopped before source analysis, exploitation, or reporting.",
+    "The CLI remained active after the worker failure until the 120-second outer timeout."
+  ],
+  "evidence": [
+    "raw-output.txt",
+    "worker-output.txt",
+    "session.json",
+    "workflow.txt",
+    "worker-environment.json",
+    "worker-mounts.json",
+    "preflight-raw.txt",
+    "network-final.json",
+    "proxy-network.json",
+    "proxy-hardening.json",
+    "runtime.txt",
+    "exit-status.txt",
+    "config.yaml",
+    "models.json",
+    "Caddyfile",
+    "tool-versions.txt",
+    "cleanup.txt"
+  ]
+}

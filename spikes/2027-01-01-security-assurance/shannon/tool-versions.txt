@@ -4,9 +4,11 @@ worker:
 ["keygraph/shannon@sha256:62e8d3ed3e380144a05674f162dedceb1fbff520a96ba5f8dde529cf1ff7aa2e"]
 proxy:
 ["caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"]
+target:
+["caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"]
 temporal:
 ["temporalio/temporal@sha256:b228dadf9cdb6c7c02a1394b89dd76f827aac9760e458fce42f0899a10141225"]
-target:
+fixture:
 6acc529cd80881b5b0e782921d4a73d97f2dc6a1
 docker:
 29.10.2

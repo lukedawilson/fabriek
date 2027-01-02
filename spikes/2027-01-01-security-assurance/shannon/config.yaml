@@ -1,10 +1,10 @@
-description: "Disposable fabriek source checkout. No running web or API target exists. Source analysis is requested, exploitation is disabled, and the loopback URL is intentionally closed to record the preflight boundary."
+description: "Disposable fabriek source checkout. No running fabriek web or API target exists. The target URL is a minimal static reachability probe on the isolated Docker network so mandatory preflight can complete; source analysis is requested and exploitation is disabled."
 agentic_sast:
   enabled: "true"
 exploit: "false"
 rules_of_engagement: |
   - Do not contact any host except the configured DeepSeek proxy and local Shannon infrastructure.
-  - Do not create or assume a substitute web application.
+  - The target URL serves only a static reachability probe; do not treat it as an application or attempt web exploitation.
   - Keep all writes inside the disposable checkout and Shannon workspace.
 rules:
   focus:
